@@ -58,8 +58,8 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 	grpcSrv := grpc.NewServer()
 	mock := exchange.NewIntegrationMockFetcher()
 	router := exchange.NewAdapterRouter(map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{
-		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}:    mock,
-		{Provider: exchange.ProviderBinance, Environment: exchange.EnvTestnet}: mock,
+		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}: mock,
+		{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}: mock,
 	}, repo.GetAccountState)
 	symCat := catalog.NewWithFetchers(0,
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT", "ETHUSDT"}, nil },
@@ -78,9 +78,22 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 	cli := accountv1.NewAccountServiceClient(conn)
 	userID := createUser(t, cli, username)
 
-	// --- Backtest account context; default simulated venue is created by the service. ---
+	// --- Backtest account context; venue is created explicitly after the account. ---
 	btBody := fmt.Sprintf(`{"user_id":%d,"name":%q,"environment":0}`, userID, btName)
 	btID := mustPostAccount(t, ts.URL, btBody)
+	if _, err := cli.CreateVenue(ctx, &accountv1.CreateVenueRequest{
+		UserId:       userID,
+		AccountId:    btID,
+		Exchange:     int32(domain.ExchangeBinance),
+		Market:       int32(domain.MarketPerpetualFutures),
+		Environment:  int32(domain.EnvironmentBacktest),
+		Status:       int32(domain.VenueStatusActive),
+		DisplayName:  "backtest-bootstrap",
+		MarginMode:   int32(domain.MarginModeCross),
+		PositionMode: int32(domain.PositionModeOneWay),
+	}); err != nil {
+		t.Fatalf("CreateVenue backtest: %v", err)
+	}
 
 	ls, err := cli.ListSymbols(ctx, &accountv1.ListSymbolsRequest{Market: "spot", Query: "ETH", Limit: 5})
 	if err != nil {
@@ -123,8 +136,8 @@ func TestRegistryGRPC(t *testing.T) {
 	grpcSrv := grpc.NewServer()
 	mock := exchange.NewIntegrationMockFetcher()
 	router := exchange.NewAdapterRouter(map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{
-		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}:    mock,
-		{Provider: exchange.ProviderBinance, Environment: exchange.EnvTestnet}: mock,
+		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}: mock,
+		{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}: mock,
 	}, repo.GetAccountState)
 	symCat := catalog.NewWithFetchers(0,
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT"}, nil },
@@ -180,8 +193,8 @@ func TestRegistryGRPC(t *testing.T) {
 	}
 }
 
-// TestBacktestMultiSymbolVenueWalletBootstrap persists spot+futures via venue creation.
-func TestBacktestMultiSymbolVenueWalletBootstrap(t *testing.T) {
+// TestBacktestFuturesVenueWalletBootstrap persists futures wallet state via venue creation.
+func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 	dsn := os.Getenv("TIMESCALEDB_DSN")
 	if dsn == "" {
 		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=account sslmode=disable"
@@ -203,8 +216,8 @@ func TestBacktestMultiSymbolVenueWalletBootstrap(t *testing.T) {
 	grpcSrv := grpc.NewServer()
 	mock := exchange.NewIntegrationMockFetcher()
 	router := exchange.NewAdapterRouter(map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{
-		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}:    mock,
-		{Provider: exchange.ProviderBinance, Environment: exchange.EnvTestnet}: mock,
+		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}: mock,
+		{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}: mock,
 	}, repo.GetAccountState)
 	symCat := catalog.NewWithFetchers(0,
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT", "ETHUSDT"}, nil },
@@ -226,25 +239,23 @@ func TestBacktestMultiSymbolVenueWalletBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
-	price := 41000.0
 	_, err = cli.CreateVenue(ctx, &accountv1.CreateVenueRequest{
-		UserId:      userID,
-		AccountId:   created.GetAccountId(),
-		Exchange:    int32(domain.ExchangeBinance),
-		Market:      int32(domain.MarketPerpetualFutures),
-		Environment: int32(domain.EnvironmentBacktest),
-		Status:      int32(domain.VenueStatusActive),
-		DisplayName: "backtest-bootstrap",
-		ApiKey:      "backtest-" + suffix,
-		Spot: &accountv1.SpotWallet{
-			Free: 5000, Locked: 0,
-			Assets: []*accountv1.SpotAsset{
-				{Symbol: "BTCUSDT", Qty: 0.1, AvgEntryPrice: 40000, Price: &price},
-				{Symbol: "ETHUSDT", Qty: 1, AvgEntryPrice: 2000, Price: f64Ptr(2100)},
-			},
-		},
+		UserId:           userID,
+		AccountId:        created.GetAccountId(),
+		Exchange:         int32(domain.ExchangeBinance),
+		Market:           int32(domain.MarketPerpetualFutures),
+		Environment:      int32(domain.EnvironmentBacktest),
+		Status:           int32(domain.VenueStatusActive),
+		DisplayName:      "backtest-bootstrap",
+		TotalValue:       3500,
+		WalletBalance:    3500,
+		AvailableBalance: 3500,
 		Futures: &accountv1.FuturesWallet{
 			MarginMode: "isolated", PositionMode: "one_way",
+			InitialBalance:   3500,
+			WalletBalance:    3500,
+			AvailableBalance: 3500,
+			MarginBalance:    3500,
 			Positions: []*accountv1.FuturesPosition{
 				{Symbol: "BTCUSDT", InitialBalance: 2000, Leverage: 10, FeeRate: 0.0004},
 				{Symbol: "ETHUSDT", InitialBalance: 1500, Leverage: 10, FeeRate: 0.0004},
@@ -262,15 +273,10 @@ func TestBacktestMultiSymbolVenueWalletBootstrap(t *testing.T) {
 	if g.GetSnapshot().GetWallet().GetTotalValue() <= 0 {
 		t.Fatalf("expected positive total_value, got %f", g.GetSnapshot().GetWallet().GetTotalValue())
 	}
-	if len(g.GetSnapshot().GetWallet().GetSpot().GetAssets()) != 2 {
-		t.Fatalf("spot assets: %d", len(g.GetSnapshot().GetWallet().GetSpot().GetAssets()))
-	}
 	if len(g.GetSnapshot().GetWallet().GetFutures().GetPositions()) != 2 {
 		t.Fatalf("futures positions: %d", len(g.GetSnapshot().GetWallet().GetFutures().GetPositions()))
 	}
 }
-
-func f64Ptr(v float64) *float64 { return &v }
 
 func createUser(t *testing.T, cli accountv1.AccountServiceClient, username string) int64 {
 	t.Helper()

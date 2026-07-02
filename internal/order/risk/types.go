@@ -51,10 +51,20 @@ type SnapshotRequest struct {
 	Symbol string
 }
 
+type SessionConfigRequest struct {
+	RouteKey
+	SessionID string
+}
+
+type SessionConfig struct {
+	Leverage float64
+}
+
 type ReviewRequest struct {
 	AccountID    int64
 	VenueID      int64
 	UserID       int64
+	SessionID    string
 	Environment  int32
 	Exchange     int32
 	Market       int32
@@ -117,4 +127,8 @@ type PendingReader interface {
 
 type SymbolRulesReader interface {
 	ReadSymbolRules(ctx context.Context, req SnapshotRequest) ([]FuturesRiskMetadata, error)
+}
+
+type SessionConfigReader interface {
+	ReadSessionConfig(ctx context.Context, req SessionConfigRequest) (SessionConfig, error)
 }

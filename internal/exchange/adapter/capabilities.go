@@ -89,6 +89,21 @@ type SymbolRule struct {
 	TickSize    float64
 }
 
+type FuturesLeverageRequest struct {
+	UserID     int64
+	AccountID  int64
+	VenueID    int64
+	Symbol     string
+	Leverage   int32
+	Credential ParsedCredential
+}
+
+type FuturesLeverageState struct {
+	Symbol     string
+	Leverage   int32
+	MarginType string
+}
+
 type OrderRequest struct {
 	UserID         int64
 	AccountID      int64
@@ -226,6 +241,8 @@ type UserDataOrderEvent struct {
 	Fee                  float64
 	FeeAsset             string
 	ReduceOnly           bool
+	Liquidation          bool
+	LiquidationReason    string
 }
 
 type CredentialValidator interface {
@@ -238,6 +255,11 @@ type AccountSnapshotReader interface {
 
 type SymbolRulesReader interface {
 	ReadSymbolRules(ctx context.Context, req SymbolRulesRequest) (SymbolRules, error)
+}
+
+type FuturesLeverageManager interface {
+	GetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error)
+	SetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error)
 }
 
 type OrderExecutor interface {
@@ -263,4 +285,8 @@ type UserDataStream interface {
 
 type UserDataStreamFactory interface {
 	UserDataStream() (UserDataStream, error)
+}
+
+type FuturesLeverageManagerFactory interface {
+	FuturesLeverageManager() (FuturesLeverageManager, error)
 }

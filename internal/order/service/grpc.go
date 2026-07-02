@@ -414,6 +414,7 @@ func (s *OrderGRPCService) reviewRisk(
 		AccountID:    req.GetAccountId(),
 		VenueID:      meta.VenueID,
 		UserID:       meta.UserID,
+		SessionID:    req.GetSessionId(),
 		Environment:  meta.Environment,
 		Exchange:     meta.Exchange,
 		Market:       meta.Market,

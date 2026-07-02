@@ -80,6 +80,10 @@ func NewBinanceTestnetAdapter(logger elog.Logger) *BinanceAdapter {
 // returned successfully, however, non-USDT assets must resolve to a real price;
 // unresolved pricing is treated as an error to avoid misleading valuations.
 func (a *BinanceAdapter) FetchOnlineAccountInfo(ctx context.Context, account domain.Account) (domain.OnlineAccountInfo, error) {
+	return a.FetchOnlineAccountInfoForSymbols(ctx, account, nil)
+}
+
+func (a *BinanceAdapter) FetchOnlineAccountInfoForSymbols(ctx context.Context, account domain.Account, requiredSymbols []string) (domain.OnlineAccountInfo, error) {
 	if account.APIKey == "" || account.APISecret == "" {
 		return domain.OnlineAccountInfo{}, fmt.Errorf(
 			"account %d missing binance api credentials (env=%s)", account.AccountID, a.env,
@@ -108,7 +112,7 @@ func (a *BinanceAdapter) FetchOnlineAccountInfo(ctx context.Context, account dom
 		return domain.OnlineAccountInfo{}, fmt.Errorf("futures positionRisk (v3): %w", err)
 	}
 
-	metadataSymbols := symbolsFromPositions(positions)
+	metadataSymbols := mergeMetadataSymbols(symbolsFromPositions(positions), requiredSymbols)
 	meta, err := a.fetchPhaseAMetadata(ctx, account, metadataSymbols)
 	if err != nil {
 		logger.Warn(ctx, "system", fmt.Sprintf(
@@ -614,6 +618,14 @@ func symbolsFromPositions(positions []domain.FuturesPosition) []string {
 		symbols = append(symbols, symbol)
 	}
 	return normalizeSymbols(symbols)
+}
+
+func mergeMetadataSymbols(groups ...[]string) []string {
+	var merged []string
+	for _, group := range groups {
+		merged = append(merged, group...)
+	}
+	return normalizeSymbols(merged)
 }
 
 func normalizeSymbols(symbols []string) []string {

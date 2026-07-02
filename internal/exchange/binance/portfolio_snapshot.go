@@ -13,19 +13,34 @@ type onlineInfoFetcher interface {
 	FetchOnlineAccountInfo(ctx context.Context, account domain.Account) (domain.OnlineAccountInfo, error)
 }
 
+type symbolAwareOnlineInfoFetcher interface {
+	FetchOnlineAccountInfoForSymbols(ctx context.Context, account domain.Account, symbols []string) (domain.OnlineAccountInfo, error)
+}
+
 type portfolioSnapshotReader struct {
 	route  adapter.Route
 	client onlineInfoFetcher
 }
 
 func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
-	info, err := r.client.FetchOnlineAccountInfo(ctx, domain.Account{
+	account := domain.Account{
 		AccountID:   req.AccountID,
 		UserID:      req.UserID,
 		Environment: r.route.Environment,
 		APIKey:      req.Credential.Metadata["api_key"],
 		APISecret:   req.Credential.Metadata["api_secret"],
-	})
+	}
+	var info domain.OnlineAccountInfo
+	var err error
+	if len(req.Symbols) > 0 {
+		if fetcher, ok := r.client.(symbolAwareOnlineInfoFetcher); ok {
+			info, err = fetcher.FetchOnlineAccountInfoForSymbols(ctx, account, req.Symbols)
+		} else {
+			info, err = r.client.FetchOnlineAccountInfo(ctx, account)
+		}
+	} else {
+		info, err = r.client.FetchOnlineAccountInfo(ctx, account)
+	}
 	if err != nil {
 		return adapter.PortfolioSnapshot{}, err
 	}

@@ -122,5 +122,7 @@ func toAdapterUserDataOrderEvent(event UserDataOrderEvent) adapter.UserDataOrder
 		Fee:                  event.Fee,
 		FeeAsset:             event.FeeAsset,
 		ReduceOnly:           event.ReduceOnly,
+		Liquidation:          event.Liquidation,
+		LiquidationReason:    event.LiquidationReason,
 	}
 }

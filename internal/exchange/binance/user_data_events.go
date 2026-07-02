@@ -29,6 +29,8 @@ type UserDataOrderEvent struct {
 	Fee                  float64
 	FeeAsset             string
 	ReduceOnly           bool
+	Liquidation          bool
+	LiquidationReason    string
 }
 
 type spotUserDataOrderPayload struct {
@@ -165,6 +167,7 @@ func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayl
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
+	liquidation, liquidationReason := futuresLiquidationReason(raw)
 	return UserDataOrderEvent{
 		EventSource:          userDataEventSourceWebsocket,
 		EventTime:            time.UnixMilli(eventTime).UTC(),
@@ -184,7 +187,28 @@ func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayl
 		Fee:                  fee,
 		FeeAsset:             normalizeUserDataText(raw.FeeAsset),
 		ReduceOnly:           raw.ReduceOnly,
+		Liquidation:          liquidation,
+		LiquidationReason:    liquidationReason,
 	}, nil
+}
+
+func futuresLiquidationReason(raw futuresUserDataOrderPayload) (bool, string) {
+	clientOrderID := strings.ToLower(strings.TrimSpace(raw.ClientOrderID))
+	orderType := normalizeUserDataText(raw.OrderType)
+	execType := normalizeUserDataText(raw.ExecutionType)
+	if strings.HasPrefix(clientOrderID, "autoclose-") {
+		return true, "AUTO_CLOSE"
+	}
+	switch orderType {
+	case "LIQUIDATION":
+		return true, "LIQUIDATION"
+	case "ADL":
+		return true, "ADL"
+	}
+	if execType == "CALCULATED" {
+		return true, "CALCULATED"
+	}
+	return false, ""
 }
 
 func parseUserDataFloat(raw, label string) (float64, error) {

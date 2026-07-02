@@ -155,6 +155,36 @@ func TestMockServerFuturesExchangeInfoSupportsRiskGateSymbolRules(t *testing.T) 
 	}
 }
 
+func TestMockServerFuturesLeveragePreflightEndpoints(t *testing.T) {
+	mock := New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	getResp, current := getMockFuturesSymbolConfig(t, server.URL, server.Client())
+	defer getResp.Body.Close()
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET symbolConfig status = %d, want 200; payload=%+v", getResp.StatusCode, current)
+	}
+	if len(current) != 1 || current[0]["symbol"] != "ETHUSDT" || current[0]["leverage"] != float64(1) {
+		t.Fatalf("initial symbolConfig = %+v, want ETHUSDT 1x", current)
+	}
+
+	setResp, updated := setMockFuturesLeverage(t, server.URL, server.Client(), 3)
+	defer setResp.Body.Close()
+	if setResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST leverage status = %d, want 200; payload=%+v", setResp.StatusCode, updated)
+	}
+	if updated["symbol"] != "ETHUSDT" || updated["leverage"] != float64(3) {
+		t.Fatalf("updated leverage = %+v, want ETHUSDT 3x", updated)
+	}
+
+	getResp, current = getMockFuturesSymbolConfig(t, server.URL, server.Client())
+	defer getResp.Body.Close()
+	if len(current) != 1 || current[0]["leverage"] != float64(3) {
+		t.Fatalf("symbolConfig after update = %+v, want 3x", current)
+	}
+}
+
 func TestMockServerSceneAPISetGetAndReset(t *testing.T) {
 	mock := New()
 	server := mock.StartHTTP(t)
@@ -368,6 +398,51 @@ func placeMockFuturesOrder(t *testing.T, baseURL string, client *http.Client, or
 		t.Fatal(err)
 	}
 	return resp, order
+}
+
+func getMockFuturesSymbolConfig(t *testing.T, baseURL string, client *http.Client) (*http.Response, []map[string]any) {
+	t.Helper()
+	form := url.Values{}
+	form.Set("symbol", "ETHUSDT")
+	form.Set("timestamp", "1700000000000")
+	form.Set("signature", "sig")
+	req, err := http.NewRequest(http.MethodGet, baseURL+"/fapi/v1/symbolConfig?"+form.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-MBX-APIKEY", "key")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload []map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	return resp, payload
+}
+
+func setMockFuturesLeverage(t *testing.T, baseURL string, client *http.Client, leverage int) (*http.Response, map[string]any) {
+	t.Helper()
+	form := url.Values{}
+	form.Set("symbol", "ETHUSDT")
+	form.Set("leverage", formatIntForTest(leverage))
+	form.Set("timestamp", "1700000000000")
+	form.Set("signature", "sig")
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/fapi/v1/leverage?"+form.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-MBX-APIKEY", "key")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	return resp, payload
 }
 
 func formatIntForTest(value int) string {

@@ -156,11 +156,13 @@ CREATE TABLE strategy_sessions (
     session_type TEXT NOT NULL DEFAULT '',
     runtime_version TEXT NOT NULL DEFAULT '',
     session_name TEXT NOT NULL DEFAULT '',
+    leverage DOUBLE PRECISION NOT NULL DEFAULT 1,
     started_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT chk_strategy_sessions_environment CHECK (environment IN (0, 1, 2)),
-    CONSTRAINT chk_strategy_sessions_status CHECK (status IN (1, 2, 3, 4, 5, 6, 7, 8, 9))
+    CONSTRAINT chk_strategy_sessions_status CHECK (status IN (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)),
+    CONSTRAINT chk_strategy_sessions_leverage CHECK (leverage > 0)
 );
 
 CREATE UNIQUE INDEX uq_strategy_sessions_active_account

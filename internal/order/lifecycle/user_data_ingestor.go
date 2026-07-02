@@ -31,7 +31,7 @@ func NewUserDataIngestor(store UserDataIngestStore) *UserDataIngestor {
 func (i *UserDataIngestor) Ingest(ctx context.Context, venueID int64, event adapter.UserDataOrderEvent) error {
 	execType := strings.ToUpper(strings.TrimSpace(event.ExecutionType))
 	status := strings.ToUpper(strings.TrimSpace(event.OrderStatus))
-	if execType != "TRADE" && !isTerminalUserDataStatus(status) {
+	if !event.Liquidation && execType != "TRADE" && !isTerminalUserDataStatus(status) {
 		return nil
 	}
 	order, err := i.store.ResolveOpenOrderByExchangeRef(ctx, venueID, event.ExchangeOrderID, event.ClientOrderID)
@@ -70,8 +70,12 @@ func (i *UserDataIngestor) Ingest(ctx context.Context, venueID int64, event adap
 		},
 		OccurredAt: occurredAt,
 	}
-	if execType == "TRADE" && event.LastFilledQty > 0 {
-		lifecycleEvent.EventType = "fill"
+	if (execType == "TRADE" || event.Liquidation) && event.LastFilledQty > 0 {
+		if event.Liquidation {
+			lifecycleEvent.EventType = "liquidation"
+		} else {
+			lifecycleEvent.EventType = "fill"
+		}
 		lifecycleEvent.FillDelta = FillDelta{
 			ExchangeTradeID: event.ExchangeTradeID,
 			ExchangeOrderID: firstNonEmpty(event.ExchangeOrderID, order.ExchangeOrderID),
@@ -82,6 +86,8 @@ func (i *UserDataIngestor) Ingest(ctx context.Context, venueID int64, event adap
 			FeeAsset:        event.FeeAsset,
 			TradeTime:       occurredAt,
 		}
+	} else if event.Liquidation {
+		lifecycleEvent.EventType = "liquidation"
 	} else {
 		lifecycleEvent.EventType = "terminal"
 	}

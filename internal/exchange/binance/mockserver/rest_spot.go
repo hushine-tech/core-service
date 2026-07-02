@@ -10,6 +10,8 @@ func (s *Server) registerSpotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v3/order", s.handleSpotOrder)
 	mux.HandleFunc("/api/v3/myTrades", s.handleSpotMyTrades)
 	mux.HandleFunc("/api/v3/userDataStream", s.handleSpotUserDataStream)
+	mux.HandleFunc("/api/v3/account", s.handleSpotAccount)
+	mux.HandleFunc("/api/v3/ticker/price", s.handleSpotTickerPrice)
 }
 
 func (s *Server) handleSpotOrder(w http.ResponseWriter, r *http.Request) {
@@ -88,6 +90,38 @@ func (s *Server) handleSpotUserDataStream(w http.ResponseWriter, r *http.Request
 	default:
 		unsupportedMethod(w, r.Method)
 	}
+}
+
+func (s *Server) handleSpotAccount(w http.ResponseWriter, r *http.Request) {
+	params, err := s.requestParams(r)
+	if err != nil {
+		writeBinanceError(w, http.StatusBadRequest, -1100, "Illegal characters found in parameter.")
+		return
+	}
+	s.recordRequest(r, params)
+	if !s.requireSigned(w, r, params) {
+		return
+	}
+	if r.Method != http.MethodGet {
+		unsupportedMethod(w, r.Method)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"balances": []map[string]any{
+			{"asset": "USDT", "free": "0", "locked": "0"},
+		},
+	})
+}
+
+func (s *Server) handleSpotTickerPrice(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		unsupportedMethod(w, r.Method)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"symbol": "USDTUSDT",
+		"price":  "1",
+	})
 }
 
 func spotOrderResponse(order *mockOrder) map[string]any {

@@ -201,10 +201,11 @@ func main() {
 	orderMetaGetter := orderaccountmeta.NewAdapter(repo, credentialManager)
 	orderService := ordersvc.NewOrderGRPCService(orderMetaGetter, orderRouter, orderRepository, orderPublisher)
 	orderService.SetRiskGate(orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
-		CapabilityReader:  orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
-		SnapshotReader:    orderrisk.NewVenueWalletSnapshotReader(repo),
-		PendingReader:     orderrisk.NewOpenOrderPendingReader(orderRepository),
-		SymbolRulesReader: orderrisk.NewAdapterSymbolRulesReader(exchangeRegistry),
+		CapabilityReader:    orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
+		SnapshotReader:      orderrisk.NewVenueWalletSnapshotReader(repo),
+		PendingReader:       orderrisk.NewOpenOrderPendingReader(orderRepository),
+		SymbolRulesReader:   orderrisk.NewAdapterSymbolRulesReader(exchangeRegistry),
+		SessionConfigReader: orderrisk.NewStrategySessionConfigReader(repo),
 	}))
 	orderRecoveryClient := orderexecutor.NewAdapterRecoveryClient(exchangeRegistry, orderMetaGetter)
 	orderUserDataStreamManager := orderexecutor.NewUserDataStreamManager(exchangeRegistry, orderMetaGetter, orderRepository, orderexecutor.UserDataStreamManagerConfig{

@@ -10,19 +10,21 @@ import (
 )
 
 type DefaultGateConfig struct {
-	CapabilityReader  CapabilityReader
-	SnapshotReader    SnapshotReader
-	PendingReader     PendingReader
-	SymbolRulesReader SymbolRulesReader
-	Now               func() time.Time
+	CapabilityReader    CapabilityReader
+	SnapshotReader      SnapshotReader
+	PendingReader       PendingReader
+	SymbolRulesReader   SymbolRulesReader
+	SessionConfigReader SessionConfigReader
+	Now                 func() time.Time
 }
 
 type DefaultGate struct {
-	capabilityReader  CapabilityReader
-	snapshotReader    SnapshotReader
-	pendingReader     PendingReader
-	symbolRulesReader SymbolRulesReader
-	now               func() time.Time
+	capabilityReader    CapabilityReader
+	snapshotReader      SnapshotReader
+	pendingReader       PendingReader
+	symbolRulesReader   SymbolRulesReader
+	sessionConfigReader SessionConfigReader
+	now                 func() time.Time
 }
 
 func NewDefaultGate(cfg DefaultGateConfig) *DefaultGate {
@@ -31,11 +33,12 @@ func NewDefaultGate(cfg DefaultGateConfig) *DefaultGate {
 		now = time.Now
 	}
 	return &DefaultGate{
-		capabilityReader:  cfg.CapabilityReader,
-		snapshotReader:    cfg.SnapshotReader,
-		pendingReader:     cfg.PendingReader,
-		symbolRulesReader: cfg.SymbolRulesReader,
-		now:               now,
+		capabilityReader:    cfg.CapabilityReader,
+		snapshotReader:      cfg.SnapshotReader,
+		pendingReader:       cfg.PendingReader,
+		symbolRulesReader:   cfg.SymbolRulesReader,
+		sessionConfigReader: cfg.SessionConfigReader,
+		now:                 now,
 	}
 }
 
@@ -94,6 +97,16 @@ func (g *DefaultGate) Review(ctx context.Context, req ReviewRequest) (Decision, 
 			return Decision{}, err
 		}
 		snapshot.FuturesRiskMetadata = mergeRiskMetadata(snapshot.FuturesRiskMetadata, rules)
+	}
+	if domain.Market(req.Market) == domain.MarketPerpetualFutures && needsSessionLeverage(snapshot, req.Symbol) && g.sessionConfigReader != nil && strings.TrimSpace(req.SessionID) != "" {
+		config, err := g.sessionConfigReader.ReadSessionConfig(ctx, SessionConfigRequest{
+			RouteKey:  routeKey(req),
+			SessionID: strings.TrimSpace(req.SessionID),
+		})
+		if err != nil {
+			return Decision{}, err
+		}
+		snapshot.FuturesRiskMetadata = applySessionLeverage(snapshot.FuturesRiskMetadata, req.Symbol, config.Leverage)
 	}
 
 	switch domain.Market(req.Market) {
@@ -203,6 +216,42 @@ func mergeRiskMetadata(primary, secondary []FuturesRiskMetadata) []FuturesRiskMe
 	out := make([]FuturesRiskMetadata, 0, len(bySymbol))
 	for _, item := range bySymbol {
 		out = append(out, item)
+	}
+	return out
+}
+
+func needsSessionLeverage(snapshot Snapshot, symbol string) bool {
+	metadata, ok := futuresMetadata(snapshot, symbol)
+	return !ok || metadata.ConfiguredLeverage <= 0
+}
+
+func applySessionLeverage(items []FuturesRiskMetadata, symbol string, leverage float64) []FuturesRiskMetadata {
+	if leverage <= 0 {
+		return items
+	}
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
+	if symbol == "" {
+		return items
+	}
+	out := make([]FuturesRiskMetadata, 0, len(items)+1)
+	applied := false
+	for _, item := range items {
+		if strings.ToUpper(strings.TrimSpace(item.Symbol)) == symbol {
+			if item.Symbol == "" {
+				item.Symbol = symbol
+			}
+			if item.ConfiguredLeverage <= 0 {
+				item.ConfiguredLeverage = leverage
+			}
+			applied = true
+		}
+		out = append(out, item)
+	}
+	if !applied {
+		out = append(out, FuturesRiskMetadata{
+			Symbol:             symbol,
+			ConfiguredLeverage: leverage,
+		})
 	}
 	return out
 }

@@ -20,8 +20,24 @@ type symbolRulesReader struct {
 
 type backtestSymbolRulesReader struct{}
 
-func (backtestSymbolRulesReader) ReadSymbolRules(context.Context, adapter.SymbolRulesRequest) (adapter.SymbolRules, error) {
-	return adapter.SymbolRules{}, nil
+func (backtestSymbolRulesReader) ReadSymbolRules(_ context.Context, req adapter.SymbolRulesRequest) (adapter.SymbolRules, error) {
+	rules := make([]adapter.SymbolRule, 0, len(req.Symbols))
+	seen := make(map[string]struct{}, len(req.Symbols))
+	for _, raw := range req.Symbols {
+		symbol := strings.ToUpper(strings.TrimSpace(raw))
+		if symbol == "" {
+			continue
+		}
+		if _, ok := seen[symbol]; ok {
+			continue
+		}
+		seen[symbol] = struct{}{}
+		rules = append(rules, adapter.SymbolRule{
+			Symbol: symbol,
+			Market: domain.MarketPerpetualFutures,
+		})
+	}
+	return adapter.SymbolRules{Symbols: rules}, nil
 }
 
 func (r symbolRulesReader) ReadSymbolRules(ctx context.Context, req adapter.SymbolRulesRequest) (adapter.SymbolRules, error) {

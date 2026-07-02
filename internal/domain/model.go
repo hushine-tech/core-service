@@ -224,6 +224,7 @@ type StrategySession struct {
 	SessionType     string // backtest / debugging / demo
 	RuntimeVersion  string
 	SessionName     string
+	Leverage        float64
 	StartedAt       time.Time
 	CompletedAt     *time.Time
 	CreatedAt       time.Time
@@ -231,6 +232,7 @@ type StrategySession struct {
 
 const (
 	SessionStatusPreflightFailed = "preflight_failed"
+	SessionStatusStopFailed      = "stop_failed"
 )
 
 // SnapshotRow represents an account snapshot row (for session detail queries).

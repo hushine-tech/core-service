@@ -17,16 +17,17 @@ import (
 )
 
 type Server struct {
-	mu            sync.Mutex
-	config        Config
-	activeScene   SceneMode
-	nextOrderID   int64
-	nextListenSeq int64
-	scenarios     []BinanceScenario
-	orders        map[string]*mockOrder
-	ordersByCID   map[string]string
-	listenKeys    map[string]map[*wsClient]struct{}
-	lastRequests  map[string]RequestRecord
+	mu              sync.Mutex
+	config          Config
+	activeScene     SceneMode
+	nextOrderID     int64
+	nextListenSeq   int64
+	scenarios       []BinanceScenario
+	orders          map[string]*mockOrder
+	ordersByCID     map[string]string
+	listenKeys      map[string]map[*wsClient]struct{}
+	lastRequests    map[string]RequestRecord
+	futuresLeverage map[string]int
 }
 
 type mockOrder struct {
@@ -61,14 +62,15 @@ func New() *Server {
 
 func NewWithConfig(cfg Config) *Server {
 	return &Server{
-		config:        normalizeConfig(cfg),
-		activeScene:   SceneNormalFill,
-		nextOrderID:   1001,
-		nextListenSeq: 1,
-		orders:        make(map[string]*mockOrder),
-		ordersByCID:   make(map[string]string),
-		listenKeys:    make(map[string]map[*wsClient]struct{}),
-		lastRequests:  make(map[string]RequestRecord),
+		config:          normalizeConfig(cfg),
+		activeScene:     SceneNormalFill,
+		nextOrderID:     1001,
+		nextListenSeq:   1,
+		orders:          make(map[string]*mockOrder),
+		ordersByCID:     make(map[string]string),
+		listenKeys:      make(map[string]map[*wsClient]struct{}),
+		lastRequests:    make(map[string]RequestRecord),
+		futuresLeverage: make(map[string]int),
 	}
 }
 
@@ -100,6 +102,7 @@ func (s *Server) Reset(context.Context) error {
 	s.ordersByCID = make(map[string]string)
 	s.listenKeys = make(map[string]map[*wsClient]struct{})
 	s.lastRequests = make(map[string]RequestRecord)
+	s.futuresLeverage = make(map[string]int)
 	return nil
 }
 

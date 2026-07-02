@@ -220,6 +220,63 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 	}
 }
 
+func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) {
+	accountID := int64(15)
+	venueID := int64(88)
+	mgr := testPortfolioCredentialManager(t)
+	encrypted, err := mgr.Encrypt(`{"api_secret":"s1"}`)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	reader := &snapshotReader{resp: adapter.PortfolioSnapshot{
+		Exchange:         domain.ExchangeBinance,
+		Environment:      domain.EnvironmentDemo,
+		Market:           domain.MarketPerpetualFutures,
+		WalletBalance:    1000,
+		AvailableBalance: 1000,
+		OnlineInfo: &domain.OnlineAccountInfo{
+			Environment:      domain.EnvironmentDemo,
+			WalletBalance:    1000,
+			AvailableBalance: 1000,
+		},
+	}}
+	registry := adapter.NewRegistry()
+	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
+	repo := &stubRepo{
+		account: domain.Account{AccountID: accountID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
+		venues: []domain.Venue{{
+			VenueID:        venueID,
+			UserID:         serviceTestUserID,
+			AccountID:      &accountID,
+			Exchange:       domain.ExchangeBinance,
+			Environment:    domain.EnvironmentDemo,
+			Market:         domain.MarketPerpetualFutures,
+			Status:         domain.VenueStatusActive,
+			APIKey:         "k1",
+			CredentialInfo: encrypted,
+			MarginMode:     domain.MarginModeCross,
+			PositionMode:   domain.PositionModeOneWay,
+		}},
+	}
+	svc := NewAccountGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
+
+	_, err = svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
+		AccountId: accountID,
+		UserId:    serviceTestUserID,
+		RequiredSymbols: []*accountv1.RequiredSymbol{{
+			Exchange: int32(domain.ExchangeBinance),
+			Market:   int32(domain.MarketPerpetualFutures),
+			Symbol:   "ethusdt",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("GetPortfolioSnapshot() error = %v", err)
+	}
+	if len(reader.req.Symbols) != 1 || reader.req.Symbols[0] != "ETHUSDT" {
+		t.Fatalf("reader symbols = %+v, want [ETHUSDT]", reader.req.Symbols)
+	}
+}
+
 func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
 	accountID := int64(15)
 	venueID := int64(88)

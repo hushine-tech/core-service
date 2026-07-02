@@ -210,7 +210,7 @@ func TestUpdatePortfolioSnapshot_TestnetFetchesExchangeAndRefreshesStoredState(t
 	}
 }
 
-func TestCreateAccount_BacktestCreatesDefaultVenueAndVenueWalletState(t *testing.T) {
+func TestCreateAccount_BacktestDoesNotCreateDefaultVenue(t *testing.T) {
 	repo := newMockRepo()
 	router := exchange.NewAdapterRouter(nil, repo.GetAccountState)
 	svc := service.NewAccountGRPCService(repo, router, testCatalog(), nil)
@@ -227,26 +227,11 @@ func TestCreateAccount_BacktestCreatesDefaultVenueAndVenueWalletState(t *testing
 	if len(repo.snapshots) != 0 {
 		t.Fatalf("unexpected snapshot log: %+v", repo.snapshots)
 	}
-	if len(repo.venues) != 1 {
-		t.Fatalf("venues len = %d, want 1", len(repo.venues))
+	if resp.GetAccountId() == 0 {
+		t.Fatal("account_id = 0, want persisted account")
 	}
-	for _, venue := range repo.venues {
-		if venue.AccountID == nil || *venue.AccountID != resp.GetAccountId() {
-			t.Fatalf("venue account_id = %v, want %d", venue.AccountID, resp.GetAccountId())
-		}
-		if venue.Environment != domain.EnvironmentBacktest || venue.Exchange != domain.ExchangeBinance || venue.Market != domain.MarketPerpetualFutures {
-			t.Fatalf("venue route = env:%v exchange:%v market:%v", venue.Environment, venue.Exchange, venue.Market)
-		}
-		state, err := repo.GetVenueWalletState(context.Background(), venue.VenueID, testsUserID)
-		if err != nil {
-			t.Fatalf("GetVenueWalletState: %v", err)
-		}
-		if state.AccountID != resp.GetAccountId() {
-			t.Fatalf("state account_id = %d, want %d", state.AccountID, resp.GetAccountId())
-		}
-		if state.Futures.MarginMode != "cross" || state.Futures.PositionMode != "one_way" {
-			t.Fatalf("state futures modes = %q/%q, want cross/one_way", state.Futures.MarginMode, state.Futures.PositionMode)
-		}
+	if len(repo.venues) != 0 {
+		t.Fatalf("venues len = %d, want 0", len(repo.venues))
 	}
 }
 

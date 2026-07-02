@@ -51,12 +51,12 @@ func (f *Factory) AccountSnapshotReader() (adapter.AccountSnapshotReader, error)
 	case domain.EnvironmentDemo:
 		return portfolioSnapshotReader{
 			route:  f.route,
-			client: legacyexchange.NewBinanceTestnetAdapter(f.logger),
+			client: legacyexchange.NewBinanceAdapter(legacyexchange.EnvDemo, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_demo"),
 		}, nil
 	case domain.EnvironmentLive:
 		return portfolioSnapshotReader{
 			route:  f.route,
-			client: legacyexchange.NewBinanceLiveAdapter(f.logger),
+			client: legacyexchange.NewBinanceAdapter(legacyexchange.EnvLive, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_futures"),
 		}, nil
 	default:
 		return nil, adapter.CapabilityUnsupported("account_snapshot_reader")
@@ -71,6 +71,19 @@ func (f *Factory) SymbolRulesReader() (adapter.SymbolRulesReader, error) {
 		return backtestSymbolRulesReader{}, nil
 	}
 	return symbolRulesReader{baseURL: f.futuresBaseURL()}, nil
+}
+
+func (f *Factory) FuturesLeverageManager() (adapter.FuturesLeverageManager, error) {
+	if err := f.requirePerpetualFutures("futures_leverage_manager"); err != nil {
+		return nil, err
+	}
+	if f.route.Environment == domain.EnvironmentBacktest {
+		return nil, adapter.CapabilityUnsupported("futures_leverage_manager")
+	}
+	return futuresLeverageManager{
+		baseURL:    f.futuresBaseURL(),
+		httpClient: &http.Client{Timeout: 10 * time.Second},
+	}, nil
 }
 
 func (f *Factory) OrderExecutor() (adapter.OrderExecutor, error) {

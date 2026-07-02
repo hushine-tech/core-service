@@ -68,12 +68,24 @@ type VenueWalletStateReader interface {
 	GetVenueWalletState(ctx context.Context, venueID, userID int64) (domain.OnlineAccountInfo, error)
 }
 
+type StrategySessionReader interface {
+	GetSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, error)
+}
+
 type VenueWalletSnapshotReader struct {
 	reader VenueWalletStateReader
 }
 
+type StrategySessionConfigReader struct {
+	reader StrategySessionReader
+}
+
 func NewVenueWalletSnapshotReader(reader VenueWalletStateReader) VenueWalletSnapshotReader {
 	return VenueWalletSnapshotReader{reader: reader}
+}
+
+func NewStrategySessionConfigReader(reader StrategySessionReader) StrategySessionConfigReader {
+	return StrategySessionConfigReader{reader: reader}
 }
 
 func (r VenueWalletSnapshotReader) ReadSnapshot(ctx context.Context, req SnapshotRequest) (Snapshot, error) {
@@ -82,6 +94,14 @@ func (r VenueWalletSnapshotReader) ReadSnapshot(ctx context.Context, req Snapsho
 		return Snapshot{}, err
 	}
 	return snapshotFromOnlineInfo(info), nil
+}
+
+func (r StrategySessionConfigReader) ReadSessionConfig(ctx context.Context, req SessionConfigRequest) (SessionConfig, error) {
+	session, err := r.reader.GetSession(ctx, strings.TrimSpace(req.SessionID), req.UserID)
+	if err != nil {
+		return SessionConfig{}, err
+	}
+	return SessionConfig{Leverage: session.Leverage}, nil
 }
 
 func snapshotFromOnlineInfo(info domain.OnlineAccountInfo) Snapshot {

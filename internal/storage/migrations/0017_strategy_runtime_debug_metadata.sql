@@ -4,6 +4,7 @@ ALTER TABLE strategies
     ADD COLUMN IF NOT EXISTS runtime_profile TEXT NOT NULL DEFAULT 'platform-python-3.13';
 
 ALTER TABLE strategy_sessions
+    ADD COLUMN IF NOT EXISTS environment INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS session_type TEXT NOT NULL DEFAULT 'backtest',
     ADD COLUMN IF NOT EXISTS runtime_version TEXT NOT NULL DEFAULT '1.0.0',
     ADD COLUMN IF NOT EXISTS session_name TEXT NOT NULL DEFAULT '';

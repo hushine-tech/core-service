@@ -1,5 +1,6 @@
 /logs
 /.run.pid
+/.mock-binance.pid
 /bin/
 /.build/
 /account-service

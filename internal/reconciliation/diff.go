@@ -65,13 +65,13 @@ func Compare(local, exchange domain.OnlineAccountInfo, t Thresholds) CompareResu
 		exchange.Futures.TotalMarginBalance, local.Futures.TotalMarginBalance,
 		t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
 
-	res.addSoft("futures.unrealized_pnl",
+	res.addAdvisory("futures.unrealized_pnl",
 		exchange.Futures.UnrealizedPnl, local.Futures.UnrealizedPnl,
-		t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
+		map[string]any{"rule": "mark_price_derived_observation"})
 
-	res.addSoft("futures.total_unrealized_pnl",
+	res.addAdvisory("futures.total_unrealized_pnl",
 		exchange.Futures.TotalUnrealizedPnl, local.Futures.TotalUnrealizedPnl,
-		t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
+		map[string]any{"rule": "mark_price_derived_observation"})
 
 	res.addSoft("futures.total_position_initial_margin",
 		exchange.Futures.TotalPositionInitialMargin, local.Futures.TotalPositionInitialMargin,
@@ -164,10 +164,13 @@ func Compare(local, exchange domain.OnlineAccountInfo, t Thresholds) CompareResu
 			ep.EntryPrice, lp.EntryPrice, tickSize,
 			t.raw.EntryPriceTickTolerance, t.raw.EntryPriceRatioTolerance)
 
-		// Soft: risk-derived per-position fields
-		res.addSoft(prefix+".unrealized_pnl",
+		// Advisory: unrealized PnL is mark-price-derived. The exchange and
+		// runtime snapshots can legitimately observe different marks around
+		// the same event, so this must not gate soft_pass while mark_price is
+		// itself observation-only.
+		res.addAdvisory(prefix+".unrealized_pnl",
 			ep.UnrealizedPnl, lp.UnrealizedPnl,
-			t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
+			map[string]any{"rule": "mark_price_derived_observation"})
 
 		res.addSoft(prefix+".initial_margin",
 			ep.InitialMargin, lp.InitialMargin,

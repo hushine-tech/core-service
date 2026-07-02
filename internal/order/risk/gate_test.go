@@ -42,10 +42,63 @@ func (r staticSymbolRulesReader) ReadSymbolRules(context.Context, SnapshotReques
 	return r.rules, nil
 }
 
+type staticSessionConfigReader struct {
+	leverage float64
+}
+
+func (r staticSessionConfigReader) ReadSessionConfig(context.Context, SessionConfigRequest) (SessionConfig, error) {
+	return SessionConfig{Leverage: r.leverage}, nil
+}
+
 type failingSymbolRulesReader struct{}
 
 func (failingSymbolRulesReader) ReadSymbolRules(context.Context, SnapshotRequest) ([]FuturesRiskMetadata, error) {
 	return nil, errors.New("symbol rules should not be called")
+}
+
+func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) {
+	price := 2500.0
+	gate := NewDefaultGate(DefaultGateConfig{
+		CapabilityReader: staticCapabilityReader{capability: adapter.OrderCapability{
+			Market:      domain.MarketPerpetualFutures,
+			OrderTypes:  []string{"LIMIT"},
+			TimeInForce: []string{"GTC"},
+		}},
+		SnapshotReader: staticSnapshotReader{snapshot: Snapshot{
+			AvailableBalance: 3000,
+		}},
+		SymbolRulesReader: staticSymbolRulesReader{rules: []FuturesRiskMetadata{{
+			Symbol:      "ETHUSDT",
+			StepSize:    0.001,
+			TickSize:    0.01,
+			MinQty:      0.001,
+			MinNotional: 5,
+		}}},
+		SessionConfigReader: staticSessionConfigReader{leverage: 1},
+	})
+
+	decision, err := gate.Review(context.Background(), ReviewRequest{
+		AccountID:   1,
+		VenueID:     10,
+		UserID:      77,
+		SessionID:   "sess-leverage-default",
+		Environment: int32(domain.EnvironmentDemo),
+		Exchange:    int32(domain.ExchangeBinance),
+		Market:      int32(domain.MarketPerpetualFutures),
+		Symbol:      "ETHUSDT",
+		Side:        "BUY",
+		Qty:         0.2,
+		Price:       &price,
+		MarkPrice:   2500,
+		OrderType:   "LIMIT",
+		TimeInForce: "GTC",
+	})
+	if err != nil {
+		t.Fatalf("Review() error = %v", err)
+	}
+	if decision.Status != DecisionAllow {
+		t.Fatalf("decision status = %s, want %s; violations=%+v", decision.Status, DecisionAllow, decision.Violations)
+	}
 }
 
 func TestDefaultGateReview(t *testing.T) {

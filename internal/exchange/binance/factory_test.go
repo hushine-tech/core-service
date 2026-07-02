@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -23,10 +24,44 @@ func TestBinanceDemoPerpFactoryProvidesAllPhase2Capabilities(t *testing.T) {
 	assertCapability(t, factory.CredentialValidator)
 	assertCapability(t, factory.AccountSnapshotReader)
 	assertCapability(t, factory.SymbolRulesReader)
+	assertCapability(t, factory.FuturesLeverageManager)
 	assertCapability(t, factory.OrderExecutor)
 	assertCapability(t, factory.OrderCapabilityProvider)
 	assertCapability(t, factory.OrderStateReader)
 	assertCapability(t, factory.OrderCanceller)
+}
+
+func TestBinanceAccountSnapshotReaderUsesConfiguredEndpoints(t *testing.T) {
+	route := adapter.Route{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketPerpetualFutures,
+	}
+	factory := NewFactoryWithEndpoints(route, nil, Endpoints{
+		RESTBaseURL: "http://mock-binance.local",
+		WSBaseURL:   "ws://mock-binance.local",
+	})
+
+	reader, err := factory.AccountSnapshotReader()
+	if err != nil {
+		t.Fatalf("AccountSnapshotReader() error = %v", err)
+	}
+	portfolioReader, ok := reader.(portfolioSnapshotReader)
+	if !ok {
+		t.Fatalf("reader = %T, want portfolioSnapshotReader", reader)
+	}
+	clientValue := reflect.ValueOf(portfolioReader.client)
+	if clientValue.Kind() != reflect.Ptr || clientValue.IsNil() {
+		t.Fatalf("client = %T, want non-nil pointer client", portfolioReader.client)
+	}
+	futuresBase := clientValue.Elem().FieldByName("futuresBase").String()
+	if futuresBase != "http://mock-binance.local" {
+		t.Fatalf("futuresBase = %q, want configured mock endpoint", futuresBase)
+	}
+	spotBase := clientValue.Elem().FieldByName("spotBase").String()
+	if spotBase != "http://mock-binance.local" {
+		t.Fatalf("spotBase = %q, want configured mock endpoint", spotBase)
+	}
 }
 
 func TestBinanceSpotFactoryProvidesOrderExecutorAndCapabilityProvider(t *testing.T) {
@@ -119,8 +154,11 @@ func TestBinanceBacktestSymbolRulesReaderIsLocalNoop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSymbolRules() error = %v", err)
 	}
-	if len(rules.Symbols) != 0 {
-		t.Fatalf("rules = %+v, want empty local backtest rules", rules.Symbols)
+	if len(rules.Symbols) != 1 || rules.Symbols[0].Symbol != "ETHUSDT" {
+		t.Fatalf("rules = %+v, want local backtest rule for ETHUSDT", rules.Symbols)
+	}
+	if rules.Symbols[0].StepSize != 0 || rules.Symbols[0].TickSize != 0 || rules.Symbols[0].MinNotional != 0 {
+		t.Fatalf("rules = %+v, want symbol existence only without synthetic exchange constraints", rules.Symbols[0])
 	}
 }
 

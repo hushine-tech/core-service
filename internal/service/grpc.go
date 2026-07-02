@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -276,12 +278,17 @@ func isActiveSessionStatus(raw string) bool {
 	}
 }
 
+func sameSessionStatus(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
 func (s *AccountGRPCService) requireActiveSessionForAccount(
 	ctx context.Context,
 	sessionID string,
 	accountID int64,
 	strategyID int64,
 	userID int64,
+	allowTerminal bool,
 ) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
@@ -300,7 +307,7 @@ func (s *AccountGRPCService) requireActiveSessionForAccount(
 	if strategyID != 0 && sess.StrategyID != strategyID {
 		return status.Error(codes.PermissionDenied, "session strategy_id does not match wallet update strategy_id")
 	}
-	if !isActiveSessionStatus(sess.Status) {
+	if !isActiveSessionStatus(sess.Status) && !allowTerminal {
 		return status.Errorf(codes.FailedPrecondition, "session %s is not active: %s", sessionID, sess.Status)
 	}
 	return nil
@@ -642,14 +649,6 @@ func (s *AccountGRPCService) CreateAccount(ctx context.Context, req *accountv1.C
 		CreatedAt:      time.Now().UTC(),
 	}
 
-	var defaultBacktestVenues []domain.Venue
-	if env == domain.EnvironmentBacktest {
-		defaultBacktestVenues, err = prepareDefaultBacktestVenues(req.GetUserId())
-		if err != nil {
-			return nil, err
-		}
-	}
-
 	newID, err := s.repo.CreateAccount(ctx, account)
 	if err != nil {
 		if errors.Is(err, repository.ErrConflict) {
@@ -659,12 +658,6 @@ func (s *AccountGRPCService) CreateAccount(ctx context.Context, req *accountv1.C
 	}
 	account.AccountID = newID
 
-	if env == domain.EnvironmentBacktest {
-		if err := s.createDefaultBacktestVenues(ctx, account, defaultBacktestVenues); err != nil {
-			return nil, status.Errorf(codes.Internal, "create default venues: %v", err)
-		}
-	}
-
 	return &accountv1.CreateAccountResponse{
 		AccountId:   newID,
 		Name:        account.Name,
@@ -673,45 +666,6 @@ func (s *AccountGRPCService) CreateAccount(ctx context.Context, req *accountv1.C
 		Description: account.Description,
 		Status:      int32(account.Status),
 	}, nil
-}
-
-func prepareDefaultBacktestVenues(userID int64) ([]domain.Venue, error) {
-	now := time.Now().UTC()
-	apiKey, err := newBacktestVenueAPIKey()
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "generate backtest venue key: %v", err)
-	}
-	return []domain.Venue{
-		{
-			UserID:               userID,
-			Exchange:             domain.ExchangeBinance,
-			Market:               domain.MarketPerpetualFutures,
-			Environment:          domain.EnvironmentBacktest,
-			Status:               domain.VenueStatusActive,
-			DisplayName:          "Simulated Binance Perpetual Futures",
-			Description:          "default simulated venue",
-			APIKey:               apiKey,
-			CredentialKeyVersion: "synthetic",
-			MarginMode:           domain.MarginModeCross,
-			PositionMode:         domain.PositionModeOneWay,
-			CreatedAt:            now,
-			UpdatedAt:            now,
-		},
-	}, nil
-}
-
-func (s *AccountGRPCService) createDefaultBacktestVenues(ctx context.Context, account domain.Account, venues []domain.Venue) error {
-	for _, venue := range venues {
-		venue.AccountID = &account.AccountID
-		created, err := s.repo.CreateVenue(ctx, venue)
-		if err != nil {
-			return err
-		}
-		if err := s.ensureBacktestVenueWalletState(ctx, account, created); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // ListAccounts returns all accounts without credentials.
@@ -1073,6 +1027,10 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 	} else if n > 0 {
 		issues = append(issues, &accountv1.PreflightIssue{Code: "ACTIVE_SESSION_EXISTS", Message: "account already has an active session"})
 	}
+	requestedLeverage, leverageIssue := parsePreflightLeverage(req.GetLeverage())
+	if leverageIssue != nil {
+		issues = append(issues, leverageIssue)
+	}
 
 	resolved := make([]*accountv1.VenueEntry, 0, len(req.GetRequiredRoutes()))
 	for _, required := range req.GetRequiredRoutes() {
@@ -1128,6 +1086,7 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 			PositionMode: int32(meta.PositionMode),
 		})
 	}
+	leverageChecked := make(map[string]struct{})
 	for _, sym := range req.GetRequiredSymbols() {
 		exchangeValue, err := validateExchange(sym.GetExchange())
 		if err != nil {
@@ -1184,6 +1143,15 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 			})
 			continue
 		}
+		if requestedLeverage > 0 && leverageIssue == nil {
+			key := fmt.Sprintf("%d:%d:%s", exchangeValue, market, symbol)
+			if _, ok := leverageChecked[key]; !ok {
+				leverageChecked[key] = struct{}{}
+				if issue := s.ensurePreflightFuturesLeverage(ctx, account, exchangeValue, market, symbol, requestedLeverage); issue != nil {
+					issues = append(issues, issue)
+				}
+			}
+		}
 	}
 	if len(issues) > 0 {
 		if err := s.savePreflightFailedSession(ctx, req, account, issues); err != nil {
@@ -1195,6 +1163,131 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 		Issues:         issues,
 		ResolvedVenues: resolved,
 	}, nil
+}
+
+func parsePreflightLeverage(value float64) (int32, *accountv1.PreflightIssue) {
+	if value <= 0 {
+		return 0, nil
+	}
+	const maxInt32Value = float64(1<<31 - 1)
+	if math.IsNaN(value) || math.IsInf(value, 0) || math.Trunc(value) != value || value > maxInt32Value {
+		return 0, &accountv1.PreflightIssue{
+			Code:    "INVALID_LEVERAGE",
+			Message: "Leverage must be a positive whole number.",
+		}
+	}
+	return int32(value), nil
+}
+
+func (s *AccountGRPCService) ensurePreflightFuturesLeverage(
+	ctx context.Context,
+	account domain.Account,
+	exchangeValue domain.Exchange,
+	market domain.Market,
+	symbol string,
+	leverage int32,
+) *accountv1.PreflightIssue {
+	if market != domain.MarketPerpetualFutures || environmentFromAccount(account) == domain.EnvironmentBacktest {
+		return nil
+	}
+	if s.registry == nil {
+		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Futures leverage registry is not configured.")
+	}
+	meta, err := s.repo.ResolveVenueRouteMeta(ctx, account.AccountID, exchangeValue, market)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return &accountv1.PreflightIssue{
+				Code:     "VENUE_MISSING",
+				Message:  "active venue is missing",
+				Exchange: int32(exchangeValue),
+				Market:   int32(market),
+				Symbol:   symbol,
+			}
+		}
+		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Failed to resolve futures venue before leverage check: %v", err)
+	}
+	if meta.Environment != environmentFromAccount(account) {
+		return &accountv1.PreflightIssue{
+			Code:     "VENUE_ENVIRONMENT_MISMATCH",
+			Message:  "venue environment does not match account environment",
+			Exchange: int32(exchangeValue),
+			Market:   int32(market),
+			Symbol:   symbol,
+		}
+	}
+	if strings.TrimSpace(meta.CredentialInfo) == "" {
+		return &accountv1.PreflightIssue{
+			Code:     "VENUE_CREDENTIAL_MISSING",
+			Message:  "venue credential is missing",
+			Exchange: int32(exchangeValue),
+			Market:   int32(market),
+			Symbol:   symbol,
+		}
+	}
+	route := adapter.Route{Exchange: exchangeValue, Environment: meta.Environment, Market: market}
+	validator, err := s.registry.CredentialValidator(route)
+	if err != nil || validator == nil {
+		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Failed to prepare credential validation before leverage check: %v", err)
+	}
+	manager, err := s.registry.FuturesLeverageManager(route)
+	if err != nil || manager == nil {
+		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Futures leverage manager is unavailable: %v", err)
+	}
+	accountID := meta.AccountID
+	venue := domain.Venue{
+		VenueID:        meta.VenueID,
+		UserID:         meta.UserID,
+		AccountID:      &accountID,
+		Exchange:       meta.Exchange,
+		Market:         meta.Market,
+		Environment:    meta.Environment,
+		Status:         domain.VenueStatusActive,
+		APIKey:         meta.APIKey,
+		CredentialInfo: meta.CredentialInfo,
+		MarginMode:     meta.MarginMode,
+		PositionMode:   meta.PositionMode,
+	}
+	parsed, err := s.parsedCredentialForVenue(ctx, venue, validator)
+	if err != nil {
+		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Failed to validate futures credential before leverage check: %v", err)
+	}
+	req := adapter.FuturesLeverageRequest{
+		UserID:     account.UserID,
+		AccountID:  account.AccountID,
+		VenueID:    meta.VenueID,
+		Symbol:     symbol,
+		Leverage:   leverage,
+		Credential: parsed,
+	}
+	current, err := manager.GetFuturesLeverage(ctx, req)
+	if err != nil {
+		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Failed to read %s leverage before session start: %v", symbol, err)
+	}
+	if current.Leverage == leverage {
+		return nil
+	}
+	updated, err := manager.SetFuturesLeverage(ctx, req)
+	if err != nil {
+		return leverageIssue("LEVERAGE_SET_FAILED", exchangeValue, market, symbol, "Failed to set %s leverage to %dx before session start: %v", symbol, leverage, err)
+	}
+	if updated.Leverage != leverage {
+		return leverageIssue("LEVERAGE_CONFIRMATION_FAILED", exchangeValue, market, symbol, "Binance confirmed %s leverage as %dx after requesting %dx.", symbol, updated.Leverage, leverage)
+	}
+	return nil
+}
+
+func leverageIssue(code string, exchangeValue domain.Exchange, market domain.Market, symbol string, format string, args ...any) *accountv1.PreflightIssue {
+	message := format
+	if len(args) > 0 {
+		message = fmt.Sprintf(format, args...)
+	}
+	return &accountv1.PreflightIssue{
+		Code:     code,
+		Message:  message,
+		Exchange: int32(exchangeValue),
+		Market:   int32(market),
+		Symbol:   symbol,
+	}
 }
 
 func (s *AccountGRPCService) savePreflightFailedSession(
@@ -1367,7 +1460,11 @@ func (s *AccountGRPCService) GetPortfolioSnapshot(ctx context.Context, req *acco
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	snapshot, err := s.readPortfolioSnapshot(ctx, account)
+	requiredSymbols, err := requiredSnapshotSymbolsByRoute(account, req.GetRequiredSymbols())
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := s.readPortfolioSnapshot(ctx, account, requiredSymbols)
 	if err != nil {
 		return nil, err
 	}
@@ -1386,10 +1483,10 @@ func (s *AccountGRPCService) UpdatePortfolioSnapshot(ctx context.Context, req *a
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	if err := s.requireActiveSessionForAccount(ctx, req.GetSessionId(), accountID, req.GetStrategyId(), account.UserID); err != nil {
+	if err := s.requireActiveSessionForAccount(ctx, req.GetSessionId(), accountID, req.GetStrategyId(), account.UserID, false); err != nil {
 		return nil, err
 	}
-	snapshot, err := s.readPortfolioSnapshot(ctx, account)
+	snapshot, err := s.readPortfolioSnapshot(ctx, account, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1417,7 +1514,8 @@ func (s *AccountGRPCService) UpdateAccountWalletState(ctx context.Context, req *
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	if err := s.requireActiveSessionForAccount(ctx, req.GetSessionId(), accountID, req.GetStrategyId(), account.UserID); err != nil {
+	allowTerminalSession := domain.SnapshotReason(req.GetSnapshotReason()) == domain.SnapshotReasonStrategyEnd
+	if err := s.requireActiveSessionForAccount(ctx, req.GetSessionId(), accountID, req.GetStrategyId(), account.UserID, allowTerminalSession); err != nil {
 		return nil, err
 	}
 	hasFutures := req.GetFutures() != nil
@@ -1440,7 +1538,7 @@ func (s *AccountGRPCService) UpdateAccountWalletState(ctx context.Context, req *
 			return nil, err
 		}
 	}
-	snapshot, err := s.readPortfolioSnapshot(ctx, account)
+	snapshot, err := s.readPortfolioSnapshot(ctx, account, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1606,7 +1704,41 @@ func aggregateVenueWalletSnapshots(account domain.Account, venues []domain.Venue
 	return *merged
 }
 
-func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account domain.Account) (adapter.PortfolioSnapshot, error) {
+func requiredSnapshotSymbolsByRoute(account domain.Account, required []*accountv1.RequiredSymbol) (map[adapter.Route][]string, error) {
+	if len(required) == 0 {
+		return nil, nil
+	}
+	out := make(map[adapter.Route][]string)
+	seen := make(map[string]struct{})
+	for _, sym := range required {
+		exchangeValue, err := validateExchange(sym.GetExchange())
+		if err != nil {
+			return nil, err
+		}
+		market, err := validateMarket(sym.GetMarket())
+		if err != nil {
+			return nil, err
+		}
+		symbol := strings.ToUpper(strings.TrimSpace(sym.GetSymbol()))
+		if symbol == "" {
+			return nil, status.Error(codes.InvalidArgument, "required symbol is empty")
+		}
+		route := adapter.Route{
+			Exchange:    exchangeValue,
+			Environment: environmentFromAccount(account),
+			Market:      market,
+		}
+		key := fmt.Sprintf("%d:%d:%d:%s", route.Exchange, route.Environment, route.Market, symbol)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out[route] = append(out[route], symbol)
+	}
+	return out, nil
+}
+
+func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account domain.Account, requiredSymbols map[adapter.Route][]string) (adapter.PortfolioSnapshot, error) {
 	if environmentFromAccount(account) == domain.EnvironmentBacktest {
 		venues, err := s.repo.ListActiveAccountVenues(ctx, account.UserID, account.AccountID)
 		if err != nil {
@@ -1688,6 +1820,7 @@ func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account 
 			AccountID:  account.AccountID,
 			VenueID:    venue.VenueID,
 			Credential: parsed,
+			Symbols:    requiredSymbols[route],
 		})
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, status.Errorf(codes.Unavailable, "read venue portfolio snapshot: %v", err)
@@ -1916,14 +2049,22 @@ func spotWalletBootstrapValue(s domain.SpotWallet) float64 {
 }
 
 func defaultBacktestVenueOnlineInfo(account domain.Account, venue domain.Venue) domain.OnlineAccountInfo {
-	return ensureBacktestVenueOnlineInfoDefaults(domain.OnlineAccountInfo{
+	info := domain.OnlineAccountInfo{
 		AccountID:        account.AccountID,
 		Environment:      venue.Environment,
 		TotalValue:       0,
 		WalletBalance:    0,
 		AvailableBalance: 0,
 		UpdatedAt:        time.Now().UTC(),
-	}, account, venue)
+	}
+	switch venue.Market {
+	case domain.MarketPerpetualFutures, domain.MarketDeliveryFutures:
+		info.Futures = domain.FuturesWallet{
+			MarginMode:   marginModeText(venue.MarginMode),
+			PositionMode: positionModeText(venue.PositionMode),
+		}
+	}
+	return ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
 }
 
 func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlineAccountInfo, account domain.Account, venue domain.Venue) domain.OnlineAccountInfo {
@@ -2922,6 +3063,7 @@ func (s *AccountGRPCService) SaveSession(ctx context.Context, req *accountv1.Sav
 		SessionType:    sessionType,
 		RuntimeVersion: normalizeServiceRuntimeVersion(req.GetRuntimeVersion()),
 		SessionName:    strings.TrimSpace(req.GetSessionName()),
+		Leverage:       normalizeSessionLeverage(req.GetLeverage()),
 		StartedAt:      time.Now().UTC(),
 	}
 	if req.GetStartTimeMs() != 0 {
@@ -2952,7 +3094,7 @@ func (s *AccountGRPCService) UpdateSession(ctx context.Context, req *accountv1.U
 		}
 		return nil, status.Errorf(codes.Internal, "get session: %v", err)
 	}
-	if !isActiveSessionStatus(existing.Status) {
+	if !isActiveSessionStatus(existing.Status) && !sameSessionStatus(existing.Status, req.GetStatus()) {
 		return nil, status.Errorf(codes.FailedPrecondition, "session %s is not active: %s", req.GetSessionId(), existing.Status)
 	}
 	if err := s.repo.UpdateSession(ctx, req.GetSessionId(), req.GetStatus(), int(req.GetBarsProcessed()), req.GetError(), req.GetRuntimeId()); err != nil {
@@ -3218,6 +3360,7 @@ func toProtoSession(s domain.StrategySession) *accountv1.StrategySessionEntry {
 		ErrorCode:       s.ErrorCode,
 		ErrorMessage:    s.ErrorMessage,
 		ErrorDetailJson: s.ErrorDetailJSON,
+		Leverage:        normalizeSessionLeverage(s.Leverage),
 	}
 	if !s.StartedAt.IsZero() {
 		e.StartedAt = timestamppb.New(s.StartedAt)
@@ -3240,6 +3383,13 @@ func normalizeServiceRuntimeVersion(version string) string {
 		return defaultRuntimeVersion
 	}
 	return version
+}
+
+func normalizeSessionLeverage(leverage float64) float64 {
+	if leverage <= 0 {
+		return 1
+	}
+	return leverage
 }
 
 func normalizeServiceRuntimeProfile(profile string) string {

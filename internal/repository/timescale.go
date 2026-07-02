@@ -1149,10 +1149,12 @@ func sessionStatusCode(status string) int16 {
 		return 6
 	case "stopped":
 		return 7
-	case "failed", "stop_failed":
+	case "failed":
 		return 8
 	case domain.SessionStatusPreflightFailed:
 		return 9
+	case domain.SessionStatusStopFailed:
+		return 10
 	default:
 		return 8
 	}
@@ -1178,6 +1180,8 @@ func sessionStatusText(status int16) string {
 		return "failed"
 	case 9:
 		return domain.SessionStatusPreflightFailed
+	case 10:
+		return domain.SessionStatusStopFailed
 	default:
 		return "failed"
 	}
@@ -1189,7 +1193,14 @@ const sessionSelectColumns = `
 	session_id, account_id, user_id, strategy_id, environment, status, interval,
 	start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
 	runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name,
-	started_at, completed_at, created_at`
+	leverage, started_at, completed_at, created_at`
+
+func normalizeSessionLeverage(leverage float64) float64 {
+	if leverage <= 0 {
+		return 1
+	}
+	return leverage
+}
 
 func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.StrategySession) error {
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -1219,22 +1230,23 @@ func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.Strategy
 	if errorDetailJSON == "" {
 		errorDetailJSON = "{}"
 	}
+	leverage := normalizeSessionLeverage(s.Leverage)
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO strategy_sessions (
 			session_id, account_id, user_id, strategy_id, environment, status, interval,
 			start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
-			runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name, started_at, completed_at
+			runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name, leverage, started_at, completed_at
 		)
-		SELECT $1, a.account_id, a.user_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20
+		SELECT $1, a.account_id, a.user_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20, $21
 		FROM accounts a
-		WHERE a.account_id = $21
+		WHERE a.account_id = $22
 		  AND a.environment = $3`,
 		s.SessionID, strategyID, int16(env), statusCode, s.Interval,
 		s.StartTimeMs, s.EndTimeMs, s.BarsProcessed, s.Error,
 		s.ErrorCode, s.ErrorMessage, errorDetailJSON,
 		s.RuntimeID, s.RuntimeSource, s.RuntimeName,
 		normalizeSessionType(env, s.SessionType), normalizeRuntimeVersion(s.RuntimeVersion), s.SessionName,
-		startedAt, completedAt, s.AccountID)
+		leverage, startedAt, completedAt, s.AccountID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ErrConflict
@@ -1262,7 +1274,7 @@ func (r *TimescaleRepository) UpdateSession(ctx context.Context, sessionID strin
 			SET status = $1::smallint, bars_processed = $2, error = $3,
 			    completed_at = CASE WHEN $1::smallint NOT IN (3::smallint, 4::smallint) THEN NOW() ELSE completed_at END
 			WHERE session_id = $4
-			  AND status IN (3::smallint, 4::smallint)`
+			  AND (status IN (3::smallint, 4::smallint) OR status = $1::smallint)`
 	args := []any{statusCode, barsProcessed, errMsg, sessionID}
 	if runtimeID != "" {
 		args = append(args, runtimeID)
@@ -1519,7 +1531,7 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 		&sess.SessionID, &sess.AccountID, &sess.UserID, &strategyID, &env, &statusCode, &sess.Interval,
 		&startMs, &endMs, &sess.BarsProcessed, &sess.Error, &errorCode, &errorMessage, &errorDetailJSON,
 		&runtimeID, &runtimeSource, &runtimeName, &sessionType, &runtimeVersion, &sessionName,
-		&startedAt, &completedAt, &sess.CreatedAt,
+		&sess.Leverage, &startedAt, &completedAt, &sess.CreatedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.StrategySession{}, ErrNotFound
@@ -1528,6 +1540,7 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 	}
 	sess.Environment = domain.Environment(env)
 	sess.Status = sessionStatusText(statusCode)
+	sess.Leverage = normalizeSessionLeverage(sess.Leverage)
 	if strategyID.Valid {
 		sess.StrategyID = strategyID.Int64
 	}

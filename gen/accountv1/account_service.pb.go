@@ -2105,6 +2105,7 @@ type PreflightStrategySessionRequest struct {
 	RequiredSymbols []*RequiredSymbol      `protobuf:"bytes,4,rep,name=required_symbols,json=requiredSymbols,proto3" json:"required_symbols,omitempty"`
 	SessionId       string                 `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	StrategyId      int64                  `protobuf:"varint,6,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
+	Leverage        float64                `protobuf:"fixed64,7,opt,name=leverage,proto3" json:"leverage,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2177,6 +2178,13 @@ func (x *PreflightStrategySessionRequest) GetSessionId() string {
 func (x *PreflightStrategySessionRequest) GetStrategyId() int64 {
 	if x != nil {
 		return x.StrategyId
+	}
+	return 0
+}
+
+func (x *PreflightStrategySessionRequest) GetLeverage() float64 {
+	if x != nil {
+		return x.Leverage
 	}
 	return 0
 }
@@ -2434,11 +2442,12 @@ func (x *GetVenueRouteMetaResponse) GetSlippageBps() float64 {
 }
 
 type GetPortfolioSnapshotRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     int64                  `protobuf:"varint,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	UserId        int64                  `protobuf:"varint,100,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	AccountId       int64                  `protobuf:"varint,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	RequiredSymbols []*RequiredSymbol      `protobuf:"bytes,2,rep,name=required_symbols,json=requiredSymbols,proto3" json:"required_symbols,omitempty"`
+	UserId          int64                  `protobuf:"varint,100,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetPortfolioSnapshotRequest) Reset() {
@@ -2476,6 +2485,13 @@ func (x *GetPortfolioSnapshotRequest) GetAccountId() int64 {
 		return x.AccountId
 	}
 	return 0
+}
+
+func (x *GetPortfolioSnapshotRequest) GetRequiredSymbols() []*RequiredSymbol {
+	if x != nil {
+		return x.RequiredSymbols
+	}
+	return nil
 }
 
 func (x *GetPortfolioSnapshotRequest) GetUserId() int64 {
@@ -5627,6 +5643,7 @@ type StrategySessionEntry struct {
 	ErrorCode       string                 `protobuf:"bytes,21,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
 	ErrorMessage    string                 `protobuf:"bytes,22,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
 	ErrorDetailJson string                 `protobuf:"bytes,23,opt,name=error_detail_json,json=errorDetailJson,proto3" json:"error_detail_json,omitempty"`
+	Leverage        float64                `protobuf:"fixed64,24,opt,name=leverage,proto3" json:"leverage,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -5822,6 +5839,13 @@ func (x *StrategySessionEntry) GetErrorDetailJson() string {
 	return ""
 }
 
+func (x *StrategySessionEntry) GetLeverage() float64 {
+	if x != nil {
+		return x.Leverage
+	}
+	return 0
+}
+
 type SaveSessionRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	SessionId      string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -5837,6 +5861,7 @@ type SaveSessionRequest struct {
 	SessionType    string                 `protobuf:"bytes,11,opt,name=session_type,json=sessionType,proto3" json:"session_type,omitempty"`
 	RuntimeVersion string                 `protobuf:"bytes,12,opt,name=runtime_version,json=runtimeVersion,proto3" json:"runtime_version,omitempty"`
 	SessionName    string                 `protobuf:"bytes,13,opt,name=session_name,json=sessionName,proto3" json:"session_name,omitempty"`
+	Leverage       float64                `protobuf:"fixed64,14,opt,name=leverage,proto3" json:"leverage,omitempty"`
 	UserId         int64                  `protobuf:"varint,100,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -5961,6 +5986,13 @@ func (x *SaveSessionRequest) GetSessionName() string {
 		return x.SessionName
 	}
 	return ""
+}
+
+func (x *SaveSessionRequest) GetLeverage() float64 {
+	if x != nil {
+		return x.Leverage
+	}
+	return 0
 }
 
 func (x *SaveSessionRequest) GetUserId() int64 {
@@ -8392,7 +8424,7 @@ const file_account_service_proto_rawDesc = "" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1a\n" +
 	"\bexchange\x18\x03 \x01(\x05R\bexchange\x12\x16\n" +
 	"\x06market\x18\x04 \x01(\x05R\x06market\x12\x16\n" +
-	"\x06symbol\x18\x05 \x01(\tR\x06symbol\"\xa4\x02\n" +
+	"\x06symbol\x18\x05 \x01(\tR\x06symbol\"\xc0\x02\n" +
 	"\x1fPreflightStrategySessionRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12\x1d\n" +
 	"\n" +
@@ -8402,7 +8434,8 @@ const file_account_service_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x05 \x01(\tR\tsessionId\x12\x1f\n" +
 	"\vstrategy_id\x18\x06 \x01(\x03R\n" +
-	"strategyId\"\xa7\x01\n" +
+	"strategyId\x12\x1a\n" +
+	"\bleverage\x18\a \x01(\x01R\bleverage\"\xa7\x01\n" +
 	" PreflightStrategySessionResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x122\n" +
 	"\x06issues\x18\x02 \x03(\v2\x1a.account.v1.PreflightIssueR\x06issues\x12?\n" +
@@ -8427,10 +8460,11 @@ const file_account_service_proto_rawDesc = "" +
 	"\x0fcredential_json\x18\n" +
 	" \x01(\tR\x0ecredentialJson\x12(\n" +
 	"\x10default_fee_rate\x18\v \x01(\x01R\x0edefaultFeeRate\x12!\n" +
-	"\fslippage_bps\x18\f \x01(\x01R\vslippageBps\"U\n" +
+	"\fslippage_bps\x18\f \x01(\x01R\vslippageBps\"\x9c\x01\n" +
 	"\x1bGetPortfolioSnapshotRequest\x12\x1d\n" +
 	"\n" +
-	"account_id\x18\x01 \x01(\x03R\taccountId\x12\x17\n" +
+	"account_id\x18\x01 \x01(\x03R\taccountId\x12E\n" +
+	"\x10required_symbols\x18\x02 \x03(\v2\x1a.account.v1.RequiredSymbolR\x0frequiredSymbols\x12\x17\n" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"Y\n" +
 	"\x1cGetPortfolioSnapshotResponse\x129\n" +
 	"\bsnapshot\x18\x01 \x01(\v2\x1d.account.v1.PortfolioSnapshotR\bsnapshot\"\x82\x02\n" +
@@ -8728,7 +8762,7 @@ const file_account_service_proto_rawDesc = "" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x04 \x01(\tR\aversion\x12'\n" +
 	"\x0fruntime_version\x18\x05 \x01(\tR\x0eruntimeVersion\x12'\n" +
-	"\x0fruntime_profile\x18\x06 \x01(\tR\x0eruntimeProfile\"\xe2\x06\n" +
+	"\x0fruntime_profile\x18\x06 \x01(\tR\x0eruntimeProfile\"\xfe\x06\n" +
 	"\x14StrategySessionEntry\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
@@ -8760,7 +8794,8 @@ const file_account_service_proto_rawDesc = "" +
 	"\n" +
 	"error_code\x18\x15 \x01(\tR\terrorCode\x12#\n" +
 	"\rerror_message\x18\x16 \x01(\tR\ferrorMessage\x12*\n" +
-	"\x11error_detail_json\x18\x17 \x01(\tR\x0ferrorDetailJson\"\xe6\x03\n" +
+	"\x11error_detail_json\x18\x17 \x01(\tR\x0ferrorDetailJson\x12\x1a\n" +
+	"\bleverage\x18\x18 \x01(\x01R\bleverage\"\x82\x04\n" +
 	"\x12SaveSessionRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
@@ -8779,7 +8814,8 @@ const file_account_service_proto_rawDesc = "" +
 	" \x01(\tR\vruntimeName\x12!\n" +
 	"\fsession_type\x18\v \x01(\tR\vsessionType\x12'\n" +
 	"\x0fruntime_version\x18\f \x01(\tR\x0eruntimeVersion\x12!\n" +
-	"\fsession_name\x18\r \x01(\tR\vsessionName\x12\x17\n" +
+	"\fsession_name\x18\r \x01(\tR\vsessionName\x12\x1a\n" +
+	"\bleverage\x18\x0e \x01(\x01R\bleverage\x12\x17\n" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"\x15\n" +
 	"\x13SaveSessionResponse\"\xa9\x01\n" +
 	"\x14UpdateSessionRequest\x12\x1d\n" +
@@ -9177,152 +9213,153 @@ var file_account_service_proto_depIdxs = []int32{
 	30,  // 22: account.v1.PreflightStrategySessionRequest.required_symbols:type_name -> account.v1.RequiredSymbol
 	31,  // 23: account.v1.PreflightStrategySessionResponse.issues:type_name -> account.v1.PreflightIssue
 	14,  // 24: account.v1.PreflightStrategySessionResponse.resolved_venues:type_name -> account.v1.VenueEntry
-	42,  // 25: account.v1.GetPortfolioSnapshotResponse.snapshot:type_name -> account.v1.PortfolioSnapshot
-	116, // 26: account.v1.UpdatePortfolioSnapshotRequest.snapshot_time:type_name -> google.protobuf.Timestamp
-	42,  // 27: account.v1.UpdatePortfolioSnapshotResponse.snapshot:type_name -> account.v1.PortfolioSnapshot
-	47,  // 28: account.v1.UpdateAccountWalletStateRequest.futures:type_name -> account.v1.FuturesWallet
-	51,  // 29: account.v1.UpdateAccountWalletStateRequest.spot:type_name -> account.v1.SpotWallet
-	116, // 30: account.v1.UpdateAccountWalletStateRequest.snapshot_time:type_name -> google.protobuf.Timestamp
-	46,  // 31: account.v1.UpdateAccountWalletStateResponse.wallet:type_name -> account.v1.AccountWalletState
-	116, // 32: account.v1.PortfolioSnapshot.updated_at:type_name -> google.protobuf.Timestamp
-	43,  // 33: account.v1.PortfolioSnapshot.venues:type_name -> account.v1.VenueSnapshot
-	46,  // 34: account.v1.PortfolioSnapshot.wallet:type_name -> account.v1.AccountWalletState
-	116, // 35: account.v1.VenueSnapshot.updated_at:type_name -> google.protobuf.Timestamp
-	44,  // 36: account.v1.VenueSnapshot.balances:type_name -> account.v1.BalanceEntry
-	45,  // 37: account.v1.VenueSnapshot.positions:type_name -> account.v1.PositionEntry
-	46,  // 38: account.v1.VenueSnapshot.wallet:type_name -> account.v1.AccountWalletState
-	47,  // 39: account.v1.AccountWalletState.futures:type_name -> account.v1.FuturesWallet
-	51,  // 40: account.v1.AccountWalletState.spot:type_name -> account.v1.SpotWallet
-	116, // 41: account.v1.AccountWalletState.updated_at:type_name -> google.protobuf.Timestamp
-	48,  // 42: account.v1.FuturesWallet.positions:type_name -> account.v1.FuturesPosition
-	49,  // 43: account.v1.FuturesWallet.risk_metadata:type_name -> account.v1.FuturesRiskMetadata
-	50,  // 44: account.v1.FuturesRiskMetadata.brackets:type_name -> account.v1.FuturesRiskBracket
-	52,  // 45: account.v1.SpotWallet.assets:type_name -> account.v1.SpotAsset
-	116, // 46: account.v1.StrategyEntry.created_at:type_name -> google.protobuf.Timestamp
-	57,  // 47: account.v1.CreateStrategyResponse.strategy:type_name -> account.v1.StrategyEntry
-	57,  // 48: account.v1.ListStrategiesResponse.strategies:type_name -> account.v1.StrategyEntry
-	57,  // 49: account.v1.GetStrategyResponse.strategy:type_name -> account.v1.StrategyEntry
-	57,  // 50: account.v1.AccountStrategyEntry.strategy:type_name -> account.v1.StrategyEntry
-	116, // 51: account.v1.AccountStrategyEntry.mounted_at:type_name -> google.protobuf.Timestamp
-	75,  // 52: account.v1.ListAccountStrategiesResponse.entries:type_name -> account.v1.AccountStrategyEntry
-	116, // 53: account.v1.StrategySessionEntry.started_at:type_name -> google.protobuf.Timestamp
-	116, // 54: account.v1.StrategySessionEntry.completed_at:type_name -> google.protobuf.Timestamp
-	116, // 55: account.v1.StrategySessionEntry.created_at:type_name -> google.protobuf.Timestamp
-	79,  // 56: account.v1.GetSessionResponse.session:type_name -> account.v1.StrategySessionEntry
-	79,  // 57: account.v1.ListSessionsResponse.sessions:type_name -> account.v1.StrategySessionEntry
-	79,  // 58: account.v1.ListRunningSessionsResponse.sessions:type_name -> account.v1.StrategySessionEntry
-	94,  // 59: account.v1.ListSessionSnapshotsResponse.items:type_name -> account.v1.SnapshotEntry
-	116, // 60: account.v1.SnapshotEntry.time:type_name -> google.protobuf.Timestamp
-	99,  // 61: account.v1.ListReconciliationRunsResponse.items:type_name -> account.v1.ReconciliationRunEntry
-	116, // 62: account.v1.ReconciliationRunEntry.time:type_name -> google.protobuf.Timestamp
-	100, // 63: account.v1.ReconciliationRunEntry.field_diffs:type_name -> account.v1.FieldDiffEntry
-	100, // 64: account.v1.ReconciliationRunEntry.advisory_diffs:type_name -> account.v1.FieldDiffEntry
-	116, // 65: account.v1.NotificationChannel.bound_at:type_name -> google.protobuf.Timestamp
-	116, // 66: account.v1.NotificationChannel.last_delivery_at:type_name -> google.protobuf.Timestamp
-	102, // 67: account.v1.GetNotificationSettingsResponse.preferences:type_name -> account.v1.NotificationPreferences
-	101, // 68: account.v1.GetNotificationSettingsResponse.plan:type_name -> account.v1.NotificationPlan
-	103, // 69: account.v1.GetNotificationSettingsResponse.telegram:type_name -> account.v1.NotificationChannel
-	102, // 70: account.v1.UpdateNotificationPreferencesRequest.preferences:type_name -> account.v1.NotificationPreferences
-	105, // 71: account.v1.UpdateNotificationPreferencesResponse.settings:type_name -> account.v1.GetNotificationSettingsResponse
-	116, // 72: account.v1.CreateNotificationBindCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	105, // 73: account.v1.ConfirmNotificationBindingResponse.settings:type_name -> account.v1.GetNotificationSettingsResponse
-	105, // 74: account.v1.UnbindNotificationChannelResponse.settings:type_name -> account.v1.GetNotificationSettingsResponse
-	105, // 75: account.v1.SendTestNotificationResponse.settings:type_name -> account.v1.GetNotificationSettingsResponse
-	3,   // 76: account.v1.AccountService.CreateUser:input_type -> account.v1.CreateUserRequest
-	5,   // 77: account.v1.AccountService.VerifyUserPassword:input_type -> account.v1.VerifyUserPasswordRequest
-	1,   // 78: account.v1.AccountService.GetUser:input_type -> account.v1.GetUserRequest
-	11,  // 79: account.v1.AccountService.CreateAccount:input_type -> account.v1.CreateAccountRequest
-	7,   // 80: account.v1.AccountService.ListAccounts:input_type -> account.v1.ListAccountsRequest
-	9,   // 81: account.v1.AccountService.GetAccount:input_type -> account.v1.GetAccountRequest
-	15,  // 82: account.v1.AccountService.CreateVenue:input_type -> account.v1.CreateVenueRequest
-	17,  // 83: account.v1.AccountService.ListVenues:input_type -> account.v1.ListVenuesRequest
-	19,  // 84: account.v1.AccountService.GetVenue:input_type -> account.v1.GetVenueRequest
-	21,  // 85: account.v1.AccountService.GetVenueOnlineInfo:input_type -> account.v1.GetVenueOnlineInfoRequest
-	23,  // 86: account.v1.AccountService.BindVenue:input_type -> account.v1.BindVenueRequest
-	25,  // 87: account.v1.AccountService.ReleaseVenue:input_type -> account.v1.ReleaseVenueRequest
-	27,  // 88: account.v1.AccountService.ArchiveVenue:input_type -> account.v1.ArchiveVenueRequest
-	32,  // 89: account.v1.AccountService.PreflightStrategySession:input_type -> account.v1.PreflightStrategySessionRequest
-	34,  // 90: account.v1.AccountService.GetVenueRouteMeta:input_type -> account.v1.GetVenueRouteMetaRequest
-	36,  // 91: account.v1.AccountService.GetPortfolioSnapshot:input_type -> account.v1.GetPortfolioSnapshotRequest
-	38,  // 92: account.v1.AccountService.UpdatePortfolioSnapshot:input_type -> account.v1.UpdatePortfolioSnapshotRequest
-	40,  // 93: account.v1.AccountService.UpdateAccountWalletState:input_type -> account.v1.UpdateAccountWalletStateRequest
-	53,  // 94: account.v1.AccountService.ListSymbols:input_type -> account.v1.ListSymbolsRequest
-	55,  // 95: account.v1.AccountService.GetAccountMeta:input_type -> account.v1.GetAccountMetaRequest
-	58,  // 96: account.v1.AccountService.CreateStrategy:input_type -> account.v1.CreateStrategyRequest
-	60,  // 97: account.v1.AccountService.ListStrategies:input_type -> account.v1.ListStrategiesRequest
-	62,  // 98: account.v1.AccountService.GetStrategy:input_type -> account.v1.GetStrategyRequest
-	64,  // 99: account.v1.AccountService.ArchiveStrategy:input_type -> account.v1.ArchiveStrategyRequest
-	66,  // 100: account.v1.AccountService.MountStrategy:input_type -> account.v1.MountStrategyRequest
-	68,  // 101: account.v1.AccountService.UnmountStrategy:input_type -> account.v1.UnmountStrategyRequest
-	70,  // 102: account.v1.AccountService.ActivateStrategy:input_type -> account.v1.ActivateStrategyRequest
-	72,  // 103: account.v1.AccountService.DeactivateStrategy:input_type -> account.v1.DeactivateStrategyRequest
-	74,  // 104: account.v1.AccountService.ListAccountStrategies:input_type -> account.v1.ListAccountStrategiesRequest
-	77,  // 105: account.v1.AccountService.GetActiveStrategy:input_type -> account.v1.GetActiveStrategyRequest
-	80,  // 106: account.v1.AccountService.SaveSession:input_type -> account.v1.SaveSessionRequest
-	82,  // 107: account.v1.AccountService.UpdateSession:input_type -> account.v1.UpdateSessionRequest
-	84,  // 108: account.v1.AccountService.GetSession:input_type -> account.v1.GetSessionRequest
-	86,  // 109: account.v1.AccountService.ListSessions:input_type -> account.v1.ListSessionsRequest
-	88,  // 110: account.v1.AccountService.ListRunningSessions:input_type -> account.v1.ListRunningSessionsRequest
-	90,  // 111: account.v1.AccountService.MarkRuntimeSessionsRecoverable:input_type -> account.v1.MarkRuntimeSessionsRecoverableRequest
-	92,  // 112: account.v1.AccountService.ListSessionSnapshots:input_type -> account.v1.ListSessionSnapshotsRequest
-	95,  // 113: account.v1.AccountService.ListReconciliationRuns:input_type -> account.v1.ListReconciliationRunsRequest
-	97,  // 114: account.v1.AccountService.GetSessionReconciliationSummary:input_type -> account.v1.GetSessionReconciliationSummaryRequest
-	104, // 115: account.v1.AccountService.GetNotificationSettings:input_type -> account.v1.GetNotificationSettingsRequest
-	106, // 116: account.v1.AccountService.UpdateNotificationPreferences:input_type -> account.v1.UpdateNotificationPreferencesRequest
-	108, // 117: account.v1.AccountService.CreateNotificationBindCode:input_type -> account.v1.CreateNotificationBindCodeRequest
-	110, // 118: account.v1.AccountService.ConfirmNotificationBinding:input_type -> account.v1.ConfirmNotificationBindingRequest
-	112, // 119: account.v1.AccountService.UnbindNotificationChannel:input_type -> account.v1.UnbindNotificationChannelRequest
-	114, // 120: account.v1.AccountService.SendTestNotification:input_type -> account.v1.SendTestNotificationRequest
-	4,   // 121: account.v1.AccountService.CreateUser:output_type -> account.v1.CreateUserResponse
-	6,   // 122: account.v1.AccountService.VerifyUserPassword:output_type -> account.v1.VerifyUserPasswordResponse
-	2,   // 123: account.v1.AccountService.GetUser:output_type -> account.v1.GetUserResponse
-	12,  // 124: account.v1.AccountService.CreateAccount:output_type -> account.v1.CreateAccountResponse
-	8,   // 125: account.v1.AccountService.ListAccounts:output_type -> account.v1.ListAccountsResponse
-	10,  // 126: account.v1.AccountService.GetAccount:output_type -> account.v1.GetAccountResponse
-	16,  // 127: account.v1.AccountService.CreateVenue:output_type -> account.v1.CreateVenueResponse
-	18,  // 128: account.v1.AccountService.ListVenues:output_type -> account.v1.ListVenuesResponse
-	20,  // 129: account.v1.AccountService.GetVenue:output_type -> account.v1.GetVenueResponse
-	22,  // 130: account.v1.AccountService.GetVenueOnlineInfo:output_type -> account.v1.GetVenueOnlineInfoResponse
-	24,  // 131: account.v1.AccountService.BindVenue:output_type -> account.v1.BindVenueResponse
-	26,  // 132: account.v1.AccountService.ReleaseVenue:output_type -> account.v1.ReleaseVenueResponse
-	28,  // 133: account.v1.AccountService.ArchiveVenue:output_type -> account.v1.ArchiveVenueResponse
-	33,  // 134: account.v1.AccountService.PreflightStrategySession:output_type -> account.v1.PreflightStrategySessionResponse
-	35,  // 135: account.v1.AccountService.GetVenueRouteMeta:output_type -> account.v1.GetVenueRouteMetaResponse
-	37,  // 136: account.v1.AccountService.GetPortfolioSnapshot:output_type -> account.v1.GetPortfolioSnapshotResponse
-	39,  // 137: account.v1.AccountService.UpdatePortfolioSnapshot:output_type -> account.v1.UpdatePortfolioSnapshotResponse
-	41,  // 138: account.v1.AccountService.UpdateAccountWalletState:output_type -> account.v1.UpdateAccountWalletStateResponse
-	54,  // 139: account.v1.AccountService.ListSymbols:output_type -> account.v1.ListSymbolsResponse
-	56,  // 140: account.v1.AccountService.GetAccountMeta:output_type -> account.v1.GetAccountMetaResponse
-	59,  // 141: account.v1.AccountService.CreateStrategy:output_type -> account.v1.CreateStrategyResponse
-	61,  // 142: account.v1.AccountService.ListStrategies:output_type -> account.v1.ListStrategiesResponse
-	63,  // 143: account.v1.AccountService.GetStrategy:output_type -> account.v1.GetStrategyResponse
-	65,  // 144: account.v1.AccountService.ArchiveStrategy:output_type -> account.v1.ArchiveStrategyResponse
-	67,  // 145: account.v1.AccountService.MountStrategy:output_type -> account.v1.MountStrategyResponse
-	69,  // 146: account.v1.AccountService.UnmountStrategy:output_type -> account.v1.UnmountStrategyResponse
-	71,  // 147: account.v1.AccountService.ActivateStrategy:output_type -> account.v1.ActivateStrategyResponse
-	73,  // 148: account.v1.AccountService.DeactivateStrategy:output_type -> account.v1.DeactivateStrategyResponse
-	76,  // 149: account.v1.AccountService.ListAccountStrategies:output_type -> account.v1.ListAccountStrategiesResponse
-	78,  // 150: account.v1.AccountService.GetActiveStrategy:output_type -> account.v1.GetActiveStrategyResponse
-	81,  // 151: account.v1.AccountService.SaveSession:output_type -> account.v1.SaveSessionResponse
-	83,  // 152: account.v1.AccountService.UpdateSession:output_type -> account.v1.UpdateSessionResponse
-	85,  // 153: account.v1.AccountService.GetSession:output_type -> account.v1.GetSessionResponse
-	87,  // 154: account.v1.AccountService.ListSessions:output_type -> account.v1.ListSessionsResponse
-	89,  // 155: account.v1.AccountService.ListRunningSessions:output_type -> account.v1.ListRunningSessionsResponse
-	91,  // 156: account.v1.AccountService.MarkRuntimeSessionsRecoverable:output_type -> account.v1.MarkRuntimeSessionsRecoverableResponse
-	93,  // 157: account.v1.AccountService.ListSessionSnapshots:output_type -> account.v1.ListSessionSnapshotsResponse
-	96,  // 158: account.v1.AccountService.ListReconciliationRuns:output_type -> account.v1.ListReconciliationRunsResponse
-	98,  // 159: account.v1.AccountService.GetSessionReconciliationSummary:output_type -> account.v1.GetSessionReconciliationSummaryResponse
-	105, // 160: account.v1.AccountService.GetNotificationSettings:output_type -> account.v1.GetNotificationSettingsResponse
-	107, // 161: account.v1.AccountService.UpdateNotificationPreferences:output_type -> account.v1.UpdateNotificationPreferencesResponse
-	109, // 162: account.v1.AccountService.CreateNotificationBindCode:output_type -> account.v1.CreateNotificationBindCodeResponse
-	111, // 163: account.v1.AccountService.ConfirmNotificationBinding:output_type -> account.v1.ConfirmNotificationBindingResponse
-	113, // 164: account.v1.AccountService.UnbindNotificationChannel:output_type -> account.v1.UnbindNotificationChannelResponse
-	115, // 165: account.v1.AccountService.SendTestNotification:output_type -> account.v1.SendTestNotificationResponse
-	121, // [121:166] is the sub-list for method output_type
-	76,  // [76:121] is the sub-list for method input_type
-	76,  // [76:76] is the sub-list for extension type_name
-	76,  // [76:76] is the sub-list for extension extendee
-	0,   // [0:76] is the sub-list for field type_name
+	30,  // 25: account.v1.GetPortfolioSnapshotRequest.required_symbols:type_name -> account.v1.RequiredSymbol
+	42,  // 26: account.v1.GetPortfolioSnapshotResponse.snapshot:type_name -> account.v1.PortfolioSnapshot
+	116, // 27: account.v1.UpdatePortfolioSnapshotRequest.snapshot_time:type_name -> google.protobuf.Timestamp
+	42,  // 28: account.v1.UpdatePortfolioSnapshotResponse.snapshot:type_name -> account.v1.PortfolioSnapshot
+	47,  // 29: account.v1.UpdateAccountWalletStateRequest.futures:type_name -> account.v1.FuturesWallet
+	51,  // 30: account.v1.UpdateAccountWalletStateRequest.spot:type_name -> account.v1.SpotWallet
+	116, // 31: account.v1.UpdateAccountWalletStateRequest.snapshot_time:type_name -> google.protobuf.Timestamp
+	46,  // 32: account.v1.UpdateAccountWalletStateResponse.wallet:type_name -> account.v1.AccountWalletState
+	116, // 33: account.v1.PortfolioSnapshot.updated_at:type_name -> google.protobuf.Timestamp
+	43,  // 34: account.v1.PortfolioSnapshot.venues:type_name -> account.v1.VenueSnapshot
+	46,  // 35: account.v1.PortfolioSnapshot.wallet:type_name -> account.v1.AccountWalletState
+	116, // 36: account.v1.VenueSnapshot.updated_at:type_name -> google.protobuf.Timestamp
+	44,  // 37: account.v1.VenueSnapshot.balances:type_name -> account.v1.BalanceEntry
+	45,  // 38: account.v1.VenueSnapshot.positions:type_name -> account.v1.PositionEntry
+	46,  // 39: account.v1.VenueSnapshot.wallet:type_name -> account.v1.AccountWalletState
+	47,  // 40: account.v1.AccountWalletState.futures:type_name -> account.v1.FuturesWallet
+	51,  // 41: account.v1.AccountWalletState.spot:type_name -> account.v1.SpotWallet
+	116, // 42: account.v1.AccountWalletState.updated_at:type_name -> google.protobuf.Timestamp
+	48,  // 43: account.v1.FuturesWallet.positions:type_name -> account.v1.FuturesPosition
+	49,  // 44: account.v1.FuturesWallet.risk_metadata:type_name -> account.v1.FuturesRiskMetadata
+	50,  // 45: account.v1.FuturesRiskMetadata.brackets:type_name -> account.v1.FuturesRiskBracket
+	52,  // 46: account.v1.SpotWallet.assets:type_name -> account.v1.SpotAsset
+	116, // 47: account.v1.StrategyEntry.created_at:type_name -> google.protobuf.Timestamp
+	57,  // 48: account.v1.CreateStrategyResponse.strategy:type_name -> account.v1.StrategyEntry
+	57,  // 49: account.v1.ListStrategiesResponse.strategies:type_name -> account.v1.StrategyEntry
+	57,  // 50: account.v1.GetStrategyResponse.strategy:type_name -> account.v1.StrategyEntry
+	57,  // 51: account.v1.AccountStrategyEntry.strategy:type_name -> account.v1.StrategyEntry
+	116, // 52: account.v1.AccountStrategyEntry.mounted_at:type_name -> google.protobuf.Timestamp
+	75,  // 53: account.v1.ListAccountStrategiesResponse.entries:type_name -> account.v1.AccountStrategyEntry
+	116, // 54: account.v1.StrategySessionEntry.started_at:type_name -> google.protobuf.Timestamp
+	116, // 55: account.v1.StrategySessionEntry.completed_at:type_name -> google.protobuf.Timestamp
+	116, // 56: account.v1.StrategySessionEntry.created_at:type_name -> google.protobuf.Timestamp
+	79,  // 57: account.v1.GetSessionResponse.session:type_name -> account.v1.StrategySessionEntry
+	79,  // 58: account.v1.ListSessionsResponse.sessions:type_name -> account.v1.StrategySessionEntry
+	79,  // 59: account.v1.ListRunningSessionsResponse.sessions:type_name -> account.v1.StrategySessionEntry
+	94,  // 60: account.v1.ListSessionSnapshotsResponse.items:type_name -> account.v1.SnapshotEntry
+	116, // 61: account.v1.SnapshotEntry.time:type_name -> google.protobuf.Timestamp
+	99,  // 62: account.v1.ListReconciliationRunsResponse.items:type_name -> account.v1.ReconciliationRunEntry
+	116, // 63: account.v1.ReconciliationRunEntry.time:type_name -> google.protobuf.Timestamp
+	100, // 64: account.v1.ReconciliationRunEntry.field_diffs:type_name -> account.v1.FieldDiffEntry
+	100, // 65: account.v1.ReconciliationRunEntry.advisory_diffs:type_name -> account.v1.FieldDiffEntry
+	116, // 66: account.v1.NotificationChannel.bound_at:type_name -> google.protobuf.Timestamp
+	116, // 67: account.v1.NotificationChannel.last_delivery_at:type_name -> google.protobuf.Timestamp
+	102, // 68: account.v1.GetNotificationSettingsResponse.preferences:type_name -> account.v1.NotificationPreferences
+	101, // 69: account.v1.GetNotificationSettingsResponse.plan:type_name -> account.v1.NotificationPlan
+	103, // 70: account.v1.GetNotificationSettingsResponse.telegram:type_name -> account.v1.NotificationChannel
+	102, // 71: account.v1.UpdateNotificationPreferencesRequest.preferences:type_name -> account.v1.NotificationPreferences
+	105, // 72: account.v1.UpdateNotificationPreferencesResponse.settings:type_name -> account.v1.GetNotificationSettingsResponse
+	116, // 73: account.v1.CreateNotificationBindCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	105, // 74: account.v1.ConfirmNotificationBindingResponse.settings:type_name -> account.v1.GetNotificationSettingsResponse
+	105, // 75: account.v1.UnbindNotificationChannelResponse.settings:type_name -> account.v1.GetNotificationSettingsResponse
+	105, // 76: account.v1.SendTestNotificationResponse.settings:type_name -> account.v1.GetNotificationSettingsResponse
+	3,   // 77: account.v1.AccountService.CreateUser:input_type -> account.v1.CreateUserRequest
+	5,   // 78: account.v1.AccountService.VerifyUserPassword:input_type -> account.v1.VerifyUserPasswordRequest
+	1,   // 79: account.v1.AccountService.GetUser:input_type -> account.v1.GetUserRequest
+	11,  // 80: account.v1.AccountService.CreateAccount:input_type -> account.v1.CreateAccountRequest
+	7,   // 81: account.v1.AccountService.ListAccounts:input_type -> account.v1.ListAccountsRequest
+	9,   // 82: account.v1.AccountService.GetAccount:input_type -> account.v1.GetAccountRequest
+	15,  // 83: account.v1.AccountService.CreateVenue:input_type -> account.v1.CreateVenueRequest
+	17,  // 84: account.v1.AccountService.ListVenues:input_type -> account.v1.ListVenuesRequest
+	19,  // 85: account.v1.AccountService.GetVenue:input_type -> account.v1.GetVenueRequest
+	21,  // 86: account.v1.AccountService.GetVenueOnlineInfo:input_type -> account.v1.GetVenueOnlineInfoRequest
+	23,  // 87: account.v1.AccountService.BindVenue:input_type -> account.v1.BindVenueRequest
+	25,  // 88: account.v1.AccountService.ReleaseVenue:input_type -> account.v1.ReleaseVenueRequest
+	27,  // 89: account.v1.AccountService.ArchiveVenue:input_type -> account.v1.ArchiveVenueRequest
+	32,  // 90: account.v1.AccountService.PreflightStrategySession:input_type -> account.v1.PreflightStrategySessionRequest
+	34,  // 91: account.v1.AccountService.GetVenueRouteMeta:input_type -> account.v1.GetVenueRouteMetaRequest
+	36,  // 92: account.v1.AccountService.GetPortfolioSnapshot:input_type -> account.v1.GetPortfolioSnapshotRequest
+	38,  // 93: account.v1.AccountService.UpdatePortfolioSnapshot:input_type -> account.v1.UpdatePortfolioSnapshotRequest
+	40,  // 94: account.v1.AccountService.UpdateAccountWalletState:input_type -> account.v1.UpdateAccountWalletStateRequest
+	53,  // 95: account.v1.AccountService.ListSymbols:input_type -> account.v1.ListSymbolsRequest
+	55,  // 96: account.v1.AccountService.GetAccountMeta:input_type -> account.v1.GetAccountMetaRequest
+	58,  // 97: account.v1.AccountService.CreateStrategy:input_type -> account.v1.CreateStrategyRequest
+	60,  // 98: account.v1.AccountService.ListStrategies:input_type -> account.v1.ListStrategiesRequest
+	62,  // 99: account.v1.AccountService.GetStrategy:input_type -> account.v1.GetStrategyRequest
+	64,  // 100: account.v1.AccountService.ArchiveStrategy:input_type -> account.v1.ArchiveStrategyRequest
+	66,  // 101: account.v1.AccountService.MountStrategy:input_type -> account.v1.MountStrategyRequest
+	68,  // 102: account.v1.AccountService.UnmountStrategy:input_type -> account.v1.UnmountStrategyRequest
+	70,  // 103: account.v1.AccountService.ActivateStrategy:input_type -> account.v1.ActivateStrategyRequest
+	72,  // 104: account.v1.AccountService.DeactivateStrategy:input_type -> account.v1.DeactivateStrategyRequest
+	74,  // 105: account.v1.AccountService.ListAccountStrategies:input_type -> account.v1.ListAccountStrategiesRequest
+	77,  // 106: account.v1.AccountService.GetActiveStrategy:input_type -> account.v1.GetActiveStrategyRequest
+	80,  // 107: account.v1.AccountService.SaveSession:input_type -> account.v1.SaveSessionRequest
+	82,  // 108: account.v1.AccountService.UpdateSession:input_type -> account.v1.UpdateSessionRequest
+	84,  // 109: account.v1.AccountService.GetSession:input_type -> account.v1.GetSessionRequest
+	86,  // 110: account.v1.AccountService.ListSessions:input_type -> account.v1.ListSessionsRequest
+	88,  // 111: account.v1.AccountService.ListRunningSessions:input_type -> account.v1.ListRunningSessionsRequest
+	90,  // 112: account.v1.AccountService.MarkRuntimeSessionsRecoverable:input_type -> account.v1.MarkRuntimeSessionsRecoverableRequest
+	92,  // 113: account.v1.AccountService.ListSessionSnapshots:input_type -> account.v1.ListSessionSnapshotsRequest
+	95,  // 114: account.v1.AccountService.ListReconciliationRuns:input_type -> account.v1.ListReconciliationRunsRequest
+	97,  // 115: account.v1.AccountService.GetSessionReconciliationSummary:input_type -> account.v1.GetSessionReconciliationSummaryRequest
+	104, // 116: account.v1.AccountService.GetNotificationSettings:input_type -> account.v1.GetNotificationSettingsRequest
+	106, // 117: account.v1.AccountService.UpdateNotificationPreferences:input_type -> account.v1.UpdateNotificationPreferencesRequest
+	108, // 118: account.v1.AccountService.CreateNotificationBindCode:input_type -> account.v1.CreateNotificationBindCodeRequest
+	110, // 119: account.v1.AccountService.ConfirmNotificationBinding:input_type -> account.v1.ConfirmNotificationBindingRequest
+	112, // 120: account.v1.AccountService.UnbindNotificationChannel:input_type -> account.v1.UnbindNotificationChannelRequest
+	114, // 121: account.v1.AccountService.SendTestNotification:input_type -> account.v1.SendTestNotificationRequest
+	4,   // 122: account.v1.AccountService.CreateUser:output_type -> account.v1.CreateUserResponse
+	6,   // 123: account.v1.AccountService.VerifyUserPassword:output_type -> account.v1.VerifyUserPasswordResponse
+	2,   // 124: account.v1.AccountService.GetUser:output_type -> account.v1.GetUserResponse
+	12,  // 125: account.v1.AccountService.CreateAccount:output_type -> account.v1.CreateAccountResponse
+	8,   // 126: account.v1.AccountService.ListAccounts:output_type -> account.v1.ListAccountsResponse
+	10,  // 127: account.v1.AccountService.GetAccount:output_type -> account.v1.GetAccountResponse
+	16,  // 128: account.v1.AccountService.CreateVenue:output_type -> account.v1.CreateVenueResponse
+	18,  // 129: account.v1.AccountService.ListVenues:output_type -> account.v1.ListVenuesResponse
+	20,  // 130: account.v1.AccountService.GetVenue:output_type -> account.v1.GetVenueResponse
+	22,  // 131: account.v1.AccountService.GetVenueOnlineInfo:output_type -> account.v1.GetVenueOnlineInfoResponse
+	24,  // 132: account.v1.AccountService.BindVenue:output_type -> account.v1.BindVenueResponse
+	26,  // 133: account.v1.AccountService.ReleaseVenue:output_type -> account.v1.ReleaseVenueResponse
+	28,  // 134: account.v1.AccountService.ArchiveVenue:output_type -> account.v1.ArchiveVenueResponse
+	33,  // 135: account.v1.AccountService.PreflightStrategySession:output_type -> account.v1.PreflightStrategySessionResponse
+	35,  // 136: account.v1.AccountService.GetVenueRouteMeta:output_type -> account.v1.GetVenueRouteMetaResponse
+	37,  // 137: account.v1.AccountService.GetPortfolioSnapshot:output_type -> account.v1.GetPortfolioSnapshotResponse
+	39,  // 138: account.v1.AccountService.UpdatePortfolioSnapshot:output_type -> account.v1.UpdatePortfolioSnapshotResponse
+	41,  // 139: account.v1.AccountService.UpdateAccountWalletState:output_type -> account.v1.UpdateAccountWalletStateResponse
+	54,  // 140: account.v1.AccountService.ListSymbols:output_type -> account.v1.ListSymbolsResponse
+	56,  // 141: account.v1.AccountService.GetAccountMeta:output_type -> account.v1.GetAccountMetaResponse
+	59,  // 142: account.v1.AccountService.CreateStrategy:output_type -> account.v1.CreateStrategyResponse
+	61,  // 143: account.v1.AccountService.ListStrategies:output_type -> account.v1.ListStrategiesResponse
+	63,  // 144: account.v1.AccountService.GetStrategy:output_type -> account.v1.GetStrategyResponse
+	65,  // 145: account.v1.AccountService.ArchiveStrategy:output_type -> account.v1.ArchiveStrategyResponse
+	67,  // 146: account.v1.AccountService.MountStrategy:output_type -> account.v1.MountStrategyResponse
+	69,  // 147: account.v1.AccountService.UnmountStrategy:output_type -> account.v1.UnmountStrategyResponse
+	71,  // 148: account.v1.AccountService.ActivateStrategy:output_type -> account.v1.ActivateStrategyResponse
+	73,  // 149: account.v1.AccountService.DeactivateStrategy:output_type -> account.v1.DeactivateStrategyResponse
+	76,  // 150: account.v1.AccountService.ListAccountStrategies:output_type -> account.v1.ListAccountStrategiesResponse
+	78,  // 151: account.v1.AccountService.GetActiveStrategy:output_type -> account.v1.GetActiveStrategyResponse
+	81,  // 152: account.v1.AccountService.SaveSession:output_type -> account.v1.SaveSessionResponse
+	83,  // 153: account.v1.AccountService.UpdateSession:output_type -> account.v1.UpdateSessionResponse
+	85,  // 154: account.v1.AccountService.GetSession:output_type -> account.v1.GetSessionResponse
+	87,  // 155: account.v1.AccountService.ListSessions:output_type -> account.v1.ListSessionsResponse
+	89,  // 156: account.v1.AccountService.ListRunningSessions:output_type -> account.v1.ListRunningSessionsResponse
+	91,  // 157: account.v1.AccountService.MarkRuntimeSessionsRecoverable:output_type -> account.v1.MarkRuntimeSessionsRecoverableResponse
+	93,  // 158: account.v1.AccountService.ListSessionSnapshots:output_type -> account.v1.ListSessionSnapshotsResponse
+	96,  // 159: account.v1.AccountService.ListReconciliationRuns:output_type -> account.v1.ListReconciliationRunsResponse
+	98,  // 160: account.v1.AccountService.GetSessionReconciliationSummary:output_type -> account.v1.GetSessionReconciliationSummaryResponse
+	105, // 161: account.v1.AccountService.GetNotificationSettings:output_type -> account.v1.GetNotificationSettingsResponse
+	107, // 162: account.v1.AccountService.UpdateNotificationPreferences:output_type -> account.v1.UpdateNotificationPreferencesResponse
+	109, // 163: account.v1.AccountService.CreateNotificationBindCode:output_type -> account.v1.CreateNotificationBindCodeResponse
+	111, // 164: account.v1.AccountService.ConfirmNotificationBinding:output_type -> account.v1.ConfirmNotificationBindingResponse
+	113, // 165: account.v1.AccountService.UnbindNotificationChannel:output_type -> account.v1.UnbindNotificationChannelResponse
+	115, // 166: account.v1.AccountService.SendTestNotification:output_type -> account.v1.SendTestNotificationResponse
+	122, // [122:167] is the sub-list for method output_type
+	77,  // [77:122] is the sub-list for method input_type
+	77,  // [77:77] is the sub-list for extension type_name
+	77,  // [77:77] is the sub-list for extension extendee
+	0,   // [0:77] is the sub-list for field type_name
 }
 
 func init() { file_account_service_proto_init() }

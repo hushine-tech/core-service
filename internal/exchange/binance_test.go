@@ -639,6 +639,90 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_OmitsRiskMetadataWhenNoOpenPositi
 	}
 }
 
+func TestBinanceAdapter_FetchOnlineAccountInfoForSymbolsFetchesMetadataWhenFlat(t *testing.T) {
+	server, hits := newBinanceTestServer(t, map[string]routeResponse{
+		"/fapi/v3/account": {
+			status: http.StatusOK,
+			signed: true,
+			body: `{
+				"totalWalletBalance":"5000",
+				"totalUnrealizedProfit":"0",
+				"totalMarginBalance":"5000",
+				"totalPositionInitialMargin":"0",
+				"totalOpenOrderInitialMargin":"0",
+				"totalMaintMargin":"0",
+				"totalCrossWalletBalance":"5000",
+				"totalCrossUnPnl":"0",
+				"availableBalance":"5000",
+				"positions":[]
+			}`,
+		},
+		"/fapi/v1/multiAssetsMargin": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `{"multiAssetsMargin":false}`,
+		},
+		"/fapi/v3/balance": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `[{"asset":"USDT","balance":"5000","crossWalletBalance":"5000","crossUnPnl":"0","availableBalance":"5000","marginAvailable":true}]`,
+		},
+		"/fapi/v3/positionRisk": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `[]`,
+		},
+		"/fapi/v1/symbolConfig": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `[{"symbol":"ETHUSDT","leverage":1,"marginType":"cross"}]`,
+		},
+		"/fapi/v1/leverageBracket": {
+			status: http.StatusOK,
+			signed: true,
+			body: `[
+				{"symbol":"ETHUSDT","brackets":[{"bracket":1,"initialLeverage":1,"notionalCap":100000,"notionalFloor":0,"maintMarginRatio":0.005,"cum":0}]}
+			]`,
+		},
+		"/fapi/v1/exchangeInfo": {
+			status: http.StatusOK,
+			body: `{"symbols":[
+				{"symbol":"ETHUSDT","pricePrecision":2,"quantityPrecision":3,"filters":[
+					{"filterType":"PRICE_FILTER","tickSize":"0.01"},
+					{"filterType":"LOT_SIZE","stepSize":"0.001","minQty":"0.001"},
+					{"filterType":"MIN_NOTIONAL","notional":"20"}
+				]}
+			]}`,
+		},
+		"/api/v3/account": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `{"balances":[]}`,
+		},
+	})
+	defer server.Close()
+
+	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
+	info, err := adapter.FetchOnlineAccountInfoForSymbols(context.Background(), testExchangeAccount(), []string{"ETHUSDT"})
+	if err != nil {
+		t.Fatalf("FetchOnlineAccountInfoForSymbols() error = %v", err)
+	}
+	if len(info.Futures.Positions) != 0 {
+		t.Fatalf("expected no open positions, got %+v", info.Futures.Positions)
+	}
+	if len(info.Futures.RiskMetadata) != 1 {
+		t.Fatalf("risk metadata len = %d, want 1: %+v", len(info.Futures.RiskMetadata), info.Futures.RiskMetadata)
+	}
+	meta := info.Futures.RiskMetadata[0]
+	if meta.Symbol != "ETHUSDT" || meta.ConfiguredLeverage != 1 || meta.StepSize != 0.001 || meta.TickSize != 0.01 {
+		t.Fatalf("risk metadata = %+v, want ETHUSDT 1x step 0.001 tick 0.01", meta)
+	}
+	if hits.count("/fapi/v1/symbolConfig") != 1 || hits.count("/fapi/v1/leverageBracket") != 1 {
+		t.Fatalf("metadata endpoints should be called once, symbolConfig=%d leverageBracket=%d",
+			hits.count("/fapi/v1/symbolConfig"), hits.count("/fapi/v1/leverageBracket"))
+	}
+}
+
 func TestBinanceAdapter_FetchPhaseAMetadata_ParsesSymbolRulesAndBrackets(t *testing.T) {
 	server, _ := newBinanceTestServer(t, map[string]routeResponse{
 		"/fapi/v1/symbolConfig": {

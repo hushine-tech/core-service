@@ -41,7 +41,7 @@ func TestRegisterExchangeFactoriesIncludesBinanceSpotOrderRoutes(t *testing.T) {
 	}
 }
 
-func TestRegisterExchangeFactoriesBacktestSymbolRulesAreLocalNoop(t *testing.T) {
+func TestRegisterExchangeFactoriesBacktestSymbolRulesEchoRequestedSymbol(t *testing.T) {
 	registry := exchangeadapter.NewRegistry()
 	registerExchangeFactories(registry, nil)
 
@@ -56,7 +56,10 @@ func TestRegisterExchangeFactoriesBacktestSymbolRulesAreLocalNoop(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ReadSymbolRules(backtest) error = %v", err)
 	}
-	if len(rules) != 0 {
-		t.Fatalf("rules = %+v, want empty local backtest rules", rules)
+	if len(rules) != 1 || rules[0].Symbol != "ETHUSDT" {
+		t.Fatalf("rules = %+v, want local backtest rule for ETHUSDT", rules)
+	}
+	if rules[0].StepSize != 0 || rules[0].TickSize != 0 || rules[0].MinNotional != 0 {
+		t.Fatalf("rules = %+v, want symbol existence only without synthetic exchange constraints", rules[0])
 	}
 }

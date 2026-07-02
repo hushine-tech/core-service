@@ -377,6 +377,7 @@ message PreflightStrategySessionRequest {
   repeated RequiredSymbol required_symbols = 4;
   string session_id = 5;
   int64 strategy_id = 6;
+  double leverage = 7;
 }
 
 message PreflightStrategySessionResponse {
@@ -408,6 +409,7 @@ message GetVenueRouteMetaResponse {
 
 message GetPortfolioSnapshotRequest {
   int64 account_id = 1;
+  repeated RequiredSymbol required_symbols = 2;
   int64 user_id = 100;
 }
 
@@ -780,6 +782,7 @@ message StrategySessionEntry {
   string error_code = 21;
   string error_message = 22;
   string error_detail_json = 23;
+  double leverage = 24;
 }
 
 message SaveSessionRequest {
@@ -796,6 +799,7 @@ message SaveSessionRequest {
   string session_type = 11;
   string runtime_version = 12;
   string session_name = 13;
+  double leverage = 14;
   int64 user_id = 100;
 }
 

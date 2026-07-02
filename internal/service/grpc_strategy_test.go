@@ -638,6 +638,7 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 		RuntimeId:     "rt-hosted-1",
 		RuntimeSource: "hosted",
 		RuntimeName:   "default",
+		Leverage:      6,
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -659,6 +660,9 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 	if got.GetSession().GetRuntimeName() != "default" {
 		t.Fatalf("runtime_name = %q, want default", got.GetSession().GetRuntimeName())
 	}
+	if got.GetSession().GetLeverage() != 6 {
+		t.Fatalf("leverage = %g, want 6", got.GetSession().GetLeverage())
+	}
 
 	list, err := svc.ListSessions(context.Background(), &accountv1.ListSessionsRequest{
 		AccountId: 42,
@@ -669,6 +673,9 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 	}
 	if len(list.GetSessions()) != 1 || list.GetSessions()[0].GetRuntimeId() != "rt-hosted-1" {
 		t.Fatalf("session list did not carry runtime binding: %+v", list.GetSessions())
+	}
+	if list.GetSessions()[0].GetLeverage() != 6 {
+		t.Fatalf("session list leverage = %g, want 6", list.GetSessions()[0].GetLeverage())
 	}
 }
 
@@ -879,6 +886,41 @@ func TestUpdateSessionRejectsTerminalSessionMutation(t *testing.T) {
 	}
 }
 
+func TestUpdateSessionAllowsIdempotentTerminalFinalization(t *testing.T) {
+	repo := newSessionStubRepo()
+	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+		SessionId:  "sess-terminal-final",
+		AccountId:  42,
+		StrategyId: 7,
+		RuntimeId:  "rt-owning",
+	})
+	if err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+		SessionId:     "sess-terminal-final",
+		Status:        "stopped",
+		BarsProcessed: 3,
+		RuntimeId:     "rt-owning",
+	})
+	if err != nil {
+		t.Fatalf("first terminal UpdateSession: %v", err)
+	}
+	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+		SessionId:     "sess-terminal-final",
+		Status:        "stopped",
+		BarsProcessed: 4,
+		RuntimeId:     "rt-owning",
+	})
+	if err != nil {
+		t.Fatalf("idempotent terminal UpdateSession: %v", err)
+	}
+	if got := repo.sessions["sess-terminal-final"]; got.Status != "stopped" || got.BarsProcessed != 4 {
+		t.Fatalf("terminal finalization not persisted: %+v", got)
+	}
+}
+
 func TestUpdatePortfolioSnapshotRejectsTerminalSession(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.account = domain.Account{
@@ -886,6 +928,18 @@ func TestUpdatePortfolioSnapshotRejectsTerminalSession(t *testing.T) {
 		UserID:      strategyTestUserID,
 		Environment: domain.EnvironmentBacktest,
 	}
+	accountID := repo.account.AccountID
+	repo.venues = []domain.Venue{{
+		VenueID:      88,
+		UserID:       strategyTestUserID,
+		AccountID:    &accountID,
+		Exchange:     domain.ExchangeBinance,
+		Environment:  domain.EnvironmentBacktest,
+		Market:       domain.MarketPerpetualFutures,
+		Status:       domain.VenueStatusActive,
+		MarginMode:   domain.MarginModeCross,
+		PositionMode: domain.PositionModeOneWay,
+	}}
 	svc := NewAccountGRPCService(repo, nil, nil, nil)
 	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
 		SessionId:  "sess-wallet-terminal",
@@ -915,6 +969,88 @@ func TestUpdatePortfolioSnapshotRejectsTerminalSession(t *testing.T) {
 	})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("terminal portfolio update code = %v, want FailedPrecondition (err=%v)", status.Code(err), err)
+	}
+}
+
+func TestUpdateAccountWalletStateAllowsStrategyEndForTerminalSession(t *testing.T) {
+	repo := newSessionStubRepo()
+	repo.account = domain.Account{
+		AccountID:   42,
+		UserID:      strategyTestUserID,
+		Environment: domain.EnvironmentBacktest,
+	}
+	accountID := repo.account.AccountID
+	repo.venues = []domain.Venue{{
+		VenueID:      89,
+		UserID:       strategyTestUserID,
+		AccountID:    &accountID,
+		Exchange:     domain.ExchangeBinance,
+		Environment:  domain.EnvironmentBacktest,
+		Market:       domain.MarketPerpetualFutures,
+		Status:       domain.VenueStatusActive,
+		MarginMode:   domain.MarginModeCross,
+		PositionMode: domain.PositionModeOneWay,
+	}}
+	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+		SessionId:  "sess-wallet-terminal-end",
+		AccountId:  42,
+		StrategyId: 7,
+		RuntimeId:  "rt-owning",
+	})
+	if err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+		SessionId:     "sess-wallet-terminal-end",
+		Status:        "stopped",
+		BarsProcessed: 3,
+		RuntimeId:     "rt-owning",
+	})
+	if err != nil {
+		t.Fatalf("terminal UpdateSession: %v", err)
+	}
+
+	_, err = svc.UpdateAccountWalletState(context.Background(), &accountv1.UpdateAccountWalletStateRequest{
+		AccountId:        42,
+		UserId:           strategyTestUserID,
+		StrategyId:       7,
+		SessionId:        "sess-wallet-terminal-end",
+		SnapshotReason:   int32(domain.SnapshotReasonStrategyEnd),
+		TotalValue:       1000,
+		WalletBalance:    1000,
+		AvailableBalance: 1000,
+		Futures: &accountv1.FuturesWallet{
+			MarginMode:       "cross",
+			PositionMode:     "one_way",
+			WalletBalance:    1000,
+			AvailableBalance: 1000,
+			MarginBalance:    1000,
+		},
+	})
+	if err != nil {
+		t.Fatalf("strategy_end wallet update on terminal session: %v", err)
+	}
+
+	_, err = svc.UpdateAccountWalletState(context.Background(), &accountv1.UpdateAccountWalletStateRequest{
+		AccountId:        42,
+		UserId:           strategyTestUserID,
+		StrategyId:       7,
+		SessionId:        "sess-wallet-terminal-end",
+		SnapshotReason:   int32(domain.SnapshotReasonPeriodicSample),
+		TotalValue:       1000,
+		WalletBalance:    1000,
+		AvailableBalance: 1000,
+		Futures: &accountv1.FuturesWallet{
+			MarginMode:       "cross",
+			PositionMode:     "one_way",
+			WalletBalance:    1000,
+			AvailableBalance: 1000,
+			MarginBalance:    1000,
+		},
+	})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("non-strategy_end terminal wallet update code = %v, want FailedPrecondition (err=%v)", status.Code(err), err)
 	}
 }
 

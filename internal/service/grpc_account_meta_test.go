@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -308,8 +309,10 @@ func (s *stubRepo) SaveSnapshot(_ context.Context, _ int64, _ domain.SnapshotRea
 }
 
 type preflightFactory struct {
-	symbolRulesReader adapter.SymbolRulesReader
-	symbolRulesErr    error
+	symbolRulesReader   adapter.SymbolRulesReader
+	leverageManager     adapter.FuturesLeverageManager
+	credentialValidator adapter.CredentialValidator
+	symbolRulesErr      error
 }
 
 type preflightSymbolRulesReader struct {
@@ -325,6 +328,9 @@ func (r preflightSymbolRulesReader) ReadSymbolRules(_ context.Context, _ adapter
 }
 
 func (f preflightFactory) CredentialValidator() (adapter.CredentialValidator, error) {
+	if f.credentialValidator != nil {
+		return f.credentialValidator, nil
+	}
 	return nil, errors.New("not implemented")
 }
 func (f preflightFactory) AccountSnapshotReader() (adapter.AccountSnapshotReader, error) {
@@ -347,6 +353,48 @@ func (f preflightFactory) OrderStateReader() (adapter.OrderStateReader, error) {
 }
 func (f preflightFactory) OrderCanceller() (adapter.OrderCanceller, error) {
 	return nil, errors.New("not implemented")
+}
+func (f preflightFactory) FuturesLeverageManager() (adapter.FuturesLeverageManager, error) {
+	if f.leverageManager != nil {
+		return f.leverageManager, nil
+	}
+	return nil, errors.New("not implemented")
+}
+
+type preflightCredentialValidator struct{}
+
+func (preflightCredentialValidator) ValidateCredential(_ context.Context, raw json.RawMessage) (adapter.ParsedCredential, error) {
+	var payload map[string]string
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return adapter.ParsedCredential{}, err
+	}
+	return adapter.ParsedCredential{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Raw:         raw,
+		Metadata:    payload,
+	}, nil
+}
+
+type preflightLeverageManager struct {
+	currentLeverage int32
+	getCalls        []adapter.FuturesLeverageRequest
+	setCalls        []adapter.FuturesLeverageRequest
+	setErr          error
+}
+
+func (m *preflightLeverageManager) GetFuturesLeverage(_ context.Context, req adapter.FuturesLeverageRequest) (adapter.FuturesLeverageState, error) {
+	m.getCalls = append(m.getCalls, req)
+	return adapter.FuturesLeverageState{Symbol: req.Symbol, Leverage: m.currentLeverage}, nil
+}
+
+func (m *preflightLeverageManager) SetFuturesLeverage(_ context.Context, req adapter.FuturesLeverageRequest) (adapter.FuturesLeverageState, error) {
+	m.setCalls = append(m.setCalls, req)
+	if m.setErr != nil {
+		return adapter.FuturesLeverageState{}, m.setErr
+	}
+	m.currentLeverage = req.Leverage
+	return adapter.FuturesLeverageState{Symbol: req.Symbol, Leverage: req.Leverage}, nil
 }
 
 // Strategy management stubs (no-op; overridden in strategy-specific tests via strategyStubRepo).
@@ -523,7 +571,7 @@ func TestCreateAccountStoresDescription(t *testing.T) {
 	}
 }
 
-func TestCreateBacktestAccountCreatesSimulatedPerpetualFuturesVenueOnly(t *testing.T) {
+func TestCreateBacktestAccountDoesNotCreateVenue(t *testing.T) {
 	repo := &stubRepo{}
 	svc := NewAccountGRPCService(repo, nil, nil, nil)
 
@@ -542,58 +590,15 @@ func TestCreateBacktestAccountCreatesSimulatedPerpetualFuturesVenueOnly(t *testi
 	if got := repo.createdAccount.Environment; got != domain.EnvironmentBacktest {
 		t.Fatalf("account environment = %v", got)
 	}
-	if len(repo.createdVenues) != 1 {
-		t.Fatalf("created venues len = %d, want 1", len(repo.createdVenues))
+	if len(repo.createdVenues) != 0 {
+		t.Fatalf("created venues len = %d, want 0", len(repo.createdVenues))
 	}
-	byMarket := map[domain.Market]domain.Venue{}
-	for _, venue := range repo.createdVenues {
-		byMarket[venue.Market] = venue
-		if venue.AccountID == nil || *venue.AccountID != resp.GetAccountId() {
-			t.Fatalf("venue account_id = %v, want %d", venue.AccountID, resp.GetAccountId())
-		}
-		if venue.Exchange != domain.ExchangeBinance {
-			t.Fatalf("venue exchange = %v", venue.Exchange)
-		}
-		if venue.Environment != domain.EnvironmentBacktest || venue.Status != domain.VenueStatusActive {
-			t.Fatalf("venue env/status = %v/%v", venue.Environment, venue.Status)
-		}
-		if !venuekeys.IsBacktestAPIKey(venue.APIKey) {
-			t.Fatalf("backtest venue api_key = %q, want synthetic key", venue.APIKey)
-		}
-		if venue.CredentialInfo != "" {
-			t.Fatalf("backtest venue credential_info = %q, want empty", venue.CredentialInfo)
-		}
-		if venue.CredentialKeyVersion != "synthetic" {
-			t.Fatalf("backtest venue credential_key_version = %q, want synthetic", venue.CredentialKeyVersion)
-		}
-		if venue.CredentialFingerprint != "" {
-			t.Fatalf("backtest venue credential_fingerprint = %q, want empty", venue.CredentialFingerprint)
-		}
-	}
-	if _, ok := byMarket[domain.MarketPerpetualFutures]; !ok {
-		t.Fatal("missing simulated perpetual futures venue")
-	}
-	if _, ok := byMarket[domain.MarketSpot]; ok {
-		t.Fatal("simulated spot venue should not be created until spot execution is supported")
-	}
-	if len(repo.venueStates) != 1 {
-		t.Fatalf("venue wallet states len = %d, want 1", len(repo.venueStates))
-	}
-	perpVenue := byMarket[domain.MarketPerpetualFutures]
-	state := repo.venueStates[perpVenue.VenueID]
-	if state.AccountID != resp.GetAccountId() || state.Environment != domain.EnvironmentBacktest {
-		t.Fatalf("venue wallet state = %+v, want backtest account %d", state, resp.GetAccountId())
-	}
-	if state.Futures.MarginMode != "cross" || state.Futures.PositionMode != "one_way" {
-		t.Fatalf("state futures modes = %q/%q, want cross/one_way", state.Futures.MarginMode, state.Futures.PositionMode)
-	}
-	if state.WalletBalance != 0 || state.AvailableBalance != 0 || state.TotalValue != 0 {
-		t.Fatalf("state balances = total:%v wallet:%v available:%v, want zero",
-			state.TotalValue, state.WalletBalance, state.AvailableBalance)
+	if len(repo.venueStates) != 0 {
+		t.Fatalf("venue wallet states len = %d, want 0", len(repo.venueStates))
 	}
 }
 
-func TestCreateBacktestAccountSyntheticKeyFailureDoesNotPersistAccount(t *testing.T) {
+func TestCreateBacktestAccountDoesNotRequireSyntheticVenueKey(t *testing.T) {
 	original := newBacktestVenueAPIKey
 	newBacktestVenueAPIKey = func() (string, error) {
 		return "", errors.New("rng unavailable")
@@ -605,17 +610,20 @@ func TestCreateBacktestAccountSyntheticKeyFailureDoesNotPersistAccount(t *testin
 	repo := &stubRepo{}
 	svc := NewAccountGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.CreateAccount(context.Background(), &accountv1.CreateAccountRequest{
+	resp, err := svc.CreateAccount(context.Background(), &accountv1.CreateAccountRequest{
 		UserId:      serviceTestUserID,
 		Name:        "backtest-main",
 		Environment: int32(domain.EnvironmentBacktest),
 		Description: "simulation",
 	})
-	if status.Code(err) != codes.Internal {
-		t.Fatalf("CreateAccount error = %v, want Internal", err)
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
 	}
-	if repo.createdAccount.Name != "" || len(repo.createdVenues) != 0 || repo.state.AccountID != 0 || len(repo.venueStates) != 0 {
-		t.Fatalf("synthetic key failure must not write state: account=%+v venues=%+v state=%+v venue_states=%+v",
+	if resp.GetAccountId() == 0 || repo.createdAccount.Name != "backtest-main" {
+		t.Fatalf("account was not persisted: resp=%+v account=%+v", resp, repo.createdAccount)
+	}
+	if len(repo.createdVenues) != 0 || repo.state.AccountID != 0 || len(repo.venueStates) != 0 {
+		t.Fatalf("CreateAccount must not write venue state: account=%+v venues=%+v state=%+v venue_states=%+v",
 			repo.createdAccount, repo.createdVenues, repo.state, repo.venueStates)
 	}
 }
@@ -1260,6 +1268,154 @@ func TestPreflightStrategySessionSymbolPreflightSucceedsWhenRulesContainSymbol(t
 		if issue.GetCode() == "symbol_rules_missing" {
 			t.Fatalf("unexpected symbol_rules_missing issue: %+v", issue)
 		}
+	}
+}
+
+func TestPreflightStrategySessionSetsRequestedFuturesLeverage(t *testing.T) {
+	accountID := int64(11)
+	creds, err := credential.NewManager("12345678901234567890123456789012", "test-v1")
+	if err != nil {
+		t.Fatalf("credential manager: %v", err)
+	}
+	encrypted, err := creds.Encrypt(`{"api_secret":"secret-1"}`)
+	if err != nil {
+		t.Fatalf("encrypt credential: %v", err)
+	}
+	repo := &stubRepo{
+		account: domain.Account{
+			AccountID:   accountID,
+			UserID:      serviceTestUserID,
+			Environment: domain.EnvironmentDemo,
+			Status:      domain.AccountStatusActive,
+		},
+		venues: []domain.Venue{{
+			VenueID:        22,
+			UserID:         serviceTestUserID,
+			AccountID:      &accountID,
+			Environment:    domain.EnvironmentDemo,
+			Exchange:       domain.ExchangeBinance,
+			Market:         domain.MarketPerpetualFutures,
+			Status:         domain.VenueStatusActive,
+			APIKey:         "api-key-1",
+			MarginMode:     domain.MarginModeCross,
+			PositionMode:   domain.PositionModeOneWay,
+			CredentialInfo: encrypted,
+		}},
+	}
+	leverage := &preflightLeverageManager{currentLeverage: 5}
+	registry := adapter.NewRegistry()
+	registry.Register(adapter.Route{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketPerpetualFutures,
+	}, preflightFactory{
+		credentialValidator: preflightCredentialValidator{},
+		symbolRulesReader: preflightSymbolRulesReader{rules: adapter.SymbolRules{
+			Symbols: []adapter.SymbolRule{{Symbol: "ETHUSDT"}},
+		}},
+		leverageManager: leverage,
+	})
+	svc := NewAccountGRPCService(repo, nil, nil, nil, WithCredentialManager(creds), WithExchangeRegistry(registry))
+
+	resp, err := svc.PreflightStrategySession(context.Background(), &accountv1.PreflightStrategySessionRequest{
+		UserId:    serviceTestUserID,
+		AccountId: accountID,
+		Leverage:  1,
+		RequiredRoutes: []*accountv1.RequiredRoute{{
+			Exchange: int32(domain.ExchangeBinance),
+			Market:   int32(domain.MarketPerpetualFutures),
+		}},
+		RequiredSymbols: []*accountv1.RequiredSymbol{{
+			Exchange: int32(domain.ExchangeBinance),
+			Market:   int32(domain.MarketPerpetualFutures),
+			Symbol:   "ethusdt",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	if !resp.GetOk() {
+		t.Fatalf("preflight ok = false, issues = %+v", resp.GetIssues())
+	}
+	if len(leverage.getCalls) != 1 {
+		t.Fatalf("GetFuturesLeverage calls = %d, want 1", len(leverage.getCalls))
+	}
+	if len(leverage.setCalls) != 1 {
+		t.Fatalf("SetFuturesLeverage calls = %d, want 1", len(leverage.setCalls))
+	}
+	if got := leverage.setCalls[0]; got.Symbol != "ETHUSDT" || got.Leverage != 1 || got.VenueID != 22 {
+		t.Fatalf("SetFuturesLeverage request = %+v, want ETHUSDT 1x venue 22", got)
+	}
+}
+
+func TestPreflightStrategySessionReportsLeverageSetFailure(t *testing.T) {
+	accountID := int64(11)
+	creds, err := credential.NewManager("12345678901234567890123456789012", "test-v1")
+	if err != nil {
+		t.Fatalf("credential manager: %v", err)
+	}
+	encrypted, err := creds.Encrypt(`{"api_secret":"secret-1"}`)
+	if err != nil {
+		t.Fatalf("encrypt credential: %v", err)
+	}
+	repo := &stubRepo{
+		account: domain.Account{
+			AccountID:   accountID,
+			UserID:      serviceTestUserID,
+			Environment: domain.EnvironmentDemo,
+			Status:      domain.AccountStatusActive,
+		},
+		venues: []domain.Venue{{
+			VenueID:        22,
+			UserID:         serviceTestUserID,
+			AccountID:      &accountID,
+			Environment:    domain.EnvironmentDemo,
+			Exchange:       domain.ExchangeBinance,
+			Market:         domain.MarketPerpetualFutures,
+			Status:         domain.VenueStatusActive,
+			APIKey:         "api-key-1",
+			MarginMode:     domain.MarginModeCross,
+			PositionMode:   domain.PositionModeOneWay,
+			CredentialInfo: encrypted,
+		}},
+	}
+	leverage := &preflightLeverageManager{currentLeverage: 5, setErr: errors.New("binance rejected leverage")}
+	registry := adapter.NewRegistry()
+	registry.Register(adapter.Route{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketPerpetualFutures,
+	}, preflightFactory{
+		credentialValidator: preflightCredentialValidator{},
+		symbolRulesReader: preflightSymbolRulesReader{rules: adapter.SymbolRules{
+			Symbols: []adapter.SymbolRule{{Symbol: "ETHUSDT"}},
+		}},
+		leverageManager: leverage,
+	})
+	svc := NewAccountGRPCService(repo, nil, nil, nil, WithCredentialManager(creds), WithExchangeRegistry(registry))
+
+	resp, err := svc.PreflightStrategySession(context.Background(), &accountv1.PreflightStrategySessionRequest{
+		UserId:    serviceTestUserID,
+		AccountId: accountID,
+		Leverage:  1,
+		RequiredSymbols: []*accountv1.RequiredSymbol{{
+			Exchange: int32(domain.ExchangeBinance),
+			Market:   int32(domain.MarketPerpetualFutures),
+			Symbol:   "ethusdt",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	if resp.GetOk() {
+		t.Fatal("preflight ok = true, want false")
+	}
+	issue := findPreflightIssue(resp.GetIssues(), "LEVERAGE_SET_FAILED")
+	if issue == nil {
+		t.Fatalf("LEVERAGE_SET_FAILED issue not found: %+v", resp.GetIssues())
+	}
+	if !strings.Contains(issue.GetMessage(), "Failed to set ETHUSDT leverage to 1x") {
+		t.Fatalf("leverage issue message = %q", issue.GetMessage())
 	}
 }
 

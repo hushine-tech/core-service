@@ -52,6 +52,18 @@ func (r *Registry) SymbolRulesReader(route Route) (SymbolRulesReader, error) {
 	return factory.SymbolRulesReader()
 }
 
+func (r *Registry) FuturesLeverageManager(route Route) (FuturesLeverageManager, error) {
+	factory, err := r.factory(route)
+	if err != nil {
+		return nil, err
+	}
+	leverageFactory, ok := factory.(FuturesLeverageManagerFactory)
+	if !ok {
+		return nil, CapabilityUnsupported("futures_leverage_manager")
+	}
+	return leverageFactory.FuturesLeverageManager()
+}
+
 func (r *Registry) OrderExecutor(route Route) (OrderExecutor, error) {
 	factory, err := r.factory(route)
 	if err != nil {

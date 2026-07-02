@@ -286,6 +286,50 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	}
 }
 
+func TestBinanceFactoryAccountSnapshotReaderUsesMockServer(t *testing.T) {
+	mock := mockserver.New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	route := adapter.Route{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketPerpetualFutures,
+	}
+	factory := NewFactoryWithEndpoints(route, logger.Instance(), Endpoints{
+		RESTBaseURL: server.URL,
+		WSBaseURL:   "ws" + strings.TrimPrefix(server.URL, "http"),
+	})
+	reader, err := factory.AccountSnapshotReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := reader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
+		UserID:    42,
+		AccountID: 7,
+		VenueID:   3,
+		Symbols:   []string{"ETHUSDT"},
+		Credential: adapter.ParsedCredential{Metadata: map[string]string{
+			"api_key":    "key",
+			"api_secret": "secret",
+		}},
+	})
+	if err != nil {
+		t.Fatalf("ReadPortfolioSnapshot() error = %v", err)
+	}
+	if snapshot.WalletBalance != 5000 || snapshot.AvailableBalance != 5000 {
+		t.Fatalf("snapshot balances = wallet:%v available:%v, want 5000/5000", snapshot.WalletBalance, snapshot.AvailableBalance)
+	}
+	if snapshot.OnlineInfo == nil || len(snapshot.OnlineInfo.Futures.RiskMetadata) != 1 {
+		t.Fatalf("risk metadata = %+v, want ETHUSDT metadata", snapshot.OnlineInfo)
+	}
+	meta := snapshot.OnlineInfo.Futures.RiskMetadata[0]
+	if meta.Symbol != "ETHUSDT" || meta.ConfiguredLeverage != 1 || meta.TickSize != 0.01 || meta.StepSize != 0.001 {
+		t.Fatalf("metadata = %+v, want ETHUSDT leverage/tick/step from mockserver", meta)
+	}
+}
+
 func waitForSubscribers(t *testing.T, mock *mockserver.Server, want int) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)

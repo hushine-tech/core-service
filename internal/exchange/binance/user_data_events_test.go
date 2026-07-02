@@ -109,6 +109,41 @@ func TestParseFuturesUserDataOrderEventTrade(t *testing.T) {
 	}
 }
 
+func TestParseFuturesUserDataOrderEventLiquidation(t *testing.T) {
+	event, err := ParseFuturesUserDataOrderEvent([]byte(`{
+		"e": "ORDER_TRADE_UPDATE",
+		"E": 1710000000456,
+		"o": {
+			"s": "ETHUSDT",
+			"c": "autoclose-1710000000",
+			"S": "SELL",
+			"ps": "BOTH",
+			"o": "MARKET",
+			"f": "GTC",
+			"x": "CALCULATED",
+			"X": "FILLED",
+			"i": 123456789,
+			"t": 67890,
+			"l": "0.2",
+			"L": "3100",
+			"z": "0.2",
+			"n": "0.04",
+			"N": "USDT",
+			"R": true
+		}
+	}`))
+	if err != nil {
+		t.Fatalf("ParseFuturesUserDataOrderEvent: %v", err)
+	}
+
+	if !event.Liquidation || event.LiquidationReason != "AUTO_CLOSE" {
+		t.Fatalf("liquidation flags = (%v, %q), want (true, AUTO_CLOSE)", event.Liquidation, event.LiquidationReason)
+	}
+	if event.ExecutionType != "CALCULATED" || event.ClientOrderID != "autoclose-1710000000" {
+		t.Fatalf("event = %+v", event)
+	}
+}
+
 func TestUserDataStreamParserDispatchesByMarket(t *testing.T) {
 	spot, err := NewUserDataStreamParser(domain.MarketSpot).ParseOrderEvent([]byte(`{
 		"e": "executionReport",

@@ -282,6 +282,76 @@ func TestCompare_AdvisoryRecordedButNotGated(t *testing.T) {
 	}
 }
 
+func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
+	// Runtime event snapshots and exchange snapshots can observe different
+	// mark prices around the same order lifecycle event. Since mark_price is
+	// advisory, the derived UPnL fields must also be advisory; otherwise a
+	// normal price tick can turn reconciliation soft-failed even when position
+	// structure and margin state match.
+	exchange := domain.OnlineAccountInfo{
+		Environment: domain.EnvironmentDemo,
+		Futures: domain.FuturesWallet{
+			WalletBalance:               1000,
+			AvailableBalance:            995,
+			MarginBalance:               999.91873,
+			TotalMarginBalance:          999.91873,
+			UnrealizedPnl:               -0.08127,
+			TotalUnrealizedPnl:          -0.08127,
+			TotalPositionInitialMargin:  5,
+			TotalOpenOrderInitialMargin: 0,
+			TotalMaintMargin:            0.4,
+			Positions: []domain.FuturesPosition{
+				withPosition("ETHUSDT", "BOTH", -0.027, 1723.49, 1726.49492248, -0.0811329, 5, 0.4, 4000),
+			},
+			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("ETHUSDT", 0.01, 0.001)},
+		},
+	}
+	local := exchange
+	local.Futures.MarginBalance = 1000
+	local.Futures.TotalMarginBalance = 1000
+	local.Futures.UnrealizedPnl = 0
+	local.Futures.TotalUnrealizedPnl = 0
+	local.Futures.Positions[0].MarkPrice = 1723.49
+	local.Futures.Positions[0].UnrealizedPnl = 0
+
+	res := Compare(local, exchange, testThresholds())
+
+	if !res.HardPass {
+		t.Fatalf("mark-derived UPnL drift must not affect HardPass: diffs=%+v", res.FieldDiffs)
+	}
+	if !res.SoftPass {
+		t.Fatalf("mark-derived UPnL drift must not affect SoftPass: diffs=%+v advisory=%+v",
+			res.FieldDiffs, res.AdvisoryDiffs)
+	}
+
+	wantAdvisory := map[string]bool{
+		"futures.unrealized_pnl":                    false,
+		"futures.total_unrealized_pnl":              false,
+		"futures.positions[ETHUSDT].unrealized_pnl": false,
+		"futures.positions[ETHUSDT].mark_price":     false,
+	}
+	for _, d := range res.AdvisoryDiffs {
+		if _, ok := wantAdvisory[d.Field]; ok {
+			wantAdvisory[d.Field] = true
+			if d.Severity != domain.FieldDiffAdvisory {
+				t.Fatalf("%s severity = %s, want advisory", d.Field, d.Severity)
+			}
+		}
+	}
+	for field, found := range wantAdvisory {
+		if !found {
+			t.Fatalf("expected %s in advisory diffs; got %+v", field, res.AdvisoryDiffs)
+		}
+	}
+	for _, d := range res.FieldDiffs {
+		if d.Field == "futures.unrealized_pnl" ||
+			d.Field == "futures.total_unrealized_pnl" ||
+			d.Field == "futures.positions[ETHUSDT].unrealized_pnl" {
+			t.Fatalf("%s must be advisory, not field diff: %+v", d.Field, d)
+		}
+	}
+}
+
 func TestCompare_PositionQtyUsesCanonicalField(t *testing.T) {
 	exchange := domain.OnlineAccountInfo{
 		Environment: domain.EnvironmentDemo,

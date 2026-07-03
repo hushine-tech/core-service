@@ -36,6 +36,14 @@ type SessionListFilter struct {
 	Offset            int
 }
 
+type StrategyIndicatorChunkFilter struct {
+	SessionID     string
+	StreamKey     string
+	IndicatorKeys []string
+	StartTimeMS   int64
+	EndTimeMS     int64
+}
+
 // Repository is the unified data access interface for core-service.
 type Repository interface {
 	// User management
@@ -84,6 +92,9 @@ type Repository interface {
 	ListSessionsPage(ctx context.Context, filter SessionListFilter) ([]domain.StrategySession, PageMeta, error)
 	ListRunningSessions(ctx context.Context, runtimeID string) ([]domain.StrategySession, error)
 	MarkRuntimeSessionsRecoverable(ctx context.Context, runtimeID string, errMsg string) (int64, error)
+	SaveStrategyIndicators(ctx context.Context, sessionID string, defs []domain.StrategyIndicatorDefinition, chunks []domain.StrategyIndicatorChunk) (int, int, error)
+	ListStrategyIndicatorDefinitions(ctx context.Context, sessionID, streamKey string) ([]domain.StrategyIndicatorDefinition, error)
+	ListStrategyIndicatorChunks(ctx context.Context, filter StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error)
 	// ListSessionSnapshots returns up to ``limit`` snapshots for a session,
 	// ordered ``time DESC`` (newest first). ``offset`` supports offset-based
 	// paging. See ``paginate-session-detail-lists`` — repository fetches

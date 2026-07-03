@@ -1450,6 +1450,144 @@ func (r *TimescaleRepository) MarkRuntimeSessionsRecoverable(ctx context.Context
 	return n, nil
 }
 
+func (r *TimescaleRepository) SaveStrategyIndicators(ctx context.Context, sessionID string, defs []domain.StrategyIndicatorDefinition, chunks []domain.StrategyIndicatorChunk) (int, int, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	defsSaved := 0
+	for _, def := range defs {
+		if def.SessionID == "" {
+			def.SessionID = sessionID
+		}
+		if def.ConfigJSON == "" {
+			def.ConfigJSON = "{}"
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO strategy_indicator_definitions
+(session_id, strategy_id, stream_key, indicator_key, name, type, pane, color, unit, description, config_json, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,NOW())
+ON CONFLICT (session_id, stream_key, indicator_key) DO UPDATE SET
+  strategy_id=EXCLUDED.strategy_id,
+  name=EXCLUDED.name,
+  type=EXCLUDED.type,
+  pane=EXCLUDED.pane,
+  color=EXCLUDED.color,
+  unit=EXCLUDED.unit,
+  description=EXCLUDED.description,
+  config_json=EXCLUDED.config_json,
+  updated_at=NOW()`,
+			def.SessionID, def.StrategyID, def.StreamKey, def.IndicatorKey, def.Name, def.Type,
+			def.Pane, def.Color, def.Unit, def.Description, def.ConfigJSON,
+		); err != nil {
+			return 0, 0, err
+		}
+		defsSaved++
+	}
+
+	chunksSaved := 0
+	for _, chunk := range chunks {
+		if chunk.SessionID == "" {
+			chunk.SessionID = sessionID
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO strategy_indicator_chunks
+(session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,NOW())
+ON CONFLICT (session_id, stream_key, indicator_key, chunk_index) DO UPDATE SET
+  start_time_ms=EXCLUDED.start_time_ms,
+  end_time_ms=EXCLUDED.end_time_ms,
+  interval_ms=EXCLUDED.interval_ms,
+  count=EXCLUDED.count,
+  values_json=EXCLUDED.values_json,
+  updated_at=NOW()`,
+			chunk.SessionID, chunk.StreamKey, chunk.IndicatorKey, chunk.ChunkIndex,
+			chunk.StartTimeMS, chunk.EndTimeMS, chunk.IntervalMS, chunk.Count, chunk.ValuesJSON,
+		); err != nil {
+			return 0, 0, err
+		}
+		chunksSaved++
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return defsSaved, chunksSaved, nil
+}
+
+func (r *TimescaleRepository) ListStrategyIndicatorDefinitions(ctx context.Context, sessionID, streamKey string) ([]domain.StrategyIndicatorDefinition, error) {
+	query := `
+SELECT session_id, strategy_id, stream_key, indicator_key, name, type, pane, color, unit, description, config_json::text
+FROM strategy_indicator_definitions
+WHERE session_id = $1`
+	args := []any{sessionID}
+	if strings.TrimSpace(streamKey) != "" {
+		args = append(args, streamKey)
+		query += fmt.Sprintf(" AND stream_key = $%d", len(args))
+	}
+	query += " ORDER BY stream_key, indicator_key"
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.StrategyIndicatorDefinition
+	for rows.Next() {
+		var item domain.StrategyIndicatorDefinition
+		if err := rows.Scan(
+			&item.SessionID, &item.StrategyID, &item.StreamKey, &item.IndicatorKey,
+			&item.Name, &item.Type, &item.Pane, &item.Color, &item.Unit, &item.Description, &item.ConfigJSON,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *TimescaleRepository) ListStrategyIndicatorChunks(ctx context.Context, filter StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error) {
+	query := `
+SELECT session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json::text
+FROM strategy_indicator_chunks
+WHERE session_id = $1 AND stream_key = $2 AND end_time_ms >= $3 AND start_time_ms <= $4`
+	args := []any{filter.SessionID, filter.StreamKey, filter.StartTimeMS, filter.EndTimeMS}
+	keys := make([]string, 0, len(filter.IndicatorKeys))
+	for _, key := range filter.IndicatorKeys {
+		key = strings.TrimSpace(key)
+		if key != "" {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) > 0 {
+		placeholders := make([]string, 0, len(keys))
+		for _, key := range keys {
+			args = append(args, key)
+			placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
+		}
+		query += " AND indicator_key IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	query += " ORDER BY indicator_key, chunk_index"
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.StrategyIndicatorChunk
+	for rows.Next() {
+		var item domain.StrategyIndicatorChunk
+		if err := rows.Scan(
+			&item.SessionID, &item.StreamKey, &item.IndicatorKey, &item.ChunkIndex,
+			&item.StartTimeMS, &item.EndTimeMS, &item.IntervalMS, &item.Count, &item.ValuesJSON,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 func (r *TimescaleRepository) ListSessionSnapshots(
 	ctx context.Context,
 	sessionID string,

@@ -3320,6 +3320,220 @@ func (s *AccountGRPCService) GetSessionReconciliationSummary(ctx context.Context
 	}, nil
 }
 
+func (s *AccountGRPCService) SaveStrategyIndicators(ctx context.Context, req *accountv1.SaveStrategyIndicatorsRequest) (*accountv1.SaveStrategyIndicatorsResponse, error) {
+	session, sessionID, err := s.requireStrategyIndicatorSession(ctx, req.GetSessionId(), req.GetUserId())
+	if err != nil {
+		return nil, err
+	}
+	defs, err := strategyIndicatorDefinitionsFromProto(sessionID, session.StrategyID, req.GetDefinitions())
+	if err != nil {
+		return nil, err
+	}
+	chunks, err := strategyIndicatorChunksFromProto(sessionID, req.GetChunks())
+	if err != nil {
+		return nil, err
+	}
+	defsSaved, chunksSaved, err := s.repo.SaveStrategyIndicators(ctx, sessionID, defs, chunks)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	return &accountv1.SaveStrategyIndicatorsResponse{
+		DefinitionsSaved: int32(defsSaved),
+		ChunksSaved:      int32(chunksSaved),
+	}, nil
+}
+
+func (s *AccountGRPCService) ListStrategyIndicators(ctx context.Context, req *accountv1.ListStrategyIndicatorsRequest) (*accountv1.ListStrategyIndicatorsResponse, error) {
+	_, sessionID, err := s.requireStrategyIndicatorSession(ctx, req.GetSessionId(), req.GetUserId())
+	if err != nil {
+		return nil, err
+	}
+	defs, err := s.repo.ListStrategyIndicatorDefinitions(ctx, sessionID, strings.TrimSpace(req.GetStreamKey()))
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	out := make([]*accountv1.StrategyIndicatorDefinition, 0, len(defs))
+	for _, def := range defs {
+		out = append(out, strategyIndicatorDefinitionToProto(def))
+	}
+	return &accountv1.ListStrategyIndicatorsResponse{Definitions: out}, nil
+}
+
+func (s *AccountGRPCService) ListStrategyIndicatorChunks(ctx context.Context, req *accountv1.ListStrategyIndicatorChunksRequest) (*accountv1.ListStrategyIndicatorChunksResponse, error) {
+	_, sessionID, err := s.requireStrategyIndicatorSession(ctx, req.GetSessionId(), req.GetUserId())
+	if err != nil {
+		return nil, err
+	}
+	streamKey := strings.TrimSpace(req.GetStreamKey())
+	if streamKey == "" {
+		return nil, status.Error(codes.InvalidArgument, "stream_key is required")
+	}
+	if req.GetStartTimeMs() <= 0 || req.GetEndTimeMs() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "start_time_ms and end_time_ms are required")
+	}
+	if req.GetEndTimeMs() < req.GetStartTimeMs() {
+		return nil, status.Error(codes.InvalidArgument, "end_time_ms must be greater than or equal to start_time_ms")
+	}
+	chunks, err := s.repo.ListStrategyIndicatorChunks(ctx, repository.StrategyIndicatorChunkFilter{
+		SessionID:     sessionID,
+		StreamKey:     streamKey,
+		IndicatorKeys: trimNonEmptyStrings(req.GetIndicatorKeys()),
+		StartTimeMS:   req.GetStartTimeMs(),
+		EndTimeMS:     req.GetEndTimeMs(),
+	})
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	out := make([]*accountv1.StrategyIndicatorChunk, 0, len(chunks))
+	for _, chunk := range chunks {
+		out = append(out, strategyIndicatorChunkToProto(chunk))
+	}
+	return &accountv1.ListStrategyIndicatorChunksResponse{Chunks: out}, nil
+}
+
+func (s *AccountGRPCService) requireStrategyIndicatorSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, string, error) {
+	if err := requireUserID(userID); err != nil {
+		return domain.StrategySession{}, "", err
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return domain.StrategySession{}, "", status.Error(codes.InvalidArgument, "session_id is required")
+	}
+	session, err := s.repo.GetSession(ctx, sessionID, userID)
+	if err != nil {
+		return domain.StrategySession{}, "", mapRepoErr(err)
+	}
+	return session, sessionID, nil
+}
+
+func strategyIndicatorDefinitionsFromProto(sessionID string, strategyID int64, in []*accountv1.StrategyIndicatorDefinition) ([]domain.StrategyIndicatorDefinition, error) {
+	out := make([]domain.StrategyIndicatorDefinition, 0, len(in))
+	for i, def := range in {
+		if def == nil {
+			return nil, status.Errorf(codes.InvalidArgument, "definition[%d] is required", i)
+		}
+		streamKey := strings.TrimSpace(def.GetStreamKey())
+		indicatorKey := strings.TrimSpace(def.GetIndicatorKey())
+		indicatorType := strings.TrimSpace(def.GetType())
+		pane := strings.TrimSpace(def.GetPane())
+		if streamKey == "" || indicatorKey == "" || indicatorType == "" || pane == "" {
+			return nil, status.Errorf(codes.InvalidArgument, "definition[%d] stream_key, indicator_key, type, and pane are required", i)
+		}
+		switch indicatorType {
+		case "line", "histogram", "marker":
+		default:
+			return nil, status.Errorf(codes.InvalidArgument, "definition[%d] type is invalid", i)
+		}
+		configJSON := strings.TrimSpace(def.GetConfigJson())
+		if configJSON == "" {
+			configJSON = "{}"
+		}
+		if !json.Valid([]byte(configJSON)) {
+			return nil, status.Errorf(codes.InvalidArgument, "definition[%d] config_json must be valid JSON", i)
+		}
+		out = append(out, domain.StrategyIndicatorDefinition{
+			SessionID:    sessionID,
+			StrategyID:   strategyID,
+			StreamKey:    streamKey,
+			IndicatorKey: indicatorKey,
+			Name:         strings.TrimSpace(def.GetName()),
+			Type:         indicatorType,
+			Pane:         pane,
+			Color:        strings.TrimSpace(def.GetColor()),
+			Unit:         strings.TrimSpace(def.GetUnit()),
+			Description:  strings.TrimSpace(def.GetDescription()),
+			ConfigJSON:   configJSON,
+		})
+	}
+	return out, nil
+}
+
+func strategyIndicatorChunksFromProto(sessionID string, in []*accountv1.StrategyIndicatorChunk) ([]domain.StrategyIndicatorChunk, error) {
+	out := make([]domain.StrategyIndicatorChunk, 0, len(in))
+	for i, chunk := range in {
+		if chunk == nil {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] is required", i)
+		}
+		streamKey := strings.TrimSpace(chunk.GetStreamKey())
+		indicatorKey := strings.TrimSpace(chunk.GetIndicatorKey())
+		valuesJSON := strings.TrimSpace(chunk.GetValuesJson())
+		if streamKey == "" || indicatorKey == "" {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] stream_key and indicator_key are required", i)
+		}
+		if chunk.GetChunkIndex() < 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] chunk_index must be non-negative", i)
+		}
+		if chunk.GetStartTimeMs() <= 0 || chunk.GetEndTimeMs() <= 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] start_time_ms and end_time_ms are required", i)
+		}
+		if chunk.GetEndTimeMs() < chunk.GetStartTimeMs() {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] end_time_ms must be greater than or equal to start_time_ms", i)
+		}
+		if chunk.GetIntervalMs() <= 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] interval_ms is required", i)
+		}
+		if chunk.GetCount() < 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] count must be non-negative", i)
+		}
+		if valuesJSON == "" || !json.Valid([]byte(valuesJSON)) {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] values_json must be valid JSON", i)
+		}
+		out = append(out, domain.StrategyIndicatorChunk{
+			SessionID:    sessionID,
+			StreamKey:    streamKey,
+			IndicatorKey: indicatorKey,
+			ChunkIndex:   int(chunk.GetChunkIndex()),
+			StartTimeMS:  chunk.GetStartTimeMs(),
+			EndTimeMS:    chunk.GetEndTimeMs(),
+			IntervalMS:   chunk.GetIntervalMs(),
+			Count:        int(chunk.GetCount()),
+			ValuesJSON:   valuesJSON,
+		})
+	}
+	return out, nil
+}
+
+func strategyIndicatorDefinitionToProto(def domain.StrategyIndicatorDefinition) *accountv1.StrategyIndicatorDefinition {
+	return &accountv1.StrategyIndicatorDefinition{
+		SessionId:    def.SessionID,
+		StrategyId:   def.StrategyID,
+		StreamKey:    def.StreamKey,
+		IndicatorKey: def.IndicatorKey,
+		Name:         def.Name,
+		Type:         def.Type,
+		Pane:         def.Pane,
+		Color:        def.Color,
+		Unit:         def.Unit,
+		Description:  def.Description,
+		ConfigJson:   def.ConfigJSON,
+	}
+}
+
+func strategyIndicatorChunkToProto(chunk domain.StrategyIndicatorChunk) *accountv1.StrategyIndicatorChunk {
+	return &accountv1.StrategyIndicatorChunk{
+		SessionId:    chunk.SessionID,
+		StreamKey:    chunk.StreamKey,
+		IndicatorKey: chunk.IndicatorKey,
+		ChunkIndex:   int32(chunk.ChunkIndex),
+		StartTimeMs:  chunk.StartTimeMS,
+		EndTimeMs:    chunk.EndTimeMS,
+		IntervalMs:   chunk.IntervalMS,
+		Count:        int32(chunk.Count),
+		ValuesJson:   chunk.ValuesJSON,
+	}
+}
+
+func trimNonEmptyStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, item := range in {
+		item = strings.TrimSpace(item)
+		if item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 func toProtoFieldDiff(diff domain.FieldDiff) *accountv1.FieldDiffEntry {
 	thresholdJSON := ""
 	if diff.Threshold != nil {

@@ -35,6 +35,8 @@ type stubRepo struct {
 	venueStates          map[int64]domain.OnlineAccountInfo
 	reconciliationRuns   []domain.ReconciliationRun
 	sessionSnapshots     []domain.SnapshotRow
+	indicatorDefinitions []domain.StrategyIndicatorDefinition
+	indicatorChunks      []domain.StrategyIndicatorChunk
 	notificationSettings domain.NotificationSettings
 	notificationChannel  domain.NotificationChannel
 	notificationPlan     domain.NotificationPlan
@@ -490,6 +492,46 @@ func (s *stubRepo) ListRunningSessions(_ context.Context, _ string) ([]domain.St
 }
 func (s *stubRepo) MarkRuntimeSessionsRecoverable(_ context.Context, _ string, _ string) (int64, error) {
 	return 0, errors.New("not implemented")
+}
+func (s *stubRepo) SaveStrategyIndicators(_ context.Context, _ string, defs []domain.StrategyIndicatorDefinition, chunks []domain.StrategyIndicatorChunk) (int, int, error) {
+	s.indicatorDefinitions = append([]domain.StrategyIndicatorDefinition(nil), defs...)
+	s.indicatorChunks = append([]domain.StrategyIndicatorChunk(nil), chunks...)
+	return len(defs), len(chunks), nil
+}
+func (s *stubRepo) ListStrategyIndicatorDefinitions(_ context.Context, _ string, streamKey string) ([]domain.StrategyIndicatorDefinition, error) {
+	out := make([]domain.StrategyIndicatorDefinition, 0, len(s.indicatorDefinitions))
+	for _, item := range s.indicatorDefinitions {
+		if streamKey != "" && item.StreamKey != streamKey {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+func (s *stubRepo) ListStrategyIndicatorChunks(_ context.Context, filter repository.StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error) {
+	out := make([]domain.StrategyIndicatorChunk, 0, len(s.indicatorChunks))
+	for _, item := range s.indicatorChunks {
+		if filter.StreamKey != "" && item.StreamKey != filter.StreamKey {
+			continue
+		}
+		if item.EndTimeMS < filter.StartTimeMS || item.StartTimeMS > filter.EndTimeMS {
+			continue
+		}
+		if len(filter.IndicatorKeys) > 0 {
+			matched := false
+			for _, key := range filter.IndicatorKeys {
+				if item.IndicatorKey == key {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		out = append(out, item)
+	}
+	return out, nil
 }
 func (s *stubRepo) ListAccountStrategies(_ context.Context, _ int64) ([]domain.AccountStrategy, error) {
 	return nil, errors.New("not implemented")

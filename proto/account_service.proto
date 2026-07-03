@@ -122,6 +122,15 @@ service AccountService {
   // SessionDetailPage 用它驱动顶部 tile，而不是依赖当前页计数。
   rpc GetSessionReconciliationSummary(GetSessionReconciliationSummaryRequest) returns (GetSessionReconciliationSummaryResponse);
 
+  // 保存 strategy runtime 输出的 session 级自定义指标声明和 chunk 数据。
+  rpc SaveStrategyIndicators(SaveStrategyIndicatorsRequest) returns (SaveStrategyIndicatorsResponse);
+
+  // 列出 session 自定义指标声明。
+  rpc ListStrategyIndicators(ListStrategyIndicatorsRequest) returns (ListStrategyIndicatorsResponse);
+
+  // 按时间窗口列出 session 自定义指标 chunk。
+  rpc ListStrategyIndicatorChunks(ListStrategyIndicatorChunksRequest) returns (ListStrategyIndicatorChunksResponse);
+
   // ── 通知管理（Notification Management）────────────────────────────────────
 
   // 获取当前用户通知偏好、plan 权限、Telegram 绑定状态和 bot 用户名。
@@ -891,6 +900,67 @@ message SnapshotEntry {
   string spot_json = 8;
   string session_id = 9;
   int64 strategy_id = 10;
+}
+
+message StrategyIndicatorDefinition {
+  string session_id = 1;
+  int64 strategy_id = 2;
+  string stream_key = 3;
+  string indicator_key = 4;
+  string name = 5;
+  string type = 6;
+  string pane = 7;
+  string color = 8;
+  string unit = 9;
+  string description = 10;
+  string config_json = 11;
+}
+
+message StrategyIndicatorChunk {
+  string session_id = 1;
+  string stream_key = 2;
+  string indicator_key = 3;
+  int32 chunk_index = 4;
+  int64 start_time_ms = 5;
+  int64 end_time_ms = 6;
+  int64 interval_ms = 7;
+  int32 count = 8;
+  string values_json = 9;
+}
+
+message SaveStrategyIndicatorsRequest {
+  string session_id = 1;
+  repeated StrategyIndicatorDefinition definitions = 2;
+  repeated StrategyIndicatorChunk chunks = 3;
+  int64 user_id = 100;
+}
+
+message SaveStrategyIndicatorsResponse {
+  int32 definitions_saved = 1;
+  int32 chunks_saved = 2;
+}
+
+message ListStrategyIndicatorsRequest {
+  string session_id = 1;
+  string stream_key = 2;
+  int64 user_id = 100;
+}
+
+message ListStrategyIndicatorsResponse {
+  repeated StrategyIndicatorDefinition definitions = 1;
+}
+
+message ListStrategyIndicatorChunksRequest {
+  string session_id = 1;
+  string stream_key = 2;
+  repeated string indicator_keys = 3;
+  int64 start_time_ms = 4;
+  int64 end_time_ms = 5;
+  int64 user_id = 100;
+}
+
+message ListStrategyIndicatorChunksResponse {
+  repeated StrategyIndicatorChunk chunks = 1;
 }
 
 message ListReconciliationRunsRequest {

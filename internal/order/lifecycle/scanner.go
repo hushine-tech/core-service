@@ -12,7 +12,7 @@ var ErrRecoveryCancellerUnavailable = errors.New("order recovery canceller unava
 
 type OpenOrder struct {
 	SessionID          string
-	AccountID          int64
+	PortfolioID          int64
 	VenueID            int64
 	Environment        int32
 	Exchange           int32
@@ -196,7 +196,7 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 	}
 	terminal := Event{
 		SessionID:       order.SessionID,
-		AccountID:       order.AccountID,
+		PortfolioID:       order.PortfolioID,
 		VenueID:         order.VenueID,
 		Environment:     order.Environment,
 		Exchange:        order.Exchange,
@@ -275,7 +275,7 @@ func (s *Scanner) writeFillEvents(ctx context.Context, order OpenOrder, state Or
 		}
 		event := Event{
 			SessionID:       order.SessionID,
-			AccountID:       order.AccountID,
+			PortfolioID:       order.PortfolioID,
 			VenueID:         order.VenueID,
 			Environment:     order.Environment,
 			Exchange:        order.Exchange,
@@ -311,7 +311,7 @@ func (s *Scanner) writeTerminalEvent(ctx context.Context, order OpenOrder, state
 	}
 	terminal := Event{
 		SessionID:       order.SessionID,
-		AccountID:       order.AccountID,
+		PortfolioID:       order.PortfolioID,
 		VenueID:         order.VenueID,
 		Environment:     order.Environment,
 		Exchange:        order.Exchange,

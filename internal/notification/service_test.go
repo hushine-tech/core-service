@@ -97,6 +97,29 @@ func TestParseEventRejectsInvalidSchemaAndMissingUser(t *testing.T) {
 	}
 }
 
+func TestServiceGetSettingsUsesFreePlanWhenUserIsMissing(t *testing.T) {
+	repo := &fakeRepo{
+		settings: domain.NotificationSettings{Enabled: true, SystemEnabled: true, StrategyEnabled: true, CustomEnabled: false},
+		channel:  domain.NotificationChannel{Status: domain.NotificationChannelStatusUnbound},
+		plan:     domain.NotificationPlan{NotificationEnabled: false},
+	}
+	svc := NewService(repo, &fakeSender{}, Config{BotUsername: "hushine_bot"}, func() time.Time { return time.Unix(100, 0).UTC() })
+
+	settings, plan, channel, err := svc.GetSettings(context.Background(), 760)
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if settings.UserID != 760 {
+		t.Fatalf("settings user_id = %d, want 760", settings.UserID)
+	}
+	if plan.PlanCode != "free" {
+		t.Fatalf("plan code = %q, want free", plan.PlanCode)
+	}
+	if channel.UserID != 760 || channel.Channel != domain.NotificationChannelTelegram {
+		t.Fatalf("channel = %+v, want telegram channel for user 760", channel)
+	}
+}
+
 func TestServiceDeliverEventSendsBoundAllowedTelegram(t *testing.T) {
 	repo := &fakeRepo{
 		user:     domain.User{ID: 42, PlanCode: "pro"},
@@ -215,6 +238,38 @@ func TestServiceDeliverEventRecordsDisabledWithoutSending(t *testing.T) {
 	}
 	if repo.status != domain.NotificationDeliveryPlanDisabled {
 		t.Fatalf("status = %q, want plan_disabled", repo.status)
+	}
+}
+
+func TestServiceDeliverEventRecordsPendingBindingReasonWithoutSending(t *testing.T) {
+	repo := &fakeRepo{
+		user:     domain.User{ID: 42, PlanCode: "pro"},
+		settings: domain.NotificationSettings{UserID: 42, Enabled: true, SystemEnabled: true, StrategyEnabled: true, CustomEnabled: true},
+		channel:  domain.NotificationChannel{UserID: 42, Channel: domain.NotificationChannelTelegram, Status: domain.NotificationChannelStatusPending},
+		plan:     domain.NotificationPlan{PlanCode: "pro", NotificationEnabled: true, AllowSystem: true, AllowStrategy: true, AllowCustom: true},
+	}
+	sender := &fakeSender{}
+	svc := NewService(repo, sender, Config{BotUsername: "StrikeRichBot"}, func() time.Time { return time.Unix(100, 0).UTC() })
+
+	err := svc.DeliverEvent(context.Background(), Event{
+		SchemaVersion: 1,
+		UserID:        42,
+		Category:      CategoryStrategy,
+		EventType:     EventOrderFailed,
+		Severity:      SeverityError,
+		Message:       "Order failed",
+	})
+	if err != nil {
+		t.Fatalf("deliver event: %v", err)
+	}
+	if len(sender.sent) != 0 {
+		t.Fatalf("sent = %#v, want no message while Telegram binding is pending", sender.sent)
+	}
+	if repo.status != domain.NotificationDeliveryUnbound {
+		t.Fatalf("status = %q, want unbound", repo.status)
+	}
+	if repo.statusErr != "telegram binding is pending; send the latest bind code to @StrikeRichBot, then confirm binding" {
+		t.Fatalf("status err = %q, want pending binding guidance", repo.statusErr)
 	}
 }
 

@@ -4,12 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 func TestMockLimitBuyFillsWhenMarkTouchesPrice(t *testing.T) {
 	result, err := NewMockExecutor().Execute(context.Background(), OrderRequest{
-		AccountID:   1,
+		PortfolioID:   1,
 		Symbol:      "ETHUSDT",
 		Side:        "BUY",
 		OrderType:   "LIMIT",
@@ -17,7 +17,7 @@ func TestMockLimitBuyFillsWhenMarkTouchesPrice(t *testing.T) {
 		Qty:         0.2,
 		Price:       floatPtr(3000),
 		MarkPrice:   2999,
-	}, accountmeta.Meta{VenueID: 10, DefaultFeeRate: 0.001})
+	}, portfoliometa.Meta{VenueID: 10, DefaultFeeRate: 0.001})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestMockLimitBuyFillsWhenMarkTouchesPrice(t *testing.T) {
 
 func TestMockLimitRemainsOpenWhenMarkDoesNotTouchPrice(t *testing.T) {
 	result, err := NewMockExecutor().Execute(context.Background(), OrderRequest{
-		AccountID:   1,
+		PortfolioID:   1,
 		Symbol:      "ETHUSDT",
 		Side:        "BUY",
 		OrderType:   "LIMIT",
@@ -36,7 +36,7 @@ func TestMockLimitRemainsOpenWhenMarkDoesNotTouchPrice(t *testing.T) {
 		Qty:         0.2,
 		Price:       floatPtr(3000),
 		MarkPrice:   3001,
-	}, accountmeta.Meta{VenueID: 10, DefaultFeeRate: 0.001})
+	}, portfoliometa.Meta{VenueID: 10, DefaultFeeRate: 0.001})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}

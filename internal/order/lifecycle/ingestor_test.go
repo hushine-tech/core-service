@@ -23,7 +23,7 @@ func TestIngestorPassesDuplicateTradeToStore(t *testing.T) {
 	ingestor := NewIngestor(store)
 	event := Event{
 		SessionID:       "sess-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         10,
 		Environment:     2,
 		Exchange:        1,

@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 )
 
@@ -18,7 +18,7 @@ type MockExecutor struct{}
 
 func NewMockExecutor() *MockExecutor { return &MockExecutor{} }
 
-func (e *MockExecutor) Execute(_ context.Context, req OrderRequest, meta accountmeta.Meta) (OrderResult, error) {
+func (e *MockExecutor) Execute(_ context.Context, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
 	orderType := strings.ToUpper(strings.TrimSpace(firstNonEmpty(req.OrderType, "MARKET")))
 	if orderType == "LIMIT" {
 		return e.executeLimit(req, meta), nil
@@ -74,7 +74,7 @@ func (e *MockExecutor) Execute(_ context.Context, req OrderRequest, meta account
 	}, nil
 }
 
-func (e *MockExecutor) executeLimit(req OrderRequest, meta accountmeta.Meta) OrderResult {
+func (e *MockExecutor) executeLimit(req OrderRequest, meta portfoliometa.Meta) OrderResult {
 	exchangeOrderID := uuid.New().String()
 	side, ok := normalizeMockOrderSide(req.Side)
 	if !ok {
@@ -99,7 +99,7 @@ func (e *MockExecutor) executeLimit(req OrderRequest, meta accountmeta.Meta) Ord
 	}
 	now := time.Now().UTC()
 	result := lifecycle.MatchBacktestLimitGTC(lifecycle.BacktestLimitOrder{
-		AccountID:       req.AccountID,
+		PortfolioID:       req.PortfolioID,
 		VenueID:         meta.VenueID,
 		ExchangeOrderID: exchangeOrderID,
 		ClientOrderID:   req.ClientOrderID,
@@ -176,6 +176,6 @@ func normalizeMockOrderSide(side string) (string, bool) {
 	}
 }
 
-func (e *MockExecutor) Resolve(_ context.Context, _ RecoveryRequest, _ accountmeta.Meta) (OrderResult, error) {
+func (e *MockExecutor) Resolve(_ context.Context, _ RecoveryRequest, _ portfoliometa.Meta) (OrderResult, error) {
 	return OrderResult{}, ErrOrderNotFound
 }

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Environment is the account-level runtime environment.
+// Environment is the portfolio-level runtime environment.
 type Environment int16
 
 const (
@@ -66,11 +66,11 @@ func (m Market) String() string {
 	}
 }
 
-type AccountStatus int16
+type PortfolioStatus int16
 
 const (
-	AccountStatusActive   AccountStatus = 1
-	AccountStatusArchived AccountStatus = 2
+	PortfolioStatusActive   PortfolioStatus = 1
+	PortfolioStatusArchived PortfolioStatus = 2
 )
 
 type VenueStatus int16
@@ -103,7 +103,7 @@ var ErrInvalidVenueModes = errors.New("invalid venue margin/position modes for m
 type Venue struct {
 	VenueID               int64
 	UserID                int64
-	AccountID             *int64
+	PortfolioID             *int64
 	Exchange              Exchange
 	Market                Market
 	Environment           Environment
@@ -141,7 +141,7 @@ func (v Venue) ValidateMarketModes() error {
 type VenueEvent struct {
 	EventID    int64
 	VenueID    int64
-	AccountID  *int64
+	PortfolioID  *int64
 	UserID     int64
 	EventType  int16
 	Reason     string
@@ -152,7 +152,7 @@ type VenueEvent struct {
 type SessionVenue struct {
 	SessionID             string
 	VenueID               int64
-	AccountID             int64
+	PortfolioID             int64
 	UserID                int64
 	Exchange              Exchange
 	Market                Market
@@ -167,7 +167,7 @@ type SessionVenue struct {
 }
 
 type VenueRouteMeta struct {
-	AccountID      int64
+	PortfolioID      int64
 	VenueID        int64
 	UserID         int64
 	Environment    Environment
@@ -205,7 +205,7 @@ const (
 // StrategySession represents a single strategy execution run (backtest or live).
 type StrategySession struct {
 	SessionID       string
-	AccountID       int64
+	PortfolioID       int64
 	UserID          int64
 	StrategyID      int64
 	Environment     Environment
@@ -235,10 +235,10 @@ const (
 	SessionStatusStopFailed      = "stop_failed"
 )
 
-// SnapshotRow represents an account snapshot row (for session detail queries).
+// SnapshotRow represents an portfolio snapshot row (for session detail queries).
 type SnapshotRow struct {
 	Time             time.Time
-	AccountID        int64
+	PortfolioID        int64
 	SnapshotReason   SnapshotReason
 	TotalValue       float64
 	WalletBalance    float64
@@ -249,14 +249,14 @@ type SnapshotRow struct {
 	StrategyID       int64
 }
 
-// Account represents a registered trading account.
-type Account struct {
-	AccountID      int64         `json:"account_id"`
+// Portfolio represents a registered trading portfolio.
+type Portfolio struct {
+	PortfolioID      int64         `json:"portfolio_id"`
 	UserID         int64         `json:"user_id"`
 	Name           string        `json:"name"`
 	Description    string        `json:"description"`
 	Environment    Environment   `json:"environment"`
-	Status         AccountStatus `json:"status"`
+	Status         PortfolioStatus `json:"status"`
 	APIKey         string        `json:"api_key,omitempty"`
 	APISecret      string        `json:"api_secret,omitempty"`
 	MarginMode     string        `json:"margin_mode"`
@@ -264,7 +264,7 @@ type Account struct {
 	SlippageBps    float64       `json:"slippage_bps"`
 	DefaultFeeRate float64       `json:"default_fee_rate"`
 	CreatedAt      time.Time     `json:"created_at"`
-	// 当前钱包状态（存储在 accounts 表）
+	// 当前钱包状态（存储在 portfolios 表）
 	FuturesJSON      *FuturesWallet `json:"futures_json,omitempty"`
 	SpotJSON         *SpotWallet    `json:"spot_json,omitempty"`
 	TotalValue       float64        `json:"total_value"`
@@ -332,7 +332,7 @@ type FuturesWallet struct {
 	TotalUnrealizedPnl float64 `json:"total_unrealized_pnl,omitempty"`
 	UnrealizedPnl      float64 `json:"unrealized_pnl,omitempty"`
 	MarginBalance      float64 `json:"margin_balance,omitempty"`
-	// Phase A: Binance-standard account-level fields (additive)
+	// Phase A: Binance-standard portfolio-level fields (additive)
 	TotalMarginBalance          float64               `json:"total_margin_balance,omitempty"`
 	TotalPositionInitialMargin  float64               `json:"total_position_initial_margin,omitempty"`
 	TotalOpenOrderInitialMargin float64               `json:"total_open_order_initial_margin,omitempty"`
@@ -367,8 +367,8 @@ type SnapshotMetadata struct {
 	Version      uint64         `json:"version"`
 }
 
-type AccountSnapshot struct {
-	AccountID   int64            `json:"account_id"`
+type PortfolioSnapshot struct {
+	PortfolioID   int64            `json:"portfolio_id"`
 	Exchange    string           `json:"exchange"`
 	Environment string           `json:"environment"`
 	Futures     FuturesWallet    `json:"futures"`
@@ -398,20 +398,20 @@ type User struct {
 	PlanCode     string
 }
 
-// AccountStrategy represents a strategy mounted to an account.
-type AccountStrategy struct {
-	AccountID  int64
+// PortfolioStrategy represents a strategy mounted to an portfolio.
+type PortfolioStrategy struct {
+	PortfolioID  int64
 	StrategyID int64
 	Active     bool
 	MountedAt  time.Time
 	Strategy   Strategy
 }
 
-// OnlineAccountInfo is the unified account state returned to strategy-service.
+// OnlinePortfolioInfo is the unified portfolio state returned to strategy-service.
 // For backtest: sourced from DB (strategy_push updates).
 // For demo/live: sourced from exchange venues.
-type OnlineAccountInfo struct {
-	AccountID        int64         `json:"account_id"`
+type OnlinePortfolioInfo struct {
+	PortfolioID        int64         `json:"portfolio_id"`
 	Environment      Environment   `json:"environment"`
 	Futures          FuturesWallet `json:"futures"`
 	Spot             SpotWallet    `json:"spot"`
@@ -461,13 +461,13 @@ type FieldDiff struct {
 }
 
 // VenueWalletSnapshot is the canonical wallet state for one bound venue.
-// Reconciliation compares these first, then compares the merged account view.
+// Reconciliation compares these first, then compares the merged portfolio view.
 type VenueWalletSnapshot struct {
 	VenueID     int64             `json:"venue_id"`
 	Exchange    Exchange          `json:"exchange"`
 	Environment Environment       `json:"environment"`
 	Market      Market            `json:"market"`
-	Snapshot    OnlineAccountInfo `json:"snapshot"`
+	Snapshot    OnlinePortfolioInfo `json:"snapshot"`
 }
 
 // VenueReconciliationDiff is one venue-level compare result.
@@ -477,8 +477,8 @@ type VenueReconciliationDiff struct {
 	Exchange         Exchange          `json:"exchange"`
 	Environment      Environment       `json:"environment"`
 	Market           Market            `json:"market"`
-	ExchangeSnapshot OnlineAccountInfo `json:"exchange_snapshot"`
-	LocalSnapshot    OnlineAccountInfo `json:"local_snapshot"`
+	ExchangeSnapshot OnlinePortfolioInfo `json:"exchange_snapshot"`
+	LocalSnapshot    OnlinePortfolioInfo `json:"local_snapshot"`
 	FieldDiffs       []FieldDiff       `json:"field_diffs"`
 	AdvisoryDiffs    []FieldDiff       `json:"advisory_diffs"`
 	HardPass         bool              `json:"hard_pass"`
@@ -490,15 +490,15 @@ type VenueReconciliationDiff struct {
 type ReconciliationRun struct {
 	Time             time.Time
 	RunID            string
-	AccountID        int64
+	PortfolioID        int64
 	UserID           int64
 	SessionID        string // empty when not triggered by a session
 	StrategyID       int64  // 0 when not triggered by a strategy
 	Environment      Environment
 	SnapshotReason   SnapshotReason
 	RunType          ReconciliationRunType
-	ExchangeSnapshot OnlineAccountInfo // canonical
-	LocalSnapshot    OnlineAccountInfo // canonical
+	ExchangeSnapshot OnlinePortfolioInfo // canonical
+	LocalSnapshot    OnlinePortfolioInfo // canonical
 	VenueDiffs       []VenueReconciliationDiff
 	FieldDiffs       []FieldDiff // Hard + Soft tier diffs only
 	AdvisoryDiffs    []FieldDiff // Advisory tier (not gated)

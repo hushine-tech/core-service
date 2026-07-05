@@ -2,10 +2,11 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/hushine-tech/core-service/gen/accountv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/notification"
 	"google.golang.org/grpc/codes"
@@ -31,9 +32,9 @@ func TestGetNotificationSettings(t *testing.T) {
 		notificationPlan:     domain.NotificationPlan{PlanCode: "pro", NotificationEnabled: true, AllowSystem: true, AllowStrategy: true, AllowCustom: true, CustomRateLimitPerMinute: 30},
 	}
 	notifier := notification.NewService(repo, &serviceNotificationSender{}, notification.Config{BotUsername: "hushine_bot"}, time.Now)
-	svc := NewAccountGRPCService(repo, nil, nil, nil, notifier)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, notifier)
 
-	resp, err := svc.GetNotificationSettings(context.Background(), &accountv1.GetNotificationSettingsRequest{UserId: 7})
+	resp, err := svc.GetNotificationSettings(context.Background(), &portfoliov1.GetNotificationSettingsRequest{UserId: 7})
 	if err != nil {
 		t.Fatalf("GetNotificationSettings: %v", err)
 	}
@@ -51,6 +52,29 @@ func TestGetNotificationSettings(t *testing.T) {
 	}
 }
 
+func TestConfirmNotificationBindingRequiresBoundChannel(t *testing.T) {
+	repo := &stubRepo{
+		notificationChannel: domain.NotificationChannel{
+			UserID:  7,
+			Channel: domain.NotificationChannelTelegram,
+			Status:  domain.NotificationChannelStatusPending,
+		},
+	}
+	notifier := notification.NewService(repo, &serviceNotificationSender{}, notification.Config{BotUsername: "hushine_bot"}, time.Now)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, notifier)
+
+	_, err := svc.ConfirmNotificationBinding(context.Background(), &portfoliov1.ConfirmNotificationBindingRequest{UserId: 7, Channel: "telegram"})
+	if err == nil {
+		t.Fatal("expected pending binding to fail")
+	}
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("code = %v, want FailedPrecondition (err=%v)", status.Code(err), err)
+	}
+	if !strings.Contains(err.Error(), "still pending") {
+		t.Fatalf("err = %v, want pending diagnostic", err)
+	}
+}
+
 func TestSendTestNotificationUsesNotifier(t *testing.T) {
 	sender := &serviceNotificationSender{}
 	repo := &stubRepo{
@@ -62,9 +86,9 @@ func TestSendTestNotificationUsesNotifier(t *testing.T) {
 		notificationPlan:     domain.NotificationPlan{PlanCode: "pro", NotificationEnabled: true, AllowSystem: true, AllowStrategy: true, AllowCustom: true, CustomRateLimitPerMinute: 30},
 	}
 	notifier := notification.NewService(repo, sender, notification.Config{BotUsername: "hushine_bot"}, func() time.Time { return time.Unix(100, 0).UTC() })
-	svc := NewAccountGRPCService(repo, nil, nil, nil, notifier)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, notifier)
 
-	resp, err := svc.SendTestNotification(context.Background(), &accountv1.SendTestNotificationRequest{UserId: 7})
+	resp, err := svc.SendTestNotification(context.Background(), &portfoliov1.SendTestNotificationRequest{UserId: 7})
 	if err != nil {
 		t.Fatalf("SendTestNotification: %v", err)
 	}
@@ -80,8 +104,8 @@ func TestSendTestNotificationUsesNotifier(t *testing.T) {
 }
 
 func TestNotificationRPCRequiresConfiguredService(t *testing.T) {
-	svc := NewAccountGRPCService(&stubRepo{}, nil, nil, nil)
-	_, err := svc.GetNotificationSettings(context.Background(), &accountv1.GetNotificationSettingsRequest{UserId: 7})
+	svc := NewPortfolioGRPCService(&stubRepo{}, nil, nil, nil)
+	_, err := svc.GetNotificationSettings(context.Background(), &portfoliov1.GetNotificationSettingsRequest{UserId: 7})
 	if err == nil {
 		t.Fatal("expected error")
 	}

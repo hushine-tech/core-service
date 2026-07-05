@@ -19,8 +19,8 @@ func (f testFactory) CredentialValidator() (CredentialValidator, error) {
 	return nil, CapabilityUnsupported("credential_validator")
 }
 
-func (f testFactory) AccountSnapshotReader() (AccountSnapshotReader, error) {
-	return nil, CapabilityUnsupported("account_snapshot_reader")
+func (f testFactory) PortfolioSnapshotReader() (PortfolioSnapshotReader, error) {
+	return nil, CapabilityUnsupported("portfolio_snapshot_reader")
 }
 
 func (f testFactory) SymbolRulesReader() (SymbolRulesReader, error) {

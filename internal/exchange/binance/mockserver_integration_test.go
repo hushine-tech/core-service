@@ -130,7 +130,7 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-				AccountID:    1,
+				PortfolioID:    1,
 				VenueID:      2,
 				Exchange:     domain.ExchangeBinance,
 				Environment:  domain.EnvironmentDemo,
@@ -207,7 +207,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	}
 	price := 2000.0
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		AccountID:     1,
+		PortfolioID:     1,
 		VenueID:       2,
 		Exchange:      domain.ExchangeBinance,
 		Environment:   domain.EnvironmentDemo,
@@ -242,7 +242,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	errs := make(chan error, 1)
 	go func() {
 		errs <- stream.Listen(ctx, adapter.UserDataStreamRequest{
-			AccountID: 1,
+			PortfolioID: 1,
 			VenueID:   2,
 			Credential: adapter.ParsedCredential{Metadata: map[string]string{
 				"api_key":    "key",
@@ -286,7 +286,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	}
 }
 
-func TestBinanceFactoryAccountSnapshotReaderUsesMockServer(t *testing.T) {
+func TestBinanceFactoryPortfolioSnapshotReaderUsesMockServer(t *testing.T) {
 	mock := mockserver.New()
 	server := mock.StartHTTP(t)
 	defer server.Close()
@@ -300,14 +300,14 @@ func TestBinanceFactoryAccountSnapshotReaderUsesMockServer(t *testing.T) {
 		RESTBaseURL: server.URL,
 		WSBaseURL:   "ws" + strings.TrimPrefix(server.URL, "http"),
 	})
-	reader, err := factory.AccountSnapshotReader()
+	reader, err := factory.PortfolioSnapshotReader()
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	snapshot, err := reader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
 		UserID:    42,
-		AccountID: 7,
+		PortfolioID: 7,
 		VenueID:   3,
 		Symbols:   []string{"ETHUSDT"},
 		Credential: adapter.ParsedCredential{Metadata: map[string]string{

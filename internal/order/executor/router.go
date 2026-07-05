@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 // Route constants mirror core-service domain enums.
-// Defined locally to keep the order package independent from the account domain.
+// Defined locally to keep the order package independent from the portfolio domain.
 const (
 	environmentBacktest = 0
 	environmentDemo     = 1
@@ -29,7 +29,7 @@ func NewRouter(mock, live, testnet Executor) *Router {
 	return &Router{mock: mock, binanceLive: live, binanceTestnet: testnet}
 }
 
-func (r *Router) Execute(ctx context.Context, req OrderRequest, meta accountmeta.Meta) (OrderResult, error) {
+func (r *Router) Execute(ctx context.Context, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
 	switch {
 	case meta.Environment == environmentBacktest:
 		return r.mock.Execute(ctx, req, meta)
@@ -45,7 +45,7 @@ func (r *Router) Execute(ctx context.Context, req OrderRequest, meta accountmeta
 	}
 }
 
-func (r *Router) Resolve(ctx context.Context, req RecoveryRequest, meta accountmeta.Meta) (OrderResult, error) {
+func (r *Router) Resolve(ctx context.Context, req RecoveryRequest, meta portfoliometa.Meta) (OrderResult, error) {
 	switch {
 	case meta.Environment == environmentBacktest:
 		return r.mock.Resolve(ctx, req, meta)

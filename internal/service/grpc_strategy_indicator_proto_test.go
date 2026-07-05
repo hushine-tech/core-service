@@ -3,14 +3,14 @@ package service
 import (
 	"testing"
 
-	accountv1 "github.com/hushine-tech/core-service/gen/accountv1"
+	portfoliov1 "github.com/hushine-tech/core-service/gen/portfoliov1"
 )
 
 func TestStrategyIndicatorProtoContract(t *testing.T) {
-	req := &accountv1.SaveStrategyIndicatorsRequest{
+	req := &portfoliov1.SaveStrategyIndicatorsRequest{
 		SessionId: "sess-1",
 		UserId:    6,
-		Definitions: []*accountv1.StrategyIndicatorDefinition{{
+		Definitions: []*portfoliov1.StrategyIndicatorDefinition{{
 			SessionId:    "sess-1",
 			StrategyId:   9,
 			StreamKey:    "binance:perpetual_futures:ETHUSDT:1m",
@@ -22,7 +22,7 @@ func TestStrategyIndicatorProtoContract(t *testing.T) {
 			Unit:         "score",
 			Description:  "Internal alpha score",
 		}},
-		Chunks: []*accountv1.StrategyIndicatorChunk{{
+		Chunks: []*portfoliov1.StrategyIndicatorChunk{{
 			SessionId:    "sess-1",
 			StreamKey:    "binance:perpetual_futures:ETHUSDT:1m",
 			IndicatorKey: "alpha_score",

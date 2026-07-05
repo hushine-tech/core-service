@@ -14,7 +14,7 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 )
@@ -29,7 +29,7 @@ type orderExecutor struct {
 	baseURL    string
 	httpClient *http.Client
 	exec       interface {
-		Execute(context.Context, orderexecutor.OrderRequest, accountmeta.Meta) (orderexecutor.OrderResult, error)
+		Execute(context.Context, orderexecutor.OrderRequest, portfoliometa.Meta) (orderexecutor.OrderResult, error)
 	}
 }
 
@@ -45,7 +45,7 @@ func (e orderExecutor) PlaceOrder(ctx context.Context, req adapter.OrderRequest)
 	if e.exec == nil {
 		return failedAdapterOrder(req, "binance futures order executor is not configured"), nil
 	}
-	result, err := e.exec.Execute(ctx, toLegacyOrderRequest(req), toAccountMeta(req))
+	result, err := e.exec.Execute(ctx, toLegacyOrderRequest(req), toPortfolioMeta(req))
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
@@ -131,7 +131,7 @@ func placeSimulatedLimitOrder(req adapter.OrderRequest, orderType string) (adapt
 	timeInForce := firstNonEmpty(req.TimeInForce, "GTC")
 	now := time.Now().UTC()
 	match := lifecycle.MatchBacktestLimitGTC(lifecycle.BacktestLimitOrder{
-		AccountID:       req.AccountID,
+		PortfolioID:       req.PortfolioID,
 		VenueID:         req.VenueID,
 		Environment:     int32(req.Environment),
 		Exchange:        int32(req.Exchange),
@@ -625,7 +625,7 @@ func normalizeOrderSide(side string) (string, error) {
 
 func toLegacyOrderRequest(req adapter.OrderRequest) orderexecutor.OrderRequest {
 	return orderexecutor.OrderRequest{
-		AccountID:     req.AccountID,
+		PortfolioID:     req.PortfolioID,
 		Exchange:      int32(req.Exchange),
 		Market:        int32(req.Market),
 		Symbol:        req.Symbol,
@@ -643,9 +643,9 @@ func toLegacyOrderRequest(req adapter.OrderRequest) orderexecutor.OrderRequest {
 	}
 }
 
-func toAccountMeta(req adapter.OrderRequest) accountmeta.Meta {
-	return accountmeta.Meta{
-		AccountID:      req.AccountID,
+func toPortfolioMeta(req adapter.OrderRequest) portfoliometa.Meta {
+	return portfoliometa.Meta{
+		PortfolioID:      req.PortfolioID,
 		VenueID:        req.VenueID,
 		UserID:         req.UserID,
 		Environment:    int32(req.Environment),

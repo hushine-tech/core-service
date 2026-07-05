@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
-var testMeta = accountmeta.Meta{
-	AccountID:      1,
+var testMeta = portfoliometa.Meta{
+	PortfolioID:      1,
 	Environment:    environmentBacktest,
 	Exchange:       exchangeBinance,
 	Market:         marketPerpetualFutures,

@@ -39,8 +39,8 @@ const maxTargetedMetadataSymbols = 3
 //
 // One instance represents a single (futures_base, spot_base) pair — i.e.
 // "Binance live" or "Binance testnet". Adapters do NOT hold credentials;
-// credentials are read from domain.Account on every request so a single
-// process can serve many accounts.
+// credentials are read from domain.Portfolio on every request so a single
+// process can serve many portfolios.
 type BinanceAdapter struct {
 	env         ExchangeEnvironment
 	futuresBase string
@@ -69,9 +69,9 @@ func NewBinanceTestnetAdapter(logger elog.Logger) *BinanceAdapter {
 	return NewBinanceAdapter(EnvDemo, BinanceTestnetBaseURL, BinanceSpotTestnetURL, logger, "binance_demo")
 }
 
-// FetchOnlineAccountInfo implements OnlineInfoFetcher.
+// FetchOnlinePortfolioInfo implements OnlineInfoFetcher.
 //
-// Phase A: futures snapshot uses /fapi/v3/account + /fapi/v3/balance +
+// Phase A: futures snapshot uses /fapi/v3/portfolio + /fapi/v3/balance +
 // /fapi/v3/positionRisk. Supporting metadata is fetched best-effort from
 // /fapi/v1/symbolConfig, /fapi/v1/leverageBracket and /fapi/v1/exchangeInfo.
 //
@@ -79,45 +79,45 @@ func NewBinanceTestnetAdapter(logger elog.Logger) *BinanceAdapter {
 // by a separate spot environment or permission mismatch. When spot balances are
 // returned successfully, however, non-USDT assets must resolve to a real price;
 // unresolved pricing is treated as an error to avoid misleading valuations.
-func (a *BinanceAdapter) FetchOnlineAccountInfo(ctx context.Context, account domain.Account) (domain.OnlineAccountInfo, error) {
-	return a.FetchOnlineAccountInfoForSymbols(ctx, account, nil)
+func (a *BinanceAdapter) FetchOnlinePortfolioInfo(ctx context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
+	return a.FetchOnlinePortfolioInfoForSymbols(ctx, portfolio, nil)
 }
 
-func (a *BinanceAdapter) FetchOnlineAccountInfoForSymbols(ctx context.Context, account domain.Account, requiredSymbols []string) (domain.OnlineAccountInfo, error) {
-	if account.APIKey == "" || account.APISecret == "" {
-		return domain.OnlineAccountInfo{}, fmt.Errorf(
-			"account %d missing binance api credentials (env=%s)", account.AccountID, a.env,
+func (a *BinanceAdapter) FetchOnlinePortfolioInfoForSymbols(ctx context.Context, portfolio domain.Portfolio, requiredSymbols []string) (domain.OnlinePortfolioInfo, error) {
+	if portfolio.APIKey == "" || portfolio.APISecret == "" {
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf(
+			"portfolio %d missing binance api credentials (env=%s)", portfolio.PortfolioID, a.env,
 		)
 	}
 
-	futures, err := a.fetchFuturesAccount(ctx, account)
+	futures, err := a.fetchFuturesPortfolio(ctx, portfolio)
 	if err != nil {
-		return domain.OnlineAccountInfo{}, fmt.Errorf("futures account (v3): %w", err)
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("futures portfolio (v3): %w", err)
 	}
-	multiAssetsMode, err := a.fetchMultiAssetsMode(ctx, account)
+	multiAssetsMode, err := a.fetchMultiAssetsMode(ctx, portfolio)
 	if err != nil {
-		return domain.OnlineAccountInfo{}, fmt.Errorf("futures multi-assets mode: %w", err)
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("futures multi-assets mode: %w", err)
 	}
 	futures.MultiAssetsMode = multiAssetsMode
 	futures.PortfolioMargin = false
 
-	balances, err := a.fetchFuturesBalance(ctx, account)
+	balances, err := a.fetchFuturesBalance(ctx, portfolio)
 	if err != nil {
-		return domain.OnlineAccountInfo{}, fmt.Errorf("futures balance (v3): %w", err)
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("futures balance (v3): %w", err)
 	}
 	mergeFuturesBalanceSummary(&futures, balances)
 
-	positions, err := a.fetchFuturesPositionRisk(ctx, account)
+	positions, err := a.fetchFuturesPositionRisk(ctx, portfolio)
 	if err != nil {
-		return domain.OnlineAccountInfo{}, fmt.Errorf("futures positionRisk (v3): %w", err)
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("futures positionRisk (v3): %w", err)
 	}
 
 	metadataSymbols := mergeMetadataSymbols(symbolsFromPositions(positions), requiredSymbols)
-	meta, err := a.fetchPhaseAMetadata(ctx, account, metadataSymbols)
+	meta, err := a.fetchPhaseAMetadata(ctx, portfolio, metadataSymbols)
 	if err != nil {
 		logger.Warn(ctx, "system", fmt.Sprintf(
-			"binance phase-a metadata fetch skipped for account=%d env=%s: %v",
-			account.AccountID, a.env, err,
+			"binance phase-a metadata fetch skipped for portfolio=%d env=%s: %v",
+			portfolio.PortfolioID, a.env, err,
 		))
 	} else {
 		applyPositionMetadata(positions, meta)
@@ -125,24 +125,24 @@ func (a *BinanceAdapter) FetchOnlineAccountInfoForSymbols(ctx context.Context, a
 	}
 	futures.Positions = positions
 
-	spot, err := a.fetchSpotAccount(ctx, account)
+	spot, err := a.fetchSpotPortfolio(ctx, portfolio)
 	if err != nil {
-		// Spot account fetch failed entirely (network / auth / decoding).
+		// Spot portfolio fetch failed entirely (network / auth / decoding).
 		// Degrade to an empty spot wallet — a futures-only strategy MUST
 		// still be able to start; the runtime already handles an empty
 		// spot leg. Note: per-asset pricing failures are handled inside
-		// fetchSpotAccount and do NOT bubble up here any more (see
+		// fetchSpotPortfolio and do NOT bubble up here any more (see
 		// canonical-wallet-display-boundary review #2: a single unpriced
 		// dust asset must not block wallet fetch).
 		logger.Warn(ctx, "system", fmt.Sprintf(
-			"binance spot account fetch skipped for account=%d env=%s: %v",
-			account.AccountID, a.env, err,
+			"binance spot portfolio fetch skipped for portfolio=%d env=%s: %v",
+			portfolio.PortfolioID, a.env, err,
 		))
 		spot = domain.SpotWallet{}
 	}
 
 	// Canonical total_value uses the primary-margin-asset futures leg. When the
-	// exchange account runs in multi-assets mode, Binance also publishes a
+	// exchange portfolio runs in multi-assets mode, Binance also publishes a
 	// separate USD aggregate; we keep that in display-only fields instead of
 	// changing strategy/runtime wallet semantics.
 	spotValue := spotEstimatedValue(spot)
@@ -155,8 +155,8 @@ func (a *BinanceAdapter) FetchOnlineAccountInfoForSymbols(ctx context.Context, a
 		totalValue = futures.WalletBalance + spotValue
 	}
 
-	return domain.OnlineAccountInfo{
-		AccountID:        account.AccountID,
+	return domain.OnlinePortfolioInfo{
+		PortfolioID:        portfolio.PortfolioID,
 		Futures:          futures,
 		Spot:             spot,
 		TotalValue:       totalValue,
@@ -166,9 +166,9 @@ func (a *BinanceAdapter) FetchOnlineAccountInfoForSymbols(ctx context.Context, a
 	}, nil
 }
 
-// --- Binance Futures v3 /fapi/v3/account ---
+// --- Binance Futures v3 /fapi/v3/portfolio ---
 
-type binanceFuturesAccountV3 struct {
+type binanceFuturesPortfolioV3 struct {
 	TotalWalletBalance          string                       `json:"totalWalletBalance"`
 	TotalUnrealizedProfit       string                       `json:"totalUnrealizedProfit"`
 	TotalMarginBalance          string                       `json:"totalMarginBalance"`
@@ -179,7 +179,7 @@ type binanceFuturesAccountV3 struct {
 	TotalCrossUnPnl             string                       `json:"totalCrossUnPnl"`
 	AvailableBalance            string                       `json:"availableBalance"`
 	Assets                      []binanceFuturesAssetV3      `json:"assets"`
-	Positions                   []binanceFuturesAccountPosV3 `json:"positions"`
+	Positions                   []binanceFuturesPortfolioPosV3 `json:"positions"`
 }
 
 type binanceMultiAssetsMode struct {
@@ -193,11 +193,11 @@ type binanceFuturesAssetV3 struct {
 	MarginBalance    string `json:"marginBalance"`
 }
 
-// binanceFuturesAccountPosV3 is the position slice embedded in v3/account.
+// binanceFuturesPortfolioPosV3 is the position slice embedded in v3/portfolio.
 // It's less detailed than positionRisk (no liquidationPrice, no
 // openOrderInitialMargin, no breakEvenPrice), but it's useful for early
 // cross-validation.
-type binanceFuturesAccountPosV3 struct {
+type binanceFuturesPortfolioPosV3 struct {
 	Symbol                 string `json:"symbol"`
 	PositionSide           string `json:"positionSide"`
 	PositionAmt            string `json:"positionAmt"`
@@ -211,15 +211,25 @@ type binanceFuturesAccountPosV3 struct {
 	IsolatedWallet         string `json:"isolatedWallet"`
 }
 
-func (a *BinanceAdapter) fetchFuturesAccount(ctx context.Context, account domain.Account) (domain.FuturesWallet, error) {
-	resp, err := a.signedGet(ctx, account, a.futuresBase+"/fapi/v3/account", nil)
+func (a *BinanceAdapter) fetchFuturesPortfolio(ctx context.Context, portfolio domain.Portfolio) (domain.FuturesWallet, error) {
+	resp, err := a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v3/portfolio", nil)
 	if err != nil {
-		return domain.FuturesWallet{}, err
+		if !binanceFuturesPortfolioEndpointUnsupported(err) {
+			return domain.FuturesWallet{}, err
+		}
+		logger.Warn(ctx, "system", fmt.Sprintf(
+			"binance futures /fapi/v3/portfolio unsupported for portfolio=%d env=%s; falling back to /fapi/v3/account",
+			portfolio.PortfolioID, a.env,
+		))
+		resp, err = a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v3/account", nil)
+		if err != nil {
+			return domain.FuturesWallet{}, err
+		}
 	}
 
-	var raw binanceFuturesAccountV3
+	var raw binanceFuturesPortfolioV3
 	if err := json.Unmarshal(resp, &raw); err != nil {
-		return domain.FuturesWallet{}, fmt.Errorf("decode /fapi/v3/account: %w", err)
+		return domain.FuturesWallet{}, fmt.Errorf("decode /fapi/v3/portfolio: %w", err)
 	}
 
 	// Ingress order enforced by canonical-wallet-display-boundary:
@@ -253,11 +263,21 @@ func (a *BinanceAdapter) fetchFuturesAccount(ctx context.Context, account domain
 	wallet.DisplayUnrealizedPnlUsd = parseFloat(raw.TotalUnrealizedProfit)
 	if err := a.applyFuturesDisplayUSDTotals(ctx, &wallet, raw.Assets); err != nil {
 		logger.Warn(ctx, "system", fmt.Sprintf(
-			"binance futures USD display aggregate skipped for account=%d env=%s: %v",
-			account.AccountID, a.env, err,
+			"binance futures USD display aggregate skipped for portfolio=%d env=%s: %v",
+			portfolio.PortfolioID, a.env, err,
 		))
 	}
 	return wallet, nil
+}
+
+func binanceFuturesPortfolioEndpointUnsupported(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "binance API error 404") &&
+		strings.Contains(msg, "Path /fapi/v3/portfolio") &&
+		strings.Contains(msg, `"code":-5000`)
 }
 
 // --- Binance Futures v3 /fapi/v3/balance ---
@@ -271,8 +291,8 @@ type binanceFuturesBalanceV3 struct {
 	MarginAvailable    bool   `json:"marginAvailable"`
 }
 
-func (a *BinanceAdapter) fetchFuturesBalance(ctx context.Context, account domain.Account) ([]binanceFuturesBalanceV3, error) {
-	resp, err := a.signedGet(ctx, account, a.futuresBase+"/fapi/v3/balance", nil)
+func (a *BinanceAdapter) fetchFuturesBalance(ctx context.Context, portfolio domain.Portfolio) ([]binanceFuturesBalanceV3, error) {
+	resp, err := a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v3/balance", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -289,8 +309,8 @@ type binanceAssetIndex struct {
 	Index  string `json:"index"`
 }
 
-func (a *BinanceAdapter) fetchMultiAssetsMode(ctx context.Context, account domain.Account) (bool, error) {
-	resp, err := a.signedGet(ctx, account, a.futuresBase+"/fapi/v1/multiAssetsMargin", nil)
+func (a *BinanceAdapter) fetchMultiAssetsMode(ctx context.Context, portfolio domain.Portfolio) (bool, error) {
+	resp, err := a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v1/multiAssetsMargin", nil)
 	if err != nil {
 		return false, err
 	}
@@ -346,8 +366,8 @@ type binanceFuturesPositionRiskV3 struct {
 	MaintMargin            string `json:"maintMargin"`
 }
 
-func (a *BinanceAdapter) fetchFuturesPositionRisk(ctx context.Context, account domain.Account) ([]domain.FuturesPosition, error) {
-	resp, err := a.signedGet(ctx, account, a.futuresBase+"/fapi/v3/positionRisk", nil)
+func (a *BinanceAdapter) fetchFuturesPositionRisk(ctx context.Context, portfolio domain.Portfolio) ([]domain.FuturesPosition, error) {
+	resp, err := a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v3/positionRisk", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -445,17 +465,17 @@ type phaseABracketMetadata struct {
 	Cumulative       float64
 }
 
-func (a *BinanceAdapter) fetchPhaseAMetadata(ctx context.Context, account domain.Account, symbols []string) (map[string]phaseASymbolMetadata, error) {
+func (a *BinanceAdapter) fetchPhaseAMetadata(ctx context.Context, portfolio domain.Portfolio, symbols []string) (map[string]phaseASymbolMetadata, error) {
 	symbols = normalizeSymbols(symbols)
 	if len(symbols) == 0 {
 		return nil, nil
 	}
 
-	symbolConfig, err := a.fetchSymbolConfig(ctx, account, symbols)
+	symbolConfig, err := a.fetchSymbolConfig(ctx, portfolio, symbols)
 	if err != nil {
 		return nil, err
 	}
-	leverageBrackets, err := a.fetchLeverageBrackets(ctx, account, symbols)
+	leverageBrackets, err := a.fetchLeverageBrackets(ctx, portfolio, symbols)
 	if err != nil {
 		return nil, err
 	}
@@ -509,13 +529,13 @@ func (a *BinanceAdapter) fetchPhaseAMetadata(ctx context.Context, account domain
 	return out, nil
 }
 
-func (a *BinanceAdapter) fetchSymbolConfig(ctx context.Context, account domain.Account, symbols []string) ([]binanceSymbolConfig, error) {
+func (a *BinanceAdapter) fetchSymbolConfig(ctx context.Context, portfolio domain.Portfolio, symbols []string) ([]binanceSymbolConfig, error) {
 	symbols = normalizeSymbols(symbols)
 	if len(symbols) == 0 {
 		return nil, nil
 	}
 	if len(symbols) > maxTargetedMetadataSymbols {
-		resp, err := a.signedGet(ctx, account, a.futuresBase+"/fapi/v1/symbolConfig", nil)
+		resp, err := a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v1/symbolConfig", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -529,7 +549,7 @@ func (a *BinanceAdapter) fetchSymbolConfig(ctx context.Context, account domain.A
 
 	out := make([]binanceSymbolConfig, 0, len(symbols))
 	for _, symbol := range symbols {
-		resp, err := a.signedGet(ctx, account, a.futuresBase+"/fapi/v1/symbolConfig", url.Values{"symbol": {symbol}})
+		resp, err := a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v1/symbolConfig", url.Values{"symbol": {symbol}})
 		if err != nil {
 			return nil, err
 		}
@@ -543,13 +563,13 @@ func (a *BinanceAdapter) fetchSymbolConfig(ctx context.Context, account domain.A
 	return out, nil
 }
 
-func (a *BinanceAdapter) fetchLeverageBrackets(ctx context.Context, account domain.Account, symbols []string) ([]binanceLeverageBracket, error) {
+func (a *BinanceAdapter) fetchLeverageBrackets(ctx context.Context, portfolio domain.Portfolio, symbols []string) ([]binanceLeverageBracket, error) {
 	symbols = normalizeSymbols(symbols)
 	if len(symbols) == 0 {
 		return nil, nil
 	}
 	if len(symbols) > maxTargetedMetadataSymbols {
-		resp, err := a.signedGet(ctx, account, a.futuresBase+"/fapi/v1/leverageBracket", nil)
+		resp, err := a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v1/leverageBracket", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -563,7 +583,7 @@ func (a *BinanceAdapter) fetchLeverageBrackets(ctx context.Context, account doma
 
 	out := make([]binanceLeverageBracket, 0, len(symbols))
 	for _, symbol := range symbols {
-		resp, err := a.signedGet(ctx, account, a.futuresBase+"/fapi/v1/leverageBracket", url.Values{"symbol": {symbol}})
+		resp, err := a.signedGet(ctx, portfolio, a.futuresBase+"/fapi/v1/leverageBracket", url.Values{"symbol": {symbol}})
 		if err != nil {
 			return nil, err
 		}
@@ -721,7 +741,7 @@ func metadataToDomainRiskMetadata(metadata map[string]phaseASymbolMetadata) []do
 
 // --- Binance Spot API ---
 
-type binanceSpotAccount struct {
+type binanceSpotPortfolio struct {
 	Balances []binanceBalance `json:"balances"`
 }
 
@@ -731,15 +751,15 @@ type binanceBalance struct {
 	Locked string `json:"locked"`
 }
 
-func (a *BinanceAdapter) fetchSpotAccount(ctx context.Context, account domain.Account) (domain.SpotWallet, error) {
-	resp, err := a.signedGet(ctx, account, a.spotBase+"/api/v3/account", nil)
+func (a *BinanceAdapter) fetchSpotPortfolio(ctx context.Context, portfolio domain.Portfolio) (domain.SpotWallet, error) {
+	resp, err := a.signedGet(ctx, portfolio, a.spotBase+"/api/v3/portfolio", nil)
 	if err != nil {
 		return domain.SpotWallet{}, err
 	}
 
-	var raw binanceSpotAccount
+	var raw binanceSpotPortfolio
 	if err := json.Unmarshal(resp, &raw); err != nil {
-		return domain.SpotWallet{}, fmt.Errorf("decode spot account: %w", err)
+		return domain.SpotWallet{}, fmt.Errorf("decode spot portfolio: %w", err)
 	}
 
 	wallet := domain.SpotWallet{}
@@ -871,17 +891,17 @@ func (a *BinanceAdapter) publicGet(ctx context.Context, endpoint string, params 
 	return body, nil
 }
 
-// signedGet signs the request with the credentials on the given account.
+// signedGet signs the request with the credentials on the given portfolio.
 // Adapters do NOT hold long-lived credentials; the HMAC key is picked from
-// the account on every call.
-func (a *BinanceAdapter) signedGet(ctx context.Context, account domain.Account, endpoint string, params url.Values) ([]byte, error) {
+// the portfolio on every call.
+func (a *BinanceAdapter) signedGet(ctx context.Context, portfolio domain.Portfolio, endpoint string, params url.Values) ([]byte, error) {
 	if params == nil {
 		params = url.Values{}
 	}
 	params.Set("timestamp", strconv.FormatInt(time.Now().UnixMilli(), 10))
 
 	payload := params.Encode()
-	sig := signHMAC(account.APISecret, payload)
+	sig := signHMAC(portfolio.APISecret, payload)
 	rawQuery := payload
 	if rawQuery != "" {
 		rawQuery += "&"
@@ -896,7 +916,7 @@ func (a *BinanceAdapter) signedGet(ctx context.Context, account domain.Account, 
 		return nil, err
 	}
 	req.URL.RawQuery = rawQuery
-	req.Header.Set("X-MBX-APIKEY", account.APIKey)
+	req.Header.Set("X-MBX-APIKEY", portfolio.APIKey)
 
 	resp, err := a.httpClient.Do(ctx, req)
 	if err != nil {

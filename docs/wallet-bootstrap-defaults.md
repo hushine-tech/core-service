@@ -1,8 +1,8 @@
 # Portal wallet bootstrap defaults
 
-When the quant portal creates a **backtest venue** with selected symbols but minimal per-position input, servers apply these defaults so payloads stay compatible with `account_service.proto` and `strategy-service` wallet expectations.
+When the quant portal creates a **backtest venue** with selected symbols but minimal per-position input, servers apply these defaults so payloads stay compatible with `portfolio_service.proto` and `strategy-service` wallet expectations.
 
-**quant-handler:** wallet bootstrap belongs to `CreateVenue` only. It runs when spot or futures is **meaningful** (non-zero free/locked, non-empty assets, non-empty futures positions, or non-zero cross `initial_balance`). Account creation does not seed or overwrite wallet state.
+**quant-handler:** wallet bootstrap belongs to `CreateVenue` only. It runs when spot or futures is **meaningful** (non-zero free/locked, non-empty assets, non-empty futures positions, or non-zero cross `initial_balance`). Portfolio creation does not seed or overwrite wallet state.
 
 ## Futures (`FuturesPosition`)
 
@@ -32,4 +32,4 @@ When the quant portal creates a **backtest venue** with selected symbols but min
 
 ## Total value
 
-Portal and handler SHOULD compute `total_value` as **futures position equity** + **spot estimated value** using the same rules as `strategy_service/account_client.py::_compute_total_value` (see `quant-handler/internal/walletagg`).
+Portal and handler SHOULD compute `total_value` as **futures position equity** + **spot estimated value** using the same rules as `strategy_service/portfolio_client.py::_compute_total_value` (see `quant-handler/internal/walletagg`).

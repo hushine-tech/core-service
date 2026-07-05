@@ -10,11 +10,11 @@ import (
 )
 
 type onlineInfoFetcher interface {
-	FetchOnlineAccountInfo(ctx context.Context, account domain.Account) (domain.OnlineAccountInfo, error)
+	FetchOnlinePortfolioInfo(ctx context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error)
 }
 
 type symbolAwareOnlineInfoFetcher interface {
-	FetchOnlineAccountInfoForSymbols(ctx context.Context, account domain.Account, symbols []string) (domain.OnlineAccountInfo, error)
+	FetchOnlinePortfolioInfoForSymbols(ctx context.Context, portfolio domain.Portfolio, symbols []string) (domain.OnlinePortfolioInfo, error)
 }
 
 type portfolioSnapshotReader struct {
@@ -23,23 +23,23 @@ type portfolioSnapshotReader struct {
 }
 
 func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
-	account := domain.Account{
-		AccountID:   req.AccountID,
+	portfolio := domain.Portfolio{
+		PortfolioID:   req.PortfolioID,
 		UserID:      req.UserID,
 		Environment: r.route.Environment,
 		APIKey:      req.Credential.Metadata["api_key"],
 		APISecret:   req.Credential.Metadata["api_secret"],
 	}
-	var info domain.OnlineAccountInfo
+	var info domain.OnlinePortfolioInfo
 	var err error
 	if len(req.Symbols) > 0 {
 		if fetcher, ok := r.client.(symbolAwareOnlineInfoFetcher); ok {
-			info, err = fetcher.FetchOnlineAccountInfoForSymbols(ctx, account, req.Symbols)
+			info, err = fetcher.FetchOnlinePortfolioInfoForSymbols(ctx, portfolio, req.Symbols)
 		} else {
-			info, err = r.client.FetchOnlineAccountInfo(ctx, account)
+			info, err = r.client.FetchOnlinePortfolioInfo(ctx, portfolio)
 		}
 	} else {
-		info, err = r.client.FetchOnlineAccountInfo(ctx, account)
+		info, err = r.client.FetchOnlinePortfolioInfo(ctx, portfolio)
 	}
 	if err != nil {
 		return adapter.PortfolioSnapshot{}, err
@@ -50,7 +50,7 @@ func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req 
 	}
 	return adapter.PortfolioSnapshot{
 		UserID:           req.UserID,
-		AccountID:        req.AccountID,
+		PortfolioID:        req.PortfolioID,
 		VenueID:          req.VenueID,
 		Exchange:         r.route.Exchange,
 		Environment:      r.route.Environment,
@@ -71,13 +71,13 @@ type backtestPortfolioSnapshotReader struct{}
 func (backtestPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
 	return adapter.PortfolioSnapshot{
 		UserID:    req.UserID,
-		AccountID: req.AccountID,
+		PortfolioID: req.PortfolioID,
 		VenueID:   req.VenueID,
 		UpdatedAt: time.Now().UTC(),
 	}, nil
 }
 
-func balancesFromOnlineInfo(info domain.OnlineAccountInfo) []adapter.BalanceEntry {
+func balancesFromOnlineInfo(info domain.OnlinePortfolioInfo) []adapter.BalanceEntry {
 	balances := []adapter.BalanceEntry{
 		{
 			Asset:            "USDT",
@@ -102,7 +102,7 @@ func balancesFromOnlineInfo(info domain.OnlineAccountInfo) []adapter.BalanceEntr
 	return balances
 }
 
-func positionsFromOnlineInfo(info domain.OnlineAccountInfo) []adapter.PositionEntry {
+func positionsFromOnlineInfo(info domain.OnlinePortfolioInfo) []adapter.PositionEntry {
 	positions := make([]adapter.PositionEntry, 0, len(info.Futures.Positions))
 	for _, position := range info.Futures.Positions {
 		positions = append(positions, adapter.PositionEntry{

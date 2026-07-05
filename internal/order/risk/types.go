@@ -28,7 +28,7 @@ type Decision struct {
 }
 
 type RouteKey struct {
-	AccountID   int64
+	PortfolioID   int64
 	VenueID     int64
 	UserID      int64
 	Environment int32
@@ -37,7 +37,7 @@ type RouteKey struct {
 }
 
 type PendingRouteKey struct {
-	AccountID    int64
+	PortfolioID    int64
 	VenueID      int64
 	Environment  int32
 	Exchange     int32
@@ -61,7 +61,7 @@ type SessionConfig struct {
 }
 
 type ReviewRequest struct {
-	AccountID    int64
+	PortfolioID    int64
 	VenueID      int64
 	UserID       int64
 	SessionID    string

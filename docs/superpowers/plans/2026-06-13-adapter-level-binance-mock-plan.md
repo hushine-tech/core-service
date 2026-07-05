@@ -398,7 +398,7 @@ Append to `core-service/internal/exchange/adapter/capabilities.go`:
 
 ```go
 type UserDataStreamRequest struct {
-	AccountID  int64
+	PortfolioID  int64
 	VenueID    int64
 	Credential ParsedCredential
 }
@@ -1251,7 +1251,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	}
 	price := 2000.0
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		AccountID: 1, VenueID: 2, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+		PortfolioID: 1, VenueID: 2, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 		Symbol: "ETHUSDT", Side: "BUY", PositionSide: "LONG", OrderType: "LIMIT", TimeInForce: "GTC", Qty: 1, Price: &price,
 		ClientOrderID: "cid-1", Credential: adapter.ParsedCredential{Metadata: map[string]string{"api_key": "key", "api_secret": "secret"}},
 	})
@@ -1271,7 +1271,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	events := make(chan adapter.UserDataOrderEvent, 1)
 	go func() {
 		_ = stream.Listen(ctx, adapter.UserDataStreamRequest{
-			AccountID: 1, VenueID: 2, Credential: adapter.ParsedCredential{Metadata: map[string]string{"api_key": "key", "api_secret": "secret"}},
+			PortfolioID: 1, VenueID: 2, Credential: adapter.ParsedCredential{Metadata: map[string]string{"api_key": "key", "api_secret": "secret"}},
 		}, func(_ context.Context, event adapter.UserDataOrderEvent) error {
 			events <- event
 			cancel()
@@ -1393,7 +1393,7 @@ func (s *userDataStore) SaveLifecycleEvent(_ context.Context, event Event) (Even
 
 func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 	store := &userDataStore{open: OpenOrder{
-		SessionID: "sess-1", AccountID: 1, VenueID: 2, Environment: 2, Exchange: 1, Market: 2,
+		SessionID: "sess-1", PortfolioID: 1, VenueID: 2, Environment: 2, Exchange: 1, Market: 2,
 		PositionSide: 1, Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
 		ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT",
 	}}
@@ -1492,7 +1492,7 @@ func (i *UserDataIngestor) Ingest(ctx context.Context, venueID int64, event adap
 	}
 	lifecycleEvent := Event{
 		SessionID:       order.SessionID,
-		AccountID:       order.AccountID,
+		PortfolioID:       order.PortfolioID,
 		VenueID:         order.VenueID,
 		Environment:     order.Environment,
 		Exchange:        order.Exchange,

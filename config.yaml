@@ -7,7 +7,7 @@ database:
   port: 5432
   user: "postgres"
   password: "postgres"
-  dbname: "account"
+  dbname: "portfolio"
   sslmode: "disable"
 
 order_database:
@@ -19,13 +19,13 @@ order_database:
   sslmode: "disable"
 
 exchange:
-  # Testnet rollout must use the real Binance adapter. Per-account
-  # api_key / api_secret is still read from the accounts table.
+  # Testnet rollout must use the real Binance adapter. Per-portfolio
+  # api_key / api_secret is still read from the portfolios table.
   mock_binance: false
   symbol_cache_ttl: "6h"
-  # Per-account api_key / api_secret is stored in the accounts table.
+  # Per-portfolio api_key / api_secret is stored in the portfolios table.
   # There is no global/fallback Binance credential config — every
-  # exchange-backed account must carry its own credentials.
+  # exchange-backed portfolio must carry its own credentials.
 
   # Phase C shadow-compare / reconciliation (async, non-blocking).
   # Enabled=false keeps Phase B behavior unchanged. Turn on in mode=2 testnet only.

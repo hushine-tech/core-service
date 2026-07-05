@@ -45,7 +45,7 @@ func (i *UserDataIngestor) Ingest(ctx context.Context, venueID int64, event adap
 
 	lifecycleEvent := Event{
 		SessionID:       order.SessionID,
-		AccountID:       order.AccountID,
+		PortfolioID:       order.PortfolioID,
 		VenueID:         order.VenueID,
 		Environment:     order.Environment,
 		Exchange:        order.Exchange,

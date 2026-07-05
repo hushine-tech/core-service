@@ -4,14 +4,14 @@ DROP TABLE IF EXISTS session_venues CASCADE;
 DROP TABLE IF EXISTS venue_wallet_states CASCADE;
 DROP TABLE IF EXISTS venue_events CASCADE;
 DROP TABLE IF EXISTS reconciliation_runs CASCADE;
-DROP TABLE IF EXISTS account_snapshots CASCADE;
+DROP TABLE IF EXISTS portfolio_snapshots CASCADE;
 DROP TABLE IF EXISTS strategy_sessions CASCADE;
-DROP TABLE IF EXISTS account_strategies CASCADE;
+DROP TABLE IF EXISTS portfolio_strategies CASCADE;
 DROP TABLE IF EXISTS venues CASCADE;
-DROP TABLE IF EXISTS accounts CASCADE;
+DROP TABLE IF EXISTS portfolios CASCADE;
 
-CREATE TABLE accounts (
-    account_id BIGSERIAL PRIMARY KEY,
+CREATE TABLE portfolios (
+    portfolio_id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL,
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
@@ -26,27 +26,27 @@ CREATE TABLE accounts (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     archived_at TIMESTAMPTZ,
     archived_reason TEXT NOT NULL DEFAULT '',
-    CONSTRAINT chk_accounts_environment CHECK (environment IN (0, 1, 2)),
-    CONSTRAINT chk_accounts_status CHECK (status IN (1, 2)),
-    CONSTRAINT uq_accounts_user_name UNIQUE (user_id, name)
+    CONSTRAINT chk_portfolios_environment CHECK (environment IN (0, 1, 2)),
+    CONSTRAINT chk_portfolios_status CHECK (status IN (1, 2)),
+    CONSTRAINT uq_portfolios_user_name UNIQUE (user_id, name)
 );
 
-CREATE TABLE account_strategies (
-    account_id   BIGINT      NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+CREATE TABLE portfolio_strategies (
+    portfolio_id   BIGINT      NOT NULL REFERENCES portfolios(portfolio_id) ON DELETE CASCADE,
     strategy_id  BIGINT      NOT NULL REFERENCES strategies(strategy_id),
     active       BOOLEAN     NOT NULL DEFAULT false,
     mounted_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (account_id, strategy_id)
+    PRIMARY KEY (portfolio_id, strategy_id)
 );
 
-CREATE UNIQUE INDEX uidx_account_strategies_active
-    ON account_strategies (account_id)
+CREATE UNIQUE INDEX uidx_portfolio_strategies_active
+    ON portfolio_strategies (portfolio_id)
     WHERE active = true;
 
 CREATE TABLE venues (
     venue_id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL,
-    account_id BIGINT REFERENCES accounts(account_id) ON DELETE SET NULL,
+    portfolio_id BIGINT REFERENCES portfolios(portfolio_id) ON DELETE SET NULL,
     exchange SMALLINT NOT NULL,
     market SMALLINT NOT NULL,
     environment SMALLINT NOT NULL,
@@ -97,14 +97,14 @@ CREATE TABLE venues (
 CREATE UNIQUE INDEX uidx_venues_api_key_scope
     ON venues(exchange, environment, market, api_key);
 
-CREATE UNIQUE INDEX uidx_venues_active_account_market
-    ON venues(account_id, exchange, market)
-    WHERE account_id IS NOT NULL AND status = 1;
+CREATE UNIQUE INDEX uidx_venues_active_portfolio_market
+    ON venues(portfolio_id, exchange, market)
+    WHERE portfolio_id IS NOT NULL AND status = 1;
 
 CREATE TABLE venue_events (
     event_id BIGSERIAL PRIMARY KEY,
     venue_id BIGINT NOT NULL REFERENCES venues(venue_id) ON DELETE CASCADE,
-    account_id BIGINT,
+    portfolio_id BIGINT,
     user_id BIGINT NOT NULL,
     event_type SMALLINT NOT NULL,
     reason TEXT NOT NULL DEFAULT '',
@@ -117,7 +117,7 @@ CREATE INDEX idx_venue_events_venue_time
 
 CREATE TABLE venue_wallet_states (
     venue_id BIGINT PRIMARY KEY REFERENCES venues(venue_id) ON DELETE CASCADE,
-    account_id BIGINT REFERENCES accounts(account_id) ON DELETE SET NULL,
+    portfolio_id BIGINT REFERENCES portfolios(portfolio_id) ON DELETE SET NULL,
     user_id BIGINT NOT NULL,
     exchange SMALLINT NOT NULL,
     environment SMALLINT NOT NULL,
@@ -132,12 +132,12 @@ CREATE TABLE venue_wallet_states (
     CONSTRAINT chk_venue_wallet_states_market CHECK (market IN (1, 2, 3))
 );
 
-CREATE INDEX idx_venue_wallet_states_account
-    ON venue_wallet_states(account_id, venue_id);
+CREATE INDEX idx_venue_wallet_states_portfolio
+    ON venue_wallet_states(portfolio_id, venue_id);
 
 CREATE TABLE strategy_sessions (
     session_id TEXT PRIMARY KEY,
-    account_id BIGINT NOT NULL,
+    portfolio_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
     strategy_id BIGINT,
     environment SMALLINT NOT NULL,
@@ -165,8 +165,8 @@ CREATE TABLE strategy_sessions (
     CONSTRAINT chk_strategy_sessions_leverage CHECK (leverage > 0)
 );
 
-CREATE UNIQUE INDEX uq_strategy_sessions_active_account
-    ON strategy_sessions(account_id)
+CREATE UNIQUE INDEX uq_strategy_sessions_active_portfolio
+    ON strategy_sessions(portfolio_id)
     WHERE status IN (3, 4, 5);
 
 CREATE INDEX idx_strategy_sessions_user_created
@@ -175,7 +175,7 @@ CREATE INDEX idx_strategy_sessions_user_created
 CREATE TABLE session_venues (
     session_id TEXT NOT NULL REFERENCES strategy_sessions(session_id) ON DELETE CASCADE,
     venue_id BIGINT NOT NULL,
-    account_id BIGINT NOT NULL,
+    portfolio_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
     exchange SMALLINT NOT NULL,
     market SMALLINT NOT NULL,
@@ -190,9 +190,9 @@ CREATE TABLE session_venues (
     PRIMARY KEY (session_id, venue_id)
 );
 
-CREATE TABLE account_snapshots (
+CREATE TABLE portfolio_snapshots (
     time TIMESTAMPTZ NOT NULL,
-    account_id BIGINT NOT NULL,
+    portfolio_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
     environment SMALLINT NOT NULL,
     total_value NUMERIC(38, 18) NOT NULL DEFAULT 0,
@@ -202,20 +202,20 @@ CREATE TABLE account_snapshots (
     strategy_id BIGINT,
     session_id TEXT,
     snapshot_json JSONB NOT NULL DEFAULT '{}'::jsonb,
-    PRIMARY KEY (time, account_id)
+    PRIMARY KEY (time, portfolio_id)
 );
 
-SELECT create_hypertable('account_snapshots', 'time',
+SELECT create_hypertable('portfolio_snapshots', 'time',
     chunk_time_interval => INTERVAL '7 days',
     if_not_exists => TRUE);
 
-CREATE INDEX idx_account_snapshots_session_time
-    ON account_snapshots(session_id, time DESC);
+CREATE INDEX idx_portfolio_snapshots_session_time
+    ON portfolio_snapshots(session_id, time DESC);
 
 CREATE TABLE reconciliation_runs (
     time TIMESTAMPTZ NOT NULL,
     run_id TEXT NOT NULL,
-    account_id BIGINT NOT NULL,
+    portfolio_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
     session_id TEXT NOT NULL DEFAULT '',
     strategy_id BIGINT,
@@ -224,7 +224,7 @@ CREATE TABLE reconciliation_runs (
     run_type TEXT NOT NULL,
     hard_pass BOOLEAN NOT NULL,
     soft_pass BOOLEAN NOT NULL,
-    account_diff_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    portfolio_diff_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     venue_diffs_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     PRIMARY KEY (time, run_id)
 );

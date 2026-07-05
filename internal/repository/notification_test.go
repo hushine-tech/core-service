@@ -14,7 +14,7 @@ func notificationTestRepo(t *testing.T) (*TimescaleRepository, context.Context) 
 	t.Helper()
 	dsn := os.Getenv("TIMESCALEDB_DSN")
 	if dsn == "" {
-		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=account sslmode=disable"
+		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable"
 	}
 	repo, err := NewTimescaleRepository(dsn, nil)
 	if err != nil {

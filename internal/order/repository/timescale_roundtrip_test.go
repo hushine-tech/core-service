@@ -16,7 +16,7 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 
 	seed := time.Now().UnixNano()
-	accountID := int64(910000000000 + seed%100000000)
+	portfolioID := int64(910000000000 + seed%100000000)
 	userID := int64(920000000000 + seed%100000000)
 	venueID := int64(930000000000 + seed%100000000)
 	strategyID := int64(940000000000 + seed%100000000)
@@ -39,7 +39,7 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 	intent := OrderIntent{
 		IntentID:       intentID,
 		Time:           baseTime,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		VenueID:        venueID,
 		UserID:         userID,
 		StrategyID:     strategyID,
@@ -66,7 +66,7 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 		AttemptID:       attemptID,
 		IntentID:        intentID,
 		Time:            baseTime.Add(time.Second),
-		AccountID:       accountID,
+		PortfolioID:       portfolioID,
 		VenueID:         venueID,
 		UserID:          userID,
 		StrategyID:      strategyID,
@@ -103,7 +103,7 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 		AttemptID:          attemptID,
 		IntentID:           intentID,
 		Time:               baseTime.Add(2 * time.Second),
-		AccountID:          accountID,
+		PortfolioID:          portfolioID,
 		VenueID:            venueID,
 		UserID:             userID,
 		StrategyID:         strategyID,
@@ -134,7 +134,7 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 		t.Fatalf("FinalizeOrderAttempt: %v", err)
 	}
 
-	intents, total, err := repo.QueryOrderIntentsPaginated(ctx, userID, accountID, 0, sessionID, 10, 0)
+	intents, total, err := repo.QueryOrderIntentsPaginated(ctx, userID, portfolioID, 0, sessionID, 10, 0)
 	if err != nil {
 		t.Fatalf("QueryOrderIntentsPaginated: %v", err)
 	}
@@ -143,13 +143,13 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 	}
 	assertOrderSemanticFields(t, "intent", intents[0].PostOnly, intents[0].GoodTillDate, intents[0].ReduceOnly, intentGoodTillDate)
 
-	gotAttempt, err := repo.FindOrderAttempt(ctx, userID, accountID, "", attemptID, "")
+	gotAttempt, err := repo.FindOrderAttempt(ctx, userID, portfolioID, "", attemptID, "")
 	if err != nil {
 		t.Fatalf("FindOrderAttempt: %v", err)
 	}
 	assertAttemptRiskFields(t, "find attempt", gotAttempt, attemptGoodTillDate, attempt.RiskReasonsJSON)
 
-	attempts, total, err := repo.QueryOrderAttemptsPaginated(ctx, userID, accountID, 0, sessionID, intentID, 10, 0)
+	attempts, total, err := repo.QueryOrderAttemptsPaginated(ctx, userID, portfolioID, 0, sessionID, intentID, 10, 0)
 	if err != nil {
 		t.Fatalf("QueryOrderAttemptsPaginated: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 	}
 	assertOrderRecoveryFields(t, "find order", gotOrder, *order)
 
-	orders, total, err := repo.QueryOrdersPaginated(ctx, userID, accountID, 0, sessionID, intentID, attemptID, 10, 0)
+	orders, total, err := repo.QueryOrdersPaginated(ctx, userID, portfolioID, 0, sessionID, intentID, attemptID, 10, 0)
 	if err != nil {
 		t.Fatalf("QueryOrdersPaginated: %v", err)
 	}
@@ -178,7 +178,7 @@ func TestOrderRepositoryPersistsRiskRejectedAttempt(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 
 	seed := time.Now().UnixNano()
-	accountID := int64(950000000000 + seed%100000000)
+	portfolioID := int64(950000000000 + seed%100000000)
 	userID := int64(960000000000 + seed%100000000)
 	venueID := int64(970000000000 + seed%100000000)
 	sessionID := fmt.Sprintf("risk-rejected-%d", seed)
@@ -189,7 +189,7 @@ func TestOrderRepositoryPersistsRiskRejectedAttempt(t *testing.T) {
 	intent := OrderIntent{
 		IntentID:       intentID,
 		Time:           baseTime,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		VenueID:        venueID,
 		UserID:         userID,
 		SessionID:      sessionID,
@@ -212,7 +212,7 @@ func TestOrderRepositoryPersistsRiskRejectedAttempt(t *testing.T) {
 		AttemptID:      attemptID,
 		IntentID:       intentID,
 		Time:           baseTime.Add(time.Second),
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		VenueID:        venueID,
 		UserID:         userID,
 		SessionID:      sessionID,
@@ -244,7 +244,7 @@ func TestOrderRepositoryPersistsRiskRejectedAttempt(t *testing.T) {
 		t.Fatalf("FinalizeRiskRejectedAttempt: %v", err)
 	}
 
-	intents, total, err := repo.QueryOrderIntentsPaginated(ctx, userID, accountID, 0, sessionID, 10, 0)
+	intents, total, err := repo.QueryOrderIntentsPaginated(ctx, userID, portfolioID, 0, sessionID, 10, 0)
 	if err != nil {
 		t.Fatalf("QueryOrderIntentsPaginated: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestOrderRepositoryPersistsRiskRejectedAttempt(t *testing.T) {
 		t.Fatalf("intent reject fields = %+v", intents[0])
 	}
 
-	gotAttempt, err := repo.FindOrderAttempt(ctx, userID, accountID, "", attemptID, "")
+	gotAttempt, err := repo.FindOrderAttempt(ctx, userID, portfolioID, "", attemptID, "")
 	if err != nil {
 		t.Fatalf("FindOrderAttempt: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestListOpenOrdersReturnsDueRecoveryFields(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 
 	seed := time.Now().UnixNano()
-	accountID := int64(950000000000 + seed%100000000)
+	portfolioID := int64(950000000000 + seed%100000000)
 	userID := int64(960000000000 + seed%100000000)
 	venueID := int64(970000000000 + seed%100000000)
 	strategyID := int64(980000000000 + seed%100000000)
@@ -289,7 +289,7 @@ func TestListOpenOrdersReturnsDueRecoveryFields(t *testing.T) {
 	intent := OrderIntent{
 		IntentID:     intentID,
 		Time:         now.Add(-2 * time.Hour),
-		AccountID:    accountID,
+		PortfolioID:    portfolioID,
 		VenueID:      venueID,
 		UserID:       userID,
 		StrategyID:   strategyID,
@@ -311,7 +311,7 @@ func TestListOpenOrdersReturnsDueRecoveryFields(t *testing.T) {
 		AttemptID:       attemptID,
 		IntentID:        intentID,
 		Time:            now.Add(-90 * time.Minute),
-		AccountID:       accountID,
+		PortfolioID:       portfolioID,
 		VenueID:         venueID,
 		UserID:          userID,
 		StrategyID:      strategyID,
@@ -340,7 +340,7 @@ func TestListOpenOrdersReturnsDueRecoveryFields(t *testing.T) {
 		AttemptID:          attemptID,
 		IntentID:           intentID,
 		Time:               now.Add(-time.Hour),
-		AccountID:          accountID,
+		PortfolioID:          portfolioID,
 		VenueID:            venueID,
 		UserID:             userID,
 		StrategyID:         strategyID,
@@ -405,7 +405,7 @@ func TestResolveOpenOrderByExchangeRef(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 
 	seed := time.Now().UnixNano()
-	accountID := int64(952000000000 + seed%100000000)
+	portfolioID := int64(952000000000 + seed%100000000)
 	userID := int64(962000000000 + seed%100000000)
 	venueID := int64(972000000000 + seed%100000000)
 	strategyID := int64(982000000000 + seed%100000000)
@@ -423,7 +423,7 @@ func TestResolveOpenOrderByExchangeRef(t *testing.T) {
 	if err := repo.UpsertOrderIntent(ctx, OrderIntent{
 		IntentID:     intentID,
 		Time:         now.Add(-2 * time.Hour),
-		AccountID:    accountID,
+		PortfolioID:    portfolioID,
 		VenueID:      venueID,
 		UserID:       userID,
 		StrategyID:   strategyID,
@@ -444,7 +444,7 @@ func TestResolveOpenOrderByExchangeRef(t *testing.T) {
 		AttemptID:       attemptID,
 		IntentID:        intentID,
 		Time:            now.Add(-90 * time.Minute),
-		AccountID:       accountID,
+		PortfolioID:       portfolioID,
 		VenueID:         venueID,
 		UserID:          userID,
 		StrategyID:      strategyID,
@@ -473,7 +473,7 @@ func TestResolveOpenOrderByExchangeRef(t *testing.T) {
 		AttemptID:          attemptID,
 		IntentID:           intentID,
 		Time:               now.Add(-time.Hour),
-		AccountID:          accountID,
+		PortfolioID:          portfolioID,
 		VenueID:            venueID,
 		UserID:             userID,
 		StrategyID:         strategyID,
@@ -520,7 +520,7 @@ func TestMarkRecoveryResolvedClearsDueOpenOrder(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 
 	seed := time.Now().UnixNano()
-	accountID := int64(951000000000 + seed%100000000)
+	portfolioID := int64(951000000000 + seed%100000000)
 	userID := int64(961000000000 + seed%100000000)
 	venueID := int64(971000000000 + seed%100000000)
 	strategyID := int64(981000000000 + seed%100000000)
@@ -538,7 +538,7 @@ func TestMarkRecoveryResolvedClearsDueOpenOrder(t *testing.T) {
 	if err := repo.UpsertOrderIntent(ctx, OrderIntent{
 		IntentID:     intentID,
 		Time:         now.Add(-2 * time.Hour),
-		AccountID:    accountID,
+		PortfolioID:    portfolioID,
 		VenueID:      venueID,
 		UserID:       userID,
 		StrategyID:   strategyID,
@@ -559,7 +559,7 @@ func TestMarkRecoveryResolvedClearsDueOpenOrder(t *testing.T) {
 		AttemptID:       attemptID,
 		IntentID:        intentID,
 		Time:            now.Add(-90 * time.Minute),
-		AccountID:       accountID,
+		PortfolioID:       portfolioID,
 		VenueID:         venueID,
 		UserID:          userID,
 		StrategyID:      strategyID,
@@ -588,7 +588,7 @@ func TestMarkRecoveryResolvedClearsDueOpenOrder(t *testing.T) {
 		AttemptID:          attemptID,
 		IntentID:           intentID,
 		Time:               now.Add(-time.Hour),
-		AccountID:          accountID,
+		PortfolioID:          portfolioID,
 		VenueID:            venueID,
 		UserID:             userID,
 		StrategyID:         strategyID,

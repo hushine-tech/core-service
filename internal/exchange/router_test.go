@@ -13,24 +13,24 @@ import (
 // --- fakeFetcher: in-memory OnlineInfoFetcher for router tests ---
 
 type fakeFetcher struct {
-	fetched      domain.Account
+	fetched      domain.Portfolio
 	calls        int
 	returnErr    error
 	requireCreds bool
 	fixedTotal   float64
 }
 
-func (f *fakeFetcher) FetchOnlineAccountInfo(_ context.Context, account domain.Account) (domain.OnlineAccountInfo, error) {
-	f.fetched = account
+func (f *fakeFetcher) FetchOnlinePortfolioInfo(_ context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
+	f.fetched = portfolio
 	f.calls++
 	if f.returnErr != nil {
-		return domain.OnlineAccountInfo{}, f.returnErr
+		return domain.OnlinePortfolioInfo{}, f.returnErr
 	}
-	if f.requireCreds && (account.APIKey == "" || account.APISecret == "") {
-		return domain.OnlineAccountInfo{}, fmt.Errorf("missing credentials")
+	if f.requireCreds && (portfolio.APIKey == "" || portfolio.APISecret == "") {
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("missing credentials")
 	}
-	return domain.OnlineAccountInfo{
-		AccountID:  account.AccountID,
+	return domain.OnlinePortfolioInfo{
+		PortfolioID:  portfolio.PortfolioID,
 		TotalValue: f.fixedTotal,
 	}, nil
 }
@@ -80,16 +80,16 @@ func TestResolveTarget_UnsupportedFailsExplicitly(t *testing.T) {
 // AdapterRouter unit tests --------------------------------------------------
 
 func TestRouter_Backtest_ReadsFromDBAndSetsEnvironment(t *testing.T) {
-	getFromDB := func(_ context.Context, accountID int64) (domain.OnlineAccountInfo, error) {
-		return domain.OnlineAccountInfo{
-			AccountID:  accountID,
+	getFromDB := func(_ context.Context, portfolioID int64) (domain.OnlinePortfolioInfo, error) {
+		return domain.OnlinePortfolioInfo{
+			PortfolioID:  portfolioID,
 			TotalValue: 12345,
 			// Environment intentionally left as zero; router must stamp backtest.
 		}, nil
 	}
 	r := NewAdapterRouter(nil, getFromDB)
-	info, err := r.GetOnlineInfo(context.Background(), domain.Account{
-		AccountID:   7,
+	info, err := r.GetOnlineInfo(context.Background(), domain.Portfolio{
+		PortfolioID:   7,
 		Environment: domain.EnvironmentBacktest,
 	})
 	if err != nil {
@@ -103,7 +103,7 @@ func TestRouter_Backtest_ReadsFromDBAndSetsEnvironment(t *testing.T) {
 	}
 }
 
-func TestRouter_BinanceTestnet_UsesAccountCredentials(t *testing.T) {
+func TestRouter_BinanceTestnet_UsesPortfolioCredentials(t *testing.T) {
 	fake := &fakeFetcher{requireCreds: true, fixedTotal: 9999}
 	r := NewAdapterRouter(
 		map[ExchangeTarget]OnlineInfoFetcher{
@@ -111,8 +111,8 @@ func TestRouter_BinanceTestnet_UsesAccountCredentials(t *testing.T) {
 		},
 		nil,
 	)
-	info, err := r.GetOnlineInfo(context.Background(), domain.Account{
-		AccountID:   42,
+	info, err := r.GetOnlineInfo(context.Background(), domain.Portfolio{
+		PortfolioID:   42,
 		Environment: domain.EnvironmentDemo,
 		APIKey:      "acct-key",
 		APISecret:   "acct-secret",
@@ -124,7 +124,7 @@ func TestRouter_BinanceTestnet_UsesAccountCredentials(t *testing.T) {
 		t.Fatalf("expected 1 fetch call, got %d", fake.calls)
 	}
 	if fake.fetched.APIKey != "acct-key" || fake.fetched.APISecret != "acct-secret" {
-		t.Fatalf("adapter did not receive per-account credentials: %+v", fake.fetched)
+		t.Fatalf("adapter did not receive per-portfolio credentials: %+v", fake.fetched)
 	}
 	if info.Environment != domain.EnvironmentDemo {
 		t.Fatalf("expected demo environment stamped, got %d", info.Environment)
@@ -142,8 +142,8 @@ func TestRouter_BinanceLive_AdapterNotConfiguredFailsExplicitly(t *testing.T) {
 		},
 		nil,
 	)
-	_, err := r.GetOnlineInfo(context.Background(), domain.Account{
-		AccountID:   1,
+	_, err := r.GetOnlineInfo(context.Background(), domain.Portfolio{
+		PortfolioID:   1,
 		Environment: domain.EnvironmentLive,
 		APIKey:      "x",
 		APISecret:   "y",
@@ -161,13 +161,13 @@ func TestRouter_UnsupportedEnvironmentDoesNotFallback(t *testing.T) {
 		map[ExchangeTarget]OnlineInfoFetcher{
 			{Provider: ProviderBinance, Environment: EnvLive}: &fakeFetcher{},
 		},
-		func(_ context.Context, id int64) (domain.OnlineAccountInfo, error) {
+		func(_ context.Context, id int64) (domain.OnlinePortfolioInfo, error) {
 			t.Fatalf("backtest fallback must NOT be called for unsupported environment")
-			return domain.OnlineAccountInfo{}, nil
+			return domain.OnlinePortfolioInfo{}, nil
 		},
 	)
-	_, err := r.GetOnlineInfo(context.Background(), domain.Account{
-		AccountID:   1,
+	_, err := r.GetOnlineInfo(context.Background(), domain.Portfolio{
+		PortfolioID:   1,
 		Environment: domain.Environment(99),
 	})
 	if err == nil {
@@ -183,8 +183,8 @@ func TestRouter_AdapterErrorBubblesWithContext(t *testing.T) {
 		},
 		nil,
 	)
-	_, err := r.GetOnlineInfo(context.Background(), domain.Account{
-		AccountID:   1,
+	_, err := r.GetOnlineInfo(context.Background(), domain.Portfolio{
+		PortfolioID:   1,
 		Environment: domain.EnvironmentDemo,
 		APIKey:      "k",
 		APISecret:   "s",
@@ -201,7 +201,7 @@ func TestRouter_AdapterErrorBubblesWithContext(t *testing.T) {
 }
 
 func TestRouter_MissingCredentialsReportedByAdapter(t *testing.T) {
-	// fake enforces credential presence; router passes account through.
+	// fake enforces credential presence; router passes portfolio through.
 	fake := &fakeFetcher{requireCreds: true}
 	r := NewAdapterRouter(
 		map[ExchangeTarget]OnlineInfoFetcher{
@@ -209,8 +209,8 @@ func TestRouter_MissingCredentialsReportedByAdapter(t *testing.T) {
 		},
 		nil,
 	)
-	_, err := r.GetOnlineInfo(context.Background(), domain.Account{
-		AccountID:   1,
+	_, err := r.GetOnlineInfo(context.Background(), domain.Portfolio{
+		PortfolioID:   1,
 		Environment: domain.EnvironmentDemo,
 		// APIKey / APISecret left empty
 	})

@@ -12,16 +12,16 @@ import (
 func TestStrategyIndicatorRepositorySavesAndListsDefinitionsAndChunks(t *testing.T) {
 	repo, ctx := notificationTestRepo(t)
 	user := createNotificationTestUser(t, ctx, repo)
-	accountID, err := repo.CreateAccount(ctx, domain.Account{
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      user.ID,
-		Name:        fmt.Sprintf("indicator-account-%d", time.Now().UnixNano()),
+		Name:        fmt.Sprintf("indicator-portfolio-%d", time.Now().UnixNano()),
 		Description: "indicator repository test",
 		Environment: domain.EnvironmentBacktest,
-		Status:      domain.AccountStatusActive,
+		Status:      domain.PortfolioStatusActive,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
 	sessionID := fmt.Sprintf("sess-indicators-%d", time.Now().UnixNano())
 	streamKey := "binance:perpetual_futures:ETHUSDT:1m"
@@ -29,11 +29,11 @@ func TestStrategyIndicatorRepositorySavesAndListsDefinitionsAndChunks(t *testing
 		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_indicator_chunks WHERE session_id = $1`, sessionID)
 		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_indicator_definitions WHERE session_id = $1`, sessionID)
 		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_sessions WHERE session_id = $1`, sessionID)
-		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM accounts WHERE account_id = $1`, accountID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolios WHERE portfolio_id = $1`, portfolioID)
 	})
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		UserID:         user.ID,
 		StrategyID:     9,
 		Environment:    domain.EnvironmentBacktest,

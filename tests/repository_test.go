@@ -17,13 +17,13 @@ type mockRepo struct {
 	nextID               int64
 	nextUserID           int64
 	nextStrategyID       int64
-	accounts             map[int64]domain.Account
+	portfolios             map[int64]domain.Portfolio
 	venues               map[int64]domain.Venue
-	states               map[int64]domain.OnlineAccountInfo
-	venueStates          map[int64]domain.OnlineAccountInfo
+	states               map[int64]domain.OnlinePortfolioInfo
+	venueStates          map[int64]domain.OnlinePortfolioInfo
 	snapshots            []domain.SnapshotReason // log of reasons written
 	strategies           map[int64]domain.Strategy
-	accountStrategies    map[int64]map[int64]domain.AccountStrategy
+	portfolioStrategies    map[int64]map[int64]domain.PortfolioStrategy
 	sessions             map[string]domain.StrategySession
 	users                map[string]domain.User
 	reconMu              sync.Mutex                 // guards reconRuns (written from async compare goroutine)
@@ -54,12 +54,12 @@ func newMockRepo() *mockRepo {
 		nextID:               1,
 		nextUserID:           1,
 		nextStrategyID:       1,
-		accounts:             make(map[int64]domain.Account),
+		portfolios:             make(map[int64]domain.Portfolio),
 		venues:               make(map[int64]domain.Venue),
-		states:               make(map[int64]domain.OnlineAccountInfo),
-		venueStates:          make(map[int64]domain.OnlineAccountInfo),
+		states:               make(map[int64]domain.OnlinePortfolioInfo),
+		venueStates:          make(map[int64]domain.OnlinePortfolioInfo),
 		strategies:           make(map[int64]domain.Strategy),
-		accountStrategies:    make(map[int64]map[int64]domain.AccountStrategy),
+		portfolioStrategies:    make(map[int64]map[int64]domain.PortfolioStrategy),
 		sessions:             make(map[string]domain.StrategySession),
 		users:                make(map[string]domain.User),
 		notificationSettings: make(map[int64]domain.NotificationSettings),
@@ -98,28 +98,28 @@ func (m *mockRepo) GetUser(_ context.Context, userID int64) (domain.User, error)
 	return domain.User{}, errNotFound
 }
 
-func (m *mockRepo) CreateAccount(_ context.Context, a domain.Account) (int64, error) {
+func (m *mockRepo) CreatePortfolio(_ context.Context, a domain.Portfolio) (int64, error) {
 	id := m.nextID
 	m.nextID++
-	a.AccountID = id
-	m.accounts[id] = a
+	a.PortfolioID = id
+	m.portfolios[id] = a
 	return id, nil
 }
 
-func (m *mockRepo) GetAccount(_ context.Context, id, userID int64) (domain.Account, error) {
-	a, ok := m.accounts[id]
+func (m *mockRepo) GetPortfolio(_ context.Context, id, userID int64) (domain.Portfolio, error) {
+	a, ok := m.portfolios[id]
 	if !ok {
-		return domain.Account{}, errNotFound
+		return domain.Portfolio{}, errNotFound
 	}
 	if userID > 0 && a.UserID != userID {
-		return domain.Account{}, errNotFound
+		return domain.Portfolio{}, errNotFound
 	}
 	return a, nil
 }
 
-func (m *mockRepo) ListAccounts(_ context.Context, userID int64) ([]domain.Account, error) {
-	out := make([]domain.Account, 0, len(m.accounts))
-	for _, a := range m.accounts {
+func (m *mockRepo) ListPortfolios(_ context.Context, userID int64) ([]domain.Portfolio, error) {
+	out := make([]domain.Portfolio, 0, len(m.portfolios))
+	for _, a := range m.portfolios {
 		if userID > 0 && a.UserID != userID {
 			continue
 		}
@@ -128,8 +128,8 @@ func (m *mockRepo) ListAccounts(_ context.Context, userID int64) ([]domain.Accou
 	return out, nil
 }
 
-func (m *mockRepo) ListAccountsPage(ctx context.Context, userID int64, limit, offset int) ([]domain.Account, repository.PageMeta, error) {
-	out, err := m.ListAccounts(ctx, userID)
+func (m *mockRepo) ListPortfoliosPage(ctx context.Context, userID int64, limit, offset int) ([]domain.Portfolio, repository.PageMeta, error) {
+	out, err := m.ListPortfolios(ctx, userID)
 	if err != nil {
 		return nil, repository.PageMeta{}, err
 	}
@@ -168,18 +168,18 @@ func (m *mockRepo) GetVenue(_ context.Context, venueID, userID int64) (domain.Ve
 	return venue, nil
 }
 
-func (m *mockRepo) ListVenues(_ context.Context, userID, accountID int64, includeUnbound bool, includeInactive bool, limit, offset int) ([]domain.Venue, repository.PageMeta, error) {
+func (m *mockRepo) ListVenues(_ context.Context, userID, portfolioID int64, includeUnbound bool, includeInactive bool, limit, offset int) ([]domain.Venue, repository.PageMeta, error) {
 	out := make([]domain.Venue, 0, len(m.venues))
 	for _, venue := range m.venues {
 		if userID > 0 && venue.UserID != userID {
 			continue
 		}
-		if accountID > 0 {
-			bound := venue.AccountID != nil && *venue.AccountID == accountID
-			if !bound && !(includeUnbound && venue.AccountID == nil) {
+		if portfolioID > 0 {
+			bound := venue.PortfolioID != nil && *venue.PortfolioID == portfolioID
+			if !bound && !(includeUnbound && venue.PortfolioID == nil) {
 				continue
 			}
-		} else if !includeUnbound && venue.AccountID == nil {
+		} else if !includeUnbound && venue.PortfolioID == nil {
 			continue
 		}
 		if !includeInactive && venue.Status != domain.VenueStatusActive {
@@ -198,13 +198,13 @@ func (m *mockRepo) ListVenues(_ context.Context, userID, accountID int64, includ
 	return out[offset:end], repository.PageMeta{Total: int64(total), HasMore: end < total}, nil
 }
 
-func (m *mockRepo) BindVenue(_ context.Context, userID, accountID, venueID int64, _ string) (domain.Venue, error) {
-	account, ok := m.accounts[accountID]
-	if !ok || account.UserID != userID {
+func (m *mockRepo) BindVenue(_ context.Context, userID, portfolioID, venueID int64, _ string) (domain.Venue, error) {
+	portfolio, ok := m.portfolios[portfolioID]
+	if !ok || portfolio.UserID != userID {
 		return domain.Venue{}, errNotFound
 	}
 	for _, session := range m.sessions {
-		if session.UserID == userID && session.AccountID == accountID && (session.Status == "running" || session.Status == "stopping") {
+		if session.UserID == userID && session.PortfolioID == portfolioID && (session.Status == "running" || session.Status == "stopping") {
 			return domain.Venue{}, repository.ErrConflict
 		}
 	}
@@ -212,13 +212,13 @@ func (m *mockRepo) BindVenue(_ context.Context, userID, accountID, venueID int64
 	if !ok || venue.UserID != userID {
 		return domain.Venue{}, errNotFound
 	}
-	if venue.Environment != account.Environment {
+	if venue.Environment != portfolio.Environment {
 		return domain.Venue{}, repository.ErrConflict
 	}
-	if venue.AccountID != nil && *venue.AccountID != accountID {
+	if venue.PortfolioID != nil && *venue.PortfolioID != portfolioID {
 		return domain.Venue{}, repository.ErrConflict
 	}
-	venue.AccountID = &accountID
+	venue.PortfolioID = &portfolioID
 	m.venues[venueID] = venue
 	return venue, nil
 }
@@ -228,14 +228,14 @@ func (m *mockRepo) ReleaseVenue(_ context.Context, userID, venueID int64, _ stri
 	if !ok || venue.UserID != userID {
 		return domain.Venue{}, errNotFound
 	}
-	if venue.AccountID != nil {
+	if venue.PortfolioID != nil {
 		for _, session := range m.sessions {
-				if session.UserID == userID && session.AccountID == *venue.AccountID && (session.Status == "running" || session.Status == "stopping") {
+				if session.UserID == userID && session.PortfolioID == *venue.PortfolioID && (session.Status == "running" || session.Status == "stopping") {
 				return domain.Venue{}, repository.ErrConflict
 			}
 		}
 	}
-	venue.AccountID = nil
+	venue.PortfolioID = nil
 	m.venues[venueID] = venue
 	delete(m.venueStates, venueID)
 	return venue, nil
@@ -246,14 +246,14 @@ func (m *mockRepo) ArchiveVenue(_ context.Context, userID, venueID int64, reason
 	if !ok || venue.UserID != userID {
 		return errNotFound
 	}
-	if venue.AccountID != nil {
+	if venue.PortfolioID != nil {
 		for _, session := range m.sessions {
-				if session.UserID == userID && session.AccountID == *venue.AccountID && (session.Status == "running" || session.Status == "stopping") {
+				if session.UserID == userID && session.PortfolioID == *venue.PortfolioID && (session.Status == "running" || session.Status == "stopping") {
 				return repository.ErrConflict
 			}
 		}
 	}
-	venue.AccountID = nil
+	venue.PortfolioID = nil
 	venue.Status = domain.VenueStatusArchived
 	venue.ArchivedReason = reason
 	m.venues[venueID] = venue
@@ -261,20 +261,20 @@ func (m *mockRepo) ArchiveVenue(_ context.Context, userID, venueID int64, reason
 	return nil
 }
 
-func (m *mockRepo) ListActiveAccountVenues(_ context.Context, userID, accountID int64) ([]domain.Venue, error) {
+func (m *mockRepo) ListActivePortfolioVenues(_ context.Context, userID, portfolioID int64) ([]domain.Venue, error) {
 	out := make([]domain.Venue, 0)
 	for _, venue := range m.venues {
-		if venue.UserID == userID && venue.AccountID != nil && *venue.AccountID == accountID && venue.Status == domain.VenueStatusActive {
+		if venue.UserID == userID && venue.PortfolioID != nil && *venue.PortfolioID == portfolioID && venue.Status == domain.VenueStatusActive {
 			out = append(out, venue)
 		}
 	}
 	return out, nil
 }
 
-func (m *mockRepo) CountActiveSessionsForAccount(_ context.Context, userID, accountID int64) (int64, error) {
+func (m *mockRepo) CountActiveSessionsForPortfolio(_ context.Context, userID, portfolioID int64) (int64, error) {
 	var count int64
 	for _, session := range m.sessions {
-		if session.UserID == userID && session.AccountID == accountID && (session.Status == "running" || session.Status == "stopping") {
+		if session.UserID == userID && session.PortfolioID == portfolioID && (session.Status == "running" || session.Status == "stopping") {
 			count++
 		}
 	}
@@ -285,13 +285,13 @@ func (m *mockRepo) SaveSessionVenues(_ context.Context, _ string, _ []domain.Ven
 	return nil
 }
 
-func (m *mockRepo) ResolveVenueRouteMeta(_ context.Context, accountID int64, exchange domain.Exchange, market domain.Market) (domain.VenueRouteMeta, error) {
+func (m *mockRepo) ResolveVenueRouteMeta(_ context.Context, portfolioID int64, exchange domain.Exchange, market domain.Market) (domain.VenueRouteMeta, error) {
 	for _, venue := range m.venues {
-		if venue.AccountID == nil || *venue.AccountID != accountID || venue.Exchange != exchange || venue.Market != market || venue.Status != domain.VenueStatusActive {
+		if venue.PortfolioID == nil || *venue.PortfolioID != portfolioID || venue.Exchange != exchange || venue.Market != market || venue.Status != domain.VenueStatusActive {
 			continue
 		}
 		return domain.VenueRouteMeta{
-			AccountID:      accountID,
+			PortfolioID:      portfolioID,
 			VenueID:        venue.VenueID,
 			UserID:         venue.UserID,
 			Environment:    venue.Environment,
@@ -306,38 +306,38 @@ func (m *mockRepo) ResolveVenueRouteMeta(_ context.Context, accountID int64, exc
 	return domain.VenueRouteMeta{}, errNotFound
 }
 
-func (m *mockRepo) UpdateAccountState(_ context.Context, info domain.OnlineAccountInfo) error {
-	m.states[info.AccountID] = info
+func (m *mockRepo) UpdatePortfolioState(_ context.Context, info domain.OnlinePortfolioInfo) error {
+	m.states[info.PortfolioID] = info
 	return nil
 }
 
-func (m *mockRepo) GetAccountState(_ context.Context, id int64) (domain.OnlineAccountInfo, error) {
+func (m *mockRepo) GetPortfolioState(_ context.Context, id int64) (domain.OnlinePortfolioInfo, error) {
 	s, ok := m.states[id]
 	if !ok {
-		return domain.OnlineAccountInfo{}, errNotFound
+		return domain.OnlinePortfolioInfo{}, errNotFound
 	}
 	return s, nil
 }
 
-func (m *mockRepo) UpsertVenueWalletState(_ context.Context, venue domain.Venue, info domain.OnlineAccountInfo) error {
+func (m *mockRepo) UpsertVenueWalletState(_ context.Context, venue domain.Venue, info domain.OnlinePortfolioInfo) error {
 	m.venueStates[venue.VenueID] = info
 	return nil
 }
 
-func (m *mockRepo) GetVenueWalletState(_ context.Context, venueID, userID int64) (domain.OnlineAccountInfo, error) {
+func (m *mockRepo) GetVenueWalletState(_ context.Context, venueID, userID int64) (domain.OnlinePortfolioInfo, error) {
 	venue, ok := m.venues[venueID]
 	if !ok || (userID > 0 && venue.UserID != userID) {
-		return domain.OnlineAccountInfo{}, errNotFound
+		return domain.OnlinePortfolioInfo{}, errNotFound
 	}
 	info, ok := m.venueStates[venueID]
 	if !ok {
-		return domain.OnlineAccountInfo{}, errNotFound
+		return domain.OnlinePortfolioInfo{}, errNotFound
 	}
 	return info, nil
 }
 
-func (m *mockRepo) SaveSnapshot(_ context.Context, accountID int64, reason domain.SnapshotReason, _ int64, _ string, _ time.Time) error {
-	if _, ok := m.states[accountID]; !ok {
+func (m *mockRepo) SaveSnapshot(_ context.Context, portfolioID int64, reason domain.SnapshotReason, _ int64, _ string, _ time.Time) error {
+	if _, ok := m.states[portfolioID]; !ok {
 		return errNotFound
 	}
 	m.snapshots = append(m.snapshots, reason)
@@ -407,16 +407,16 @@ func (m *mockRepo) ArchiveStrategy(_ context.Context, strategyID int64) error {
 }
 
 func (m *mockRepo) SaveSession(_ context.Context, s domain.StrategySession) error {
-	account, ok := m.accounts[s.AccountID]
+	portfolio, ok := m.portfolios[s.PortfolioID]
 	if !ok {
 		return errNotFound
 	}
 	for _, existing := range m.sessions {
-		if existing.AccountID == s.AccountID && (existing.Status == "running" || existing.Status == "stopping") {
+		if existing.PortfolioID == s.PortfolioID && (existing.Status == "running" || existing.Status == "stopping") {
 			return repository.ErrConflict
 		}
 	}
-	s.UserID = account.UserID
+	s.UserID = portfolio.UserID
 	m.sessions[s.SessionID] = s
 	return nil
 }
@@ -447,11 +447,11 @@ func (m *mockRepo) GetSession(_ context.Context, sessionID string, userID int64)
 	return s, nil
 }
 
-func (m *mockRepo) ListSessions(_ context.Context, accountID, userID int64, limit, offset int) ([]domain.StrategySession, error) {
+func (m *mockRepo) ListSessions(_ context.Context, portfolioID, userID int64, limit, offset int) ([]domain.StrategySession, error) {
 	_ = offset
 	out := make([]domain.StrategySession, 0, len(m.sessions))
 	for _, s := range m.sessions {
-		if accountID != 0 && s.AccountID != accountID {
+		if portfolioID != 0 && s.PortfolioID != portfolioID {
 			continue
 		}
 		if userID > 0 && s.UserID != userID {
@@ -466,7 +466,7 @@ func (m *mockRepo) ListSessions(_ context.Context, accountID, userID int64, limi
 }
 
 func (m *mockRepo) ListSessionsPage(ctx context.Context, filter repository.SessionListFilter) ([]domain.StrategySession, repository.PageMeta, error) {
-	out, err := m.ListSessions(ctx, filter.AccountID, filter.UserID, 0, 0)
+	out, err := m.ListSessions(ctx, filter.PortfolioID, filter.UserID, 0, 0)
 	if err != nil {
 		return nil, repository.PageMeta{}, err
 	}
@@ -528,6 +528,18 @@ func (m *mockRepo) MarkRuntimeSessionsRecoverable(_ context.Context, runtimeID s
 	return count, nil
 }
 
+func (m *mockRepo) SaveStrategyIndicators(_ context.Context, _ string, defs []domain.StrategyIndicatorDefinition, chunks []domain.StrategyIndicatorChunk) (int, int, error) {
+	return len(defs), len(chunks), nil
+}
+
+func (m *mockRepo) ListStrategyIndicatorDefinitions(_ context.Context, _, _ string) ([]domain.StrategyIndicatorDefinition, error) {
+	return []domain.StrategyIndicatorDefinition{}, nil
+}
+
+func (m *mockRepo) ListStrategyIndicatorChunks(_ context.Context, _ repository.StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error) {
+	return []domain.StrategyIndicatorChunk{}, nil
+}
+
 func (m *mockRepo) ListSessionSnapshots(_ context.Context, _ string, _ int64, _, _ int) ([]domain.SnapshotRow, int64, bool, error) {
 	return []domain.SnapshotRow{}, 0, false, nil
 }
@@ -540,24 +552,24 @@ func (m *mockRepo) GetSessionReconciliationSummary(_ context.Context, _ string, 
 	return 0, 0, 0, nil
 }
 
-func (m *mockRepo) MountStrategy(_ context.Context, accountID, strategyID int64) error {
+func (m *mockRepo) MountStrategy(_ context.Context, portfolioID, strategyID int64) error {
 	s, ok := m.strategies[strategyID]
 	if !ok {
 		return errNotFound
 	}
-	if _, ok := m.accounts[accountID]; !ok {
+	if _, ok := m.portfolios[portfolioID]; !ok {
 		return errNotFound
 	}
-	if m.accounts[accountID].UserID != s.UserID {
+	if m.portfolios[portfolioID].UserID != s.UserID {
 		return errNotFound
 	}
-	mm := m.accountStrategies[accountID]
+	mm := m.portfolioStrategies[portfolioID]
 	if mm == nil {
-		mm = make(map[int64]domain.AccountStrategy)
-		m.accountStrategies[accountID] = mm
+		mm = make(map[int64]domain.PortfolioStrategy)
+		m.portfolioStrategies[portfolioID] = mm
 	}
-	mm[strategyID] = domain.AccountStrategy{
-		AccountID:  accountID,
+	mm[strategyID] = domain.PortfolioStrategy{
+		PortfolioID:  portfolioID,
 		StrategyID: strategyID,
 		Active:     false,
 		MountedAt:  time.Now(),
@@ -566,8 +578,8 @@ func (m *mockRepo) MountStrategy(_ context.Context, accountID, strategyID int64)
 	return nil
 }
 
-func (m *mockRepo) UnmountStrategy(_ context.Context, accountID, strategyID int64) error {
-	mm, ok := m.accountStrategies[accountID]
+func (m *mockRepo) UnmountStrategy(_ context.Context, portfolioID, strategyID int64) error {
+	mm, ok := m.portfolioStrategies[portfolioID]
 	if !ok {
 		return errNotFound
 	}
@@ -578,8 +590,8 @@ func (m *mockRepo) UnmountStrategy(_ context.Context, accountID, strategyID int6
 	return nil
 }
 
-func (m *mockRepo) ActivateStrategy(_ context.Context, accountID, strategyID int64) error {
-	mm, ok := m.accountStrategies[accountID]
+func (m *mockRepo) ActivateStrategy(_ context.Context, portfolioID, strategyID int64) error {
+	mm, ok := m.portfolioStrategies[portfolioID]
 	if !ok {
 		return errNotFound
 	}
@@ -596,8 +608,8 @@ func (m *mockRepo) ActivateStrategy(_ context.Context, accountID, strategyID int
 	return nil
 }
 
-func (m *mockRepo) DeactivateStrategy(_ context.Context, accountID, strategyID int64) error {
-	mm, ok := m.accountStrategies[accountID]
+func (m *mockRepo) DeactivateStrategy(_ context.Context, portfolioID, strategyID int64) error {
+	mm, ok := m.portfolioStrategies[portfolioID]
 	if !ok {
 		return errNotFound
 	}
@@ -610,17 +622,17 @@ func (m *mockRepo) DeactivateStrategy(_ context.Context, accountID, strategyID i
 	return nil
 }
 
-func (m *mockRepo) ListAccountStrategies(_ context.Context, accountID int64) ([]domain.AccountStrategy, error) {
-	mm := m.accountStrategies[accountID]
-	out := make([]domain.AccountStrategy, 0, len(mm))
+func (m *mockRepo) ListPortfolioStrategies(_ context.Context, portfolioID int64) ([]domain.PortfolioStrategy, error) {
+	mm := m.portfolioStrategies[portfolioID]
+	out := make([]domain.PortfolioStrategy, 0, len(mm))
 	for _, as := range mm {
 		out = append(out, as)
 	}
 	return out, nil
 }
 
-func (m *mockRepo) GetActiveStrategy(_ context.Context, accountID int64) (domain.Strategy, error) {
-	for _, as := range m.accountStrategies[accountID] {
+func (m *mockRepo) GetActiveStrategy(_ context.Context, portfolioID int64) (domain.Strategy, error) {
+	for _, as := range m.portfolioStrategies[portfolioID] {
 		if as.Active {
 			return as.Strategy, nil
 		}
@@ -636,7 +648,7 @@ func TestMockRepoCreateAndGet(t *testing.T) {
 	repo := newMockRepo()
 	ctx := context.Background()
 
-	id, err := repo.CreateAccount(ctx, domain.Account{Name: "test", UserID: 1, Environment: domain.EnvironmentBacktest, CreatedAt: time.Now()})
+	id, err := repo.CreatePortfolio(ctx, domain.Portfolio{Name: "test", UserID: 1, Environment: domain.EnvironmentBacktest, CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -644,7 +656,7 @@ func TestMockRepoCreateAndGet(t *testing.T) {
 		t.Fatal("expected non-zero ID")
 	}
 
-	got, err := repo.GetAccount(ctx, id, 0)
+	got, err := repo.GetPortfolio(ctx, id, 0)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -657,22 +669,22 @@ func TestMockRepoUpdateAndGetState(t *testing.T) {
 	repo := newMockRepo()
 	ctx := context.Background()
 
-	id, err := repo.CreateAccount(ctx, domain.Account{Name: "bt", UserID: 1, Environment: domain.EnvironmentBacktest, CreatedAt: time.Now()})
+	id, err := repo.CreatePortfolio(ctx, domain.Portfolio{Name: "bt", UserID: 1, Environment: domain.EnvironmentBacktest, CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 
-	info := domain.OnlineAccountInfo{
-		AccountID:     id,
+	info := domain.OnlinePortfolioInfo{
+		PortfolioID:     id,
 		Environment:   domain.EnvironmentBacktest,
 		WalletBalance: 10000,
 		UpdatedAt:     time.Now(),
 	}
-	if err := repo.UpdateAccountState(ctx, info); err != nil {
+	if err := repo.UpdatePortfolioState(ctx, info); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 
-	got, err := repo.GetAccountState(ctx, id)
+	got, err := repo.GetPortfolioState(ctx, id)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -685,8 +697,8 @@ func TestMockRepoSaveSnapshot(t *testing.T) {
 	repo := newMockRepo()
 	ctx := context.Background()
 
-	id, _ := repo.CreateAccount(ctx, domain.Account{Name: "bt", UserID: 1, Environment: domain.EnvironmentBacktest, CreatedAt: time.Now()})
-	_ = repo.UpdateAccountState(ctx, domain.OnlineAccountInfo{AccountID: id, WalletBalance: 5000, UpdatedAt: time.Now()})
+	id, _ := repo.CreatePortfolio(ctx, domain.Portfolio{Name: "bt", UserID: 1, Environment: domain.EnvironmentBacktest, CreatedAt: time.Now()})
+	_ = repo.UpdatePortfolioState(ctx, domain.OnlinePortfolioInfo{PortfolioID: id, WalletBalance: 5000, UpdatedAt: time.Now()})
 
 	if err := repo.SaveSnapshot(ctx, id, domain.SnapshotReasonOrderFill, 0, "", time.Time{}); err != nil {
 		t.Fatalf("SaveSnapshot: %v", err)
@@ -701,7 +713,7 @@ func TestMockRepoSaveSnapshot_notFound(t *testing.T) {
 	ctx := context.Background()
 	err := repo.SaveSnapshot(ctx, 999, domain.SnapshotReasonOrderFill, 0, "", time.Time{})
 	if err == nil {
-		t.Fatal("expected error for non-existent account")
+		t.Fatal("expected error for non-existent portfolio")
 	}
 }
 

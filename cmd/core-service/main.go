@@ -19,7 +19,7 @@ import (
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
 	"google.golang.org/grpc"
 
-	"github.com/hushine-tech/core-service/gen/accountv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/gen/orderv1"
 	"github.com/hushine-tech/core-service/internal/catalog"
 	"github.com/hushine-tech/core-service/internal/config"
@@ -29,7 +29,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/httpserver"
 	"github.com/hushine-tech/core-service/internal/logger"
 	"github.com/hushine-tech/core-service/internal/notification"
-	orderaccountmeta "github.com/hushine-tech/core-service/internal/order/accountmeta"
+	orderportfoliometa "github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
 	orderlifecycle "github.com/hushine-tech/core-service/internal/order/lifecycle"
 	ordernotify "github.com/hushine-tech/core-service/internal/order/notification"
@@ -97,8 +97,8 @@ func main() {
 	// ── Exchange Adapters ─────────────────────────────────────────────────────
 	//
 	// Adapters are environment-scoped (one per provider+environment). They do
-	// NOT hold credentials; per-account api_key/api_secret is read from
-	// accounts.api_key at request time (Phase A decision).
+	// NOT hold credentials; per-portfolio api_key/api_secret is read from
+	// portfolios.api_key at request time (Phase A decision).
 	fetchers := map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{}
 	if cfg.Exchange.MockBinance {
 		mock := exchange.NewIntegrationMockFetcher()
@@ -108,10 +108,10 @@ func main() {
 	} else {
 		fetchers[exchange.ExchangeTarget{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}] = exchange.NewBinanceLiveAdapter(logger.Instance())
 		fetchers[exchange.ExchangeTarget{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}] = exchange.NewBinanceTestnetAdapter(logger.Instance())
-		logger.Info(ctx, "system", "binance live+demo adapters initialized (per-account credentials from DB)")
+		logger.Info(ctx, "system", "binance live+demo adapters initialized (per-portfolio credentials from DB)")
 	}
 
-	router := exchange.NewAdapterRouter(fetchers, repo.GetAccountState)
+	router := exchange.NewAdapterRouter(fetchers, repo.GetPortfolioState)
 	exchangeRegistry := exchangeadapter.NewRegistry()
 	registerExchangeFactories(exchangeRegistry, logger.Instance())
 	symbolCatalog := catalog.New(cfg.Exchange.SymbolCacheDuration(), logger.Instance())
@@ -198,7 +198,7 @@ func main() {
 		}
 	}()
 
-	orderMetaGetter := orderaccountmeta.NewAdapter(repo, credentialManager)
+	orderMetaGetter := orderportfoliometa.NewAdapter(repo, credentialManager)
 	orderService := ordersvc.NewOrderGRPCService(orderMetaGetter, orderRouter, orderRepository, orderPublisher)
 	orderService.SetRiskGate(orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
 		CapabilityReader:    orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
@@ -257,7 +257,7 @@ func main() {
 	grpcSrv := grpc.NewServer(
 		grpc.UnaryInterceptor(grpcmw.UnaryServerInterceptor(logger.Instance())),
 	)
-	accountv1.RegisterAccountServiceServer(grpcSrv, service.NewAccountGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry)))
+	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry)))
 	orderv1.RegisterOrderServiceServer(grpcSrv, orderService)
 
 	lis, err := net.Listen("tcp", grpcAddr)

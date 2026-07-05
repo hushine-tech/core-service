@@ -19,7 +19,7 @@ func TestSpotEstimatedExchangeAligned_pricedAsset(t *testing.T) {
 }
 
 func TestComputeDisplay_binanceLive_matchesTotal(t *testing.T) {
-	info := domain.OnlineAccountInfo{
+	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentLive,
 		TotalValue:  9020,
 		Spot:        domain.SpotWallet{Free: 100, Locked: 10},
@@ -40,7 +40,7 @@ func TestComputeDisplay_binanceLive_matchesTotal(t *testing.T) {
 }
 
 func TestComputeDisplay_isolatedFlat(t *testing.T) {
-	info := domain.OnlineAccountInfo{
+	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentBacktest,
 		TotalValue:  2000,
 		Spot:        domain.SpotWallet{Free: 1000, Locked: 0},
@@ -62,7 +62,7 @@ func TestComputeDisplay_isolatedFlat(t *testing.T) {
 }
 
 func TestComputeDisplay_isolatedOpen(t *testing.T) {
-	info := domain.OnlineAccountInfo{
+	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentBacktest,
 		TotalValue:  1500,
 		Spot:        domain.SpotWallet{},
@@ -89,7 +89,7 @@ func TestComputeDisplay_isolatedOpen(t *testing.T) {
 }
 
 func TestComputeDisplay_crossWithPositions(t *testing.T) {
-	info := domain.OnlineAccountInfo{
+	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentBacktest,
 		TotalValue:  10050,
 		Spot:        domain.SpotWallet{Free: 50},

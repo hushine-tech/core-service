@@ -4,17 +4,17 @@ import (
 	"context"
 	"testing"
 
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 // stubExecutor records which executor was called.
 type stubExecutor struct{ name string }
 
-func (s *stubExecutor) Execute(_ context.Context, req OrderRequest, _ accountmeta.Meta) (OrderResult, error) {
+func (s *stubExecutor) Execute(_ context.Context, req OrderRequest, _ portfoliometa.Meta) (OrderResult, error) {
 	return OrderResult{Status: s.name, Symbol: req.Symbol}, nil
 }
 
-func (s *stubExecutor) Resolve(_ context.Context, req RecoveryRequest, _ accountmeta.Meta) (OrderResult, error) {
+func (s *stubExecutor) Resolve(_ context.Context, req RecoveryRequest, _ portfoliometa.Meta) (OrderResult, error) {
 	return OrderResult{Status: s.name, Symbol: req.Symbol}, nil
 }
 
@@ -37,7 +37,7 @@ func TestRouter_routesByVenueRoute(t *testing.T) {
 		{"live-binance-perpetual", environmentLive, exchangeBinance, marketPerpetualFutures, "live"},
 		{"demo-binance-perpetual", environmentDemo, exchangeBinance, marketPerpetualFutures, "testnet"},
 	} {
-		meta := accountmeta.Meta{Environment: tc.environment, Exchange: tc.exchange, Market: tc.market}
+		meta := portfoliometa.Meta{Environment: tc.environment, Exchange: tc.exchange, Market: tc.market}
 		res, err := router.Execute(context.Background(), req, meta)
 		if err != nil {
 			t.Fatalf("%s: unexpected error: %v", tc.name, err)
@@ -50,7 +50,7 @@ func TestRouter_routesByVenueRoute(t *testing.T) {
 
 func TestRouter_unsupportedRoute(t *testing.T) {
 	router := NewRouter(&stubExecutor{"m"}, &stubExecutor{"l"}, &stubExecutor{"t"})
-	meta := accountmeta.Meta{Environment: environmentLive, Exchange: exchangeBinance, Market: 99}
+	meta := portfoliometa.Meta{Environment: environmentLive, Exchange: exchangeBinance, Market: 99}
 	res, err := router.Execute(context.Background(), OrderRequest{}, meta)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -79,7 +79,7 @@ func TestRouterResolve_routesByVenueRoute(t *testing.T) {
 		{"live-binance-perpetual", environmentLive, exchangeBinance, marketPerpetualFutures, "live"},
 		{"demo-binance-perpetual", environmentDemo, exchangeBinance, marketPerpetualFutures, "testnet"},
 	} {
-		meta := accountmeta.Meta{Environment: tc.environment, Exchange: tc.exchange, Market: tc.market}
+		meta := portfoliometa.Meta{Environment: tc.environment, Exchange: tc.exchange, Market: tc.market}
 		res, err := router.Resolve(context.Background(), req, meta)
 		if err != nil {
 			t.Fatalf("%s: unexpected error: %v", tc.name, err)

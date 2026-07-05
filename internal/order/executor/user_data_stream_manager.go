@@ -34,7 +34,7 @@ type UserDataStreamManager struct {
 }
 
 type userDataStreamKey struct {
-	accountID   int64
+	portfolioID   int64
 	venueID     int64
 	exchange    int32
 	environment int32
@@ -88,7 +88,7 @@ func (m *UserDataStreamManager) SyncOnce(ctx context.Context) (int, error) {
 }
 
 func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecycle.OpenOrder) (exchangeadapter.UserDataStream, exchangeadapter.UserDataStreamRequest, error) {
-	meta, err := m.metaGetter.Get(ctx, order.AccountID, order.Exchange, order.Market)
+	meta, err := m.metaGetter.Get(ctx, order.PortfolioID, order.Exchange, order.Market)
 	if err != nil {
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
@@ -102,7 +102,7 @@ func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecyc
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
 	return stream, exchangeadapter.UserDataStreamRequest{
-		AccountID:  order.AccountID,
+		PortfolioID:  order.PortfolioID,
 		VenueID:    firstPositiveInt64(meta.VenueID, order.VenueID),
 		Credential: credential,
 	}, nil
@@ -118,8 +118,8 @@ func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStrea
 		return err
 	}); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		logger.Warn(context.Background(), "system", fmt.Sprintf(
-			"order user data stream stopped: account_id=%d venue_id=%d exchange=%d environment=%d market=%d err=%v",
-			key.accountID,
+			"order user data stream stopped: portfolio_id=%d venue_id=%d exchange=%d environment=%d market=%d err=%v",
+			key.portfolioID,
 			key.venueID,
 			key.exchange,
 			key.environment,
@@ -154,7 +154,7 @@ func (m *UserDataStreamManager) clearActive(key userDataStreamKey) {
 
 func userDataStreamKeyFromOrder(order lifecycle.OpenOrder) userDataStreamKey {
 	return userDataStreamKey{
-		accountID:   order.AccountID,
+		portfolioID:   order.PortfolioID,
 		venueID:     order.VenueID,
 		exchange:    order.Exchange,
 		environment: order.Environment,
@@ -163,7 +163,7 @@ func userDataStreamKeyFromOrder(order lifecycle.OpenOrder) userDataStreamKey {
 }
 
 func (k userDataStreamKey) valid() bool {
-	return k.accountID > 0 &&
+	return k.portfolioID > 0 &&
 		k.venueID > 0 &&
 		k.exchange != 0 &&
 		k.environment != int32(domain.EnvironmentBacktest) &&

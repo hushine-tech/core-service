@@ -22,7 +22,7 @@ func TestBinanceDemoPerpFactoryProvidesAllPhase2Capabilities(t *testing.T) {
 	}, nil)
 
 	assertCapability(t, factory.CredentialValidator)
-	assertCapability(t, factory.AccountSnapshotReader)
+	assertCapability(t, factory.PortfolioSnapshotReader)
 	assertCapability(t, factory.SymbolRulesReader)
 	assertCapability(t, factory.FuturesLeverageManager)
 	assertCapability(t, factory.OrderExecutor)
@@ -31,7 +31,7 @@ func TestBinanceDemoPerpFactoryProvidesAllPhase2Capabilities(t *testing.T) {
 	assertCapability(t, factory.OrderCanceller)
 }
 
-func TestBinanceAccountSnapshotReaderUsesConfiguredEndpoints(t *testing.T) {
+func TestBinancePortfolioSnapshotReaderUsesConfiguredEndpoints(t *testing.T) {
 	route := adapter.Route{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentDemo,
@@ -42,9 +42,9 @@ func TestBinanceAccountSnapshotReaderUsesConfiguredEndpoints(t *testing.T) {
 		WSBaseURL:   "ws://mock-binance.local",
 	})
 
-	reader, err := factory.AccountSnapshotReader()
+	reader, err := factory.PortfolioSnapshotReader()
 	if err != nil {
-		t.Fatalf("AccountSnapshotReader() error = %v", err)
+		t.Fatalf("PortfolioSnapshotReader() error = %v", err)
 	}
 	portfolioReader, ok := reader.(portfolioSnapshotReader)
 	if !ok {
@@ -240,7 +240,7 @@ func TestBinanceBacktestLimitOrderRemainsOpenWhenMarkDoesNotTouch(t *testing.T) 
 
 	price := 19.885
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		AccountID:     38,
+		PortfolioID:     38,
 		VenueID:       1,
 		Exchange:      domain.ExchangeBinance,
 		Environment:   domain.EnvironmentBacktest,

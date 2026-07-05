@@ -14,8 +14,8 @@ func (f *Factory) CredentialValidator() (adapter.CredentialValidator, error) {
 	return nil, adapter.CapabilityUnsupported("okx credential_validator")
 }
 
-func (f *Factory) AccountSnapshotReader() (adapter.AccountSnapshotReader, error) {
-	return nil, adapter.CapabilityUnsupported("okx account_snapshot_reader")
+func (f *Factory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, error) {
+	return nil, adapter.CapabilityUnsupported("okx portfolio_snapshot_reader")
 }
 
 func (f *Factory) SymbolRulesReader() (adapter.SymbolRulesReader, error) {

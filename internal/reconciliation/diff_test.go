@@ -50,7 +50,7 @@ func TestCompare_AllPass_IdenticalSnapshots(t *testing.T) {
 			minimalRiskMetadata("BTCUSDT", 0.1, 0.001),
 		},
 	}
-	snap := domain.OnlineAccountInfo{
+	snap := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures:     wallet,
 	}
@@ -76,7 +76,7 @@ func TestCompare_AllPass_IdenticalSnapshots(t *testing.T) {
 }
 
 func TestCompare_SoftFail_WalletBalanceDrift(t *testing.T) {
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			WalletBalance: 10_000.0,
@@ -84,7 +84,7 @@ func TestCompare_SoftFail_WalletBalanceDrift(t *testing.T) {
 	}
 	// Effective threshold on $10k is max(0.01 USDT, 10000 * 0.0002) = 2.0 USDT.
 	// Use $10 drift to clearly exceed it.
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			WalletBalance: 10_010.0,
@@ -118,7 +118,7 @@ func TestCompare_SoftFail_WalletBalanceDrift(t *testing.T) {
 
 func TestCompare_HardFail_PositionMissingOnLocal(t *testing.T) {
 	// Exchange reports a position, local doesn't know about it.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -127,7 +127,7 @@ func TestCompare_HardFail_PositionMissingOnLocal(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures:     domain.FuturesWallet{}, // no positions
 	}
@@ -159,7 +159,7 @@ func TestCompare_HardFail_EntryPriceBeyondTickTolerance(t *testing.T) {
 	// On $45000 the ratio gives ~$9 which actually dominates. So we need
 	// a diff that breaks BOTH (>$9 AND >0.1 tick). Use $50 diff — a
 	// substantial drift.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -168,7 +168,7 @@ func TestCompare_HardFail_EntryPriceBeyondTickTolerance(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -198,7 +198,7 @@ func TestCompare_HardFail_EntryPriceBeyondTickTolerance(t *testing.T) {
 
 func TestCompare_HardPass_EntryPriceWithinTickTolerance(t *testing.T) {
 	// $0.1 drift = exactly 1 tick = at the tick tolerance boundary (≤ threshold → pass).
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -207,7 +207,7 @@ func TestCompare_HardPass_EntryPriceWithinTickTolerance(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -232,7 +232,7 @@ func TestCompare_AdvisoryRecordedButNotGated(t *testing.T) {
 	localPos := withPosition("BTCUSDT", "BOTH", 0.1, 45000.0, 44900.0, 0, 450, 90, 40000)
 	localPos.BreakEvenPrice = 99999.0
 
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -241,7 +241,7 @@ func TestCompare_AdvisoryRecordedButNotGated(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -288,7 +288,7 @@ func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
 	// advisory, the derived UPnL fields must also be advisory; otherwise a
 	// normal price tick can turn reconciliation soft-failed even when position
 	// structure and margin state match.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			WalletBalance:               1000,
@@ -353,7 +353,7 @@ func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
 }
 
 func TestCompare_PositionQtyUsesCanonicalField(t *testing.T) {
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -369,7 +369,7 @@ func TestCompare_PositionQtyUsesCanonicalField(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -403,13 +403,13 @@ func TestCompare_SoftTier_ZeroExchangeFallsBackToAbsTolerance(t *testing.T) {
 	// 0.5 * 0.0002 = 0.0001, abs threshold = 0.01 → effective threshold
 	// is 0.01 (abs wins at these scales). A 0.5 drift MUST soft-fail.
 	// Symmetric denominator means flipping exchange/local still fails.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
-			WalletBalance: 0, // fresh account or pre-deposit state
+			WalletBalance: 0, // fresh portfolio or pre-deposit state
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			WalletBalance: 0.5, // above the 0.01 abs threshold
@@ -439,8 +439,8 @@ func TestCompare_SoftTier_SymmetricDenominator(t *testing.T) {
 	th := testThresholds()
 
 	// Scenario: wallet_balance 10000 vs 0. Symmetric behavior expected.
-	a := domain.OnlineAccountInfo{Futures: domain.FuturesWallet{WalletBalance: 10_000.0}}
-	b := domain.OnlineAccountInfo{Futures: domain.FuturesWallet{WalletBalance: 0.0}}
+	a := domain.OnlinePortfolioInfo{Futures: domain.FuturesWallet{WalletBalance: 10_000.0}}
+	b := domain.OnlinePortfolioInfo{Futures: domain.FuturesWallet{WalletBalance: 0.0}}
 
 	resAB := Compare(a, b, th)
 	resBA := Compare(b, a, th)
@@ -456,8 +456,8 @@ func TestCompare_SoftTier_SymmetricDenominator(t *testing.T) {
 	// Scenario: well within 0.02% (2 bps) ratio tolerance at large scale.
 	// exchange=100_000, local=100_001.5 → diff=1.5, ratio threshold =
 	// 100_001.5 * 0.0002 = ~20 → should pass in both directions.
-	aa := domain.OnlineAccountInfo{Futures: domain.FuturesWallet{WalletBalance: 100_000.0}}
-	bb := domain.OnlineAccountInfo{Futures: domain.FuturesWallet{WalletBalance: 100_001.5}}
+	aa := domain.OnlinePortfolioInfo{Futures: domain.FuturesWallet{WalletBalance: 100_000.0}}
+	bb := domain.OnlinePortfolioInfo{Futures: domain.FuturesWallet{WalletBalance: 100_001.5}}
 	resAABB := Compare(aa, bb, th)
 	resBBAA := Compare(bb, aa, th)
 	if !resAABB.SoftPass || !resBBAA.SoftPass {
@@ -472,7 +472,7 @@ func TestCompare_OneWayPositions_EmptyAndBothSideAliased(t *testing.T) {
 	// positionKey — otherwise the same one-way position would appear as
 	// two distinct keyed rows and Compare would raise spurious structural
 	// diffs on the union.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -481,7 +481,7 @@ func TestCompare_OneWayPositions_EmptyAndBothSideAliased(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -503,7 +503,7 @@ func TestCompare_OneWayPositions_EmptyAndBothSideAliased(t *testing.T) {
 }
 
 func TestCompare_OneWayShortBothDoesNotProduceShortExistsDiff(t *testing.T) {
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -512,7 +512,7 @@ func TestCompare_OneWayShortBothDoesNotProduceShortExistsDiff(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("ETHUSDT", 0.01, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -543,7 +543,7 @@ func TestCompare_LeverageAwarePositionInitialMarginUsesConfiguredLeverage(t *tes
 	im20x := notional / 20.0
 	metadata := minimalRiskMetadata("ETHUSDT", 0.01, 0.001)
 	metadata.ConfiguredLeverage = 20.0
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -552,7 +552,7 @@ func TestCompare_LeverageAwarePositionInitialMarginUsesConfiguredLeverage(t *tes
 			RiskMetadata: []domain.FuturesRiskMetadata{metadata},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -586,7 +586,7 @@ func TestCompare_LeverageAwarePositionInitialMarginUsesConfiguredLeverage(t *tes
 
 func TestCompare_HedgeModePositionsKeyedBySymbolAndSide(t *testing.T) {
 	// Same symbol, different sides — MUST be treated as two distinct positions.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -629,7 +629,7 @@ func TestCompare_PostCloseTransient_SurfacesAsQtyDiffNotStructural(t *testing.T)
 
 	// stepSize = 0.001, tolerance multiplier = default 0.5 (config).
 	// So a 0.0001 residual is well within step tolerance → should pass.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -639,7 +639,7 @@ func TestCompare_PostCloseTransient_SurfacesAsQtyDiffNotStructural(t *testing.T)
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			// Already closed (qty=0) but still carried in the position map.
@@ -684,7 +684,7 @@ func TestCompare_PostCloseTransient_LargeResidualStillQtyDiff(t *testing.T) {
 	// Same setup as the transient test, but the "residual" is large enough
 	// to blow through the step tolerance. It MUST still be a position_qty
 	// hard fail — NOT a structural .exists fail.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -693,7 +693,7 @@ func TestCompare_PostCloseTransient_LargeResidualStillQtyDiff(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -731,7 +731,7 @@ func TestCompare_ExchangeStaleZeroRow_LocalAbsent_NoDiff(t *testing.T) {
 	// in /fapi/v3/positionRisk for positions that have been fully closed.
 	// If local has already dropped the key from its dict, both sides are
 	// effectively flat and we must produce NO diff (no structural, no qty).
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -741,7 +741,7 @@ func TestCompare_ExchangeStaleZeroRow_LocalAbsent_NoDiff(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{}, // cleaned up
@@ -767,7 +767,7 @@ func TestCompare_GenuineStructuralMissing_StillHardFails(t *testing.T) {
 	// Sanity: ensure the fix didn't neutralize the real structural drift
 	// case. Exchange has a live position, local has no trace of the symbol.
 	// This is genuinely "absent on local" and must still be Hard-Fail .exists.
-	exchange := domain.OnlineAccountInfo{
+	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			Positions: []domain.FuturesPosition{
@@ -776,7 +776,7 @@ func TestCompare_GenuineStructuralMissing_StillHardFails(t *testing.T) {
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("ETHUSDT", 0.01, 0.001)},
 		},
 	}
-	local := domain.OnlineAccountInfo{
+	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures:     domain.FuturesWallet{}, // totally absent
 	}

@@ -77,7 +77,7 @@ func TestScannerWritesFillLifecycleEvent(t *testing.T) {
 	now := time.Now().UTC()
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         10,
 		Environment:     0,
 		Exchange:        1,
@@ -125,7 +125,7 @@ func TestScannerQueriesTradesWithRecoveredExchangeOrderID(t *testing.T) {
 	now := time.Now().UTC()
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:     "sess-1",
-		AccountID:     1,
+		PortfolioID:     1,
 		VenueID:       10,
 		Environment:   2,
 		Exchange:      1,
@@ -155,7 +155,7 @@ func TestScannerMarksTerminalRecoveredOrderResolved(t *testing.T) {
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         10,
 		Environment:     2,
 		Exchange:        1,
@@ -206,7 +206,7 @@ func TestScannerKeepsTerminalOrderRecoverableWhenTradesIncomplete(t *testing.T) 
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         10,
 		Environment:     2,
 		Exchange:        1,
@@ -286,7 +286,7 @@ func TestScannerRestRecoveryCompletesPartialOrderWithMockBinance(t *testing.T) {
 
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         10,
 		Environment:     2,
 		Exchange:        1,
@@ -329,7 +329,7 @@ func TestScannerForceClosesExpiredRecoveryOrder(t *testing.T) {
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:          "sess-1",
-		AccountID:          1,
+		PortfolioID:          1,
 		VenueID:            10,
 		Environment:        2,
 		Exchange:           1,
@@ -394,7 +394,7 @@ func TestScannerQueriesFinalStateWhenForceCloseCancelFails(t *testing.T) {
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:          "sess-1",
-		AccountID:          1,
+		PortfolioID:          1,
 		VenueID:            10,
 		Environment:        2,
 		Exchange:           1,
@@ -433,7 +433,7 @@ func TestScannerBackoffsWhenForceCloseCancelFailsAndOrderStillOpen(t *testing.T)
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:          "sess-1",
-		AccountID:          1,
+		PortfolioID:          1,
 		VenueID:            10,
 		Environment:        2,
 		Exchange:           1,
@@ -473,7 +473,7 @@ func TestScannerBackoffsWhenForceCloseCancelAndQueryFail(t *testing.T) {
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:          "sess-1",
-		AccountID:          1,
+		PortfolioID:          1,
 		VenueID:            10,
 		Environment:        2,
 		Exchange:           1,
@@ -512,7 +512,7 @@ func TestScannerBackoffsWhenForceCloseCancelAndQueryFail(t *testing.T) {
 func TestValidateEventRouteFactsAllowsPositionSideBoth(t *testing.T) {
 	err := ValidateEventRouteFacts(Event{
 		SessionID:    "sess-1",
-		AccountID:    1,
+		PortfolioID:    1,
 		VenueID:      10,
 		Environment:  0,
 		Exchange:     1,
@@ -535,7 +535,7 @@ func TestScannerRejectsLifecycleEventWithoutRouteFacts(t *testing.T) {
 	now := time.Now().UTC()
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         10,
 		ExchangeOrderID: "ex-1",
 		Symbol:          "ETHUSDT",
@@ -557,7 +557,7 @@ func TestScannerRejectsLifecycleEventWithoutRouteFacts(t *testing.T) {
 func TestValidateEventRouteFactsRejectsMissingSymbol(t *testing.T) {
 	err := ValidateEventRouteFacts(Event{
 		SessionID:    "sess-1",
-		AccountID:    1,
+		PortfolioID:    1,
 		VenueID:      10,
 		Environment:  0,
 		Exchange:     1,
@@ -577,7 +577,7 @@ func TestValidateEventRouteFactsRejectsMissingSymbol(t *testing.T) {
 func TestValidateEventRouteFactsRejectsUnsupportedEventSource(t *testing.T) {
 	err := ValidateEventRouteFacts(Event{
 		SessionID:    "sess-1",
-		AccountID:    1,
+		PortfolioID:    1,
 		VenueID:      10,
 		Environment:  0,
 		Exchange:     1,

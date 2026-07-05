@@ -29,7 +29,7 @@ func (s *userDataStore) SaveLifecycleEvent(_ context.Context, event Event) (Even
 func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 	store := &userDataStore{open: OpenOrder{
 		SessionID:       "sess-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         2,
 		Environment:     2,
 		Exchange:        1,
@@ -82,7 +82,7 @@ func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 func TestUserDataIngestorWritesLiquidationEvent(t *testing.T) {
 	store := &userDataStore{open: OpenOrder{
 		SessionID:       "sess-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         2,
 		Environment:     2,
 		Exchange:        1,

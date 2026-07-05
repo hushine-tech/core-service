@@ -34,7 +34,7 @@ type OrderState struct {
 type Event struct {
 	EventID         int64
 	SessionID       string
-	AccountID       int64
+	PortfolioID       int64
 	VenueID         int64
 	Environment     int32
 	Exchange        int32
@@ -69,8 +69,8 @@ func ValidateEventRouteFacts(event Event) error {
 	if !isAllowedEventSource(event.EventSource) {
 		return fmt.Errorf("unsupported event_source: %s", event.EventSource)
 	}
-	if event.AccountID <= 0 {
-		return fmt.Errorf("account_id is required")
+	if event.PortfolioID <= 0 {
+		return fmt.Errorf("portfolio_id is required")
 	}
 	if event.VenueID <= 0 {
 		return fmt.Errorf("venue_id is required")

@@ -11,7 +11,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	exchangebinance "github.com/hushine-tech/core-service/internal/exchange/binance"
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	"github.com/hushine-tech/core-service/internal/order/repository"
@@ -22,17 +22,17 @@ import (
 )
 
 type stubMetaGetter struct {
-	meta              accountmeta.Meta
+	meta              portfoliometa.Meta
 	err               error
 	validateErr       error
 	validatedSessions []string
 }
 
-func (s *stubMetaGetter) Get(_ context.Context, _ int64, _ int32, _ int32) (accountmeta.Meta, error) {
+func (s *stubMetaGetter) Get(_ context.Context, _ int64, _ int32, _ int32) (portfoliometa.Meta, error) {
 	return s.meta, s.err
 }
 
-func (s *stubMetaGetter) ValidateActiveSession(_ context.Context, _ accountmeta.Meta, _ int64, sessionID string) error {
+func (s *stubMetaGetter) ValidateActiveSession(_ context.Context, _ portfoliometa.Meta, _ int64, sessionID string) error {
 	s.validatedSessions = append(s.validatedSessions, sessionID)
 	return s.validateErr
 }
@@ -47,13 +47,13 @@ type stubRouterExec struct {
 	lastReq       executor.OrderRequest
 }
 
-func (r *stubRouterExec) Execute(_ context.Context, req executor.OrderRequest, _ accountmeta.Meta) (executor.OrderResult, error) {
+func (r *stubRouterExec) Execute(_ context.Context, req executor.OrderRequest, _ portfoliometa.Meta) (executor.OrderResult, error) {
 	r.executeCalls++
 	r.lastReq = req
 	return r.result, r.err
 }
 
-func (r *stubRouterExec) Resolve(_ context.Context, _ executor.RecoveryRequest, _ accountmeta.Meta) (executor.OrderResult, error) {
+func (r *stubRouterExec) Resolve(_ context.Context, _ executor.RecoveryRequest, _ portfoliometa.Meta) (executor.OrderResult, error) {
 	r.resolveCalls++
 	return r.resolveResult, r.resolveErr
 }
@@ -237,7 +237,7 @@ func (s *stubRepo) ResolveOpenOrderByExchangeRef(_ context.Context, _ int64, exc
 		if (exchangeOrderID != "" && order.ExchangeOrderID == exchangeOrderID) || (clientOrderID != "" && order.ClientOrderID == clientOrderID) {
 			return lifecycle.OpenOrder{
 				SessionID:       order.SessionID,
-				AccountID:       order.AccountID,
+				PortfolioID:       order.PortfolioID,
 				VenueID:         order.VenueID,
 				Environment:     order.Environment,
 				Exchange:        order.Exchange,
@@ -281,7 +281,7 @@ func (s *stubRepo) ListLifecycleEvents(_ context.Context, sessionID string, afte
 	return out, nil
 }
 
-func newTestSvc(meta accountmeta.Meta, metaErr error, result executor.OrderResult, execErr error) (*OrderGRPCService, *stubRepo) {
+func newTestSvc(meta portfoliometa.Meta, metaErr error, result executor.OrderResult, execErr error) (*OrderGRPCService, *stubRepo) {
 	repo := &stubRepo{}
 	if meta.Environment == 0 && meta.Exchange == 0 && meta.Market == 0 {
 		meta = testOrderMeta(environmentBacktest)
@@ -290,9 +290,9 @@ func newTestSvc(meta accountmeta.Meta, metaErr error, result executor.OrderResul
 	return svc, repo
 }
 
-func testOrderMeta(environment int32) accountmeta.Meta {
-	return accountmeta.Meta{
-		AccountID:      1,
+func testOrderMeta(environment int32) portfoliometa.Meta {
+	return portfoliometa.Meta{
+		PortfolioID:      1,
 		VenueID:        10,
 		UserID:         77,
 		Environment:    environment,
@@ -306,7 +306,7 @@ func testOrderMeta(environment int32) accountmeta.Meta {
 
 func testPlaceOrderRequest() *orderv1.PlaceOrderRequest {
 	return &orderv1.PlaceOrderRequest{
-		AccountId:    1,
+		PortfolioId:    1,
 		Exchange:     exchangeBinance,
 		Market:       marketPerpetualFutures,
 		PositionSide: positionSideBoth,
@@ -324,10 +324,10 @@ func TestPlaceOrder_validationErrors(t *testing.T) {
 		req  *orderv1.PlaceOrderRequest
 		code codes.Code
 	}{
-		{&orderv1.PlaceOrderRequest{AccountId: 0, Symbol: "BTCUSDT", Qty: 1}, codes.InvalidArgument},
-		{&orderv1.PlaceOrderRequest{AccountId: 1, Symbol: "", Qty: 1}, codes.InvalidArgument},
-		{&orderv1.PlaceOrderRequest{AccountId: 1, Symbol: "BTCUSDT", Qty: 0}, codes.InvalidArgument},
-		{&orderv1.PlaceOrderRequest{AccountId: 1, Exchange: exchangeBinance, Market: marketPerpetualFutures, PositionSide: positionSideBoth, Symbol: "BTCUSDT", Side: "LONG", Qty: 1}, codes.InvalidArgument},
+		{&orderv1.PlaceOrderRequest{PortfolioId: 0, Symbol: "BTCUSDT", Qty: 1}, codes.InvalidArgument},
+		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Symbol: "", Qty: 1}, codes.InvalidArgument},
+		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Symbol: "BTCUSDT", Qty: 0}, codes.InvalidArgument},
+		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Exchange: exchangeBinance, Market: marketPerpetualFutures, PositionSide: positionSideBoth, Symbol: "BTCUSDT", Side: "LONG", Qty: 1}, codes.InvalidArgument},
 	}
 	for _, tc := range cases {
 		_, err := svc.PlaceOrder(context.Background(), tc.req)
@@ -841,7 +841,7 @@ func TestBuildPersistedExecutionSetsRecoveryDeadlineForPartialOrder(t *testing.T
 	attempt := repository.OrderAttempt{
 		AttemptID:       "attempt-partial",
 		IntentID:        "intent-partial",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         meta.VenueID,
 		UserID:          meta.UserID,
 		StrategyID:      9,
@@ -885,9 +885,9 @@ func TestBuildPersistedExecutionSetsRecoveryDeadlineForPartialOrder(t *testing.T
 }
 
 func TestPlaceOrder_failedMetaLookup(t *testing.T) {
-	svc, _ := newTestSvc(accountmeta.Meta{}, fmt.Errorf("account not found"), executor.OrderResult{}, nil)
+	svc, _ := newTestSvc(portfoliometa.Meta{}, fmt.Errorf("portfolio not found"), executor.OrderResult{}, nil)
 	req := testPlaceOrderRequest()
-	req.AccountId = 99
+	req.PortfolioId = 99
 	req.Symbol = "BTCUSDT"
 	req.MarkPrice = 50000
 	_, err := svc.PlaceOrder(context.Background(), req)
@@ -1017,7 +1017,7 @@ func TestResolveOrderAttempt_notFoundReturnsFailed(t *testing.T) {
 	svc, _ := newTestSvc(meta, nil, executor.OrderResult{}, nil)
 
 	resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{
-		AccountId: 1,
+		PortfolioId: 1,
 		IntentId:  "missing-intent",
 	})
 	if err != nil {
@@ -1035,7 +1035,7 @@ func TestResolveOrderAttempt_riskRejectedIsTerminal(t *testing.T) {
 	repo.attempts = append(repo.attempts, repository.OrderAttempt{
 		IntentID:        "intent-risk",
 		AttemptID:       "attempt-risk",
-		AccountID:       1,
+		PortfolioID:       1,
 		UserID:          7,
 		VenueID:         10,
 		StrategyID:      9,
@@ -1052,7 +1052,7 @@ func TestResolveOrderAttempt_riskRejectedIsTerminal(t *testing.T) {
 	})
 
 	resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{
-		AccountId: 1,
+		PortfolioId: 1,
 		IntentId:  "intent-risk",
 	})
 	if err != nil {
@@ -1070,7 +1070,7 @@ func TestResolveOrderAttempt_riskRejectedIsTerminal(t *testing.T) {
 }
 
 func TestQueryOrderAttempts_requiresUserID(t *testing.T) {
-	svc, _ := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, _ := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	_, err := svc.QueryOrderAttempts(context.Background(), &orderv1.QueryOrderAttemptsRequest{})
 	if err == nil {
 		t.Fatal("expected error")
@@ -1081,7 +1081,7 @@ func TestQueryOrderAttempts_requiresUserID(t *testing.T) {
 }
 
 func TestQueryOrderAttemptsAndOrdersAndFills(t *testing.T) {
-	svc, repo := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	goodTillDate := time.Unix(1893456000, 0).UTC()
 	nextCheckAt := time.Unix(1893456060, 0).UTC()
 	recoveryDeadlineAt := time.Unix(1894665600, 0).UTC()
@@ -1155,7 +1155,7 @@ func TestQueryOrderAttemptsAndOrdersAndFills(t *testing.T) {
 }
 
 func TestQueryOrderIntents_requiresUserID(t *testing.T) {
-	svc, _ := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, _ := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	_, err := svc.QueryOrderIntents(context.Background(), &orderv1.QueryOrderIntentsRequest{})
 	if err == nil {
 		t.Fatal("expected error")
@@ -1166,7 +1166,7 @@ func TestQueryOrderIntents_requiresUserID(t *testing.T) {
 }
 
 func TestQueryOrderIntents_returnsItemsAndTotal(t *testing.T) {
-	svc, repo := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	goodTillDate := time.Unix(1893456000, 0).UTC()
 	repo.intents = append(repo.intents,
 		repository.OrderIntent{
@@ -1200,7 +1200,7 @@ func TestQueryOrderIntents_returnsItemsAndTotal(t *testing.T) {
 }
 
 func TestQueryOrderAttempts_filtersByIntent(t *testing.T) {
-	svc, repo := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	repo.attempts = append(repo.attempts,
 		repository.OrderAttempt{AttemptID: "a1", IntentID: "i1"},
 		repository.OrderAttempt{AttemptID: "a2", IntentID: "i1"},
@@ -1216,7 +1216,7 @@ func TestQueryOrderAttempts_filtersByIntent(t *testing.T) {
 }
 
 func TestQueryOrders_filtersByAttempt(t *testing.T) {
-	svc, repo := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	repo.orders = append(repo.orders,
 		repository.Order{OrderID: "o1", AttemptID: "a1", IntentID: "i1"},
 		repository.Order{OrderID: "o2", AttemptID: "a2", IntentID: "i1"},
@@ -1231,7 +1231,7 @@ func TestQueryOrders_filtersByAttempt(t *testing.T) {
 }
 
 func TestQueryOrderFills_filtersByOrder(t *testing.T) {
-	svc, repo := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	repo.fills = append(repo.fills,
 		repository.OrderFill{FillID: "f1", OrderID: "o1", AttemptID: "a1", IntentID: "i1"},
 		repository.OrderFill{FillID: "f2", OrderID: "o1", AttemptID: "a1", IntentID: "i1"},
@@ -1247,7 +1247,7 @@ func TestQueryOrderFills_filtersByOrder(t *testing.T) {
 }
 
 func TestListOrderLifecycleEventsAfterCursor(t *testing.T) {
-	svc, repo := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	repo.events = append(repo.events,
 		lifecycle.Event{EventID: 1, SessionID: "sess-1", EventType: "fill", EventSource: lifecycle.EventSourceRESTRecovery, OrderStatus: "PARTIALLY_FILLED"},
 		lifecycle.Event{
@@ -1291,7 +1291,7 @@ func TestListOrderLifecycleEventsAfterCursor(t *testing.T) {
 }
 
 func TestEmitLifecycleEventsSkipsAmbiguousRouteFacts(t *testing.T) {
-	svc, repo := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	order := &repository.Order{
 		OrderID:         "order-ambiguous",
 		ExchangeOrderID: "exchange-ambiguous",
@@ -1319,12 +1319,12 @@ func TestEmitLifecycleEventsSkipsAmbiguousRouteFacts(t *testing.T) {
 }
 
 func TestEmitLifecycleEventsAllowsPositionSideBoth(t *testing.T) {
-	svc, repo := newTestSvc(accountmeta.Meta{}, nil, executor.OrderResult{}, nil)
+	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	order := &repository.Order{
 		OrderID:         "order-1",
 		ExchangeOrderID: "exchange-1",
 		ClientOrderID:   "client-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         10,
 		UserID:          77,
 		Environment:     environmentBacktest,
@@ -1342,7 +1342,7 @@ func TestEmitLifecycleEventsAllowsPositionSideBoth(t *testing.T) {
 		ExchangeTradeID: "trade-1",
 		OrderID:         "order-1",
 		ExchangeOrderID: "exchange-1",
-		AccountID:       1,
+		PortfolioID:       1,
 		VenueID:         10,
 		UserID:          77,
 		Environment:     environmentBacktest,

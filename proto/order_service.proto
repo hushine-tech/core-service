@@ -6,7 +6,7 @@ option go_package = "github.com/hushine-tech/core-service/gen/orderv1;orderv1";
 import "google/protobuf/timestamp.proto";
 
 service OrderService {
-  // PlaceOrder routes by account_id + exchange + market to one active venue.
+  // PlaceOrder routes by portfolio_id + exchange + market to one active venue.
   // The response distinguishes attempt, order, and fill layers.
   rpc PlaceOrder(PlaceOrderRequest) returns (PlaceOrderResponse);
 
@@ -31,7 +31,7 @@ service OrderService {
 }
 
 message PlaceOrderRequest {
-  int64 account_id = 1;
+  int64 portfolio_id = 1;
   string symbol = 2;
   string side = 3;           // "BUY" / "SELL"; direction belongs in position_side
   double qty = 4;
@@ -62,7 +62,7 @@ message PlaceOrderResponse {
 }
 
 message ResolveOrderAttemptRequest {
-  int64 account_id = 1;
+  int64 portfolio_id = 1;
   string intent_id = 2;
   string attempt_id = 3;
   string client_order_id = 4;
@@ -79,7 +79,7 @@ message ResolveOrderAttemptResponse {
 }
 
 message QueryOrderIntentsRequest {
-  int64 account_id = 1;       // 可选: 0 且 session_id 为空时表示 "user_id 下全部账号"
+  int64 portfolio_id = 1;       // 可选: 0 且 session_id 为空时表示 "user_id 下全部账号"
   int64 strategy_id = 2;      // 可选，0 = 不过滤
   int32 limit = 3;            // 默认 100
   string session_id = 4;      // 可选，非空时按 session_id 过滤
@@ -95,7 +95,7 @@ message QueryOrderIntentsResponse {
 message OrderIntentEntry {
   google.protobuf.Timestamp time = 1;
   string intent_id = 2;
-  int64 account_id = 3;
+  int64 portfolio_id = 3;
   string symbol = 4;
   string side = 5;
   double requested_qty = 6;
@@ -116,7 +116,7 @@ message OrderIntentEntry {
 }
 
 message QueryOrderAttemptsRequest {
-  int64 account_id = 1;       // 可选: 0 且 session_id 为空时表示 "user_id 下全部账号"
+  int64 portfolio_id = 1;       // 可选: 0 且 session_id 为空时表示 "user_id 下全部账号"
   int64 strategy_id = 2;      // 可选，0 = 不过滤
   int32 limit = 3;            // 默认 100
   string session_id = 4;      // 可选，非空时按 session_id 过滤
@@ -131,7 +131,7 @@ message QueryOrderAttemptsResponse {
 }
 
 message QueryOrdersRequest {
-  int64 account_id = 1;
+  int64 portfolio_id = 1;
   int64 strategy_id = 2;
   int32 limit = 3;
   string session_id = 4;
@@ -147,7 +147,7 @@ message QueryOrdersResponse {
 }
 
 message QueryOrderFillsRequest {
-  int64 account_id = 1;
+  int64 portfolio_id = 1;
   int64 strategy_id = 2;
   int32 limit = 3;
   string session_id = 4;
@@ -169,7 +169,7 @@ message OrderAttemptEntry {
   string intent_id = 3;
   string order_id = 4;
   string exchange_order_id = 5;
-  int64 account_id = 6;
+  int64 portfolio_id = 6;
   string symbol = 7;
   string side = 8;
   double requested_qty = 9;
@@ -200,7 +200,7 @@ message ExchangeOrderEntry {
   string client_order_id = 20;
   string attempt_id = 4;
   string intent_id = 5;
-  int64 account_id = 6;
+  int64 portfolio_id = 6;
   string symbol = 7;
   string side = 8;
   double orig_qty = 9;
@@ -235,7 +235,7 @@ message OrderFillEntry {
   string exchange_order_id = 5;
   string attempt_id = 6;
   string intent_id = 7;
-  int64 account_id = 8;
+  int64 portfolio_id = 8;
   string symbol = 9;
   string side = 10;
   double qty = 11;
@@ -264,7 +264,7 @@ message ListOrderLifecycleEventsResponse {
 message OrderLifecycleEventEntry {
   int64 event_id = 1;
   string session_id = 2;
-  int64 account_id = 3;
+  int64 portfolio_id = 3;
   int64 venue_id = 4;
   string intent_id = 5;
   string attempt_id = 6;

@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS order_lifecycle_events (
     event_id BIGSERIAL PRIMARY KEY,
     session_id TEXT NULL,
-    account_id BIGINT NOT NULL,
+    portfolio_id BIGINT NOT NULL,
     venue_id BIGINT NOT NULL,
     intent_id TEXT NULL,
     attempt_id TEXT NULL,

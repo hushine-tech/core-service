@@ -9,7 +9,7 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 const adapterRecoveredFillQtyEpsilon = 1e-12
@@ -23,7 +23,7 @@ func NewAdapterRouter(registry *exchangeadapter.Registry) *AdapterRouter {
 	return &AdapterRouter{registry: registry}
 }
 
-func (r *AdapterRouter) Execute(ctx context.Context, req OrderRequest, meta accountmeta.Meta) (OrderResult, error) {
+func (r *AdapterRouter) Execute(ctx context.Context, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
 	route := routeFromMeta(meta)
 	exec, err := r.registry.OrderExecutor(route)
 	if err != nil {
@@ -40,7 +40,7 @@ func (r *AdapterRouter) Execute(ctx context.Context, req OrderRequest, meta acco
 	return fromAdapterOrderResult(result), nil
 }
 
-func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta accountmeta.Meta) (OrderResult, error) {
+func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta portfoliometa.Meta) (OrderResult, error) {
 	route := routeFromMeta(meta)
 	reader, err := r.registry.OrderStateReader(route)
 	if err != nil {
@@ -52,7 +52,7 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta a
 	}
 
 	query := exchangeadapter.QueryOrderRequest{
-		AccountID:       req.AccountID,
+		PortfolioID:       req.PortfolioID,
 		VenueID:         meta.VenueID,
 		Symbol:          req.Symbol,
 		ClientOrderID:   req.ClientOrderID,
@@ -64,7 +64,7 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta a
 		return OrderResult{}, err
 	}
 	trades, err := reader.QueryTrades(ctx, exchangeadapter.QueryTradesRequest{
-		AccountID:       req.AccountID,
+		PortfolioID:       req.PortfolioID,
 		VenueID:         meta.VenueID,
 		Symbol:          firstNonEmpty(req.Symbol, state.Symbol),
 		ExchangeOrderID: firstNonEmpty(req.ExchangeOrderID, state.ExchangeOrderID),
@@ -85,7 +85,7 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta a
 	return fromAdapterOrderState(state, trades), nil
 }
 
-func (r *AdapterRouter) parseCredential(ctx context.Context, route exchangeadapter.Route, meta accountmeta.Meta) (exchangeadapter.ParsedCredential, error) {
+func (r *AdapterRouter) parseCredential(ctx context.Context, route exchangeadapter.Route, meta portfoliometa.Meta) (exchangeadapter.ParsedCredential, error) {
 	if route.Environment == domain.EnvironmentBacktest {
 		return exchangeadapter.ParsedCredential{Exchange: route.Exchange, Environment: route.Environment}, nil
 	}
@@ -112,7 +112,7 @@ func (r *AdapterRouter) parseCredential(ctx context.Context, route exchangeadapt
 	return parsed, nil
 }
 
-func credentialPayload(meta accountmeta.Meta) (json.RawMessage, map[string]string, error) {
+func credentialPayload(meta portfoliometa.Meta) (json.RawMessage, map[string]string, error) {
 	payload := map[string]any{}
 	if raw := strings.TrimSpace(meta.CredentialJSON); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
@@ -140,7 +140,7 @@ func credentialPayload(meta accountmeta.Meta) (json.RawMessage, map[string]strin
 	}, nil
 }
 
-func routeFromMeta(meta accountmeta.Meta) exchangeadapter.Route {
+func routeFromMeta(meta portfoliometa.Meta) exchangeadapter.Route {
 	return exchangeadapter.Route{
 		Exchange:    domain.Exchange(meta.Exchange),
 		Environment: domain.Environment(meta.Environment),
@@ -148,10 +148,10 @@ func routeFromMeta(meta accountmeta.Meta) exchangeadapter.Route {
 	}
 }
 
-func toAdapterOrderRequest(req OrderRequest, meta accountmeta.Meta, credential exchangeadapter.ParsedCredential) exchangeadapter.OrderRequest {
+func toAdapterOrderRequest(req OrderRequest, meta portfoliometa.Meta, credential exchangeadapter.ParsedCredential) exchangeadapter.OrderRequest {
 	return exchangeadapter.OrderRequest{
 		UserID:         meta.UserID,
-		AccountID:      req.AccountID,
+		PortfolioID:      req.PortfolioID,
 		VenueID:        meta.VenueID,
 		Exchange:       domain.Exchange(meta.Exchange),
 		Environment:    domain.Environment(meta.Environment),

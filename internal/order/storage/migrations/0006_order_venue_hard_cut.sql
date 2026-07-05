@@ -9,7 +9,7 @@ CREATE TABLE order_intents (
     intent_id TEXT PRIMARY KEY,
     time TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL,
-    account_id BIGINT NOT NULL,
+    portfolio_id BIGINT NOT NULL,
     venue_id BIGINT NOT NULL,
     user_id BIGINT NOT NULL,
     strategy_id BIGINT NULL,
@@ -35,7 +35,7 @@ CREATE TABLE order_intents (
 );
 
 CREATE INDEX idx_order_intents_user_time
-    ON order_intents(user_id, account_id, time DESC);
+    ON order_intents(user_id, portfolio_id, time DESC);
 
 CREATE INDEX idx_order_intents_session_time
     ON order_intents(session_id, time DESC);

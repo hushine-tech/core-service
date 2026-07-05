@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	accountv1 "github.com/hushine-tech/core-service/gen/accountv1"
+	portfoliov1 "github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -15,19 +15,19 @@ func TestSaveAndListStrategyIndicatorsThroughGRPC(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.sessions["sess-indicators-grpc"] = domain.StrategySession{
 		SessionID:  "sess-indicators-grpc",
-		AccountID:  42,
+		PortfolioID:  42,
 		UserID:     strategyTestUserID,
 		StrategyID: 9,
 		Status:     "running",
 		StartedAt:  time.Now().UTC(),
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	streamKey := "binance:perpetual_futures:ETHUSDT:1m"
 
-	save, err := svc.SaveStrategyIndicators(context.Background(), &accountv1.SaveStrategyIndicatorsRequest{
+	save, err := svc.SaveStrategyIndicators(context.Background(), &portfoliov1.SaveStrategyIndicatorsRequest{
 		SessionId: "sess-indicators-grpc",
 		UserId:    strategyTestUserID,
-		Definitions: []*accountv1.StrategyIndicatorDefinition{{
+		Definitions: []*portfoliov1.StrategyIndicatorDefinition{{
 			StrategyId:   9,
 			StreamKey:    streamKey,
 			IndicatorKey: "alpha_score",
@@ -35,7 +35,7 @@ func TestSaveAndListStrategyIndicatorsThroughGRPC(t *testing.T) {
 			Type:         "line",
 			Pane:         "strategy",
 		}},
-		Chunks: []*accountv1.StrategyIndicatorChunk{{
+		Chunks: []*portfoliov1.StrategyIndicatorChunk{{
 			StreamKey:    streamKey,
 			IndicatorKey: "alpha_score",
 			ChunkIndex:   0,
@@ -53,7 +53,7 @@ func TestSaveAndListStrategyIndicatorsThroughGRPC(t *testing.T) {
 		t.Fatalf("saved defs/chunks = %d/%d, want 1/1", save.GetDefinitionsSaved(), save.GetChunksSaved())
 	}
 
-	defs, err := svc.ListStrategyIndicators(context.Background(), &accountv1.ListStrategyIndicatorsRequest{
+	defs, err := svc.ListStrategyIndicators(context.Background(), &portfoliov1.ListStrategyIndicatorsRequest{
 		SessionId: "sess-indicators-grpc",
 		StreamKey: streamKey,
 		UserId:    strategyTestUserID,
@@ -65,7 +65,7 @@ func TestSaveAndListStrategyIndicatorsThroughGRPC(t *testing.T) {
 		t.Fatalf("definitions = %+v", defs.GetDefinitions())
 	}
 
-	chunks, err := svc.ListStrategyIndicatorChunks(context.Background(), &accountv1.ListStrategyIndicatorChunksRequest{
+	chunks, err := svc.ListStrategyIndicatorChunks(context.Background(), &portfoliov1.ListStrategyIndicatorChunksRequest{
 		SessionId:     "sess-indicators-grpc",
 		StreamKey:     streamKey,
 		IndicatorKeys: []string{"alpha_score"},
@@ -85,18 +85,18 @@ func TestSaveStrategyIndicatorsRejectsForeignSession(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.sessions["sess-indicators-foreign"] = domain.StrategySession{
 		SessionID:  "sess-indicators-foreign",
-		AccountID:  42,
+		PortfolioID:  42,
 		UserID:     strategyTestUserID,
 		StrategyID: 9,
 		Status:     "running",
 		StartedAt:  time.Now().UTC(),
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.SaveStrategyIndicators(context.Background(), &accountv1.SaveStrategyIndicatorsRequest{
+	_, err := svc.SaveStrategyIndicators(context.Background(), &portfoliov1.SaveStrategyIndicatorsRequest{
 		SessionId: "sess-indicators-foreign",
 		UserId:    strategyTestUserID + 1,
-		Definitions: []*accountv1.StrategyIndicatorDefinition{{
+		Definitions: []*portfoliov1.StrategyIndicatorDefinition{{
 			StreamKey:    "binance:perpetual_futures:ETHUSDT:1m",
 			IndicatorKey: "alpha_score",
 			Name:         "Alpha Score",
@@ -113,18 +113,18 @@ func TestSaveStrategyIndicatorsRejectsInvalidChunkJSON(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.sessions["sess-indicators-invalid"] = domain.StrategySession{
 		SessionID:  "sess-indicators-invalid",
-		AccountID:  42,
+		PortfolioID:  42,
 		UserID:     strategyTestUserID,
 		StrategyID: 9,
 		Status:     "running",
 		StartedAt:  time.Now().UTC(),
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.SaveStrategyIndicators(context.Background(), &accountv1.SaveStrategyIndicatorsRequest{
+	_, err := svc.SaveStrategyIndicators(context.Background(), &portfoliov1.SaveStrategyIndicatorsRequest{
 		SessionId: "sess-indicators-invalid",
 		UserId:    strategyTestUserID,
-		Chunks: []*accountv1.StrategyIndicatorChunk{{
+		Chunks: []*portfoliov1.StrategyIndicatorChunk{{
 			StreamKey:    "binance:perpetual_futures:ETHUSDT:1m",
 			IndicatorKey: "alpha_score",
 			ChunkIndex:   0,

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/golang-lib/middleware/httpclient"
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
 )
@@ -54,7 +54,7 @@ func TestBinanceExecutor_OneWayBuyPassesThrough(t *testing.T) {
 		Side:      "BUY",
 		Qty:       1.065,
 		MarkPrice: 2500,
-	}, accountmeta.Meta{
+	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "one_way",
@@ -118,7 +118,7 @@ func TestBinanceExecutor_OneWaySellPassesThrough(t *testing.T) {
 		Side:      "SELL",
 		Qty:       0.5,
 		MarkPrice: 2400,
-	}, accountmeta.Meta{
+	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "one_way",
@@ -158,7 +158,7 @@ func TestBinanceExecutor_OneWayRejectsDirectionSide(t *testing.T) {
 		Side:      "LONG",
 		Qty:       1,
 		MarkPrice: 2500,
-	}, accountmeta.Meta{
+	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "one_way",
@@ -345,7 +345,7 @@ func TestBinanceExecutor_UnsupportedOrderCombinationsFailBeforeHTTP(t *testing.T
 				baseURL:    srv.URL,
 				httpClient: httpclient.New(&http.Client{}, noopExtAPILogger{}, "binance_test"),
 			}
-			res, err := exec.Execute(context.Background(), tc.req, accountmeta.Meta{
+			res, err := exec.Execute(context.Background(), tc.req, portfoliometa.Meta{
 				APIKey:       "key",
 				APISecret:    "secret",
 				PositionMode: "one_way",
@@ -391,7 +391,7 @@ func executeAndCaptureBinanceOrderParams(t *testing.T, req OrderRequest) url.Val
 		baseURL:    srv.URL,
 		httpClient: httpclient.New(&http.Client{}, noopExtAPILogger{}, "binance_test"),
 	}
-	res, err := exec.Execute(context.Background(), req, accountmeta.Meta{
+	res, err := exec.Execute(context.Background(), req, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "one_way",
@@ -435,7 +435,7 @@ func TestBinanceExecutor_ConfirmedFillMissingTradeFeeIsObservable(t *testing.T) 
 		Side:      "BUY",
 		Qty:       0.5,
 		MarkPrice: 2400,
-	}, accountmeta.Meta{
+	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "one_way",
@@ -483,7 +483,7 @@ func TestBinanceExecutor_PartialTradeBackfillStaysFillPending(t *testing.T) {
 		Side:      "BUY",
 		Qty:       0.5,
 		MarkPrice: 2400,
-	}, accountmeta.Meta{
+	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "one_way",
@@ -530,7 +530,7 @@ func TestBinanceExecutor_TradeLookupRetryEventuallySucceeds(t *testing.T) {
 		Side:      "BUY",
 		Qty:       0.5,
 		MarkPrice: 2400,
-	}, accountmeta.Meta{
+	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "one_way",
@@ -575,10 +575,10 @@ func TestBinanceExecutor_ResolveUsesTradeLookupRetry(t *testing.T) {
 	}
 
 	res, err := exec.Resolve(context.Background(), RecoveryRequest{
-		AccountID:     13,
+		PortfolioID:     13,
 		Symbol:        "ETHUSDT",
 		ClientOrderID: "coid-5",
-	}, accountmeta.Meta{
+	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "one_way",
@@ -618,7 +618,7 @@ func TestBinanceExecutor_HedgeModeRejected(t *testing.T) {
 		Side:      "BUY",
 		Qty:       1,
 		MarkPrice: 2500,
-	}, accountmeta.Meta{
+	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
 		PositionMode: "hedge",

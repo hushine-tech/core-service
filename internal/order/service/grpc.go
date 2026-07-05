@@ -11,7 +11,7 @@ import (
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
 	"github.com/hushine-tech/core-service/internal/logger"
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	ordernotify "github.com/hushine-tech/core-service/internal/order/notification"
@@ -22,16 +22,16 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// MetaGetter fetches account metadata (allows test injection).
+// MetaGetter fetches portfolio metadata (allows test injection).
 type MetaGetter interface {
-	Get(ctx context.Context, accountID int64, exchange int32, market int32) (accountmeta.Meta, error)
-	ValidateActiveSession(ctx context.Context, meta accountmeta.Meta, strategyID int64, sessionID string) error
+	Get(ctx context.Context, portfolioID int64, exchange int32, market int32) (portfoliometa.Meta, error)
+	ValidateActiveSession(ctx context.Context, meta portfoliometa.Meta, strategyID int64, sessionID string) error
 }
 
 // RouterExecutor routes and executes orders (allows test injection).
 type RouterExecutor interface {
-	Execute(ctx context.Context, req executor.OrderRequest, meta accountmeta.Meta) (executor.OrderResult, error)
-	Resolve(ctx context.Context, req executor.RecoveryRequest, meta accountmeta.Meta) (executor.OrderResult, error)
+	Execute(ctx context.Context, req executor.OrderRequest, meta portfoliometa.Meta) (executor.OrderResult, error)
+	Resolve(ctx context.Context, req executor.RecoveryRequest, meta portfoliometa.Meta) (executor.OrderResult, error)
 }
 
 // OrderGRPCService implements the OrderService gRPC interface.
@@ -93,9 +93,9 @@ func (s *OrderGRPCService) SetRiskGate(gate orderrisk.Gate) {
 }
 
 func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRequest) (*orderv1.PlaceOrderResponse, error) {
-	accountID := req.GetAccountId()
-	if accountID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+	portfolioID := req.GetPortfolioId()
+	if portfolioID == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
 	if req.GetSymbol() == "" {
 		return nil, status.Error(codes.InvalidArgument, "symbol is required")
@@ -122,7 +122,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		return nil, err
 	}
 
-	meta, err := s.metaGetter.Get(ctx, accountID, req.GetExchange(), req.GetMarket())
+	meta, err := s.metaGetter.Get(ctx, portfolioID, req.GetExchange(), req.GetMarket())
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	intent := repository.OrderIntent{
 		IntentID:       intentID,
 		Time:           eventTime,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
 		StrategyID:     req.GetStrategyId(),
@@ -184,7 +184,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		AttemptID:      attemptID,
 		IntentID:       intentID,
 		Time:           eventTime,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
 		StrategyID:     req.GetStrategyId(),
@@ -210,7 +210,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	}
 
 	orderReq := executor.OrderRequest{
-		AccountID:     accountID,
+		PortfolioID:     portfolioID,
 		Symbol:        req.GetSymbol(),
 		Side:          side,
 		Qty:           req.GetQty(),
@@ -320,7 +320,7 @@ func (s *OrderGRPCService) QueryOrderIntents(ctx context.Context, req *orderv1.Q
 		return nil, status.Error(codes.InvalidArgument, "user_id is required")
 	}
 	limit, offset := normalizePage(req.GetLimit(), req.GetOffset())
-	items, total, err := s.repo.QueryOrderIntentsPaginated(ctx, req.GetUserId(), req.GetAccountId(), req.GetStrategyId(), req.GetSessionId(), limit, offset)
+	items, total, err := s.repo.QueryOrderIntentsPaginated(ctx, req.GetUserId(), req.GetPortfolioId(), req.GetStrategyId(), req.GetSessionId(), limit, offset)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "query order intents: %v", err)
 	}
@@ -336,7 +336,7 @@ func (s *OrderGRPCService) QueryOrderAttempts(ctx context.Context, req *orderv1.
 		return nil, status.Error(codes.InvalidArgument, "user_id is required")
 	}
 	limit, offset := normalizePage(req.GetLimit(), req.GetOffset())
-	items, total, err := s.repo.QueryOrderAttemptsPaginated(ctx, req.GetUserId(), req.GetAccountId(), req.GetStrategyId(), req.GetSessionId(), req.GetIntentId(), limit, offset)
+	items, total, err := s.repo.QueryOrderAttemptsPaginated(ctx, req.GetUserId(), req.GetPortfolioId(), req.GetStrategyId(), req.GetSessionId(), req.GetIntentId(), limit, offset)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "query order attempts: %v", err)
 	}
@@ -352,7 +352,7 @@ func (s *OrderGRPCService) QueryOrders(ctx context.Context, req *orderv1.QueryOr
 		return nil, status.Error(codes.InvalidArgument, "user_id is required")
 	}
 	limit, offset := normalizePage(req.GetLimit(), req.GetOffset())
-	items, total, err := s.repo.QueryOrdersPaginated(ctx, req.GetUserId(), req.GetAccountId(), req.GetStrategyId(), req.GetSessionId(), req.GetIntentId(), req.GetAttemptId(), limit, offset)
+	items, total, err := s.repo.QueryOrdersPaginated(ctx, req.GetUserId(), req.GetPortfolioId(), req.GetStrategyId(), req.GetSessionId(), req.GetIntentId(), req.GetAttemptId(), limit, offset)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "query orders: %v", err)
 	}
@@ -368,7 +368,7 @@ func (s *OrderGRPCService) QueryOrderFills(ctx context.Context, req *orderv1.Que
 		return nil, status.Error(codes.InvalidArgument, "user_id is required")
 	}
 	limit, offset := normalizePage(req.GetLimit(), req.GetOffset())
-	items, total, err := s.repo.QueryOrderFillsPaginated(ctx, req.GetUserId(), req.GetAccountId(), req.GetStrategyId(), req.GetSessionId(), req.GetIntentId(), req.GetAttemptId(), req.GetOrderId(), limit, offset)
+	items, total, err := s.repo.QueryOrderFillsPaginated(ctx, req.GetUserId(), req.GetPortfolioId(), req.GetStrategyId(), req.GetSessionId(), req.GetIntentId(), req.GetAttemptId(), req.GetOrderId(), limit, offset)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "query order fills: %v", err)
 	}
@@ -399,7 +399,7 @@ func (s *OrderGRPCService) ListOrderLifecycleEvents(ctx context.Context, req *or
 func (s *OrderGRPCService) reviewRisk(
 	ctx context.Context,
 	req *orderv1.PlaceOrderRequest,
-	meta accountmeta.Meta,
+	meta portfoliometa.Meta,
 	side string,
 	orderType string,
 	timeInForce string,
@@ -411,7 +411,7 @@ func (s *OrderGRPCService) reviewRisk(
 		gate = orderrisk.AllowGate{}
 	}
 	return gate.Review(ctx, orderrisk.ReviewRequest{
-		AccountID:    req.GetAccountId(),
+		PortfolioID:    req.GetPortfolioId(),
 		VenueID:      meta.VenueID,
 		UserID:       meta.UserID,
 		SessionID:    req.GetSessionId(),
@@ -452,7 +452,7 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 	side string,
 	contractErr error,
 ) (*orderv1.PlaceOrderResponse, error) {
-	meta, err := s.metaGetter.Get(ctx, req.GetAccountId(), req.GetExchange(), req.GetMarket())
+	meta, err := s.metaGetter.Get(ctx, req.GetPortfolioId(), req.GetExchange(), req.GetMarket())
 	if err != nil {
 		return nil, contractErr
 	}
@@ -490,7 +490,7 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 	intent := repository.OrderIntent{
 		IntentID:       intentID,
 		Time:           eventTime,
-		AccountID:      req.GetAccountId(),
+		PortfolioID:      req.GetPortfolioId(),
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
 		StrategyID:     req.GetStrategyId(),
@@ -515,7 +515,7 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 		AttemptID:       attemptID,
 		IntentID:        intentID,
 		Time:            eventTime,
-		AccountID:       req.GetAccountId(),
+		PortfolioID:       req.GetPortfolioId(),
 		VenueID:         meta.VenueID,
 		UserID:          meta.UserID,
 		StrategyID:      req.GetStrategyId(),
@@ -572,15 +572,15 @@ func riskRejectMessage(decision orderrisk.Decision) string {
 }
 
 func (s *OrderGRPCService) ResolveOrderAttempt(ctx context.Context, req *orderv1.ResolveOrderAttemptRequest) (*orderv1.ResolveOrderAttemptResponse, error) {
-	accountID := req.GetAccountId()
-	if accountID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+	portfolioID := req.GetPortfolioId()
+	if portfolioID == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
 	if strings.TrimSpace(req.GetIntentId()) == "" && strings.TrimSpace(req.GetAttemptId()) == "" && strings.TrimSpace(req.GetClientOrderId()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "intent_id, attempt_id, or client_order_id is required")
 	}
 
-	attempt, err := s.repo.FindOrderAttempt(ctx, 0, accountID, req.GetIntentId(), req.GetAttemptId(), req.GetClientOrderId())
+	attempt, err := s.repo.FindOrderAttempt(ctx, 0, portfolioID, req.GetIntentId(), req.GetAttemptId(), req.GetClientOrderId())
 	if err != nil {
 		if err == repository.ErrNotFound {
 			return &orderv1.ResolveOrderAttemptResponse{
@@ -607,7 +607,7 @@ func (s *OrderGRPCService) ResolveOrderAttempt(ctx context.Context, req *orderv1
 		}, nil
 	}
 
-	meta, err := s.metaGetter.Get(ctx, accountID, attempt.Exchange, attempt.Market)
+	meta, err := s.metaGetter.Get(ctx, portfolioID, attempt.Exchange, attempt.Market)
 	if err != nil {
 		return nil, err
 	}
@@ -644,14 +644,14 @@ func normalizePage(limitRaw, offsetRaw int32) (int, int) {
 
 func (s *OrderGRPCService) resolveAttempt(
 	ctx context.Context,
-	meta accountmeta.Meta,
+	meta portfoliometa.Meta,
 	attempt repository.OrderAttempt,
 	strategyID int64,
 	sessionID string,
 	market int32,
 ) (*orderv1.PlaceOrderResponse, error) {
 	resolveReq := executor.RecoveryRequest{
-		AccountID:       attempt.AccountID,
+		PortfolioID:       attempt.PortfolioID,
 		Symbol:          attempt.Symbol,
 		ClientOrderID:   attempt.ClientOrderID,
 		ExchangeOrderID: attempt.ExchangeOrderID,
@@ -755,7 +755,7 @@ func (s *OrderGRPCService) emitLifecycleEvents(ctx context.Context, order *repos
 	for _, fill := range fills {
 		event := lifecycle.Event{
 			SessionID:       fill.SessionID,
-			AccountID:       fill.AccountID,
+			PortfolioID:       fill.PortfolioID,
 			VenueID:         fill.VenueID,
 			Environment:     fill.Environment,
 			Exchange:        fill.Exchange,
@@ -817,7 +817,7 @@ func (s *OrderGRPCService) publishOrderNotification(ctx context.Context, attempt
 		Category:      ordernotify.CategoryStrategy,
 		EventType:     eventType,
 		Severity:      severity,
-		AccountID:     attempt.AccountID,
+		PortfolioID:     attempt.PortfolioID,
 		StrategyID:    attempt.StrategyID,
 		SessionID:     attempt.SessionID,
 		AttemptID:     attempt.AttemptID,
@@ -911,7 +911,7 @@ func orderNotificationTriggerTime(attempt repository.OrderAttempt, order *reposi
 }
 
 func buildPersistedExecution(
-	meta accountmeta.Meta,
+	meta portfoliometa.Meta,
 	attempt repository.OrderAttempt,
 	strategyID int64,
 	sessionID string,
@@ -931,7 +931,7 @@ func buildPersistedExecution(
 		AttemptID:       attempt.AttemptID,
 		IntentID:        attempt.IntentID,
 		Time:            now,
-		AccountID:       attempt.AccountID,
+		PortfolioID:       attempt.PortfolioID,
 		VenueID:         attempt.VenueID,
 		UserID:          meta.UserID,
 		StrategyID:      strategyID,
@@ -969,7 +969,7 @@ func buildPersistedExecution(
 			AttemptID:       attempt.AttemptID,
 			IntentID:        attempt.IntentID,
 			Time:            now,
-			AccountID:       attempt.AccountID,
+			PortfolioID:       attempt.PortfolioID,
 			VenueID:         attempt.VenueID,
 			UserID:          meta.UserID,
 			Environment:     attempt.Environment,
@@ -1086,7 +1086,7 @@ func toProtoIntent(item repository.OrderIntent) *orderv1.OrderIntentEntry {
 	return &orderv1.OrderIntentEntry{
 		Time:           timestamppb.New(item.Time),
 		IntentId:       item.IntentID,
-		AccountId:      item.AccountID,
+		PortfolioId:      item.PortfolioID,
 		VenueId:        item.VenueID,
 		Symbol:         item.Symbol,
 		Side:           item.Side,
@@ -1114,7 +1114,7 @@ func toProtoAttempt(item repository.OrderAttempt) *orderv1.OrderAttemptEntry {
 		IntentId:        item.IntentID,
 		OrderId:         item.OrderID,
 		ExchangeOrderId: item.ExchangeOrderID,
-		AccountId:       item.AccountID,
+		PortfolioId:       item.PortfolioID,
 		Symbol:          item.Symbol,
 		Side:            item.Side,
 		RequestedQty:    item.RequestedQty,
@@ -1147,7 +1147,7 @@ func toProtoOrder(item repository.Order) *orderv1.ExchangeOrderEntry {
 		ClientOrderId:      item.ClientOrderID,
 		AttemptId:          item.AttemptID,
 		IntentId:           item.IntentID,
-		AccountId:          item.AccountID,
+		PortfolioId:          item.PortfolioID,
 		Symbol:             item.Symbol,
 		Side:               item.Side,
 		OrigQty:            item.OrigQty,
@@ -1184,7 +1184,7 @@ func toProtoFill(item repository.OrderFill) *orderv1.OrderFillEntry {
 		ExchangeOrderId: item.ExchangeOrderID,
 		AttemptId:       item.AttemptID,
 		IntentId:        item.IntentID,
-		AccountId:       item.AccountID,
+		PortfolioId:       item.PortfolioID,
 		Symbol:          item.Symbol,
 		Side:            item.Side,
 		Qty:             item.Qty,
@@ -1205,7 +1205,7 @@ func toProtoLifecycleEvent(item lifecycle.Event) *orderv1.OrderLifecycleEventEnt
 	return &orderv1.OrderLifecycleEventEntry{
 		EventId:         item.EventID,
 		SessionId:       item.SessionID,
-		AccountId:       item.AccountID,
+		PortfolioId:       item.PortfolioID,
 		VenueId:         item.VenueID,
 		Environment:     item.Environment,
 		Exchange:        item.Exchange,
@@ -1406,7 +1406,7 @@ func orderTypeCodeForRejectedContract(req *orderv1.PlaceOrderRequest) int32 {
 	}
 }
 
-func validatePositionSide(meta accountmeta.Meta, positionSide int32) error {
+func validatePositionSide(meta portfoliometa.Meta, positionSide int32) error {
 	if meta.Market == marketSpot {
 		if positionSide != positionSideBoth {
 			return status.Error(codes.InvalidArgument, "spot orders must not set position_side")

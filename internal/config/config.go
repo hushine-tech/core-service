@@ -67,7 +67,7 @@ type CredentialConfig struct {
 }
 
 // ExchangeConfig only controls process-wide exchange wiring.
-// Per-account API credentials live in the accounts table and are read at
+// Per-portfolio API credentials live in the portfolios table and are read at
 // request time; there is no global/fallback key anymore (Phase A decision).
 type ExchangeConfig struct {
 	MockBinance    bool                 `yaml:"mock_binance"`
@@ -172,7 +172,7 @@ func Default() *Config {
 			Port:     5432,
 			User:     "postgres",
 			Password: "postgres",
-			DBName:   "account",
+			DBName:   "portfolio",
 			SSLMode:  "disable",
 		},
 		OrderDatabase: DatabaseConfig{
@@ -317,8 +317,8 @@ func (c *Config) ApplyEnvOverrides() {
 	if v := os.Getenv("SYMBOL_CACHE_TTL"); v != "" {
 		c.Exchange.SymbolCacheTTL = v
 	}
-	// Binance credentials are intentionally NOT taken from env. Per-account
-	// api_key / api_secret live on the accounts table.
+	// Binance credentials are intentionally NOT taken from env. Per-portfolio
+	// api_key / api_secret live on the portfolios table.
 
 	if v := os.Getenv("CORE_CREDENTIAL_ENCRYPTION_KEY"); v != "" {
 		c.Credential.EncryptionKey = v

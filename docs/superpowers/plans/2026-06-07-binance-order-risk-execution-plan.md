@@ -567,7 +567,7 @@ package risk
 import "context"
 
 type ReviewRequest struct {
-	AccountID int64
+	PortfolioID int64
 	VenueID int64
 	Exchange int32
 	Market int32

@@ -1,9 +1,9 @@
-// ensure-account-db connects to PostgreSQL, creates database "account" if missing, and applies SQL migrations.
+// ensure-portfolio-db connects to PostgreSQL, creates database "portfolio" if missing, and applies SQL migrations.
 //
 // Usage:
 //
-//	go run ./cmd/ensure-account-db
-//	PGHOST=192.168.88.10 PGUSER=postgres PGPASSWORD=postgres go run ./cmd/ensure-account-db
+//	go run ./cmd/ensure-portfolio-db
+//	PGHOST=192.168.88.10 PGUSER=postgres PGPASSWORD=postgres go run ./cmd/ensure-portfolio-db
 package main
 
 import (
@@ -19,10 +19,10 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintf(os.Stderr, "ensure-account-db: %v\n", err)
+		fmt.Fprintf(os.Stderr, "ensure-portfolio-db: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Println("ensure-account-db: OK (database account + migrations)")
+	fmt.Println("ensure-portfolio-db: OK (database portfolio + migrations)")
 }
 
 func run() error {
@@ -46,31 +46,31 @@ func run() error {
 		}
 
 		var exists bool
-		if err := admin.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = 'account')`).Scan(&exists); err != nil {
+		if err := admin.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname = 'portfolio')`).Scan(&exists); err != nil {
 			return fmt.Errorf("check database: %w", err)
 		}
 		if !exists {
-			if _, err := admin.Exec(`CREATE DATABASE account`); err != nil {
-				return fmt.Errorf("CREATE DATABASE account: %w", err)
+			if _, err := admin.Exec(`CREATE DATABASE portfolio`); err != nil {
+				return fmt.Errorf("CREATE DATABASE portfolio: %w", err)
 			}
-			fmt.Println("created database: account")
+			fmt.Println("created database: portfolio")
 		} else {
-			fmt.Println("database account already exists")
+			fmt.Println("database portfolio already exists")
 		}
 		return nil
 	}(); err != nil {
 		return err
 	}
 
-	accDSN := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=account sslmode=disable",
+	accDSN := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=portfolio sslmode=disable",
 		host, port, user, pass)
 	acc, err := sql.Open("postgres", accDSN)
 	if err != nil {
-		return fmt.Errorf("open account db: %w", err)
+		return fmt.Errorf("open portfolio db: %w", err)
 	}
 	defer acc.Close()
 	if err := acc.Ping(); err != nil {
-		return fmt.Errorf("ping account: %w", err)
+		return fmt.Errorf("ping portfolio: %w", err)
 	}
 
 	root, err := findModuleRoot()

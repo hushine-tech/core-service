@@ -9,14 +9,14 @@ import (
 
 // MockOnlineInfoFetcher returns deterministic wallet data without calling Binance (integration / dev).
 type MockOnlineInfoFetcher struct {
-	// Fixed is merged into each response; AccountID and UpdatedAt are set per call.
-	Fixed domain.OnlineAccountInfo
+	// Fixed is merged into each response; PortfolioID and UpdatedAt are set per call.
+	Fixed domain.OnlinePortfolioInfo
 }
 
 // NewIntegrationMockFetcher builds a mock that yields recognizable balances for assertions.
 func NewIntegrationMockFetcher() *MockOnlineInfoFetcher {
 	return &MockOnlineInfoFetcher{
-		Fixed: domain.OnlineAccountInfo{
+		Fixed: domain.OnlinePortfolioInfo{
 			Futures: domain.FuturesWallet{
 				MarginMode:         "cross",
 				PositionMode:       "one_way",
@@ -38,12 +38,12 @@ func NewIntegrationMockFetcher() *MockOnlineInfoFetcher {
 	}
 }
 
-// FetchOnlineAccountInfo implements OnlineInfoFetcher with per-account context.
-// Credentials on the account are not required for the mock — this lets dev /
+// FetchOnlinePortfolioInfo implements OnlineInfoFetcher with per-portfolio context.
+// Credentials on the portfolio are not required for the mock — this lets dev /
 // integration setups continue to work without wiring real testnet keys.
-func (m *MockOnlineInfoFetcher) FetchOnlineAccountInfo(_ context.Context, account domain.Account) (domain.OnlineAccountInfo, error) {
+func (m *MockOnlineInfoFetcher) FetchOnlinePortfolioInfo(_ context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
 	info := m.Fixed
-	info.AccountID = account.AccountID
+	info.PortfolioID = portfolio.PortfolioID
 	info.UpdatedAt = time.Now().UTC()
 	return info, nil
 }

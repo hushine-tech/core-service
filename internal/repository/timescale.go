@@ -132,7 +132,7 @@ func (r *TimescaleRepository) appliedMigrationSet() (map[string]bool, error) {
 
 // resolveMigrationsDir finds internal/storage/migrations from module root (works when cwd is not repo root, e.g. go test).
 func resolveMigrationsDir() (string, error) {
-	if d := strings.TrimSpace(os.Getenv("ACCOUNT_SERVICE_MIGRATIONS")); d != "" {
+	if d := strings.TrimSpace(os.Getenv("PORTFOLIO_SERVICE_MIGRATIONS")); d != "" {
 		return d, nil
 	}
 	rel := filepath.Join("internal", "storage", "migrations")
@@ -150,7 +150,7 @@ func resolveMigrationsDir() (string, error) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", fmt.Errorf("migrations: cannot find internal/storage/migrations (set ACCOUNT_SERVICE_MIGRATIONS)")
+			return "", fmt.Errorf("migrations: cannot find internal/storage/migrations (set PORTFOLIO_SERVICE_MIGRATIONS)")
 		}
 		dir = parent
 	}
@@ -204,24 +204,24 @@ func (r *TimescaleRepository) GetUser(ctx context.Context, userID int64) (domain
 	return user, nil
 }
 
-// --- Account management ---
+// --- Portfolio management ---
 
-// CreateAccount inserts a new account and returns the auto-assigned BIGINT ID.
-func (r *TimescaleRepository) CreateAccount(ctx context.Context, a domain.Account) (int64, error) {
+// CreatePortfolio inserts a new portfolio and returns the auto-assigned BIGINT ID.
+func (r *TimescaleRepository) CreatePortfolio(ctx context.Context, a domain.Portfolio) (int64, error) {
 	var newID int64
-	env := normalizeAccountEnvironment(a)
+	env := normalizePortfolioEnvironment(a)
 	status := a.Status
 	if status == 0 {
-		status = domain.AccountStatusActive
+		status = domain.PortfolioStatusActive
 	}
 	createdAt := a.CreatedAt
 	if createdAt.IsZero() {
 		createdAt = time.Now().UTC()
 	}
 	err := r.db.QueryRowContext(ctx, `
-		INSERT INTO accounts (user_id, name, description, environment, status, slippage_bps, default_fee_rate, created_at, updated_at)
+		INSERT INTO portfolios (user_id, name, description, environment, status, slippage_bps, default_fee_rate, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
-		RETURNING account_id`,
+		RETURNING portfolio_id`,
 		a.UserID, a.Name, a.Description, int16(env), int16(status), a.SlippageBps, a.DefaultFeeRate, createdAt,
 	).Scan(&newID)
 	if err != nil {
@@ -233,25 +233,25 @@ func (r *TimescaleRepository) CreateAccount(ctx context.Context, a domain.Accoun
 	return newID, nil
 }
 
-func (r *TimescaleRepository) GetAccount(ctx context.Context, accountID, userID int64) (domain.Account, error) {
+func (r *TimescaleRepository) GetPortfolio(ctx context.Context, portfolioID, userID int64) (domain.Portfolio, error) {
 	query := `
-		SELECT account_id, user_id, name, description, environment, status, slippage_bps, default_fee_rate, created_at,
+		SELECT portfolio_id, user_id, name, description, environment, status, slippage_bps, default_fee_rate, created_at,
 		       snapshot_json, total_value, wallet_balance, available_balance, state_updated_at
-		FROM accounts WHERE account_id = $1`
-	args := []any{accountID}
+		FROM portfolios WHERE portfolio_id = $1`
+	args := []any{portfolioID}
 	if userID > 0 {
 		query += " AND user_id = $2"
 		args = append(args, userID)
 	}
 	row := r.db.QueryRowContext(ctx, query, args...)
-	return scanAccount(row)
+	return scanPortfolio(row)
 }
 
-func (r *TimescaleRepository) ListAccounts(ctx context.Context, userID int64) ([]domain.Account, error) {
+func (r *TimescaleRepository) ListPortfolios(ctx context.Context, userID int64) ([]domain.Portfolio, error) {
 	query := `
-		SELECT account_id, user_id, name, description, environment, status, slippage_bps, default_fee_rate, created_at,
+		SELECT portfolio_id, user_id, name, description, environment, status, slippage_bps, default_fee_rate, created_at,
 		       snapshot_json, total_value, wallet_balance, available_balance, state_updated_at
-		FROM accounts`
+		FROM portfolios`
 	args := []any{}
 	if userID > 0 {
 		args = append(args, userID)
@@ -264,15 +264,15 @@ func (r *TimescaleRepository) ListAccounts(ctx context.Context, userID int64) ([
 	}
 	defer rows.Close()
 
-	var accounts []domain.Account
+	var portfolios []domain.Portfolio
 	for rows.Next() {
-		a, err := scanAccount(rows)
+		a, err := scanPortfolio(rows)
 		if err != nil {
 			return nil, err
 		}
-		accounts = append(accounts, a)
+		portfolios = append(portfolios, a)
 	}
-	return accounts, rows.Err()
+	return portfolios, rows.Err()
 }
 
 func normalizePage(limit, offset int) (int, int) {
@@ -288,7 +288,7 @@ func normalizePage(limit, offset int) (int, int) {
 	return limit, offset
 }
 
-func (r *TimescaleRepository) ListAccountsPage(ctx context.Context, userID int64, limit, offset int) ([]domain.Account, PageMeta, error) {
+func (r *TimescaleRepository) ListPortfoliosPage(ctx context.Context, userID int64, limit, offset int) ([]domain.Portfolio, PageMeta, error) {
 	limit, offset = normalizePage(limit, offset)
 	where := ""
 	args := []any{}
@@ -298,68 +298,68 @@ func (r *TimescaleRepository) ListAccountsPage(ctx context.Context, userID int64
 	}
 
 	var total int64
-	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM accounts"+where, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM portfolios"+where, args...).Scan(&total); err != nil {
 		return nil, PageMeta{}, err
 	}
 
 	listArgs := append([]any{}, args...)
 	listArgs = append(listArgs, limit+1, offset)
 	query := `
-		SELECT account_id, user_id, name, description, environment, status, slippage_bps, default_fee_rate, created_at,
+		SELECT portfolio_id, user_id, name, description, environment, status, slippage_bps, default_fee_rate, created_at,
 		       snapshot_json, total_value, wallet_balance, available_balance, state_updated_at
-		FROM accounts` + where + fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d OFFSET $%d", len(listArgs)-1, len(listArgs))
+		FROM portfolios` + where + fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d OFFSET $%d", len(listArgs)-1, len(listArgs))
 	rows, err := r.db.QueryContext(ctx, query, listArgs...)
 	if err != nil {
 		return nil, PageMeta{}, err
 	}
 	defer rows.Close()
 
-	var accounts []domain.Account
+	var portfolios []domain.Portfolio
 	for rows.Next() {
-		a, err := scanAccount(rows)
+		a, err := scanPortfolio(rows)
 		if err != nil {
 			return nil, PageMeta{}, err
 		}
-		accounts = append(accounts, a)
+		portfolios = append(portfolios, a)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, PageMeta{}, err
 	}
-	hasMore := len(accounts) > limit
+	hasMore := len(portfolios) > limit
 	if hasMore {
-		accounts = accounts[:limit]
+		portfolios = portfolios[:limit]
 	}
-	return accounts, PageMeta{Total: total, HasMore: hasMore}, nil
+	return portfolios, PageMeta{Total: total, HasMore: hasMore}, nil
 }
 
-// scanAccount scans a single account row (supports both *sql.Row and *sql.Rows via the scanner interface).
-func scanAccount(s interface {
+// scanPortfolio scans a single portfolio row (supports both *sql.Row and *sql.Rows via the scanner interface).
+func scanPortfolio(s interface {
 	Scan(...any) error
-}) (domain.Account, error) {
-	var a domain.Account
+}) (domain.Portfolio, error) {
+	var a domain.Portfolio
 	var env, status int16
 	var snapshotRaw []byte
 	var stateUpdatedAt sql.NullTime
 	if err := s.Scan(
-		&a.AccountID, &a.UserID, &a.Name, &a.Description, &env, &status, &a.SlippageBps, &a.DefaultFeeRate, &a.CreatedAt,
+		&a.PortfolioID, &a.UserID, &a.Name, &a.Description, &env, &status, &a.SlippageBps, &a.DefaultFeeRate, &a.CreatedAt,
 		&snapshotRaw,
 		&a.TotalValue, &a.WalletBalance, &a.AvailableBalance, &stateUpdatedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
-			return domain.Account{}, ErrNotFound
+			return domain.Portfolio{}, ErrNotFound
 		}
-		return domain.Account{}, err
+		return domain.Portfolio{}, err
 	}
 	a.Environment = domain.Environment(env)
-	a.Status = domain.AccountStatus(status)
+	a.Status = domain.PortfolioStatus(status)
 	if stateUpdatedAt.Valid {
 		t := stateUpdatedAt.Time
 		a.StateUpdatedAt = &t
 	}
 	if len(snapshotRaw) > 0 {
-		var snapshot accountSnapshotJSON
+		var snapshot portfolioSnapshotJSON
 		if err := json.Unmarshal(snapshotRaw, &snapshot); err != nil {
-			return domain.Account{}, fmt.Errorf("unmarshal snapshot_json: %w", err)
+			return domain.Portfolio{}, fmt.Errorf("unmarshal snapshot_json: %w", err)
 		}
 		a.FuturesJSON = &snapshot.Futures
 		a.SpotJSON = &snapshot.Spot
@@ -377,21 +377,21 @@ func isUniqueViolation(err error) bool {
 		strings.Contains(msg, "violates unique")
 }
 
-type accountSnapshotJSON struct {
+type portfolioSnapshotJSON struct {
 	Futures domain.FuturesWallet `json:"futures"`
 	Spot    domain.SpotWallet    `json:"spot"`
 }
 
-type reconciliationAccountDiffJSON struct {
-	ExchangeSnapshot domain.OnlineAccountInfo `json:"exchange_snapshot"`
-	LocalSnapshot    domain.OnlineAccountInfo `json:"local_snapshot"`
+type reconciliationPortfolioDiffJSON struct {
+	ExchangeSnapshot domain.OnlinePortfolioInfo `json:"exchange_snapshot"`
+	LocalSnapshot    domain.OnlinePortfolioInfo `json:"local_snapshot"`
 	FieldDiffs       []domain.FieldDiff       `json:"field_diffs"`
 	AdvisoryDiffs    []domain.FieldDiff       `json:"advisory_diffs"`
 }
 
 type reconciliationVenueDiffJSON []domain.VenueReconciliationDiff
 
-func normalizeAccountEnvironment(a domain.Account) domain.Environment {
+func normalizePortfolioEnvironment(a domain.Portfolio) domain.Environment {
 	switch a.Environment {
 	case domain.EnvironmentDemo, domain.EnvironmentLive:
 		return a.Environment
@@ -416,16 +416,16 @@ func (r *TimescaleRepository) CreateVenue(ctx context.Context, venue domain.Venu
 	}
 	row := r.db.QueryRowContext(ctx, `
 		INSERT INTO venues (
-			user_id, account_id, exchange, market, environment, status,
+			user_id, portfolio_id, exchange, market, environment, status,
 			display_name, description, api_key, credential_info, credential_key_version,
 			credential_fingerprint, margin_mode, position_mode
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-		RETURNING venue_id, user_id, account_id, exchange, market, environment, status,
+		RETURNING venue_id, user_id, portfolio_id, exchange, market, environment, status,
 		          display_name, description, api_key, credential_info, credential_key_version,
 		          credential_fingerprint, margin_mode, position_mode, created_at, updated_at,
 		          last_used_at, archived_at, archived_reason`,
-		venue.UserID, venue.AccountID, int16(venue.Exchange), int16(venue.Market), int16(venue.Environment), int16(status),
+		venue.UserID, venue.PortfolioID, int16(venue.Exchange), int16(venue.Market), int16(venue.Environment), int16(status),
 		venue.DisplayName, venue.Description, venue.APIKey, venue.CredentialInfo, keyVersion,
 		venue.CredentialFingerprint, int16(venue.MarginMode), int16(venue.PositionMode))
 	created, err := scanVenue(row)
@@ -448,19 +448,19 @@ func (r *TimescaleRepository) GetVenue(ctx context.Context, venueID, userID int6
 	return scanVenue(r.db.QueryRowContext(ctx, query, args...))
 }
 
-func (r *TimescaleRepository) ListVenues(ctx context.Context, userID, accountID int64, includeUnbound bool, includeInactive bool, limit, offset int) ([]domain.Venue, PageMeta, error) {
+func (r *TimescaleRepository) ListVenues(ctx context.Context, userID, portfolioID int64, includeUnbound bool, includeInactive bool, limit, offset int) ([]domain.Venue, PageMeta, error) {
 	limit, offset = normalizePage(limit, offset)
 	where := " WHERE user_id = $1"
 	args := []any{userID}
-	if accountID > 0 {
-		args = append(args, accountID)
+	if portfolioID > 0 {
+		args = append(args, portfolioID)
 		if includeUnbound {
-			where += fmt.Sprintf(" AND (account_id = $%d OR account_id IS NULL)", len(args))
+			where += fmt.Sprintf(" AND (portfolio_id = $%d OR portfolio_id IS NULL)", len(args))
 		} else {
-			where += fmt.Sprintf(" AND account_id = $%d", len(args))
+			where += fmt.Sprintf(" AND portfolio_id = $%d", len(args))
 		}
 	} else if !includeUnbound {
-		where += " AND account_id IS NOT NULL"
+		where += " AND portfolio_id IS NOT NULL"
 	}
 	if !includeInactive {
 		where += fmt.Sprintf(" AND status = %d", domain.VenueStatusActive)
@@ -495,56 +495,56 @@ func (r *TimescaleRepository) ListVenues(ctx context.Context, userID, accountID 
 	return venues, PageMeta{Total: total, HasMore: hasMore}, nil
 }
 
-func (r *TimescaleRepository) BindVenue(ctx context.Context, userID, accountID, venueID int64, reason string) (domain.Venue, error) {
+func (r *TimescaleRepository) BindVenue(ctx context.Context, userID, portfolioID, venueID int64, reason string) (domain.Venue, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.Venue{}, err
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	accountEnv, err := lockAccountEnvironment(ctx, tx, userID, accountID)
+	portfolioEnv, err := lockPortfolioEnvironment(ctx, tx, userID, portfolioID)
 	if err != nil {
 		return domain.Venue{}, err
 	}
-	if err := ensureNoActiveAccountSessions(ctx, tx, userID, accountID); err != nil {
+	if err := ensureNoActivePortfolioSessions(ctx, tx, userID, portfolioID); err != nil {
 		return domain.Venue{}, err
 	}
 	venue, err := scanVenue(tx.QueryRowContext(ctx, venueSelectSQL+` WHERE venue_id = $1 AND user_id = $2 FOR UPDATE`, venueID, userID))
 	if err != nil {
 		return domain.Venue{}, err
 	}
-	if venue.Environment != accountEnv || venue.Status != domain.VenueStatusActive {
+	if venue.Environment != portfolioEnv || venue.Status != domain.VenueStatusActive {
 		return domain.Venue{}, ErrConflict
 	}
-	if venue.AccountID != nil && *venue.AccountID != accountID {
-		if err := ensureNoActiveAccountSessions(ctx, tx, userID, *venue.AccountID); err != nil {
+	if venue.PortfolioID != nil && *venue.PortfolioID != portfolioID {
+		if err := ensureNoActivePortfolioSessions(ctx, tx, userID, *venue.PortfolioID); err != nil {
 			return domain.Venue{}, err
 		}
 	}
-	oldAccountID := venue.AccountID
+	oldPortfolioID := venue.PortfolioID
 	updated, err := scanVenue(tx.QueryRowContext(ctx, `
 		UPDATE venues
-		SET account_id = $1, updated_at = NOW()
+		SET portfolio_id = $1, updated_at = NOW()
 		WHERE venue_id = $2 AND user_id = $3
-		RETURNING venue_id, user_id, account_id, exchange, market, environment, status,
+		RETURNING venue_id, user_id, portfolio_id, exchange, market, environment, status,
 		          display_name, description, api_key, credential_info, credential_key_version,
 		          credential_fingerprint, margin_mode, position_mode, created_at, updated_at,
-		          last_used_at, archived_at, archived_reason`, accountID, venueID, userID))
+		          last_used_at, archived_at, archived_reason`, portfolioID, venueID, userID))
 	if err != nil {
 		if isUniqueViolation(err) {
 			return domain.Venue{}, ErrConflict
 		}
 		return domain.Venue{}, err
 	}
-	if oldAccountID != nil && *oldAccountID != accountID {
-		if err := insertVenueEvent(ctx, tx, venueID, oldAccountID, userID, 2, reason); err != nil {
+	if oldPortfolioID != nil && *oldPortfolioID != portfolioID {
+		if err := insertVenueEvent(ctx, tx, venueID, oldPortfolioID, userID, 2, reason); err != nil {
 			return domain.Venue{}, err
 		}
 	}
-	if err := insertVenueEvent(ctx, tx, venueID, &accountID, userID, 1, reason); err != nil {
+	if err := insertVenueEvent(ctx, tx, venueID, &portfolioID, userID, 1, reason); err != nil {
 		return domain.Venue{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE venue_wallet_states SET account_id = $1 WHERE venue_id = $2`, accountID, venueID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE venue_wallet_states SET portfolio_id = $1 WHERE venue_id = $2`, portfolioID, venueID); err != nil {
 		return domain.Venue{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -564,27 +564,27 @@ func (r *TimescaleRepository) ReleaseVenue(ctx context.Context, userID, venueID 
 	if err != nil {
 		return domain.Venue{}, err
 	}
-	if venue.AccountID != nil {
-		if err := ensureNoActiveAccountSessions(ctx, tx, userID, *venue.AccountID); err != nil {
+	if venue.PortfolioID != nil {
+		if err := ensureNoActivePortfolioSessions(ctx, tx, userID, *venue.PortfolioID); err != nil {
 			return domain.Venue{}, err
 		}
 	}
-	oldAccountID := venue.AccountID
+	oldPortfolioID := venue.PortfolioID
 	updated, err := scanVenue(tx.QueryRowContext(ctx, `
 		UPDATE venues
-		SET account_id = NULL, updated_at = NOW()
+		SET portfolio_id = NULL, updated_at = NOW()
 		WHERE venue_id = $1 AND user_id = $2
-		RETURNING venue_id, user_id, account_id, exchange, market, environment, status,
+		RETURNING venue_id, user_id, portfolio_id, exchange, market, environment, status,
 		          display_name, description, api_key, credential_info, credential_key_version,
 		          credential_fingerprint, margin_mode, position_mode, created_at, updated_at,
 		          last_used_at, archived_at, archived_reason`, venueID, userID))
 	if err != nil {
 		return domain.Venue{}, err
 	}
-	if err := insertVenueEvent(ctx, tx, venueID, oldAccountID, userID, 2, reason); err != nil {
+	if err := insertVenueEvent(ctx, tx, venueID, oldPortfolioID, userID, 2, reason); err != nil {
 		return domain.Venue{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE venue_wallet_states SET account_id = NULL WHERE venue_id = $1`, venueID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE venue_wallet_states SET portfolio_id = NULL WHERE venue_id = $1`, venueID); err != nil {
 		return domain.Venue{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -604,19 +604,19 @@ func (r *TimescaleRepository) ArchiveVenue(ctx context.Context, userID, venueID 
 	if err != nil {
 		return err
 	}
-	if venue.AccountID != nil {
-		if err := ensureNoActiveAccountSessions(ctx, tx, userID, *venue.AccountID); err != nil {
+	if venue.PortfolioID != nil {
+		if err := ensureNoActivePortfolioSessions(ctx, tx, userID, *venue.PortfolioID); err != nil {
 			return err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE venues
-		SET account_id = NULL, status = $1, archived_at = NOW(), archived_reason = $2, updated_at = NOW()
+		SET portfolio_id = NULL, status = $1, archived_at = NOW(), archived_reason = $2, updated_at = NOW()
 		WHERE venue_id = $3 AND user_id = $4`,
 		int16(domain.VenueStatusArchived), reason, venueID, userID); err != nil {
 		return err
 	}
-	if err := insertVenueEvent(ctx, tx, venueID, venue.AccountID, userID, 3, reason); err != nil {
+	if err := insertVenueEvent(ctx, tx, venueID, venue.PortfolioID, userID, 3, reason); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM venue_wallet_states WHERE venue_id = $1`, venueID); err != nil {
@@ -625,9 +625,9 @@ func (r *TimescaleRepository) ArchiveVenue(ctx context.Context, userID, venueID 
 	return tx.Commit()
 }
 
-func (r *TimescaleRepository) ListActiveAccountVenues(ctx context.Context, userID, accountID int64) ([]domain.Venue, error) {
-	rows, err := r.db.QueryContext(ctx, venueSelectSQL+` WHERE user_id = $1 AND account_id = $2 AND status = $3 ORDER BY exchange, market`,
-		userID, accountID, int16(domain.VenueStatusActive))
+func (r *TimescaleRepository) ListActivePortfolioVenues(ctx context.Context, userID, portfolioID int64) ([]domain.Venue, error) {
+	rows, err := r.db.QueryContext(ctx, venueSelectSQL+` WHERE user_id = $1 AND portfolio_id = $2 AND status = $3 ORDER BY exchange, market`,
+		userID, portfolioID, int16(domain.VenueStatusActive))
 	if err != nil {
 		return nil, err
 	}
@@ -643,12 +643,12 @@ func (r *TimescaleRepository) ListActiveAccountVenues(ctx context.Context, userI
 	return venues, rows.Err()
 }
 
-func (r *TimescaleRepository) CountActiveSessionsForAccount(ctx context.Context, userID, accountID int64) (int64, error) {
+func (r *TimescaleRepository) CountActiveSessionsForPortfolio(ctx context.Context, userID, portfolioID int64) (int64, error) {
 	var count int64
 	err := r.db.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM strategy_sessions
-		WHERE user_id = $1 AND account_id = $2 AND status IN (3, 4)`, userID, accountID).Scan(&count)
+		WHERE user_id = $1 AND portfolio_id = $2 AND status IN (3, 4)`, userID, portfolioID).Scan(&count)
 	return count, err
 }
 
@@ -664,9 +664,9 @@ func (r *TimescaleRepository) SaveSessionVenues(ctx context.Context, sessionID s
 	return tx.Commit()
 }
 
-func listActiveAccountVenuesTx(ctx context.Context, tx *sql.Tx, accountID int64) ([]domain.Venue, error) {
-	rows, err := tx.QueryContext(ctx, venueSelectSQL+` WHERE account_id = $1 AND status = $2 ORDER BY exchange, market`,
-		accountID, int16(domain.VenueStatusActive))
+func listActivePortfolioVenuesTx(ctx context.Context, tx *sql.Tx, portfolioID int64) ([]domain.Venue, error) {
+	rows, err := tx.QueryContext(ctx, venueSelectSQL+` WHERE portfolio_id = $1 AND status = $2 ORDER BY exchange, market`,
+		portfolioID, int16(domain.VenueStatusActive))
 	if err != nil {
 		return nil, err
 	}
@@ -687,16 +687,16 @@ func listActiveAccountVenuesTx(ctx context.Context, tx *sql.Tx, accountID int64)
 
 func saveSessionVenuesTx(ctx context.Context, tx *sql.Tx, sessionID string, venues []domain.Venue) error {
 	for _, venue := range venues {
-		var accountID int64
-		if venue.AccountID != nil {
-			accountID = *venue.AccountID
+		var portfolioID int64
+		if venue.PortfolioID != nil {
+			portfolioID = *venue.PortfolioID
 		}
-		if accountID == 0 {
+		if portfolioID == 0 {
 			return ErrNotFound
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO session_venues (
-				session_id, venue_id, account_id, user_id, exchange, market, environment,
+				session_id, venue_id, portfolio_id, user_id, exchange, market, environment,
 				display_name, api_key, credential_fingerprint, margin_mode, position_mode, venue_status
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
@@ -708,7 +708,7 @@ func saveSessionVenuesTx(ctx context.Context, tx *sql.Tx, sessionID string, venu
 				position_mode = EXCLUDED.position_mode,
 				venue_status = EXCLUDED.venue_status,
 				captured_at = NOW()`,
-			sessionID, venue.VenueID, accountID, venue.UserID, int16(venue.Exchange), int16(venue.Market), int16(venue.Environment),
+			sessionID, venue.VenueID, portfolioID, venue.UserID, int16(venue.Exchange), int16(venue.Market), int16(venue.Environment),
 			venue.DisplayName, venue.APIKey, venue.CredentialFingerprint, int16(venue.MarginMode), int16(venue.PositionMode), int16(venue.Status)); err != nil {
 			return err
 		}
@@ -716,21 +716,21 @@ func saveSessionVenuesTx(ctx context.Context, tx *sql.Tx, sessionID string, venu
 	return nil
 }
 
-func (r *TimescaleRepository) ResolveVenueRouteMeta(ctx context.Context, accountID int64, exchange domain.Exchange, market domain.Market) (domain.VenueRouteMeta, error) {
+func (r *TimescaleRepository) ResolveVenueRouteMeta(ctx context.Context, portfolioID int64, exchange domain.Exchange, market domain.Market) (domain.VenueRouteMeta, error) {
 	row := r.db.QueryRowContext(ctx, `
-		SELECT a.account_id, v.venue_id, a.user_id, a.environment, v.exchange, v.market,
+		SELECT a.portfolio_id, v.venue_id, a.user_id, a.environment, v.exchange, v.market,
 		       v.margin_mode, v.position_mode, v.api_key, v.credential_info, a.default_fee_rate, a.slippage_bps
-		FROM accounts a
-		JOIN venues v ON v.account_id = a.account_id
-		WHERE a.account_id = $1
+		FROM portfolios a
+		JOIN venues v ON v.portfolio_id = a.portfolio_id
+		WHERE a.portfolio_id = $1
 		  AND a.status = $2
 		  AND v.status = $3
 		  AND v.exchange = $4
 		  AND v.market = $5
-		LIMIT 1`, accountID, int16(domain.AccountStatusActive), int16(domain.VenueStatusActive), int16(exchange), int16(market))
+		LIMIT 1`, portfolioID, int16(domain.PortfolioStatusActive), int16(domain.VenueStatusActive), int16(exchange), int16(market))
 	var meta domain.VenueRouteMeta
 	var env, ex, mk, marginMode, positionMode int16
-	if err := row.Scan(&meta.AccountID, &meta.VenueID, &meta.UserID, &env, &ex, &mk, &marginMode, &positionMode, &meta.APIKey, &meta.CredentialInfo, &meta.DefaultFeeRate, &meta.SlippageBps); err != nil {
+	if err := row.Scan(&meta.PortfolioID, &meta.VenueID, &meta.UserID, &env, &ex, &mk, &marginMode, &positionMode, &meta.APIKey, &meta.CredentialInfo, &meta.DefaultFeeRate, &meta.SlippageBps); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.VenueRouteMeta{}, ErrNotFound
 		}
@@ -745,19 +745,19 @@ func (r *TimescaleRepository) ResolveVenueRouteMeta(ctx context.Context, account
 }
 
 const venueSelectSQL = `
-	SELECT venue_id, user_id, account_id, exchange, market, environment, status,
+	SELECT venue_id, user_id, portfolio_id, exchange, market, environment, status,
 	       display_name, description, api_key, credential_info, credential_key_version,
 	       credential_fingerprint, margin_mode, position_mode, created_at, updated_at,
 	       last_used_at, archived_at, archived_reason
 	FROM venues`
 
-func lockAccountEnvironment(ctx context.Context, tx *sql.Tx, userID, accountID int64) (domain.Environment, error) {
+func lockPortfolioEnvironment(ctx context.Context, tx *sql.Tx, userID, portfolioID int64) (domain.Environment, error) {
 	var env int16
 	if err := tx.QueryRowContext(ctx, `
 		SELECT environment
-		FROM accounts
-		WHERE account_id = $1 AND user_id = $2 AND status = $3
-		FOR UPDATE`, accountID, userID, int16(domain.AccountStatusActive)).Scan(&env); err != nil {
+		FROM portfolios
+		WHERE portfolio_id = $1 AND user_id = $2 AND status = $3
+		FOR UPDATE`, portfolioID, userID, int16(domain.PortfolioStatusActive)).Scan(&env); err != nil {
 		if err == sql.ErrNoRows {
 			return 0, ErrNotFound
 		}
@@ -766,12 +766,12 @@ func lockAccountEnvironment(ctx context.Context, tx *sql.Tx, userID, accountID i
 	return domain.Environment(env), nil
 }
 
-func ensureNoActiveAccountSessions(ctx context.Context, tx *sql.Tx, userID, accountID int64) error {
+func ensureNoActivePortfolioSessions(ctx context.Context, tx *sql.Tx, userID, portfolioID int64) error {
 	var count int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*)
 		FROM strategy_sessions
-		WHERE user_id = $1 AND account_id = $2 AND status IN (3, 4)`, userID, accountID).Scan(&count); err != nil {
+		WHERE user_id = $1 AND portfolio_id = $2 AND status IN (3, 4)`, userID, portfolioID).Scan(&count); err != nil {
 		return err
 	}
 	if count > 0 {
@@ -780,21 +780,21 @@ func ensureNoActiveAccountSessions(ctx context.Context, tx *sql.Tx, userID, acco
 	return nil
 }
 
-func insertVenueEvent(ctx context.Context, tx *sql.Tx, venueID int64, accountID *int64, userID int64, eventType int16, reason string) error {
+func insertVenueEvent(ctx context.Context, tx *sql.Tx, venueID int64, portfolioID *int64, userID int64, eventType int16, reason string) error {
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO venue_events (venue_id, account_id, user_id, event_type, reason, detail_json)
+		INSERT INTO venue_events (venue_id, portfolio_id, user_id, event_type, reason, detail_json)
 		VALUES ($1, $2, $3, $4, $5, '{}'::jsonb)`,
-		venueID, accountID, userID, eventType, reason)
+		venueID, portfolioID, userID, eventType, reason)
 	return err
 }
 
 func scanVenue(s interface{ Scan(...any) error }) (domain.Venue, error) {
 	var venue domain.Venue
-	var accountID sql.NullInt64
+	var portfolioID sql.NullInt64
 	var exchange, market, env, status, marginMode, positionMode int16
 	var lastUsedAt, archivedAt sql.NullTime
 	if err := s.Scan(
-		&venue.VenueID, &venue.UserID, &accountID, &exchange, &market, &env, &status,
+		&venue.VenueID, &venue.UserID, &portfolioID, &exchange, &market, &env, &status,
 		&venue.DisplayName, &venue.Description, &venue.APIKey, &venue.CredentialInfo, &venue.CredentialKeyVersion,
 		&venue.CredentialFingerprint, &marginMode, &positionMode, &venue.CreatedAt, &venue.UpdatedAt,
 		&lastUsedAt, &archivedAt, &venue.ArchivedReason,
@@ -804,9 +804,9 @@ func scanVenue(s interface{ Scan(...any) error }) (domain.Venue, error) {
 		}
 		return domain.Venue{}, err
 	}
-	if accountID.Valid {
-		v := accountID.Int64
-		venue.AccountID = &v
+	if portfolioID.Valid {
+		v := portfolioID.Int64
+		venue.PortfolioID = &v
 	}
 	venue.Exchange = domain.Exchange(exchange)
 	venue.Market = domain.Market(market)
@@ -821,59 +821,59 @@ func scanVenue(s interface{ Scan(...any) error }) (domain.Venue, error) {
 
 // --- Current state management ---
 
-// UpdateAccountState writes the current wallet state into the accounts table (O(1) PK update).
-func (r *TimescaleRepository) UpdateAccountState(ctx context.Context, info domain.OnlineAccountInfo) error {
-	snapshotJSON, err := json.Marshal(accountSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
+// UpdatePortfolioState writes the current wallet state into the portfolios table (O(1) PK update).
+func (r *TimescaleRepository) UpdatePortfolioState(ctx context.Context, info domain.OnlinePortfolioInfo) error {
+	snapshotJSON, err := json.Marshal(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
 	if err != nil {
 		return fmt.Errorf("marshal snapshot: %w", err)
 	}
 	now := time.Now().UTC()
 	_, err = r.sqlExec.ExecContext(ctx, `
-		UPDATE accounts
+		UPDATE portfolios
 		SET snapshot_json     = $1,
 		    total_value       = $2,
 		    wallet_balance    = $3,
 		    available_balance = $4,
 		    state_updated_at  = $5,
 		    updated_at        = $5
-		WHERE account_id = $6`,
+		WHERE portfolio_id = $6`,
 		snapshotJSON,
 		info.TotalValue, info.WalletBalance, info.AvailableBalance,
-		now, info.AccountID)
+		now, info.PortfolioID)
 	return err
 }
 
-// GetAccountState reads the current wallet state from the accounts table (O(1) PK lookup).
-func (r *TimescaleRepository) GetAccountState(ctx context.Context, accountID int64) (domain.OnlineAccountInfo, error) {
+// GetPortfolioState reads the current wallet state from the portfolios table (O(1) PK lookup).
+func (r *TimescaleRepository) GetPortfolioState(ctx context.Context, portfolioID int64) (domain.OnlinePortfolioInfo, error) {
 	row := r.db.QueryRowContext(ctx, `
-		SELECT account_id, environment, snapshot_json,
+		SELECT portfolio_id, environment, snapshot_json,
 		       total_value, wallet_balance, available_balance, state_updated_at
-		FROM accounts WHERE account_id = $1`,
-		accountID)
+		FROM portfolios WHERE portfolio_id = $1`,
+		portfolioID)
 
-	var info domain.OnlineAccountInfo
+	var info domain.OnlinePortfolioInfo
 	var env int16
 	var snapshotRaw []byte
 	var stateUpdatedAt sql.NullTime
 	if err := row.Scan(
-		&info.AccountID, &env,
+		&info.PortfolioID, &env,
 		&snapshotRaw,
 		&info.TotalValue, &info.WalletBalance, &info.AvailableBalance,
 		&stateUpdatedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
-			return domain.OnlineAccountInfo{}, ErrNotFound
+			return domain.OnlinePortfolioInfo{}, ErrNotFound
 		}
-		return domain.OnlineAccountInfo{}, err
+		return domain.OnlinePortfolioInfo{}, err
 	}
 	info.Environment = domain.Environment(env)
 	if stateUpdatedAt.Valid {
 		info.UpdatedAt = stateUpdatedAt.Time
 	}
 	if len(snapshotRaw) > 0 {
-		var snapshot accountSnapshotJSON
+		var snapshot portfolioSnapshotJSON
 		if err := json.Unmarshal(snapshotRaw, &snapshot); err != nil {
-			return domain.OnlineAccountInfo{}, fmt.Errorf("unmarshal snapshot: %w", err)
+			return domain.OnlinePortfolioInfo{}, fmt.Errorf("unmarshal snapshot: %w", err)
 		}
 		info.Futures = snapshot.Futures
 		info.Spot = snapshot.Spot
@@ -882,8 +882,8 @@ func (r *TimescaleRepository) GetAccountState(ctx context.Context, accountID int
 }
 
 // UpsertVenueWalletState writes the current wallet state for a bound venue.
-func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue domain.Venue, info domain.OnlineAccountInfo) error {
-	snapshotJSON, err := json.Marshal(accountSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
+func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue domain.Venue, info domain.OnlinePortfolioInfo) error {
+	snapshotJSON, err := json.Marshal(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
 	if err != nil {
 		return fmt.Errorf("marshal venue wallet state: %w", err)
 	}
@@ -891,22 +891,22 @@ func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue 
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
 	}
-	var accountID any
-	if venue.AccountID != nil {
-		accountID = *venue.AccountID
-		if info.AccountID == 0 {
-			info.AccountID = *venue.AccountID
+	var portfolioID any
+	if venue.PortfolioID != nil {
+		portfolioID = *venue.PortfolioID
+		if info.PortfolioID == 0 {
+			info.PortfolioID = *venue.PortfolioID
 		}
 	}
 	info.Environment = venue.Environment
 	_, err = r.sqlExec.ExecContext(ctx, `
 		INSERT INTO venue_wallet_states (
-			venue_id, account_id, user_id, exchange, environment, market,
+			venue_id, portfolio_id, user_id, exchange, environment, market,
 			total_value, wallet_balance, available_balance, snapshot_json, updated_at
 		)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		ON CONFLICT (venue_id) DO UPDATE SET
-			account_id = EXCLUDED.account_id,
+			portfolio_id = EXCLUDED.portfolio_id,
 			user_id = EXCLUDED.user_id,
 			exchange = EXCLUDED.exchange,
 			environment = EXCLUDED.environment,
@@ -916,15 +916,15 @@ func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue 
 			available_balance = EXCLUDED.available_balance,
 			snapshot_json = EXCLUDED.snapshot_json,
 			updated_at = EXCLUDED.updated_at`,
-		venue.VenueID, accountID, venue.UserID, int16(venue.Exchange), int16(venue.Environment), int16(venue.Market),
+		venue.VenueID, portfolioID, venue.UserID, int16(venue.Exchange), int16(venue.Environment), int16(venue.Market),
 		info.TotalValue, info.WalletBalance, info.AvailableBalance, snapshotJSON, updatedAt)
 	return err
 }
 
 // GetVenueWalletState reads the current wallet state for one venue.
-func (r *TimescaleRepository) GetVenueWalletState(ctx context.Context, venueID, userID int64) (domain.OnlineAccountInfo, error) {
+func (r *TimescaleRepository) GetVenueWalletState(ctx context.Context, venueID, userID int64) (domain.OnlinePortfolioInfo, error) {
 	query := `
-		SELECT account_id, environment, snapshot_json,
+		SELECT portfolio_id, environment, snapshot_json,
 		       total_value, wallet_balance, available_balance, updated_at
 		FROM venue_wallet_states
 		WHERE venue_id = $1`
@@ -935,29 +935,29 @@ func (r *TimescaleRepository) GetVenueWalletState(ctx context.Context, venueID, 
 	}
 	row := r.db.QueryRowContext(ctx, query, args...)
 
-	var info domain.OnlineAccountInfo
-	var accountID sql.NullInt64
+	var info domain.OnlinePortfolioInfo
+	var portfolioID sql.NullInt64
 	var env int16
 	var snapshotRaw []byte
 	if err := row.Scan(
-		&accountID, &env,
+		&portfolioID, &env,
 		&snapshotRaw,
 		&info.TotalValue, &info.WalletBalance, &info.AvailableBalance,
 		&info.UpdatedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
-			return domain.OnlineAccountInfo{}, ErrNotFound
+			return domain.OnlinePortfolioInfo{}, ErrNotFound
 		}
-		return domain.OnlineAccountInfo{}, err
+		return domain.OnlinePortfolioInfo{}, err
 	}
-	if accountID.Valid {
-		info.AccountID = accountID.Int64
+	if portfolioID.Valid {
+		info.PortfolioID = portfolioID.Int64
 	}
 	info.Environment = domain.Environment(env)
 	if len(snapshotRaw) > 0 {
-		var snapshot accountSnapshotJSON
+		var snapshot portfolioSnapshotJSON
 		if err := json.Unmarshal(snapshotRaw, &snapshot); err != nil {
-			return domain.OnlineAccountInfo{}, fmt.Errorf("unmarshal venue wallet state: %w", err)
+			return domain.OnlinePortfolioInfo{}, fmt.Errorf("unmarshal venue wallet state: %w", err)
 		}
 		info.Futures = snapshot.Futures
 		info.Spot = snapshot.Spot
@@ -1190,7 +1190,7 @@ func sessionStatusText(status int16) string {
 // --- Strategy session management ---
 
 const sessionSelectColumns = `
-	session_id, account_id, user_id, strategy_id, environment, status, interval,
+	session_id, portfolio_id, user_id, strategy_id, environment, status, interval,
 	start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
 	runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name,
 	leverage, started_at, completed_at, created_at`
@@ -1233,20 +1233,20 @@ func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.Strategy
 	leverage := normalizeSessionLeverage(s.Leverage)
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO strategy_sessions (
-			session_id, account_id, user_id, strategy_id, environment, status, interval,
+			session_id, portfolio_id, user_id, strategy_id, environment, status, interval,
 			start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
 			runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name, leverage, started_at, completed_at
 		)
-		SELECT $1, a.account_id, a.user_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20, $21
-		FROM accounts a
-		WHERE a.account_id = $22
+		SELECT $1, a.portfolio_id, a.user_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20, $21
+		FROM portfolios a
+		WHERE a.portfolio_id = $22
 		  AND a.environment = $3`,
 		s.SessionID, strategyID, int16(env), statusCode, s.Interval,
 		s.StartTimeMs, s.EndTimeMs, s.BarsProcessed, s.Error,
 		s.ErrorCode, s.ErrorMessage, errorDetailJSON,
 		s.RuntimeID, s.RuntimeSource, s.RuntimeName,
 		normalizeSessionType(env, s.SessionType), normalizeRuntimeVersion(s.RuntimeVersion), s.SessionName,
-		leverage, startedAt, completedAt, s.AccountID)
+		leverage, startedAt, completedAt, s.PortfolioID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ErrConflict
@@ -1257,7 +1257,7 @@ func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.Strategy
 	if n == 0 {
 		return ErrNotFound
 	}
-	venues, err := listActiveAccountVenuesTx(ctx, tx, s.AccountID)
+	venues, err := listActivePortfolioVenuesTx(ctx, tx, s.PortfolioID)
 	if err != nil {
 		return err
 	}
@@ -1302,15 +1302,15 @@ func (r *TimescaleRepository) GetSession(ctx context.Context, sessionID string, 
 	return scanSession(row)
 }
 
-func (r *TimescaleRepository) ListSessions(ctx context.Context, accountID, userID int64, limit, offset int) ([]domain.StrategySession, error) {
+func (r *TimescaleRepository) ListSessions(ctx context.Context, portfolioID, userID int64, limit, offset int) ([]domain.StrategySession, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	if offset < 0 {
 		offset = 0
 	}
-	query := `SELECT ` + sessionSelectColumns + ` FROM strategy_sessions WHERE account_id = $1`
-	args := []any{accountID}
+	query := `SELECT ` + sessionSelectColumns + ` FROM strategy_sessions WHERE portfolio_id = $1`
+	args := []any{portfolioID}
 	if userID > 0 {
 		args = append(args, userID)
 		query += fmt.Sprintf(" AND user_id = $%d", len(args))
@@ -1337,9 +1337,9 @@ func (r *TimescaleRepository) ListSessionsPage(ctx context.Context, filter Sessi
 	limit, offset := normalizePage(filter.Limit, filter.Offset)
 	where := " WHERE 1=1"
 	args := []any{}
-	if filter.AccountID > 0 {
-		args = append(args, filter.AccountID)
-		where += fmt.Sprintf(" AND account_id = $%d", len(args))
+	if filter.PortfolioID > 0 {
+		args = append(args, filter.PortfolioID)
+		where += fmt.Sprintf(" AND portfolio_id = $%d", len(args))
 	}
 	if filter.UserID > 0 {
 		args = append(args, filter.UserID)
@@ -1450,6 +1450,144 @@ func (r *TimescaleRepository) MarkRuntimeSessionsRecoverable(ctx context.Context
 	return n, nil
 }
 
+func (r *TimescaleRepository) SaveStrategyIndicators(ctx context.Context, sessionID string, defs []domain.StrategyIndicatorDefinition, chunks []domain.StrategyIndicatorChunk) (int, int, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	defsSaved := 0
+	for _, def := range defs {
+		if def.SessionID == "" {
+			def.SessionID = sessionID
+		}
+		if def.ConfigJSON == "" {
+			def.ConfigJSON = "{}"
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO strategy_indicator_definitions
+(session_id, strategy_id, stream_key, indicator_key, name, type, pane, color, unit, description, config_json, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,NOW())
+ON CONFLICT (session_id, stream_key, indicator_key) DO UPDATE SET
+  strategy_id=EXCLUDED.strategy_id,
+  name=EXCLUDED.name,
+  type=EXCLUDED.type,
+  pane=EXCLUDED.pane,
+  color=EXCLUDED.color,
+  unit=EXCLUDED.unit,
+  description=EXCLUDED.description,
+  config_json=EXCLUDED.config_json,
+  updated_at=NOW()`,
+			def.SessionID, def.StrategyID, def.StreamKey, def.IndicatorKey, def.Name, def.Type,
+			def.Pane, def.Color, def.Unit, def.Description, def.ConfigJSON,
+		); err != nil {
+			return 0, 0, err
+		}
+		defsSaved++
+	}
+
+	chunksSaved := 0
+	for _, chunk := range chunks {
+		if chunk.SessionID == "" {
+			chunk.SessionID = sessionID
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO strategy_indicator_chunks
+(session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,NOW())
+ON CONFLICT (session_id, stream_key, indicator_key, chunk_index) DO UPDATE SET
+  start_time_ms=EXCLUDED.start_time_ms,
+  end_time_ms=EXCLUDED.end_time_ms,
+  interval_ms=EXCLUDED.interval_ms,
+  count=EXCLUDED.count,
+  values_json=EXCLUDED.values_json,
+  updated_at=NOW()`,
+			chunk.SessionID, chunk.StreamKey, chunk.IndicatorKey, chunk.ChunkIndex,
+			chunk.StartTimeMS, chunk.EndTimeMS, chunk.IntervalMS, chunk.Count, chunk.ValuesJSON,
+		); err != nil {
+			return 0, 0, err
+		}
+		chunksSaved++
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return defsSaved, chunksSaved, nil
+}
+
+func (r *TimescaleRepository) ListStrategyIndicatorDefinitions(ctx context.Context, sessionID, streamKey string) ([]domain.StrategyIndicatorDefinition, error) {
+	query := `
+SELECT session_id, strategy_id, stream_key, indicator_key, name, type, pane, color, unit, description, config_json::text
+FROM strategy_indicator_definitions
+WHERE session_id = $1`
+	args := []any{sessionID}
+	if strings.TrimSpace(streamKey) != "" {
+		args = append(args, streamKey)
+		query += fmt.Sprintf(" AND stream_key = $%d", len(args))
+	}
+	query += " ORDER BY stream_key, indicator_key"
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.StrategyIndicatorDefinition
+	for rows.Next() {
+		var item domain.StrategyIndicatorDefinition
+		if err := rows.Scan(
+			&item.SessionID, &item.StrategyID, &item.StreamKey, &item.IndicatorKey,
+			&item.Name, &item.Type, &item.Pane, &item.Color, &item.Unit, &item.Description, &item.ConfigJSON,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *TimescaleRepository) ListStrategyIndicatorChunks(ctx context.Context, filter StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error) {
+	query := `
+SELECT session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json::text
+FROM strategy_indicator_chunks
+WHERE session_id = $1 AND stream_key = $2 AND end_time_ms >= $3 AND start_time_ms <= $4`
+	args := []any{filter.SessionID, filter.StreamKey, filter.StartTimeMS, filter.EndTimeMS}
+	keys := make([]string, 0, len(filter.IndicatorKeys))
+	for _, key := range filter.IndicatorKeys {
+		key = strings.TrimSpace(key)
+		if key != "" {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) > 0 {
+		placeholders := make([]string, 0, len(keys))
+		for _, key := range keys {
+			args = append(args, key)
+			placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
+		}
+		query += " AND indicator_key IN (" + strings.Join(placeholders, ",") + ")"
+	}
+	query += " ORDER BY indicator_key, chunk_index"
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.StrategyIndicatorChunk
+	for rows.Next() {
+		var item domain.StrategyIndicatorChunk
+		if err := rows.Scan(
+			&item.SessionID, &item.StreamKey, &item.IndicatorKey, &item.ChunkIndex,
+			&item.StartTimeMS, &item.EndTimeMS, &item.IntervalMS, &item.Count, &item.ValuesJSON,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 func (r *TimescaleRepository) ListSessionSnapshots(
 	ctx context.Context,
 	sessionID string,
@@ -1478,11 +1616,11 @@ func (r *TimescaleRepository) ListSessionSnapshots(
 	}
 
 	listQuery := `
-		SELECT time, account_id, snapshot_reason, total_value, wallet_balance, available_balance,
+		SELECT time, portfolio_id, snapshot_reason, total_value, wallet_balance, available_balance,
 		       COALESCE(snapshot_json->'futures', '{}'::jsonb)::text,
 		       COALESCE(snapshot_json->'spot', '{}'::jsonb)::text,
 		       COALESCE(session_id, ''), COALESCE(strategy_id, 0)
-		FROM account_snapshots ` + whereClause + ` ORDER BY time DESC`
+		FROM portfolio_snapshots ` + whereClause + ` ORDER BY time DESC`
 	listQuery += fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(listArgs)+1, len(listArgs)+2)
 	listArgs = append(listArgs, fetch, offset)
 
@@ -1495,7 +1633,7 @@ func (r *TimescaleRepository) ListSessionSnapshots(
 	for rows.Next() {
 		var s domain.SnapshotRow
 		var reason int16
-		if err := rows.Scan(&s.Time, &s.AccountID, &reason, &s.TotalValue, &s.WalletBalance,
+		if err := rows.Scan(&s.Time, &s.PortfolioID, &reason, &s.TotalValue, &s.WalletBalance,
 			&s.AvailableBalance, &s.FuturesJSON, &s.SpotJSON, &s.SessionID, &s.StrategyID); err != nil {
 			return nil, 0, false, err
 		}
@@ -1512,7 +1650,7 @@ func (r *TimescaleRepository) ListSessionSnapshots(
 
 	var total int64
 	if err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM account_snapshots `+whereClause, countArgs...,
+		`SELECT COUNT(*) FROM portfolio_snapshots `+whereClause, countArgs...,
 	).Scan(&total); err != nil {
 		return nil, 0, false, err
 	}
@@ -1528,7 +1666,7 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 	var errorCode, errorMessage, errorDetailJSON sql.NullString
 	var env, statusCode int16
 	if err := s.Scan(
-		&sess.SessionID, &sess.AccountID, &sess.UserID, &strategyID, &env, &statusCode, &sess.Interval,
+		&sess.SessionID, &sess.PortfolioID, &sess.UserID, &strategyID, &env, &statusCode, &sess.Interval,
 		&startMs, &endMs, &sess.BarsProcessed, &sess.Error, &errorCode, &errorMessage, &errorDetailJSON,
 		&runtimeID, &runtimeSource, &runtimeName, &sessionType, &runtimeVersion, &sessionName,
 		&sess.Leverage, &startedAt, &completedAt, &sess.CreatedAt,
@@ -1590,21 +1728,21 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 	return sess, nil
 }
 
-// --- Account strategy mount management ---
+// --- Portfolio strategy mount management ---
 
-func (r *TimescaleRepository) MountStrategy(ctx context.Context, accountID, strategyID int64) error {
+func (r *TimescaleRepository) MountStrategy(ctx context.Context, portfolioID, strategyID int64) error {
 	_, err := r.sqlExec.ExecContext(ctx, `
-		INSERT INTO account_strategies (account_id, strategy_id, active, mounted_at)
+		INSERT INTO portfolio_strategies (portfolio_id, strategy_id, active, mounted_at)
 		VALUES ($1, $2, false, NOW())
-		ON CONFLICT (account_id, strategy_id) DO NOTHING`,
-		accountID, strategyID)
+		ON CONFLICT (portfolio_id, strategy_id) DO NOTHING`,
+		portfolioID, strategyID)
 	return err
 }
 
-func (r *TimescaleRepository) UnmountStrategy(ctx context.Context, accountID, strategyID int64) error {
+func (r *TimescaleRepository) UnmountStrategy(ctx context.Context, portfolioID, strategyID int64) error {
 	res, err := r.sqlExec.ExecContext(ctx,
-		`DELETE FROM account_strategies WHERE account_id = $1 AND strategy_id = $2`,
-		accountID, strategyID)
+		`DELETE FROM portfolio_strategies WHERE portfolio_id = $1 AND strategy_id = $2`,
+		portfolioID, strategyID)
 	if err != nil {
 		return err
 	}
@@ -1615,9 +1753,9 @@ func (r *TimescaleRepository) UnmountStrategy(ctx context.Context, accountID, st
 	return nil
 }
 
-// ActivateStrategy sets the specified strategy as active for the account, clearing any previous active entry.
+// ActivateStrategy sets the specified strategy as active for the portfolio, clearing any previous active entry.
 // Uses a transaction to atomically deactivate all then activate the target.
-func (r *TimescaleRepository) ActivateStrategy(ctx context.Context, accountID, strategyID int64) error {
+func (r *TimescaleRepository) ActivateStrategy(ctx context.Context, portfolioID, strategyID int64) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -1625,12 +1763,12 @@ func (r *TimescaleRepository) ActivateStrategy(ctx context.Context, accountID, s
 	defer tx.Rollback() //nolint:errcheck
 
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE account_strategies SET active = false WHERE account_id = $1`, accountID); err != nil {
+		`UPDATE portfolio_strategies SET active = false WHERE portfolio_id = $1`, portfolioID); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE account_strategies SET active = true WHERE account_id = $1 AND strategy_id = $2`,
-		accountID, strategyID)
+		`UPDATE portfolio_strategies SET active = true WHERE portfolio_id = $1 AND strategy_id = $2`,
+		portfolioID, strategyID)
 	if err != nil {
 		return err
 	}
@@ -1641,10 +1779,10 @@ func (r *TimescaleRepository) ActivateStrategy(ctx context.Context, accountID, s
 	return tx.Commit()
 }
 
-func (r *TimescaleRepository) DeactivateStrategy(ctx context.Context, accountID, strategyID int64) error {
+func (r *TimescaleRepository) DeactivateStrategy(ctx context.Context, portfolioID, strategyID int64) error {
 	res, err := r.sqlExec.ExecContext(ctx,
-		`UPDATE account_strategies SET active = false WHERE account_id = $1 AND strategy_id = $2`,
-		accountID, strategyID)
+		`UPDATE portfolio_strategies SET active = false WHERE portfolio_id = $1 AND strategy_id = $2`,
+		portfolioID, strategyID)
 	if err != nil {
 		return err
 	}
@@ -1655,23 +1793,23 @@ func (r *TimescaleRepository) DeactivateStrategy(ctx context.Context, accountID,
 	return nil
 }
 
-func (r *TimescaleRepository) ListAccountStrategies(ctx context.Context, accountID int64) ([]domain.AccountStrategy, error) {
+func (r *TimescaleRepository) ListPortfolioStrategies(ctx context.Context, portfolioID int64) ([]domain.PortfolioStrategy, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT s.strategy_id, s.user_id, s.name, s.version, s.description, '' AS code, s.archived, s.created_at,
 		       s.runtime_version, s.runtime_profile, as2.active, as2.mounted_at
-		FROM account_strategies as2
+		FROM portfolio_strategies as2
 		JOIN strategies s ON s.strategy_id = as2.strategy_id
-		WHERE as2.account_id = $1
-		ORDER BY as2.mounted_at DESC`, accountID)
+		WHERE as2.portfolio_id = $1
+		ORDER BY as2.mounted_at DESC`, portfolioID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var result []domain.AccountStrategy
+	var result []domain.PortfolioStrategy
 	for rows.Next() {
-		var entry domain.AccountStrategy
-		entry.AccountID = accountID
+		var entry domain.PortfolioStrategy
+		entry.PortfolioID = portfolioID
 		if err := rows.Scan(
 			&entry.Strategy.StrategyID, &entry.Strategy.UserID, &entry.Strategy.Name, &entry.Strategy.Version,
 			&entry.Strategy.Description, &entry.Strategy.Code, &entry.Strategy.Archived, &entry.Strategy.CreatedAt,
@@ -1687,28 +1825,28 @@ func (r *TimescaleRepository) ListAccountStrategies(ctx context.Context, account
 	return result, rows.Err()
 }
 
-func (r *TimescaleRepository) GetActiveStrategy(ctx context.Context, accountID int64) (domain.Strategy, error) {
+func (r *TimescaleRepository) GetActiveStrategy(ctx context.Context, portfolioID int64) (domain.Strategy, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT s.strategy_id, s.user_id, s.name, s.version, s.description, s.code, s.archived, s.created_at,
 		       s.runtime_version, s.runtime_profile
-		FROM account_strategies as2
+		FROM portfolio_strategies as2
 		JOIN strategies s ON s.strategy_id = as2.strategy_id
-		WHERE as2.account_id = $1 AND as2.active = true
-		LIMIT 1`, accountID)
+		WHERE as2.portfolio_id = $1 AND as2.active = true
+		LIMIT 1`, portfolioID)
 	return scanStrategy(row)
 }
 
-// SaveSnapshot reads the current wallet state from accounts table and writes a snapshot row.
+// SaveSnapshot reads the current wallet state from portfolios table and writes a snapshot row.
 // Reason > 0 indicates an event-driven snapshot; reason = 0 is used for initial_seed.
 // strategyID=0 means no strategy (manual or system-triggered snapshot).
-func (r *TimescaleRepository) SaveSnapshot(ctx context.Context, accountID int64, reason domain.SnapshotReason, strategyID int64, sessionID string, snapshotTime time.Time) error {
-	// Read current state from accounts table
-	info, err := r.GetAccountState(ctx, accountID)
+func (r *TimescaleRepository) SaveSnapshot(ctx context.Context, portfolioID int64, reason domain.SnapshotReason, strategyID int64, sessionID string, snapshotTime time.Time) error {
+	// Read current state from portfolios table
+	info, err := r.GetPortfolioState(ctx, portfolioID)
 	if err != nil {
-		return fmt.Errorf("get account state for snapshot: %w", err)
+		return fmt.Errorf("get portfolio state for snapshot: %w", err)
 	}
 
-	snapshotJSON, err := json.Marshal(accountSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
+	snapshotJSON, err := json.Marshal(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
 	if err != nil {
 		return fmt.Errorf("marshal snapshot: %w", err)
 	}
@@ -1727,14 +1865,14 @@ func (r *TimescaleRepository) SaveSnapshot(ctx context.Context, accountID int64,
 		recordedAt = time.Now().UTC()
 	}
 	res, err := r.sqlExec.ExecContext(ctx, `
-		INSERT INTO account_snapshots
-			(time, account_id, user_id, environment, total_value, wallet_balance, available_balance, snapshot_reason, strategy_id, session_id, snapshot_json)
-		SELECT $1, a.account_id, a.user_id, a.environment, $2, $3, $4, $5, $6, $7, $8
-		FROM accounts a
-		WHERE a.account_id = $9`,
+		INSERT INTO portfolio_snapshots
+			(time, portfolio_id, user_id, environment, total_value, wallet_balance, available_balance, snapshot_reason, strategy_id, session_id, snapshot_json)
+		SELECT $1, a.portfolio_id, a.user_id, a.environment, $2, $3, $4, $5, $6, $7, $8
+		FROM portfolios a
+		WHERE a.portfolio_id = $9`,
 		recordedAt,
 		info.TotalValue, info.WalletBalance, info.AvailableBalance,
-		int16(reason), sid, sessID, snapshotJSON, info.AccountID)
+		int16(reason), sid, sessID, snapshotJSON, info.PortfolioID)
 	if err != nil {
 		return err
 	}
@@ -1749,7 +1887,7 @@ func (r *TimescaleRepository) SaveSnapshot(ctx context.Context, accountID int64,
 // Both snapshots are stored as canonical JSON so future providers can reuse
 // the same table layout without provider-specific schema.
 //
-// Unlike SaveSnapshot, this method does NOT join the accounts table — the
+// Unlike SaveSnapshot, this method does NOT join the portfolios table — the
 // caller (reconciliation goroutine) already has both snapshots in memory and
 // is writing the audit record; there is no live state to re-read.
 func (r *TimescaleRepository) SaveReconciliationRun(ctx context.Context, run domain.ReconciliationRun) error {
@@ -1765,14 +1903,14 @@ func (r *TimescaleRepository) SaveReconciliationRun(ctx context.Context, run dom
 		run.VenueDiffs = []domain.VenueReconciliationDiff{}
 	}
 
-	accountDiffJSON, err := json.Marshal(reconciliationAccountDiffJSON{
+	portfolioDiffJSON, err := json.Marshal(reconciliationPortfolioDiffJSON{
 		ExchangeSnapshot: run.ExchangeSnapshot,
 		LocalSnapshot:    run.LocalSnapshot,
 		FieldDiffs:       run.FieldDiffs,
 		AdvisoryDiffs:    run.AdvisoryDiffs,
 	})
 	if err != nil {
-		return fmt.Errorf("marshal account_diff_json: %w", err)
+		return fmt.Errorf("marshal portfolio_diff_json: %w", err)
 	}
 	venueDiffsJSON, err := json.Marshal(reconciliationVenueDiffJSON(run.VenueDiffs))
 	if err != nil {
@@ -1802,14 +1940,14 @@ func (r *TimescaleRepository) SaveReconciliationRun(ctx context.Context, run dom
 
 	_, err = r.sqlExec.ExecContext(ctx, `
 		INSERT INTO reconciliation_runs
-			(time, run_id, account_id, user_id, session_id, strategy_id, environment, snapshot_reason, run_type,
-			 hard_pass, soft_pass, account_diff_json, venue_diffs_json)
+			(time, run_id, portfolio_id, user_id, session_id, strategy_id, environment, snapshot_reason, run_type,
+			 hard_pass, soft_pass, portfolio_diff_json, venue_diffs_json)
 		VALUES
 			($1, $2, $3, $4, $5, $6, $7, $8, $9,
 			 $10, $11, $12, $13)`,
-		runTime.UTC(), runID, run.AccountID, run.UserID, sessID, sid,
+		runTime.UTC(), runID, run.PortfolioID, run.UserID, sessID, sid,
 		int16(env), int16(run.SnapshotReason), string(run.RunType),
-		run.HardPass, run.SoftPass, accountDiffJSON, venueDiffsJSON)
+		run.HardPass, run.SoftPass, portfolioDiffJSON, venueDiffsJSON)
 	return err
 }
 
@@ -1838,14 +1976,14 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 		SELECT
 			time,
 			run_id::text,
-			account_id,
+			portfolio_id,
 			user_id,
 			COALESCE(session_id, ''),
 			COALESCE(strategy_id, 0),
 			environment,
 			snapshot_reason,
 			run_type,
-			account_diff_json,
+			portfolio_diff_json,
 			venue_diffs_json,
 			hard_pass,
 			soft_pass
@@ -1865,20 +2003,20 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 		var run domain.ReconciliationRun
 		var env int16
 		var reason int16
-		var accountDiffJSON []byte
+		var portfolioDiffJSON []byte
 		var venueDiffsJSON []byte
 		var runType string
 		if err := rows.Scan(
 			&run.Time,
 			&run.RunID,
-			&run.AccountID,
+			&run.PortfolioID,
 			&run.UserID,
 			&run.SessionID,
 			&run.StrategyID,
 			&env,
 			&reason,
 			&runType,
-			&accountDiffJSON,
+			&portfolioDiffJSON,
 			&venueDiffsJSON,
 			&run.HardPass,
 			&run.SoftPass,
@@ -1888,14 +2026,14 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 		run.Environment = domain.Environment(env)
 		run.SnapshotReason = domain.SnapshotReason(reason)
 		run.RunType = domain.ReconciliationRunType(runType)
-		var accountDiff reconciliationAccountDiffJSON
-		if err := json.Unmarshal(accountDiffJSON, &accountDiff); err != nil {
-			return nil, 0, false, fmt.Errorf("decode account_diff_json for run %s: %w", run.RunID, err)
+		var portfolioDiff reconciliationPortfolioDiffJSON
+		if err := json.Unmarshal(portfolioDiffJSON, &portfolioDiff); err != nil {
+			return nil, 0, false, fmt.Errorf("decode portfolio_diff_json for run %s: %w", run.RunID, err)
 		}
-		run.ExchangeSnapshot = accountDiff.ExchangeSnapshot
-		run.LocalSnapshot = accountDiff.LocalSnapshot
-		run.FieldDiffs = accountDiff.FieldDiffs
-		run.AdvisoryDiffs = accountDiff.AdvisoryDiffs
+		run.ExchangeSnapshot = portfolioDiff.ExchangeSnapshot
+		run.LocalSnapshot = portfolioDiff.LocalSnapshot
+		run.FieldDiffs = portfolioDiff.FieldDiffs
+		run.AdvisoryDiffs = portfolioDiff.AdvisoryDiffs
 		if len(venueDiffsJSON) > 0 {
 			var venueDiffs reconciliationVenueDiffJSON
 			if err := json.Unmarshal(venueDiffsJSON, &venueDiffs); err != nil {

@@ -63,8 +63,8 @@ func TestOrderTimescaleDBDSNOnlyOverridesOrderDatabase(t *testing.T) {
 	t.Setenv("ORDER_TIMESCALEDB_DSN", "host=order-db port=15432 user=order-user password=secret dbname=orders_test sslmode=require")
 	cfg.ApplyEnvOverrides()
 
-	if cfg.Database.DBName != "account" {
-		t.Fatalf("account dbname = %q, want account", cfg.Database.DBName)
+	if cfg.Database.DBName != "portfolio" {
+		t.Fatalf("portfolio dbname = %q, want portfolio", cfg.Database.DBName)
 	}
 	if cfg.OrderDatabase.Host != "order-db" {
 		t.Fatalf("order host = %q, want order-db", cfg.OrderDatabase.Host)
@@ -86,28 +86,28 @@ func TestOrderTimescaleDBDSNOnlyOverridesOrderDatabase(t *testing.T) {
 	}
 }
 
-func TestTimescaleDBDSNOnlyOverridesAccountDatabase(t *testing.T) {
+func TestTimescaleDBDSNOnlyOverridesPortfolioDatabase(t *testing.T) {
 	cfg := Default()
-	t.Setenv("TIMESCALEDB_DSN", "host=account-db port=25432 user=account-user password=secret dbname=account_test sslmode=require")
+	t.Setenv("TIMESCALEDB_DSN", "host=portfolio-db port=25432 user=portfolio-user password=secret dbname=portfolio_test sslmode=require")
 	cfg.ApplyEnvOverrides()
 
-	if cfg.Database.DBName != "account_test" {
-		t.Fatalf("account dbname = %q, want account_test", cfg.Database.DBName)
+	if cfg.Database.DBName != "portfolio_test" {
+		t.Fatalf("portfolio dbname = %q, want portfolio_test", cfg.Database.DBName)
 	}
 	if cfg.OrderDatabase.DBName != "order" {
 		t.Fatalf("order dbname = %q, want order", cfg.OrderDatabase.DBName)
 	}
 }
 
-func TestLoadParsesIndependentAccountAndOrderDatabases(t *testing.T) {
+func TestLoadParsesIndependentPortfolioAndOrderDatabases(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte(`
 database:
-  host: "account-host"
+  host: "portfolio-host"
   port: 15432
-  user: "account-user"
-  password: "account-pass"
-  dbname: "account_db"
+  user: "portfolio-user"
+  password: "portfolio-pass"
+  dbname: "portfolio_db"
   sslmode: "disable"
 order_database:
   host: "order-host"
@@ -125,9 +125,9 @@ order_database:
 		t.Fatalf("Load: %v", err)
 	}
 
-	if cfg.Database.Host != "account-host" || cfg.Database.Port != 15432 || cfg.Database.User != "account-user" ||
-		cfg.Database.Password != "account-pass" || cfg.Database.DBName != "account_db" || cfg.Database.SSLMode != "disable" {
-		t.Fatalf("account database = %+v, want YAML account database", cfg.Database)
+	if cfg.Database.Host != "portfolio-host" || cfg.Database.Port != 15432 || cfg.Database.User != "portfolio-user" ||
+		cfg.Database.Password != "portfolio-pass" || cfg.Database.DBName != "portfolio_db" || cfg.Database.SSLMode != "disable" {
+		t.Fatalf("portfolio database = %+v, want YAML portfolio database", cfg.Database)
 	}
 	if cfg.OrderDatabase.Host != "order-host" || cfg.OrderDatabase.Port != 25432 || cfg.OrderDatabase.User != "order-user" ||
 		cfg.OrderDatabase.Password != "order-pass" || cfg.OrderDatabase.DBName != "order_db" || cfg.OrderDatabase.SSLMode != "require" {
@@ -163,7 +163,7 @@ func TestOrderDatabaseDBNameEnvOverride(t *testing.T) {
 	if cfg.OrderDatabase.SSLMode != "verify-full" {
 		t.Fatalf("order sslmode = %q, want verify-full", cfg.OrderDatabase.SSLMode)
 	}
-	if cfg.Database.DBName != "account" {
-		t.Fatalf("account dbname = %q, want account", cfg.Database.DBName)
+	if cfg.Database.DBName != "portfolio" {
+		t.Fatalf("portfolio dbname = %q, want portfolio", cfg.Database.DBName)
 	}
 }

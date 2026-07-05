@@ -1,5 +1,5 @@
-CREATE TABLE IF NOT EXISTS accounts (
-    account_id       BIGSERIAL       PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS portfolios (
+    portfolio_id       BIGSERIAL       PRIMARY KEY,
     name             TEXT            NOT NULL,
     description      TEXT            NOT NULL DEFAULT '',
     environment      INTEGER         NOT NULL DEFAULT 0,

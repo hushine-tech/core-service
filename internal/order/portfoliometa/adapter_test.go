@@ -1,4 +1,4 @@
-package accountmeta
+package portfoliometa
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/hushine-tech/core-service/internal/credential"
-	accountdomain "github.com/hushine-tech/core-service/internal/domain"
+	portfoliodomain "github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/repository"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -15,40 +15,40 @@ import (
 
 const testCredentialKey = "0123456789abcdef0123456789abcdef"
 
-type fakeAccountRepository struct {
-	route         accountdomain.VenueRouteMeta
+type fakePortfolioRepository struct {
+	route         portfoliodomain.VenueRouteMeta
 	routeErr      error
 	routeCalls    int
-	routeAccount  int64
-	routeExchange accountdomain.Exchange
-	routeMarket   accountdomain.Market
-	session       accountdomain.StrategySession
+	routePortfolio  int64
+	routeExchange portfoliodomain.Exchange
+	routeMarket   portfoliodomain.Market
+	session       portfoliodomain.StrategySession
 	sessionErr    error
 	sessionCalls  int
 	sessionID     string
 	sessionUserID int64
 }
 
-func (f *fakeAccountRepository) ResolveVenueRouteMeta(_ context.Context, accountID int64, exchange accountdomain.Exchange, market accountdomain.Market) (accountdomain.VenueRouteMeta, error) {
+func (f *fakePortfolioRepository) ResolveVenueRouteMeta(_ context.Context, portfolioID int64, exchange portfoliodomain.Exchange, market portfoliodomain.Market) (portfoliodomain.VenueRouteMeta, error) {
 	f.routeCalls++
-	f.routeAccount = accountID
+	f.routePortfolio = portfolioID
 	f.routeExchange = exchange
 	f.routeMarket = market
 	if f.routeErr != nil {
-		return accountdomain.VenueRouteMeta{}, f.routeErr
+		return portfoliodomain.VenueRouteMeta{}, f.routeErr
 	}
-	f.route.AccountID = accountID
+	f.route.PortfolioID = portfolioID
 	f.route.Exchange = exchange
 	f.route.Market = market
 	return f.route, nil
 }
 
-func (f *fakeAccountRepository) GetSession(_ context.Context, sessionID string, userID int64) (accountdomain.StrategySession, error) {
+func (f *fakePortfolioRepository) GetSession(_ context.Context, sessionID string, userID int64) (portfoliodomain.StrategySession, error) {
 	f.sessionCalls++
 	f.sessionID = sessionID
 	f.sessionUserID = userID
 	if f.sessionErr != nil {
-		return accountdomain.StrategySession{}, f.sessionErr
+		return portfoliodomain.StrategySession{}, f.sessionErr
 	}
 	return f.session, nil
 }
@@ -63,13 +63,13 @@ func testCredentialManager(t *testing.T) *credential.Manager {
 }
 
 func TestAdapterGetReturnsBacktestRouteMeta(t *testing.T) {
-	repo := &fakeAccountRepository{
-		route: accountdomain.VenueRouteMeta{
+	repo := &fakePortfolioRepository{
+		route: portfoliodomain.VenueRouteMeta{
 			VenueID:        88,
 			UserID:         42,
-			Environment:    accountdomain.EnvironmentBacktest,
-			MarginMode:     accountdomain.MarginModeCross,
-			PositionMode:   accountdomain.PositionModeOneWay,
+			Environment:    portfoliodomain.EnvironmentBacktest,
+			MarginMode:     portfoliodomain.MarginModeCross,
+			PositionMode:   portfoliodomain.PositionModeOneWay,
 			DefaultFeeRate: 0.0004,
 			SlippageBps:    2.5,
 		},
@@ -83,11 +83,11 @@ func TestAdapterGetReturnsBacktestRouteMeta(t *testing.T) {
 	if repo.routeCalls != 1 {
 		t.Fatalf("ResolveVenueRouteMeta calls = %d, want 1", repo.routeCalls)
 	}
-	if repo.routeAccount != 7 || repo.routeExchange != accountdomain.ExchangeBinance || repo.routeMarket != accountdomain.MarketPerpetualFutures {
-		t.Fatalf("route lookup = (%d,%d,%d)", repo.routeAccount, repo.routeExchange, repo.routeMarket)
+	if repo.routePortfolio != 7 || repo.routeExchange != portfoliodomain.ExchangeBinance || repo.routeMarket != portfoliodomain.MarketPerpetualFutures {
+		t.Fatalf("route lookup = (%d,%d,%d)", repo.routePortfolio, repo.routeExchange, repo.routeMarket)
 	}
-	if meta.AccountID != 7 || meta.VenueID != 88 || meta.UserID != 42 {
-		t.Fatalf("meta identity = (%d,%d,%d), want (7,88,42)", meta.AccountID, meta.VenueID, meta.UserID)
+	if meta.PortfolioID != 7 || meta.VenueID != 88 || meta.UserID != 42 {
+		t.Fatalf("meta identity = (%d,%d,%d), want (7,88,42)", meta.PortfolioID, meta.VenueID, meta.UserID)
 	}
 	if meta.Environment != 0 || meta.Exchange != 1 || meta.Market != 2 {
 		t.Fatalf("meta route = (%d,%d,%d), want (0,1,2)", meta.Environment, meta.Exchange, meta.Market)
@@ -109,15 +109,15 @@ func TestAdapterGetDecryptsExchangeRouteCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encrypt: %v", err)
 	}
-	repo := &fakeAccountRepository{
-		route: accountdomain.VenueRouteMeta{
+	repo := &fakePortfolioRepository{
+		route: portfoliodomain.VenueRouteMeta{
 			VenueID:        88,
 			UserID:         42,
-			Environment:    accountdomain.EnvironmentDemo,
+			Environment:    portfoliodomain.EnvironmentDemo,
 			APIKey:         "key",
 			CredentialInfo: ciphertext,
-			MarginMode:     accountdomain.MarginModeIsolated,
-			PositionMode:   accountdomain.PositionModeHedge,
+			MarginMode:     portfoliodomain.MarginModeIsolated,
+			PositionMode:   portfoliodomain.PositionModeHedge,
 		},
 	}
 
@@ -137,9 +137,9 @@ func TestAdapterGetDecryptsExchangeRouteCredential(t *testing.T) {
 }
 
 func TestAdapterGetExchangeRouteRequiresCredentialManager(t *testing.T) {
-	repo := &fakeAccountRepository{
-		route: accountdomain.VenueRouteMeta{
-			Environment:    accountdomain.EnvironmentDemo,
+	repo := &fakePortfolioRepository{
+		route: portfoliodomain.VenueRouteMeta{
+			Environment:    portfoliodomain.EnvironmentDemo,
 			CredentialInfo: "v1:anything",
 		},
 	}
@@ -151,7 +151,7 @@ func TestAdapterGetExchangeRouteRequiresCredentialManager(t *testing.T) {
 }
 
 func TestAdapterGetRouteMissingIsFailedPrecondition(t *testing.T) {
-	repo := &fakeAccountRepository{routeErr: repository.ErrNotFound}
+	repo := &fakePortfolioRepository{routeErr: repository.ErrNotFound}
 
 	_, err := NewAdapter(repo, nil).Get(context.Background(), 7, 1, 2)
 	if status.Code(err) != codes.FailedPrecondition {
@@ -160,8 +160,8 @@ func TestAdapterGetRouteMissingIsFailedPrecondition(t *testing.T) {
 }
 
 func TestValidateActiveSessionEmptySessionIDSkipsLookup(t *testing.T) {
-	repo := &fakeAccountRepository{}
-	meta := Meta{AccountID: 7, UserID: 42}
+	repo := &fakePortfolioRepository{}
+	meta := Meta{PortfolioID: 7, UserID: 42}
 
 	err := NewAdapter(repo, nil).ValidateActiveSession(context.Background(), meta, 99, " \t ")
 	if err != nil {
@@ -173,15 +173,15 @@ func TestValidateActiveSessionEmptySessionIDSkipsLookup(t *testing.T) {
 }
 
 func TestValidateActiveSessionAllowsActiveStatus(t *testing.T) {
-	repo := &fakeAccountRepository{
-		session: accountdomain.StrategySession{
-			AccountID:  7,
+	repo := &fakePortfolioRepository{
+		session: portfoliodomain.StrategySession{
+			PortfolioID:  7,
 			UserID:     42,
 			StrategyID: 99,
 			Status:     " StOpPiNg ",
 		},
 	}
-	meta := Meta{AccountID: 7, UserID: 42}
+	meta := Meta{PortfolioID: 7, UserID: 42}
 
 	err := NewAdapter(repo, nil).ValidateActiveSession(context.Background(), meta, 99, "session-1")
 	if err != nil {
@@ -189,16 +189,16 @@ func TestValidateActiveSessionAllowsActiveStatus(t *testing.T) {
 	}
 }
 
-func TestValidateActiveSessionAccountMismatch(t *testing.T) {
-	repo := &fakeAccountRepository{
-		session: accountdomain.StrategySession{
-			AccountID:  8,
+func TestValidateActiveSessionPortfolioMismatch(t *testing.T) {
+	repo := &fakePortfolioRepository{
+		session: portfoliodomain.StrategySession{
+			PortfolioID:  8,
 			UserID:     42,
 			StrategyID: 99,
 			Status:     "running",
 		},
 	}
-	meta := Meta{AccountID: 7, UserID: 42}
+	meta := Meta{PortfolioID: 7, UserID: 42}
 
 	err := NewAdapter(repo, nil).ValidateActiveSession(context.Background(), meta, 99, " session-1 ")
 	if status.Code(err) != codes.PermissionDenied {
@@ -210,15 +210,15 @@ func TestValidateActiveSessionAccountMismatch(t *testing.T) {
 }
 
 func TestValidateActiveSessionStrategyMismatch(t *testing.T) {
-	repo := &fakeAccountRepository{
-		session: accountdomain.StrategySession{
-			AccountID:  7,
+	repo := &fakePortfolioRepository{
+		session: portfoliodomain.StrategySession{
+			PortfolioID:  7,
 			UserID:     42,
 			StrategyID: 100,
 			Status:     "stopping",
 		},
 	}
-	meta := Meta{AccountID: 7, UserID: 42}
+	meta := Meta{PortfolioID: 7, UserID: 42}
 
 	err := NewAdapter(repo, nil).ValidateActiveSession(context.Background(), meta, 99, "session-1")
 	if status.Code(err) != codes.PermissionDenied {
@@ -227,16 +227,16 @@ func TestValidateActiveSessionStrategyMismatch(t *testing.T) {
 }
 
 func TestValidateActiveSessionNonActiveStatus(t *testing.T) {
-	repo := &fakeAccountRepository{
-		session: accountdomain.StrategySession{
+	repo := &fakePortfolioRepository{
+		session: portfoliodomain.StrategySession{
 			SessionID:  "session-1",
-			AccountID:  7,
+			PortfolioID:  7,
 			UserID:     42,
 			StrategyID: 99,
 			Status:     " finished ",
 		},
 	}
-	meta := Meta{AccountID: 7, UserID: 42}
+	meta := Meta{PortfolioID: 7, UserID: 42}
 
 	err := NewAdapter(repo, nil).ValidateActiveSession(context.Background(), meta, 99, "session-1")
 	if status.Code(err) != codes.FailedPrecondition {
@@ -248,7 +248,7 @@ func TestValidateActiveSessionNonActiveStatus(t *testing.T) {
 }
 
 func TestAdapterMapsPermissionDenied(t *testing.T) {
-	repo := &fakeAccountRepository{routeErr: repository.ErrPermissionDenied}
+	repo := &fakePortfolioRepository{routeErr: repository.ErrPermissionDenied}
 
 	_, err := NewAdapter(repo, nil).Get(context.Background(), 7, 1, 2)
 	if status.Code(err) != codes.PermissionDenied {
@@ -257,7 +257,7 @@ func TestAdapterMapsPermissionDenied(t *testing.T) {
 }
 
 func TestAdapterMapsUnexpectedError(t *testing.T) {
-	repo := &fakeAccountRepository{routeErr: errors.New("database unavailable")}
+	repo := &fakePortfolioRepository{routeErr: errors.New("database unavailable")}
 
 	_, err := NewAdapter(repo, nil).Get(context.Background(), 7, 1, 2)
 	if status.Code(err) != codes.Internal {
@@ -266,7 +266,7 @@ func TestAdapterMapsUnexpectedError(t *testing.T) {
 }
 
 func TestAdapterMapsContextCanceled(t *testing.T) {
-	repo := &fakeAccountRepository{routeErr: context.Canceled}
+	repo := &fakePortfolioRepository{routeErr: context.Canceled}
 
 	_, err := NewAdapter(repo, nil).Get(context.Background(), 7, 1, 2)
 	if status.Code(err) != codes.Canceled {
@@ -275,7 +275,7 @@ func TestAdapterMapsContextCanceled(t *testing.T) {
 }
 
 func TestAdapterMapsContextDeadlineExceeded(t *testing.T) {
-	repo := &fakeAccountRepository{routeErr: context.DeadlineExceeded}
+	repo := &fakePortfolioRepository{routeErr: context.DeadlineExceeded}
 
 	_, err := NewAdapter(repo, nil).Get(context.Background(), 7, 1, 2)
 	if status.Code(err) != codes.DeadlineExceeded {
@@ -284,8 +284,8 @@ func TestAdapterMapsContextDeadlineExceeded(t *testing.T) {
 }
 
 func TestValidateActiveSessionMapsSessionLookupError(t *testing.T) {
-	repo := &fakeAccountRepository{sessionErr: repository.ErrNotFound}
-	meta := Meta{AccountID: 7, UserID: 42}
+	repo := &fakePortfolioRepository{sessionErr: repository.ErrNotFound}
+	meta := Meta{PortfolioID: 7, UserID: 42}
 
 	err := NewAdapter(repo, nil).ValidateActiveSession(context.Background(), meta, 99, "session-1")
 	if status.Code(err) != codes.NotFound {
@@ -294,8 +294,8 @@ func TestValidateActiveSessionMapsSessionLookupError(t *testing.T) {
 }
 
 func TestValidateActiveSessionMapsContextDeadlineExceeded(t *testing.T) {
-	repo := &fakeAccountRepository{sessionErr: context.DeadlineExceeded}
-	meta := Meta{AccountID: 7, UserID: 42}
+	repo := &fakePortfolioRepository{sessionErr: context.DeadlineExceeded}
+	meta := Meta{PortfolioID: 7, UserID: 42}
 
 	err := NewAdapter(repo, nil).ValidateActiveSession(context.Background(), meta, 99, "session-1")
 	if status.Code(err) != codes.DeadlineExceeded {

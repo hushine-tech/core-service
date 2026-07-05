@@ -20,7 +20,7 @@ func (s *Server) registerFuturesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/fapi/v1/assetIndex", s.handleFuturesAssetIndex)
 	mux.HandleFunc("/fapi/v1/symbolConfig", s.handleFuturesSymbolConfig)
 	mux.HandleFunc("/fapi/v1/leverage", s.handleFuturesLeverage)
-	mux.HandleFunc("/fapi/v3/account", s.handleFuturesAccountV3)
+	mux.HandleFunc("/fapi/v3/portfolio", s.handleFuturesPortfolioV3)
 	mux.HandleFunc("/fapi/v3/balance", s.handleFuturesBalanceV3)
 	mux.HandleFunc("/fapi/v3/positionRisk", s.handleFuturesPositionRiskV3)
 }
@@ -134,7 +134,7 @@ func (s *Server) handleFuturesExchangeInfo(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (s *Server) handleFuturesAccountV3(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleFuturesPortfolioV3(w http.ResponseWriter, r *http.Request) {
 	params, err := s.requestParams(r)
 	if err != nil {
 		writeBinanceError(w, http.StatusBadRequest, -1100, "Illegal characters found in parameter.")

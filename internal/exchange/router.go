@@ -7,13 +7,13 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 )
 
-// OnlineInfoFetcher fetches real-time account info for a given account.
+// OnlineInfoFetcher fetches real-time portfolio info for a given portfolio.
 //
-// Callers MUST pass the full domain.Account, not just accountID. The adapter
-// needs per-account credentials (api_key / api_secret) and per-account routing
+// Callers MUST pass the full domain.Portfolio, not just portfolioID. The adapter
+// needs per-portfolio credentials (api_key / api_secret) and per-portfolio routing
 // hints (environment).
 type OnlineInfoFetcher interface {
-	FetchOnlineAccountInfo(ctx context.Context, account domain.Account) (domain.OnlineAccountInfo, error)
+	FetchOnlinePortfolioInfo(ctx context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error)
 }
 
 // ExchangeProvider identifies an exchange family (Binance, OKX, …).
@@ -33,13 +33,13 @@ const (
 	EnvDemo ExchangeEnvironment = "demo"
 )
 
-// ExchangeTarget is the decoded routing intent for an account.
+// ExchangeTarget is the decoded routing intent for an portfolio.
 type ExchangeTarget struct {
 	Provider    ExchangeProvider
 	Environment ExchangeEnvironment
 }
 
-// ResolveTarget decodes account environment into (provider, environment).
+// ResolveTarget decodes portfolio environment into (provider, environment).
 func ResolveTarget(env domain.Environment) (ExchangeTarget, error) {
 	switch env {
 	case domain.EnvironmentBacktest:
@@ -49,18 +49,18 @@ func ResolveTarget(env domain.Environment) (ExchangeTarget, error) {
 	case domain.EnvironmentLive:
 		return ExchangeTarget{Provider: ProviderBinance, Environment: EnvLive}, nil
 	default:
-		return ExchangeTarget{}, fmt.Errorf("unsupported account environment: %d", env)
+		return ExchangeTarget{}, fmt.Errorf("unsupported portfolio environment: %d", env)
 	}
 }
 
 // AdapterRouter dispatches fetches by ExchangeTarget.
 //
 // Adapters are environment-scoped (one instance per provider+environment),
-// not credential-scoped. Per-account credentials travel inside the
-// domain.Account passed to FetchOnlineAccountInfo.
+// not credential-scoped. Per-portfolio credentials travel inside the
+// domain.Portfolio passed to FetchOnlinePortfolioInfo.
 type AdapterRouter struct {
 	fetchers  map[ExchangeTarget]OnlineInfoFetcher
-	getFromDB func(ctx context.Context, accountID int64) (domain.OnlineAccountInfo, error)
+	getFromDB func(ctx context.Context, portfolioID int64) (domain.OnlinePortfolioInfo, error)
 }
 
 // NewAdapterRouter builds a router from the provided environment-scoped
@@ -70,7 +70,7 @@ type AdapterRouter struct {
 // getFromDB is used for backtest to read the persisted wallet state.
 func NewAdapterRouter(
 	fetchers map[ExchangeTarget]OnlineInfoFetcher,
-	getFromDB func(ctx context.Context, accountID int64) (domain.OnlineAccountInfo, error),
+	getFromDB func(ctx context.Context, portfolioID int64) (domain.OnlinePortfolioInfo, error),
 ) *AdapterRouter {
 	if fetchers == nil {
 		fetchers = map[ExchangeTarget]OnlineInfoFetcher{}
@@ -81,25 +81,25 @@ func NewAdapterRouter(
 	}
 }
 
-// GetOnlineInfo returns the online account info according to account.Environment.
+// GetOnlineInfo returns the online portfolio info according to portfolio.Environment.
 //
 // Behavior per target:
 //   - local/backtest: read current state from DB; no credential / external call
 //   - exchange-backed: delegate to the registered fetcher, passing the full
-//     account (so the fetcher can use per-account api_key/api_secret)
+//     portfolio (so the fetcher can use per-portfolio api_key/api_secret)
 //
 // Unsupported or unconfigured environments return an explicit error — never a
 // silent fallback to a different target.
-func (r *AdapterRouter) GetOnlineInfo(ctx context.Context, account domain.Account) (domain.OnlineAccountInfo, error) {
-	target, err := ResolveTarget(account.Environment)
+func (r *AdapterRouter) GetOnlineInfo(ctx context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
+	target, err := ResolveTarget(portfolio.Environment)
 	if err != nil {
-		return domain.OnlineAccountInfo{}, err
+		return domain.OnlinePortfolioInfo{}, err
 	}
 
 	if target.Provider == ProviderLocal {
-		info, err := r.getFromDB(ctx, account.AccountID)
+		info, err := r.getFromDB(ctx, portfolio.PortfolioID)
 		if err != nil {
-			return domain.OnlineAccountInfo{}, fmt.Errorf("backtest: fetch from db: %w", err)
+			return domain.OnlinePortfolioInfo{}, fmt.Errorf("backtest: fetch from db: %w", err)
 		}
 		info.Environment = domain.EnvironmentBacktest
 		return info, nil
@@ -107,19 +107,19 @@ func (r *AdapterRouter) GetOnlineInfo(ctx context.Context, account domain.Accoun
 
 	fetcher := r.fetchers[target]
 	if fetcher == nil {
-		return domain.OnlineAccountInfo{}, fmt.Errorf(
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf(
 			"exchange adapter not configured: provider=%s env=%s",
 			target.Provider, target.Environment,
 		)
 	}
 
 	// Credential validation is delegated to each fetcher: the real Binance
-	// adapter requires api_key/api_secret on the account; mock / local
+	// adapter requires api_key/api_secret on the portfolio; mock / local
 	// fetchers do not. This keeps the router provider-neutral.
-	info, err := fetcher.FetchOnlineAccountInfo(ctx, account)
+	info, err := fetcher.FetchOnlinePortfolioInfo(ctx, portfolio)
 	if err != nil {
-		return domain.OnlineAccountInfo{}, fmt.Errorf("%s %s: %w", target.Provider, target.Environment, err)
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("%s %s: %w", target.Provider, target.Environment, err)
 	}
-	info.Environment = account.Environment
+	info.Environment = portfolio.Environment
 	return info, nil
 }

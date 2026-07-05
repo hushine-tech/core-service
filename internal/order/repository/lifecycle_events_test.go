@@ -28,7 +28,7 @@ func lifecycleTestEvent(sessionID string, seq int) lifecycle.Event {
 	now := time.Now().UTC().Add(time.Duration(seq) * time.Millisecond)
 	return lifecycle.Event{
 		SessionID:       sessionID,
-		AccountID:       100 + int64(seq),
+		PortfolioID:       100 + int64(seq),
 		VenueID:         200,
 		Environment:     2,
 		Exchange:        1,
@@ -71,7 +71,7 @@ func lifecycleTestStateEvent(sessionID string, seq int) lifecycle.Event {
 	now := time.Now().UTC().Truncate(time.Microsecond).Add(time.Duration(seq) * time.Millisecond)
 	return lifecycle.Event{
 		SessionID:       sessionID,
-		AccountID:       100 + int64(seq),
+		PortfolioID:       100 + int64(seq),
 		VenueID:         200,
 		Environment:     2,
 		Exchange:        1,
@@ -174,7 +174,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	intent := OrderIntent{
 		IntentID:       intentID,
 		Time:           baseTime,
-		AccountID:      1001,
+		PortfolioID:      1001,
 		VenueID:        2001,
 		UserID:         3001,
 		StrategyID:     4001,
@@ -198,7 +198,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 		AttemptID:      attemptID,
 		IntentID:       intentID,
 		Time:           baseTime.Add(time.Second),
-		AccountID:      intent.AccountID,
+		PortfolioID:      intent.PortfolioID,
 		VenueID:        intent.VenueID,
 		UserID:         intent.UserID,
 		StrategyID:     intent.StrategyID,
@@ -230,7 +230,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 		AttemptID:       attemptID,
 		IntentID:        intentID,
 		Time:            baseTime.Add(2 * time.Second),
-		AccountID:       intent.AccountID,
+		PortfolioID:       intent.PortfolioID,
 		VenueID:         intent.VenueID,
 		UserID:          intent.UserID,
 		StrategyID:      intent.StrategyID,
@@ -255,7 +255,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 
 	event := lifecycle.Event{
 		SessionID:       sessionID,
-		AccountID:       intent.AccountID,
+		PortfolioID:       intent.PortfolioID,
 		VenueID:         intent.VenueID,
 		Environment:     intent.Environment,
 		Exchange:        intent.Exchange,
@@ -297,7 +297,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 		t.Fatalf("SaveLifecycleEvent: %v", err)
 	}
 
-	fills, total, err := repo.QueryOrderFillsPaginated(ctx, intent.UserID, intent.AccountID, intent.StrategyID, sessionID, intentID, attemptID, orderID, 10, 0)
+	fills, total, err := repo.QueryOrderFillsPaginated(ctx, intent.UserID, intent.PortfolioID, intent.StrategyID, sessionID, intentID, attemptID, orderID, 10, 0)
 	if err != nil {
 		t.Fatalf("QueryOrderFillsPaginated: %v", err)
 	}
@@ -313,7 +313,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
 		t.Fatalf("second SaveLifecycleEvent: %v", err)
 	}
-	fills, total, err = repo.QueryOrderFillsPaginated(ctx, intent.UserID, intent.AccountID, intent.StrategyID, sessionID, intentID, attemptID, orderID, 10, 0)
+	fills, total, err = repo.QueryOrderFillsPaginated(ctx, intent.UserID, intent.PortfolioID, intent.StrategyID, sessionID, intentID, attemptID, orderID, 10, 0)
 	if err != nil {
 		t.Fatalf("QueryOrderFillsPaginated after duplicate: %v", err)
 	}

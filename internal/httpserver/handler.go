@@ -12,7 +12,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/repository"
 )
 
-// Handler implements the HTTP REST API for account management.
+// Handler implements the HTTP REST API for portfolio management.
 type Handler struct {
 	repo repository.Repository
 }
@@ -23,43 +23,43 @@ func NewHandler(repo repository.Repository) *Handler {
 
 // RegisterRoutes attaches all routes to the given mux.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/accounts", h.handleAccounts)
-	mux.HandleFunc("/accounts/", h.handleAccountByID)
+	mux.HandleFunc("/portfolios", h.handlePortfolios)
+	mux.HandleFunc("/portfolios/", h.handlePortfolioByID)
 }
 
-// POST /accounts — create account
-// GET  /accounts — list all accounts
-func (h *Handler) handleAccounts(w http.ResponseWriter, r *http.Request) {
+// POST /portfolios — create portfolio
+// GET  /portfolios — list all portfolios
+func (h *Handler) handlePortfolios(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
-		h.createAccount(w, r)
+		h.createPortfolio(w, r)
 	case http.MethodGet:
-		h.listAccounts(w, r)
+		h.listPortfolios(w, r)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
 }
 
-// GET /accounts/{id} — get account info
-func (h *Handler) handleAccountByID(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/accounts/")
+// GET /portfolios/{id} — get portfolio info
+func (h *Handler) handlePortfolioByID(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/portfolios/")
 	parts := strings.SplitN(path, "/", 2)
 	rawID := parts[0]
 	if rawID == "" {
-		writeError(w, http.StatusBadRequest, "account_id required")
+		writeError(w, http.StatusBadRequest, "portfolio_id required")
 		return
 	}
-	accountID, err := strconv.ParseInt(rawID, 10, 64)
+	portfolioID, err := strconv.ParseInt(rawID, 10, 64)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "account_id must be an integer")
+		writeError(w, http.StatusBadRequest, "portfolio_id must be an integer")
 		return
 	}
 
 	if len(parts) == 1 {
-		// /accounts/{id}
+		// /portfolios/{id}
 		switch r.Method {
 		case http.MethodGet:
-			h.getAccount(w, r, accountID)
+			h.getPortfolio(w, r, portfolioID)
 		default:
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		}
@@ -69,7 +69,7 @@ func (h *Handler) handleAccountByID(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusNotFound, "not found")
 }
 
-type createAccountRequest struct {
+type createPortfolioRequest struct {
 	UserID         int64   `json:"user_id"`
 	Name           string  `json:"name"`
 	Description    string  `json:"description"`
@@ -78,8 +78,8 @@ type createAccountRequest struct {
 	DefaultFeeRate float64 `json:"default_fee_rate"`
 }
 
-func (h *Handler) createAccount(w http.ResponseWriter, r *http.Request) {
-	var req createAccountRequest
+func (h *Handler) createPortfolio(w http.ResponseWriter, r *http.Request) {
+	var req createPortfolioRequest
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
@@ -98,7 +98,7 @@ func (h *Handler) createAccount(w http.ResponseWriter, r *http.Request) {
 	if feeRate == 0 {
 		feeRate = 0.0004
 	}
-	account := domain.Account{
+	portfolio := domain.Portfolio{
 		UserID:         req.UserID,
 		Name:           strings.TrimSpace(req.Name),
 		Description:    strings.TrimSpace(req.Description),
@@ -111,64 +111,64 @@ func (h *Handler) createAccount(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	newID, err := h.repo.CreateAccount(ctx, account)
+	newID, err := h.repo.CreatePortfolio(ctx, portfolio)
 	if err != nil {
 		if errors.Is(err, repository.ErrConflict) {
-			writeError(w, http.StatusConflict, "account already exists")
+			writeError(w, http.StatusConflict, "portfolio already exists")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "create account: "+err.Error())
+		writeError(w, http.StatusInternalServerError, "create portfolio: "+err.Error())
 		return
 	}
-	account.AccountID = newID
+	portfolio.PortfolioID = newID
 
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"account_id":  newID,
-		"user_id":     account.UserID,
-		"name":        account.Name,
-		"description": account.Description,
-		"environment": int(account.Environment),
-		"created_at":  account.CreatedAt,
+		"portfolio_id":  newID,
+		"user_id":     portfolio.UserID,
+		"name":        portfolio.Name,
+		"description": portfolio.Description,
+		"environment": int(portfolio.Environment),
+		"created_at":  portfolio.CreatedAt,
 	})
 }
 
-func (h *Handler) listAccounts(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) listPortfolios(w http.ResponseWriter, r *http.Request) {
 	userID, err := parseUserID(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	accounts, err := h.repo.ListAccounts(r.Context(), userID)
+	portfolios, err := h.repo.ListPortfolios(r.Context(), userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	for i := range accounts {
-		accounts[i].APIKey = ""
-		accounts[i].APISecret = ""
+	for i := range portfolios {
+		portfolios[i].APIKey = ""
+		portfolios[i].APISecret = ""
 	}
-	writeJSON(w, http.StatusOK, accounts)
+	writeJSON(w, http.StatusOK, portfolios)
 }
 
-func (h *Handler) getAccount(w http.ResponseWriter, r *http.Request, accountID int64) {
+func (h *Handler) getPortfolio(w http.ResponseWriter, r *http.Request, portfolioID int64) {
 	userID, err := parseUserID(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	account, err := h.repo.GetAccount(r.Context(), accountID, userID)
+	portfolio, err := h.repo.GetPortfolio(r.Context(), portfolioID, userID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "account not found")
+			writeError(w, http.StatusNotFound, "portfolio not found")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	// Mask secrets in response
-	account.APIKey = ""
-	account.APISecret = ""
-	writeJSON(w, http.StatusOK, account)
+	portfolio.APIKey = ""
+	portfolio.APISecret = ""
+	writeJSON(w, http.StatusOK, portfolio)
 }
 
 func parseUserID(r *http.Request) (int64, error) {

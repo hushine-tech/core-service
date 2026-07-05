@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/hushine-tech/core-service/gen/accountv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/credential"
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/reconciliation"
 	"google.golang.org/grpc/codes"
@@ -28,14 +30,14 @@ func testPortfolioCredentialManager(t *testing.T) *credential.Manager {
 }
 
 type snapshotFactory struct {
-	reader adapter.AccountSnapshotReader
+	reader adapter.PortfolioSnapshotReader
 }
 
 func (f snapshotFactory) CredentialValidator() (adapter.CredentialValidator, error) {
 	return snapshotCredentialValidator{}, nil
 }
 
-func (f snapshotFactory) AccountSnapshotReader() (adapter.AccountSnapshotReader, error) {
+func (f snapshotFactory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, error) {
 	return f.reader, nil
 }
 
@@ -85,9 +87,21 @@ func (r *snapshotReader) ReadPortfolioSnapshot(_ context.Context, req adapter.Po
 		r.resp.UpdatedAt = time.Unix(100, 0).UTC()
 	}
 	r.resp.UserID = req.UserID
-	r.resp.AccountID = req.AccountID
+	r.resp.PortfolioID = req.PortfolioID
 	r.resp.VenueID = req.VenueID
 	return r.resp, nil
+}
+
+type failingOnlineInfoFetcher struct {
+	calls     int
+	portfolio domain.Portfolio
+	err       error
+}
+
+func (f *failingOnlineInfoFetcher) FetchOnlinePortfolioInfo(_ context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
+	f.calls++
+	f.portfolio = portfolio
+	return domain.OnlinePortfolioInfo{}, f.err
 }
 
 type reconciliationCaptureRepo struct {
@@ -132,7 +146,7 @@ func enabledReconciler(repo *reconciliationCaptureRepo) *reconciliation.Service 
 }
 
 func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
-	accountID := int64(15)
+	portfolioID := int64(15)
 	venueID := int64(88)
 	mgr := testPortfolioCredentialManager(t)
 	encrypted, err := mgr.Encrypt(`{"api_secret":"s1"}`)
@@ -152,7 +166,7 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 		Positions: []adapter.PositionEntry{
 			{Symbol: "ETHUSDT", PositionSide: "BOTH", Qty: 0.2, MarkPrice: 2000},
 		},
-		OnlineInfo: &domain.OnlineAccountInfo{
+		OnlineInfo: &domain.OnlinePortfolioInfo{
 			Environment:      domain.EnvironmentDemo,
 			WalletBalance:    900,
 			AvailableBalance: 800,
@@ -184,11 +198,11 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
 	repo := &stubRepo{
-		account: domain.Account{AccountID: accountID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
+		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
 		venues: []domain.Venue{{
 			VenueID:        venueID,
 			UserID:         serviceTestUserID,
-			AccountID:      &accountID,
+			PortfolioID:    &portfolioID,
 			Exchange:       domain.ExchangeBinance,
 			Environment:    domain.EnvironmentDemo,
 			Market:         domain.MarketPerpetualFutures,
@@ -199,9 +213,9 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 			PositionMode:   domain.PositionModeOneWay,
 		}},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
 
-	resp, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{AccountId: accountID, UserId: serviceTestUserID})
+	resp, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{PortfolioId: portfolioID, UserId: serviceTestUserID})
 	if err != nil {
 		t.Fatalf("GetPortfolioSnapshot() error = %v", err)
 	}
@@ -221,7 +235,7 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 }
 
 func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) {
-	accountID := int64(15)
+	portfolioID := int64(15)
 	venueID := int64(88)
 	mgr := testPortfolioCredentialManager(t)
 	encrypted, err := mgr.Encrypt(`{"api_secret":"s1"}`)
@@ -234,7 +248,7 @@ func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) 
 		Market:           domain.MarketPerpetualFutures,
 		WalletBalance:    1000,
 		AvailableBalance: 1000,
-		OnlineInfo: &domain.OnlineAccountInfo{
+		OnlineInfo: &domain.OnlinePortfolioInfo{
 			Environment:      domain.EnvironmentDemo,
 			WalletBalance:    1000,
 			AvailableBalance: 1000,
@@ -243,11 +257,11 @@ func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) 
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
 	repo := &stubRepo{
-		account: domain.Account{AccountID: accountID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
+		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
 		venues: []domain.Venue{{
 			VenueID:        venueID,
 			UserID:         serviceTestUserID,
-			AccountID:      &accountID,
+			PortfolioID:    &portfolioID,
 			Exchange:       domain.ExchangeBinance,
 			Environment:    domain.EnvironmentDemo,
 			Market:         domain.MarketPerpetualFutures,
@@ -258,12 +272,12 @@ func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) 
 			PositionMode:   domain.PositionModeOneWay,
 		}},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
 
-	_, err = svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: accountID,
-		UserId:    serviceTestUserID,
-		RequiredSymbols: []*accountv1.RequiredSymbol{{
+	_, err = svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: portfolioID,
+		UserId:      serviceTestUserID,
+		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
 			Exchange: int32(domain.ExchangeBinance),
 			Market:   int32(domain.MarketPerpetualFutures),
 			Symbol:   "ethusdt",
@@ -278,18 +292,18 @@ func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) 
 }
 
 func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
-	accountID := int64(15)
+	portfolioID := int64(15)
 	venueID := int64(88)
 	repo := &stubRepo{
-		account: domain.Account{
-			AccountID:   accountID,
+		portfolio: domain.Portfolio{
+			PortfolioID: portfolioID,
 			UserID:      serviceTestUserID,
 			Environment: domain.EnvironmentBacktest,
 		},
 		venues: []domain.Venue{{
 			VenueID:     venueID,
 			UserID:      serviceTestUserID,
-			AccountID:   &accountID,
+			PortfolioID: &portfolioID,
 			Exchange:    domain.ExchangeBinance,
 			Environment: domain.EnvironmentBacktest,
 			Market:      domain.MarketPerpetualFutures,
@@ -302,9 +316,9 @@ func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
 			Market:      domain.MarketSpot,
 			Status:      domain.VenueStatusActive,
 		}},
-		venueStates: map[int64]domain.OnlineAccountInfo{
+		venueStates: map[int64]domain.OnlinePortfolioInfo{
 			venueID: {
-				AccountID:        accountID,
+				PortfolioID:      portfolioID,
 				Environment:      domain.EnvironmentBacktest,
 				TotalValue:       1500,
 				WalletBalance:    1000,
@@ -327,11 +341,11 @@ func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
 			},
 		},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	resp, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: accountID,
-		UserId:    serviceTestUserID,
+	resp, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: portfolioID,
+		UserId:      serviceTestUserID,
 	})
 	if err != nil {
 		t.Fatalf("GetPortfolioSnapshot() error = %v", err)
@@ -351,7 +365,7 @@ func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
 		t.Fatalf("venue balances = wallet %v available %v, want 1000/900", venue.GetWalletBalance(), venue.GetAvailableBalance())
 	}
 	if venue.GetWallet() == nil || venue.GetWallet().GetEnvironment() != int32(domain.EnvironmentBacktest) {
-		t.Fatalf("venue wallet = %+v, want backtest account wallet state", venue.GetWallet())
+		t.Fatalf("venue wallet = %+v, want backtest portfolio wallet state", venue.GetWallet())
 	}
 	if venue.GetWallet().GetSpot().GetFree() != 0 || venue.GetWallet().GetSpot().GetLocked() != 0 {
 		t.Fatalf("futures venue snapshot must not carry spot wallet: %+v", venue.GetWallet().GetSpot())
@@ -359,11 +373,11 @@ func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
 }
 
 func TestBacktestPortfolioSnapshotUsesPersistedVenueWalletDefaults(t *testing.T) {
-	accountID := int64(15)
+	portfolioID := int64(15)
 	venueID := int64(88)
 	repo := &stubRepo{
-		account: domain.Account{
-			AccountID:    accountID,
+		portfolio: domain.Portfolio{
+			PortfolioID:  portfolioID,
 			UserID:       serviceTestUserID,
 			Environment:  domain.EnvironmentBacktest,
 			MarginMode:   "cross",
@@ -372,7 +386,7 @@ func TestBacktestPortfolioSnapshotUsesPersistedVenueWalletDefaults(t *testing.T)
 		venues: []domain.Venue{{
 			VenueID:      venueID,
 			UserID:       serviceTestUserID,
-			AccountID:    &accountID,
+			PortfolioID:  &portfolioID,
 			Exchange:     domain.ExchangeBinance,
 			Environment:  domain.EnvironmentBacktest,
 			Market:       domain.MarketPerpetualFutures,
@@ -380,9 +394,9 @@ func TestBacktestPortfolioSnapshotUsesPersistedVenueWalletDefaults(t *testing.T)
 			MarginMode:   domain.MarginModeCross,
 			PositionMode: domain.PositionModeOneWay,
 		}},
-		venueStates: map[int64]domain.OnlineAccountInfo{
+		venueStates: map[int64]domain.OnlinePortfolioInfo{
 			venueID: {
-				AccountID:   accountID,
+				PortfolioID: portfolioID,
 				Environment: domain.EnvironmentBacktest,
 				Futures: domain.FuturesWallet{
 					MarginMode:   "cross",
@@ -392,11 +406,11 @@ func TestBacktestPortfolioSnapshotUsesPersistedVenueWalletDefaults(t *testing.T)
 			},
 		},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	resp, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: accountID,
-		UserId:    serviceTestUserID,
+	resp, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: portfolioID,
+		UserId:      serviceTestUserID,
 	})
 	if err != nil {
 		t.Fatalf("GetPortfolioSnapshot() error = %v", err)
@@ -420,18 +434,18 @@ func TestBacktestPortfolioSnapshotUsesPersistedVenueWalletDefaults(t *testing.T)
 }
 
 func TestBacktestPortfolioSnapshotFailsWhenVenueWalletStateIsMissing(t *testing.T) {
-	accountID := int64(15)
+	portfolioID := int64(15)
 	venueID := int64(88)
 	repo := &stubRepo{
-		account: domain.Account{
-			AccountID:   accountID,
+		portfolio: domain.Portfolio{
+			PortfolioID: portfolioID,
 			UserID:      serviceTestUserID,
 			Environment: domain.EnvironmentBacktest,
 		},
 		venues: []domain.Venue{{
 			VenueID:      venueID,
 			UserID:       serviceTestUserID,
-			AccountID:    &accountID,
+			PortfolioID:  &portfolioID,
 			Exchange:     domain.ExchangeBinance,
 			Environment:  domain.EnvironmentBacktest,
 			Market:       domain.MarketPerpetualFutures,
@@ -440,11 +454,11 @@ func TestBacktestPortfolioSnapshotFailsWhenVenueWalletStateIsMissing(t *testing.
 			PositionMode: domain.PositionModeOneWay,
 		}},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: accountID,
-		UserId:    serviceTestUserID,
+	_, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: portfolioID,
+		UserId:      serviceTestUserID,
 	})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("GetPortfolioSnapshot() code = %v, want FailedPrecondition (err=%v)", status.Code(err), err)
@@ -452,55 +466,55 @@ func TestBacktestPortfolioSnapshotFailsWhenVenueWalletStateIsMissing(t *testing.
 }
 
 func TestBacktestPortfolioSnapshotWithoutActiveVenueReturnsEmptySnapshot(t *testing.T) {
-	accountID := int64(15)
+	portfolioID := int64(15)
 	repo := &stubRepo{
-		account: domain.Account{
-			AccountID:   accountID,
+		portfolio: domain.Portfolio{
+			PortfolioID: portfolioID,
 			UserID:      serviceTestUserID,
 			Environment: domain.EnvironmentBacktest,
 		},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	resp, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: accountID,
-		UserId:    serviceTestUserID,
+	resp, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: portfolioID,
+		UserId:      serviceTestUserID,
 	})
 	if err != nil {
 		t.Fatalf("GetPortfolioSnapshot() unexpected error: %v", err)
 	}
 	snapshot := resp.GetSnapshot()
-	if snapshot.GetAccountId() != accountID || snapshot.GetUserId() != serviceTestUserID {
-		t.Fatalf("snapshot ids = account:%d user:%d", snapshot.GetAccountId(), snapshot.GetUserId())
+	if snapshot.GetPortfolioId() != portfolioID || snapshot.GetUserId() != serviceTestUserID {
+		t.Fatalf("snapshot ids = portfolio:%d user:%d", snapshot.GetPortfolioId(), snapshot.GetUserId())
 	}
 	if len(snapshot.GetVenues()) != 0 {
 		t.Fatalf("venues len = %d, want 0", len(snapshot.GetVenues()))
 	}
 	if snapshot.GetWallet() == nil {
-		t.Fatal("empty snapshot should still include account-level wallet shell")
+		t.Fatal("empty snapshot should still include portfolio-level wallet shell")
 	}
 }
 
 func TestExchangePortfolioSnapshotWithoutActiveVenueReturnsEmptySnapshot(t *testing.T) {
-	accountID := int64(16)
+	portfolioID := int64(16)
 	repo := &stubRepo{
-		account: domain.Account{
-			AccountID:   accountID,
+		portfolio: domain.Portfolio{
+			PortfolioID: portfolioID,
 			UserID:      serviceTestUserID,
 			Environment: domain.EnvironmentDemo,
 		},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	resp, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: accountID,
-		UserId:    serviceTestUserID,
+	resp, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: portfolioID,
+		UserId:      serviceTestUserID,
 	})
 	if err != nil {
 		t.Fatalf("GetPortfolioSnapshot() unexpected error: %v", err)
 	}
 	snapshot := resp.GetSnapshot()
-	if snapshot.GetAccountId() != accountID || snapshot.GetWallet().GetEnvironment() != int32(domain.EnvironmentDemo) {
+	if snapshot.GetPortfolioId() != portfolioID || snapshot.GetWallet().GetEnvironment() != int32(domain.EnvironmentDemo) {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
 	if len(snapshot.GetVenues()) != 0 {
@@ -509,18 +523,18 @@ func TestExchangePortfolioSnapshotWithoutActiveVenueReturnsEmptySnapshot(t *test
 }
 
 func TestGetVenueOnlineInfoBacktestReturnsPersistedVenueWalletState(t *testing.T) {
-	accountID := int64(15)
+	portfolioID := int64(15)
 	venueID := int64(88)
 	repo := &stubRepo{
-		account: domain.Account{
-			AccountID:   accountID,
+		portfolio: domain.Portfolio{
+			PortfolioID: portfolioID,
 			UserID:      serviceTestUserID,
 			Environment: domain.EnvironmentBacktest,
 		},
 		venues: []domain.Venue{{
 			VenueID:      venueID,
 			UserID:       serviceTestUserID,
-			AccountID:    &accountID,
+			PortfolioID:  &portfolioID,
 			Exchange:     domain.ExchangeBinance,
 			Environment:  domain.EnvironmentBacktest,
 			Market:       domain.MarketPerpetualFutures,
@@ -528,9 +542,9 @@ func TestGetVenueOnlineInfoBacktestReturnsPersistedVenueWalletState(t *testing.T
 			MarginMode:   domain.MarginModeCross,
 			PositionMode: domain.PositionModeOneWay,
 		}},
-		venueStates: map[int64]domain.OnlineAccountInfo{
+		venueStates: map[int64]domain.OnlinePortfolioInfo{
 			venueID: {
-				AccountID:        accountID,
+				PortfolioID:      portfolioID,
 				Environment:      domain.EnvironmentBacktest,
 				TotalValue:       1200,
 				WalletBalance:    1000,
@@ -546,9 +560,9 @@ func TestGetVenueOnlineInfoBacktestReturnsPersistedVenueWalletState(t *testing.T
 			},
 		},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	resp, err := svc.GetVenueOnlineInfo(context.Background(), &accountv1.GetVenueOnlineInfoRequest{
+	resp, err := svc.GetVenueOnlineInfo(context.Background(), &portfoliov1.GetVenueOnlineInfoRequest{
 		UserId:  serviceTestUserID,
 		VenueId: venueID,
 	})
@@ -561,8 +575,59 @@ func TestGetVenueOnlineInfoBacktestReturnsPersistedVenueWalletState(t *testing.T
 	}
 }
 
+func TestGetVenueOnlineInfoCredentialErrorReturnsFailedPrecondition(t *testing.T) {
+	venueID := int64(89)
+	mgr := testPortfolioCredentialManager(t)
+	encrypted, err := mgr.Encrypt(`{"api_secret":"secret-1"}`)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	fetcher := &failingOnlineInfoFetcher{
+		err: errors.New(`futures portfolio (v3): binance API error 401: {"code":-2015,"msg":"Invalid API-key, IP, or permissions for action"}`),
+	}
+	router := exchange.NewAdapterRouter(map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{
+		{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}: fetcher,
+	}, nil)
+	repo := &stubRepo{
+		venues: []domain.Venue{{
+			VenueID:        venueID,
+			UserID:         serviceTestUserID,
+			Exchange:       domain.ExchangeBinance,
+			Environment:    domain.EnvironmentDemo,
+			Market:         domain.MarketPerpetualFutures,
+			Status:         domain.VenueStatusActive,
+			APIKey:         "bad-api-key",
+			CredentialInfo: encrypted,
+			MarginMode:     domain.MarginModeCross,
+			PositionMode:   domain.PositionModeOneWay,
+		}},
+	}
+	svc := NewPortfolioGRPCService(repo, router, nil, nil, WithCredentialManager(mgr))
+
+	_, err = svc.GetVenueOnlineInfo(context.Background(), &portfoliov1.GetVenueOnlineInfoRequest{
+		UserId:  serviceTestUserID,
+		VenueId: venueID,
+	})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("status = %v, want FailedPrecondition; err=%v", status.Code(err), err)
+	}
+	msg := status.Convert(err).Message()
+	if !strings.Contains(msg, "venue credential is invalid or lacks Binance futures account permission") {
+		t.Fatalf("message = %q, want credential/permission guidance", msg)
+	}
+	if strings.Contains(msg, "Backend service is temporarily unavailable") {
+		t.Fatalf("message should not use generic backend outage text: %q", msg)
+	}
+	if fetcher.calls != 1 {
+		t.Fatalf("fetcher calls = %d, want 1", fetcher.calls)
+	}
+	if fetcher.portfolio.APISecret != "secret-1" || fetcher.portfolio.APIKey != "bad-api-key" {
+		t.Fatalf("fetcher portfolio credentials = api_key=%q api_secret=%q", fetcher.portfolio.APIKey, fetcher.portfolio.APISecret)
+	}
+}
+
 func TestUpdatePortfolioSnapshotReadsVenueThroughRegistry(t *testing.T) {
-	accountID := int64(15)
+	portfolioID := int64(15)
 	venueID := int64(88)
 	mgr := testPortfolioCredentialManager(t)
 	encrypted, err := mgr.Encrypt(`{"api_secret":"s1"}`)
@@ -581,11 +646,11 @@ func TestUpdatePortfolioSnapshotReadsVenueThroughRegistry(t *testing.T) {
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
 	repo := &stubRepo{
-		account: domain.Account{AccountID: accountID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
+		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
 		venues: []domain.Venue{{
 			VenueID:        venueID,
 			UserID:         serviceTestUserID,
-			AccountID:      &accountID,
+			PortfolioID:    &portfolioID,
 			Exchange:       domain.ExchangeBinance,
 			Environment:    domain.EnvironmentDemo,
 			Market:         domain.MarketPerpetualFutures,
@@ -596,9 +661,9 @@ func TestUpdatePortfolioSnapshotReadsVenueThroughRegistry(t *testing.T) {
 			PositionMode:   domain.PositionModeOneWay,
 		}},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
 
-	resp, err := svc.UpdatePortfolioSnapshot(context.Background(), &accountv1.UpdatePortfolioSnapshotRequest{AccountId: accountID, UserId: serviceTestUserID})
+	resp, err := svc.UpdatePortfolioSnapshot(context.Background(), &portfoliov1.UpdatePortfolioSnapshotRequest{PortfolioId: portfolioID, UserId: serviceTestUserID})
 	if err != nil {
 		t.Fatalf("UpdatePortfolioSnapshot() error = %v", err)
 	}
@@ -613,8 +678,8 @@ func TestUpdatePortfolioSnapshotReadsVenueThroughRegistry(t *testing.T) {
 	}
 }
 
-func TestUpdateAccountWalletStateDemoLaunchesReconciliation(t *testing.T) {
-	accountID := int64(15)
+func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
+	portfolioID := int64(15)
 	venueID := int64(88)
 	sessionID := "sess-demo-reconcile"
 	mgr := testPortfolioCredentialManager(t)
@@ -629,7 +694,7 @@ func TestUpdateAccountWalletStateDemoLaunchesReconciliation(t *testing.T) {
 		TotalValue:       1300,
 		WalletBalance:    1200,
 		AvailableBalance: 1100,
-		OnlineInfo: &domain.OnlineAccountInfo{
+		OnlineInfo: &domain.OnlinePortfolioInfo{
 			Environment:      domain.EnvironmentDemo,
 			TotalValue:       1300,
 			WalletBalance:    1200,
@@ -656,11 +721,11 @@ func TestUpdateAccountWalletStateDemoLaunchesReconciliation(t *testing.T) {
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
 	baseRepo := newSessionStubRepo()
-	baseRepo.account = domain.Account{AccountID: accountID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo}
+	baseRepo.portfolio = domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo}
 	baseRepo.venues = []domain.Venue{{
 		VenueID:        venueID,
 		UserID:         serviceTestUserID,
-		AccountID:      &accountID,
+		PortfolioID:    &portfolioID,
 		Exchange:       domain.ExchangeBinance,
 		Environment:    domain.EnvironmentDemo,
 		Market:         domain.MarketPerpetualFutures,
@@ -671,14 +736,14 @@ func TestUpdateAccountWalletStateDemoLaunchesReconciliation(t *testing.T) {
 		PositionMode:   domain.PositionModeOneWay,
 	}}
 	baseRepo.sessions[sessionID] = domain.StrategySession{
-		SessionID:  sessionID,
-		AccountID:  accountID,
-		UserID:     serviceTestUserID,
-		StrategyID: 43,
-		Status:     "running",
+		SessionID:   sessionID,
+		PortfolioID: portfolioID,
+		UserID:      serviceTestUserID,
+		StrategyID:  43,
+		Status:      "running",
 	}
 	repo := &reconciliationCaptureRepo{sessionStubRepo: baseRepo}
-	svc := NewAccountGRPCService(
+	svc := NewPortfolioGRPCService(
 		repo,
 		nil,
 		nil,
@@ -687,8 +752,8 @@ func TestUpdateAccountWalletStateDemoLaunchesReconciliation(t *testing.T) {
 		WithExchangeRegistry(registry),
 	)
 
-	resp, err := svc.UpdateAccountWalletState(context.Background(), &accountv1.UpdateAccountWalletStateRequest{
-		AccountId:        accountID,
+	resp, err := svc.UpdatePortfolioWalletState(context.Background(), &portfoliov1.UpdatePortfolioWalletStateRequest{
+		PortfolioId:      portfolioID,
 		UserId:           serviceTestUserID,
 		TotalValue:       1000,
 		WalletBalance:    900,
@@ -696,13 +761,13 @@ func TestUpdateAccountWalletStateDemoLaunchesReconciliation(t *testing.T) {
 		SnapshotReason:   int32(domain.SnapshotReasonOrderFill),
 		StrategyId:       43,
 		SessionId:        sessionID,
-		Futures: &accountv1.FuturesWallet{
+		Futures: &portfoliov1.FuturesWallet{
 			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			WalletBalance:    900,
 			AvailableBalance: 800,
 			MarginBalance:    1000,
-			Positions: []*accountv1.FuturesPosition{{
+			Positions: []*portfoliov1.FuturesPosition{{
 				Symbol:       "ZECUSDT",
 				PositionSide: "BOTH",
 				PositionQty:  0.1,
@@ -715,7 +780,7 @@ func TestUpdateAccountWalletStateDemoLaunchesReconciliation(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("UpdateAccountWalletState() error = %v", err)
+		t.Fatalf("UpdatePortfolioWalletState() error = %v", err)
 	}
 	if resp.GetWallet().GetTotalValue() != 1300 || repo.state.TotalValue != 1300 {
 		t.Fatalf("wallet/state = %+v/%+v, want exchange-authoritative total 1300", resp.GetWallet(), repo.state)
@@ -752,19 +817,19 @@ func TestUpdateAccountWalletStateDemoLaunchesReconciliation(t *testing.T) {
 	}
 }
 
-func TestUpdateAccountWalletStatePersistsBacktestVenueAndSnapshot(t *testing.T) {
-	accountID := int64(15)
+func TestUpdatePortfolioWalletStatePersistsBacktestVenueAndSnapshot(t *testing.T) {
+	portfolioID := int64(15)
 	venueID := int64(88)
 	repo := newSessionStubRepo()
-	repo.account = domain.Account{
-		AccountID:   accountID,
+	repo.portfolio = domain.Portfolio{
+		PortfolioID: portfolioID,
 		UserID:      serviceTestUserID,
 		Environment: domain.EnvironmentBacktest,
 	}
 	repo.venues = []domain.Venue{{
 		VenueID:      venueID,
 		UserID:       serviceTestUserID,
-		AccountID:    &accountID,
+		PortfolioID:  &portfolioID,
 		Exchange:     domain.ExchangeBinance,
 		Environment:  domain.EnvironmentBacktest,
 		Market:       domain.MarketPerpetualFutures,
@@ -773,16 +838,16 @@ func TestUpdateAccountWalletStatePersistsBacktestVenueAndSnapshot(t *testing.T) 
 		PositionMode: domain.PositionModeOneWay,
 	}}
 	repo.sessions["sess-wallet-sync"] = domain.StrategySession{
-		SessionID:  "sess-wallet-sync",
-		AccountID:  accountID,
-		UserID:     serviceTestUserID,
-		StrategyID: 43,
-		Status:     "running",
+		SessionID:   "sess-wallet-sync",
+		PortfolioID: portfolioID,
+		UserID:      serviceTestUserID,
+		StrategyID:  43,
+		Status:      "running",
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	resp, err := svc.UpdateAccountWalletState(context.Background(), &accountv1.UpdateAccountWalletStateRequest{
-		AccountId:        accountID,
+	resp, err := svc.UpdatePortfolioWalletState(context.Background(), &portfoliov1.UpdatePortfolioWalletStateRequest{
+		PortfolioId:      portfolioID,
 		UserId:           serviceTestUserID,
 		TotalValue:       1234.5,
 		WalletBalance:    1200,
@@ -790,13 +855,13 @@ func TestUpdateAccountWalletStatePersistsBacktestVenueAndSnapshot(t *testing.T) 
 		SnapshotReason:   int32(domain.SnapshotReasonOrderFill),
 		StrategyId:       43,
 		SessionId:        "sess-wallet-sync",
-		Futures: &accountv1.FuturesWallet{
+		Futures: &portfoliov1.FuturesWallet{
 			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			WalletBalance:    1200,
 			AvailableBalance: 1100,
 			MarginBalance:    1234.5,
-			Positions: []*accountv1.FuturesPosition{{
+			Positions: []*portfoliov1.FuturesPosition{{
 				Symbol:       "ZECUSDT",
 				PositionSide: "BOTH",
 				PositionQty:  0.1,
@@ -809,7 +874,7 @@ func TestUpdateAccountWalletStatePersistsBacktestVenueAndSnapshot(t *testing.T) 
 		},
 	})
 	if err != nil {
-		t.Fatalf("UpdateAccountWalletState() error = %v", err)
+		t.Fatalf("UpdatePortfolioWalletState() error = %v", err)
 	}
 	if resp.GetWallet().GetTotalValue() != 1234.5 {
 		t.Fatalf("wallet total_value = %v, want 1234.5", resp.GetWallet().GetTotalValue())
@@ -821,7 +886,7 @@ func TestUpdateAccountWalletStatePersistsBacktestVenueAndSnapshot(t *testing.T) 
 		t.Fatalf("venue wallet state = %+v, want pushed futures wallet", venueState)
 	}
 	if repo.state.TotalValue != 1234.5 {
-		t.Fatalf("account state = %+v, want pushed wallet aggregate", repo.state)
+		t.Fatalf("portfolio state = %+v, want pushed wallet aggregate", repo.state)
 	}
 	if len(repo.snapshotTimes) != 1 {
 		t.Fatalf("snapshots written = %d, want 1", len(repo.snapshotTimes))

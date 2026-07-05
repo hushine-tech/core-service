@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hushine-tech/core-service/gen/accountv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/catalog"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange"
@@ -27,12 +27,12 @@ import (
 )
 
 // TestTimescaleHTTPCreateAndGRPC exercises the same paths as scripts/integration_e2e.sh:
-// POST /accounts creates a backtest account context, then gRPC reads/updates
+// POST /portfolios creates a backtest portfolio context, then gRPC reads/updates
 // backtest wallet state against TimescaleDB.
 func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 	dsn := os.Getenv("TIMESCALEDB_DSN")
 	if dsn == "" {
-		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=account sslmode=disable"
+		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable"
 	}
 	repo, err := repository.NewTimescaleRepository(dsn, nil)
 	if err != nil {
@@ -60,12 +60,12 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 	router := exchange.NewAdapterRouter(map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{
 		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}: mock,
 		{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}: mock,
-	}, repo.GetAccountState)
+	}, repo.GetPortfolioState)
 	symCat := catalog.NewWithFetchers(0,
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT", "ETHUSDT"}, nil },
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT", "ETHUSDT"}, nil },
 	)
-	accountv1.RegisterAccountServiceServer(grpcSrv, service.NewAccountGRPCService(repo, router, symCat, nil))
+	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symCat, nil))
 	go func() { _ = grpcSrv.Serve(lis) }()
 	t.Cleanup(func() { grpcSrv.Stop() })
 
@@ -75,15 +75,15 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 		t.Fatalf("grpc dial: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	cli := accountv1.NewAccountServiceClient(conn)
+	cli := portfoliov1.NewPortfolioServiceClient(conn)
 	userID := createUser(t, cli, username)
 
-	// --- Backtest account context; venue is created explicitly after the account. ---
+	// --- Backtest portfolio context; venue is created explicitly after the portfolio. ---
 	btBody := fmt.Sprintf(`{"user_id":%d,"name":%q,"environment":0}`, userID, btName)
-	btID := mustPostAccount(t, ts.URL, btBody)
-	if _, err := cli.CreateVenue(ctx, &accountv1.CreateVenueRequest{
+	btID := mustPostPortfolio(t, ts.URL, btBody)
+	if _, err := cli.CreateVenue(ctx, &portfoliov1.CreateVenueRequest{
 		UserId:       userID,
-		AccountId:    btID,
+		PortfolioId:    btID,
 		Exchange:     int32(domain.ExchangeBinance),
 		Market:       int32(domain.MarketPerpetualFutures),
 		Environment:  int32(domain.EnvironmentBacktest),
@@ -95,7 +95,7 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 		t.Fatalf("CreateVenue backtest: %v", err)
 	}
 
-	ls, err := cli.ListSymbols(ctx, &accountv1.ListSymbolsRequest{Market: "spot", Query: "ETH", Limit: 5})
+	ls, err := cli.ListSymbols(ctx, &portfoliov1.ListSymbolsRequest{Market: "spot", Query: "ETH", Limit: 5})
 	if err != nil {
 		t.Fatalf("ListSymbols: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 	}
 
 	// Backtest: initial portfolio read
-	g1, err := cli.GetPortfolioSnapshot(ctx, &accountv1.GetPortfolioSnapshotRequest{AccountId: btID, UserId: userID})
+	g1, err := cli.GetPortfolioSnapshot(ctx, &portfoliov1.GetPortfolioSnapshotRequest{PortfolioId: btID, UserId: userID})
 	if err != nil {
 		t.Fatalf("GetPortfolioSnapshot backtest: %v", err)
 	}
@@ -113,11 +113,11 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 	}
 }
 
-// TestRegistryGRPC exercises CreateAccount / ListAccounts / GetAccount over gRPC.
+// TestRegistryGRPC exercises CreatePortfolio / ListPortfolios / GetPortfolio over gRPC.
 func TestRegistryGRPC(t *testing.T) {
 	dsn := os.Getenv("TIMESCALEDB_DSN")
 	if dsn == "" {
-		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=account sslmode=disable"
+		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable"
 	}
 	repo, err := repository.NewTimescaleRepository(dsn, nil)
 	if err != nil {
@@ -138,12 +138,12 @@ func TestRegistryGRPC(t *testing.T) {
 	router := exchange.NewAdapterRouter(map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{
 		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}: mock,
 		{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}: mock,
-	}, repo.GetAccountState)
+	}, repo.GetPortfolioState)
 	symCat := catalog.NewWithFetchers(0,
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT"}, nil },
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT"}, nil },
 	)
-	accountv1.RegisterAccountServiceServer(grpcSrv, service.NewAccountGRPCService(repo, router, symCat, nil))
+	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symCat, nil))
 	go func() { _ = grpcSrv.Serve(lis) }()
 	t.Cleanup(func() { grpcSrv.Stop() })
 
@@ -152,28 +152,28 @@ func TestRegistryGRPC(t *testing.T) {
 		t.Fatalf("grpc dial: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	cli := accountv1.NewAccountServiceClient(conn)
+	cli := portfoliov1.NewPortfolioServiceClient(conn)
 	userID := createUser(t, cli, username)
 
-	created, err := cli.CreateAccount(ctx, &accountv1.CreateAccountRequest{
+	created, err := cli.CreatePortfolio(ctx, &portfoliov1.CreatePortfolioRequest{
 		Name:        name,
 		Environment: int32(domain.EnvironmentBacktest),
 		UserId:      userID,
 	})
 	if err != nil {
-		t.Fatalf("CreateAccount: %v", err)
+		t.Fatalf("CreatePortfolio: %v", err)
 	}
-	if created.GetAccountId() == 0 || created.GetName() != name {
-		t.Fatalf("CreateAccount response: %+v", created)
+	if created.GetPortfolioId() == 0 || created.GetName() != name {
+		t.Fatalf("CreatePortfolio response: %+v", created)
 	}
 
-	list, err := cli.ListAccounts(ctx, &accountv1.ListAccountsRequest{UserId: userID})
+	list, err := cli.ListPortfolios(ctx, &portfoliov1.ListPortfoliosRequest{UserId: userID})
 	if err != nil {
-		t.Fatalf("ListAccounts: %v", err)
+		t.Fatalf("ListPortfolios: %v", err)
 	}
 	var found bool
-	for _, a := range list.GetAccounts() {
-		if a.GetAccountId() == created.GetAccountId() {
+	for _, a := range list.GetPortfolios() {
+		if a.GetPortfolioId() == created.GetPortfolioId() {
 			found = true
 			if a.GetName() != name {
 				t.Fatalf("list name want %q got %q", name, a.GetName())
@@ -181,15 +181,15 @@ func TestRegistryGRPC(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("created account %d not in list", created.GetAccountId())
+		t.Fatalf("created portfolio %d not in list", created.GetPortfolioId())
 	}
 
-	got, err := cli.GetAccount(ctx, &accountv1.GetAccountRequest{AccountId: created.GetAccountId(), UserId: userID})
+	got, err := cli.GetPortfolio(ctx, &portfoliov1.GetPortfolioRequest{PortfolioId: created.GetPortfolioId(), UserId: userID})
 	if err != nil {
-		t.Fatalf("GetAccount: %v", err)
+		t.Fatalf("GetPortfolio: %v", err)
 	}
-	if got.GetAccount().GetName() != name {
-		t.Fatalf("GetAccount name want %q got %q", name, got.GetAccount().GetName())
+	if got.GetPortfolio().GetName() != name {
+		t.Fatalf("GetPortfolio name want %q got %q", name, got.GetPortfolio().GetName())
 	}
 }
 
@@ -197,7 +197,7 @@ func TestRegistryGRPC(t *testing.T) {
 func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 	dsn := os.Getenv("TIMESCALEDB_DSN")
 	if dsn == "" {
-		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=account sslmode=disable"
+		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable"
 	}
 	repo, err := repository.NewTimescaleRepository(dsn, nil)
 	if err != nil {
@@ -218,12 +218,12 @@ func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 	router := exchange.NewAdapterRouter(map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{
 		{Provider: exchange.ProviderBinance, Environment: exchange.EnvLive}: mock,
 		{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}: mock,
-	}, repo.GetAccountState)
+	}, repo.GetPortfolioState)
 	symCat := catalog.NewWithFetchers(0,
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT", "ETHUSDT"}, nil },
 		func(context.Context) ([]string, error) { return []string{"BTCUSDT", "ETHUSDT"}, nil },
 	)
-	accountv1.RegisterAccountServiceServer(grpcSrv, service.NewAccountGRPCService(repo, router, symCat, nil))
+	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symCat, nil))
 	go func() { _ = grpcSrv.Serve(lis) }()
 	t.Cleanup(func() { grpcSrv.Stop() })
 
@@ -232,16 +232,16 @@ func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 		t.Fatalf("grpc dial: %v", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	cli := accountv1.NewAccountServiceClient(conn)
+	cli := portfoliov1.NewPortfolioServiceClient(conn)
 	userID := createUser(t, cli, username)
 
-	created, err := cli.CreateAccount(ctx, &accountv1.CreateAccountRequest{Name: name, Environment: int32(domain.EnvironmentBacktest), UserId: userID})
+	created, err := cli.CreatePortfolio(ctx, &portfoliov1.CreatePortfolioRequest{Name: name, Environment: int32(domain.EnvironmentBacktest), UserId: userID})
 	if err != nil {
-		t.Fatalf("CreateAccount: %v", err)
+		t.Fatalf("CreatePortfolio: %v", err)
 	}
-	_, err = cli.CreateVenue(ctx, &accountv1.CreateVenueRequest{
+	_, err = cli.CreateVenue(ctx, &portfoliov1.CreateVenueRequest{
 		UserId:           userID,
-		AccountId:        created.GetAccountId(),
+		PortfolioId:        created.GetPortfolioId(),
 		Exchange:         int32(domain.ExchangeBinance),
 		Market:           int32(domain.MarketPerpetualFutures),
 		Environment:      int32(domain.EnvironmentBacktest),
@@ -250,13 +250,13 @@ func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 		TotalValue:       3500,
 		WalletBalance:    3500,
 		AvailableBalance: 3500,
-		Futures: &accountv1.FuturesWallet{
+		Futures: &portfoliov1.FuturesWallet{
 			MarginMode: "isolated", PositionMode: "one_way",
 			InitialBalance:   3500,
 			WalletBalance:    3500,
 			AvailableBalance: 3500,
 			MarginBalance:    3500,
-			Positions: []*accountv1.FuturesPosition{
+			Positions: []*portfoliov1.FuturesPosition{
 				{Symbol: "BTCUSDT", InitialBalance: 2000, Leverage: 10, FeeRate: 0.0004},
 				{Symbol: "ETHUSDT", InitialBalance: 1500, Leverage: 10, FeeRate: 0.0004},
 			},
@@ -266,7 +266,7 @@ func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 		t.Fatalf("CreateVenue: %v", err)
 	}
 
-	g, err := cli.GetPortfolioSnapshot(ctx, &accountv1.GetPortfolioSnapshotRequest{AccountId: created.GetAccountId(), UserId: userID})
+	g, err := cli.GetPortfolioSnapshot(ctx, &portfoliov1.GetPortfolioSnapshotRequest{PortfolioId: created.GetPortfolioId(), UserId: userID})
 	if err != nil {
 		t.Fatalf("GetPortfolioSnapshot: %v", err)
 	}
@@ -278,9 +278,9 @@ func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 	}
 }
 
-func createUser(t *testing.T, cli accountv1.AccountServiceClient, username string) int64 {
+func createUser(t *testing.T, cli portfoliov1.PortfolioServiceClient, username string) int64 {
 	t.Helper()
-	resp, err := cli.CreateUser(context.Background(), &accountv1.CreateUserRequest{
+	resp, err := cli.CreateUser(context.Background(), &portfoliov1.CreateUserRequest{
 		Username: username,
 		Password: "integration-pass-123",
 	})
@@ -293,25 +293,25 @@ func createUser(t *testing.T, cli accountv1.AccountServiceClient, username strin
 	return resp.GetUser().GetId()
 }
 
-func mustPostAccount(t *testing.T, baseURL, jsonBody string) int64 {
+func mustPostPortfolio(t *testing.T, baseURL, jsonBody string) int64 {
 	t.Helper()
-	resp, err := http.Post(baseURL+"/accounts", "application/json", bytes.NewReader([]byte(jsonBody)))
+	resp, err := http.Post(baseURL+"/portfolios", "application/json", bytes.NewReader([]byte(jsonBody)))
 	if err != nil {
-		t.Fatalf("POST /accounts: %v", err)
+		t.Fatalf("POST /portfolios: %v", err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("POST /accounts: status %d body %s", resp.StatusCode, string(body))
+		t.Fatalf("POST /portfolios: status %d body %s", resp.StatusCode, string(body))
 	}
 	var out struct {
-		AccountID int64 `json:"account_id"`
+		PortfolioID int64 `json:"portfolio_id"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatalf("decode response: %v body %s", err, string(body))
 	}
-	if out.AccountID == 0 {
-		t.Fatalf("missing account_id in %s", string(body))
+	if out.PortfolioID == 0 {
+		t.Fatalf("missing portfolio_id in %s", string(body))
 	}
-	return out.AccountID
+	return out.PortfolioID
 }

@@ -1,6 +1,6 @@
--- Phase C fix: promote reconciliation_runs PK from (time, account_id) to
+-- Phase C fix: promote reconciliation_runs PK from (time, portfolio_id) to
 -- (time, run_id) so two compare goroutines that happen to stamp the same
--- microsecond for the same account can't collide on the primary key.
+-- microsecond for the same portfolio can't collide on the primary key.
 --
 -- Idempotent: runs safely on fresh databases (0007 already carries the new
 -- schema) and on existing databases (ALTER only fires when the old PK is
@@ -27,7 +27,7 @@ BEGIN
        AND tc.constraint_type = 'PRIMARY KEY'
      GROUP BY tc.constraint_name;
 
-    IF pk_cols = 'time,account_id' THEN
+    IF pk_cols = 'time,portfolio_id' THEN
         EXECUTE format('ALTER TABLE reconciliation_runs DROP CONSTRAINT %I', pk_name);
         ALTER TABLE reconciliation_runs ADD PRIMARY KEY (time, run_id);
     END IF;

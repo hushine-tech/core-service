@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hushine-tech/core-service/gen/accountv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/repository"
 	"google.golang.org/grpc/codes"
@@ -38,7 +38,7 @@ type strategyStubRepo struct {
 	stubRepo
 	strategies    []domain.Strategy
 	nextID        int64
-	accountStrats []domain.AccountStrategy
+	portfolioStrats []domain.PortfolioStrategy
 	stratErr      error
 }
 
@@ -53,7 +53,7 @@ func newSessionStubRepo() *sessionStubRepo {
 
 func (r *sessionStubRepo) SaveSession(_ context.Context, s domain.StrategySession) error {
 	for _, existing := range r.sessions {
-		if existing.AccountID == s.AccountID && (existing.Status == "running" || existing.Status == "stopping") {
+		if existing.PortfolioID == s.PortfolioID && (existing.Status == "running" || existing.Status == "stopping") {
 			return repository.ErrConflict
 		}
 	}
@@ -91,11 +91,11 @@ func (r *sessionStubRepo) GetSession(_ context.Context, sessionID string, userID
 	return s, nil
 }
 
-func (r *sessionStubRepo) ListSessions(_ context.Context, accountID, userID int64, limit, offset int) ([]domain.StrategySession, error) {
+func (r *sessionStubRepo) ListSessions(_ context.Context, portfolioID, userID int64, limit, offset int) ([]domain.StrategySession, error) {
 	_ = offset
 	out := make([]domain.StrategySession, 0, len(r.sessions))
 	for _, s := range r.sessions {
-		if accountID > 0 && s.AccountID != accountID {
+		if portfolioID > 0 && s.PortfolioID != portfolioID {
 			continue
 		}
 		if userID > 0 && s.UserID != userID {
@@ -110,7 +110,7 @@ func (r *sessionStubRepo) ListSessions(_ context.Context, accountID, userID int6
 }
 
 func (r *sessionStubRepo) ListSessionsPage(ctx context.Context, filter repository.SessionListFilter) ([]domain.StrategySession, repository.PageMeta, error) {
-	out, err := r.ListSessions(ctx, filter.AccountID, filter.UserID, 0, 0)
+	out, err := r.ListSessions(ctx, filter.PortfolioID, filter.UserID, 0, 0)
 	if err != nil {
 		return nil, repository.PageMeta{}, err
 	}
@@ -245,43 +245,43 @@ func (r *strategyStubRepo) ArchiveStrategy(_ context.Context, id int64) error {
 	return repository.ErrNotFound
 }
 
-func (r *strategyStubRepo) MountStrategy(_ context.Context, accountID, strategyID int64) error {
+func (r *strategyStubRepo) MountStrategy(_ context.Context, portfolioID, strategyID int64) error {
 	if r.stratErr != nil {
 		return r.stratErr
 	}
-	r.accountStrats = append(r.accountStrats, domain.AccountStrategy{
-		AccountID: accountID, StrategyID: strategyID, MountedAt: time.Now(),
+	r.portfolioStrats = append(r.portfolioStrats, domain.PortfolioStrategy{
+		PortfolioID: portfolioID, StrategyID: strategyID, MountedAt: time.Now(),
 	})
 	return nil
 }
 
-func (r *strategyStubRepo) UnmountStrategy(_ context.Context, accountID, strategyID int64) error {
+func (r *strategyStubRepo) UnmountStrategy(_ context.Context, portfolioID, strategyID int64) error {
 	if r.stratErr != nil {
 		return r.stratErr
 	}
-	for i, e := range r.accountStrats {
-		if e.AccountID == accountID && e.StrategyID == strategyID {
-			r.accountStrats = append(r.accountStrats[:i], r.accountStrats[i+1:]...)
+	for i, e := range r.portfolioStrats {
+		if e.PortfolioID == portfolioID && e.StrategyID == strategyID {
+			r.portfolioStrats = append(r.portfolioStrats[:i], r.portfolioStrats[i+1:]...)
 			return nil
 		}
 	}
 	return repository.ErrNotFound
 }
 
-func (r *strategyStubRepo) ActivateStrategy(_ context.Context, accountID, strategyID int64) error {
+func (r *strategyStubRepo) ActivateStrategy(_ context.Context, portfolioID, strategyID int64) error {
 	if r.stratErr != nil {
 		return r.stratErr
 	}
 	found := false
-	for i := range r.accountStrats {
-		if r.accountStrats[i].AccountID != accountID {
+	for i := range r.portfolioStrats {
+		if r.portfolioStrats[i].PortfolioID != portfolioID {
 			continue
 		}
-		if r.accountStrats[i].StrategyID == strategyID {
-			r.accountStrats[i].Active = true
+		if r.portfolioStrats[i].StrategyID == strategyID {
+			r.portfolioStrats[i].Active = true
 			found = true
 		} else {
-			r.accountStrats[i].Active = false
+			r.portfolioStrats[i].Active = false
 		}
 	}
 	if !found {
@@ -290,26 +290,26 @@ func (r *strategyStubRepo) ActivateStrategy(_ context.Context, accountID, strate
 	return nil
 }
 
-func (r *strategyStubRepo) DeactivateStrategy(_ context.Context, accountID, strategyID int64) error {
+func (r *strategyStubRepo) DeactivateStrategy(_ context.Context, portfolioID, strategyID int64) error {
 	if r.stratErr != nil {
 		return r.stratErr
 	}
-	for i := range r.accountStrats {
-		if r.accountStrats[i].AccountID == accountID && r.accountStrats[i].StrategyID == strategyID {
-			r.accountStrats[i].Active = false
+	for i := range r.portfolioStrats {
+		if r.portfolioStrats[i].PortfolioID == portfolioID && r.portfolioStrats[i].StrategyID == strategyID {
+			r.portfolioStrats[i].Active = false
 			return nil
 		}
 	}
 	return repository.ErrNotFound
 }
 
-func (r *strategyStubRepo) ListAccountStrategies(_ context.Context, accountID int64) ([]domain.AccountStrategy, error) {
+func (r *strategyStubRepo) ListPortfolioStrategies(_ context.Context, portfolioID int64) ([]domain.PortfolioStrategy, error) {
 	if r.stratErr != nil {
 		return nil, r.stratErr
 	}
-	var out []domain.AccountStrategy
-	for _, e := range r.accountStrats {
-		if e.AccountID == accountID {
+	var out []domain.PortfolioStrategy
+	for _, e := range r.portfolioStrats {
+		if e.PortfolioID == portfolioID {
 			for _, s := range r.strategies {
 				if s.StrategyID == e.StrategyID {
 					e.Strategy = s
@@ -322,12 +322,12 @@ func (r *strategyStubRepo) ListAccountStrategies(_ context.Context, accountID in
 	return out, nil
 }
 
-func (r *strategyStubRepo) GetActiveStrategy(_ context.Context, accountID int64) (domain.Strategy, error) {
+func (r *strategyStubRepo) GetActiveStrategy(_ context.Context, portfolioID int64) (domain.Strategy, error) {
 	if r.stratErr != nil {
 		return domain.Strategy{}, r.stratErr
 	}
-	for _, e := range r.accountStrats {
-		if e.AccountID == accountID && e.Active {
+	for _, e := range r.portfolioStrats {
+		if e.PortfolioID == portfolioID && e.Active {
 			for _, s := range r.strategies {
 				if s.StrategyID == e.StrategyID {
 					return s, nil
@@ -342,8 +342,8 @@ func (r *strategyStubRepo) GetActiveStrategy(_ context.Context, accountID int64)
 
 func TestCreateStrategy_success(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	resp, err := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	resp, err := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "my-strat", Version: "1.0.0", Description: "test", Code: validCode, UserId: strategyTestUserID,
 	})
 	if err != nil {
@@ -368,8 +368,8 @@ func TestCreateStrategy_success(t *testing.T) {
 
 func TestCreateStrategyCarriesRuntimeMetadata(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	resp, err := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	resp, err := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "runtime-strat", Version: "1.0.0", Description: "test", Code: validCode,
 		UserId: strategyTestUserID, RuntimeVersion: "1.2.3", RuntimeProfile: "platform-python-3.13",
 	})
@@ -386,8 +386,8 @@ func TestCreateStrategyCarriesRuntimeMetadata(t *testing.T) {
 
 func TestCreateStrategy_acceptsAnnotatedOnMarketDataSignature(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	resp, err := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	resp, err := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "annotated-strat", Version: "1.0.0", Description: "typed", Code: validAnnotatedCode, UserId: strategyTestUserID,
 	})
 	if err != nil {
@@ -400,8 +400,8 @@ func TestCreateStrategy_acceptsAnnotatedOnMarketDataSignature(t *testing.T) {
 
 func TestCreateStrategy_missingClass(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "x", Version: "1.0.0", Code: "def on_market_data(self, data, wallet): pass", UserId: strategyTestUserID,
 	})
 	if err == nil {
@@ -415,8 +415,8 @@ func TestCreateStrategy_missingClass(t *testing.T) {
 
 func TestCreateStrategy_missingMethod(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "x", Version: "1.0.0", Code: "class MyStrategy: pass", UserId: strategyTestUserID,
 	})
 	st, _ := status.FromError(err)
@@ -427,8 +427,8 @@ func TestCreateStrategy_missingMethod(t *testing.T) {
 
 func TestCreateStrategy_invalidVersion(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "x", Version: "v1.0", Code: validCode, UserId: strategyTestUserID,
 	})
 	st, _ := status.FromError(err)
@@ -438,8 +438,8 @@ func TestCreateStrategy_invalidVersion(t *testing.T) {
 }
 
 func TestCreateStrategy_emptyName(t *testing.T) {
-	svc := NewAccountGRPCService(&strategyStubRepo{}, nil, nil, nil)
-	_, err := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(&strategyStubRepo{}, nil, nil, nil)
+	_, err := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "", Version: "1.0.0", Code: validCode, UserId: strategyTestUserID,
 	})
 	st, _ := status.FromError(err)
@@ -452,14 +452,14 @@ func TestCreateStrategy_emptyName(t *testing.T) {
 
 func TestGetStrategy_success(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	// Create first
-	cr, _ := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	cr, _ := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "s1", Version: "1.0.0", Code: validCode, UserId: strategyTestUserID,
 	})
 	id := cr.GetStrategy().GetStrategyId()
 
-	resp, err := svc.GetStrategy(context.Background(), &accountv1.GetStrategyRequest{StrategyId: id, UserId: strategyTestUserID})
+	resp, err := svc.GetStrategy(context.Background(), &portfoliov1.GetStrategyRequest{StrategyId: id, UserId: strategyTestUserID})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -469,8 +469,8 @@ func TestGetStrategy_success(t *testing.T) {
 }
 
 func TestGetStrategy_notFound(t *testing.T) {
-	svc := NewAccountGRPCService(&strategyStubRepo{}, nil, nil, nil)
-	_, err := svc.GetStrategy(context.Background(), &accountv1.GetStrategyRequest{StrategyId: 999, UserId: strategyTestUserID})
+	svc := NewPortfolioGRPCService(&strategyStubRepo{}, nil, nil, nil)
+	_, err := svc.GetStrategy(context.Background(), &portfoliov1.GetStrategyRequest{StrategyId: 999, UserId: strategyTestUserID})
 	st, _ := status.FromError(err)
 	if st.Code() != codes.NotFound {
 		t.Errorf("code: got %v, want NotFound", st.Code())
@@ -481,18 +481,18 @@ func TestGetStrategy_notFound(t *testing.T) {
 
 func TestArchiveStrategy_success(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	cr, _ := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	cr, _ := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "s2", Version: "1.0.0", Code: validCode, UserId: strategyTestUserID,
 	})
 	id := cr.GetStrategy().GetStrategyId()
 
-	_, err := svc.ArchiveStrategy(context.Background(), &accountv1.ArchiveStrategyRequest{StrategyId: id, UserId: strategyTestUserID})
+	_, err := svc.ArchiveStrategy(context.Background(), &portfoliov1.ArchiveStrategyRequest{StrategyId: id, UserId: strategyTestUserID})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	// Verify archived
-	gr, _ := svc.GetStrategy(context.Background(), &accountv1.GetStrategyRequest{StrategyId: id, UserId: strategyTestUserID})
+	gr, _ := svc.GetStrategy(context.Background(), &portfoliov1.GetStrategyRequest{StrategyId: id, UserId: strategyTestUserID})
 	if !gr.GetStrategy().GetArchived() {
 		t.Error("expected strategy to be archived")
 	}
@@ -504,31 +504,31 @@ func TestMountActivateUnmount(t *testing.T) {
 	const accID = int64(42)
 	repo := &strategyStubRepo{
 		stubRepo: stubRepo{
-			account: domain.Account{AccountID: accID, UserID: strategyTestUserID},
+			portfolio: domain.Portfolio{PortfolioID: accID, UserID: strategyTestUserID},
 		},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
 	// Create strategy
-	cr, _ := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	cr, _ := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "s3", Version: "1.0.0", Code: validCode, UserId: strategyTestUserID,
 	})
 	sid := cr.GetStrategy().GetStrategyId()
 
 	// Mount
-	_, err := svc.MountStrategy(context.Background(), &accountv1.MountStrategyRequest{AccountId: accID, StrategyId: sid, UserId: strategyTestUserID})
+	_, err := svc.MountStrategy(context.Background(), &portfoliov1.MountStrategyRequest{PortfolioId: accID, StrategyId: sid, UserId: strategyTestUserID})
 	if err != nil {
 		t.Fatalf("MountStrategy: %v", err)
 	}
 
 	// Activate
-	_, err = svc.ActivateStrategy(context.Background(), &accountv1.ActivateStrategyRequest{AccountId: accID, StrategyId: sid, UserId: strategyTestUserID})
+	_, err = svc.ActivateStrategy(context.Background(), &portfoliov1.ActivateStrategyRequest{PortfolioId: accID, StrategyId: sid, UserId: strategyTestUserID})
 	if err != nil {
 		t.Fatalf("ActivateStrategy: %v", err)
 	}
 
 	// GetActiveStrategy
-	ar, err := svc.GetActiveStrategy(context.Background(), &accountv1.GetActiveStrategyRequest{AccountId: accID})
+	ar, err := svc.GetActiveStrategy(context.Background(), &portfoliov1.GetActiveStrategyRequest{PortfolioId: accID})
 	if err != nil {
 		t.Fatalf("GetActiveStrategy: %v", err)
 	}
@@ -540,7 +540,7 @@ func TestMountActivateUnmount(t *testing.T) {
 	}
 
 	// Unmount active → should be rejected
-	_, err = svc.UnmountStrategy(context.Background(), &accountv1.UnmountStrategyRequest{AccountId: accID, StrategyId: sid, UserId: strategyTestUserID})
+	_, err = svc.UnmountStrategy(context.Background(), &portfoliov1.UnmountStrategyRequest{PortfolioId: accID, StrategyId: sid, UserId: strategyTestUserID})
 	if err == nil {
 		t.Fatal("expected error when unmounting active strategy")
 	}
@@ -550,21 +550,21 @@ func TestMountActivateUnmount(t *testing.T) {
 	}
 
 	// Create + mount + activate a second strategy to deactivate the first
-	cr2, _ := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	cr2, _ := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "s3b", Version: "1.0.0", Code: validCode, UserId: strategyTestUserID,
 	})
 	sid2 := cr2.GetStrategy().GetStrategyId()
-	svc.MountStrategy(context.Background(), &accountv1.MountStrategyRequest{AccountId: accID, StrategyId: sid2, UserId: strategyTestUserID})       //nolint:errcheck
-	svc.ActivateStrategy(context.Background(), &accountv1.ActivateStrategyRequest{AccountId: accID, StrategyId: sid2, UserId: strategyTestUserID}) //nolint:errcheck
+	svc.MountStrategy(context.Background(), &portfoliov1.MountStrategyRequest{PortfolioId: accID, StrategyId: sid2, UserId: strategyTestUserID})       //nolint:errcheck
+	svc.ActivateStrategy(context.Background(), &portfoliov1.ActivateStrategyRequest{PortfolioId: accID, StrategyId: sid2, UserId: strategyTestUserID}) //nolint:errcheck
 
 	// Now unmount the first (no longer active)
-	_, err = svc.UnmountStrategy(context.Background(), &accountv1.UnmountStrategyRequest{AccountId: accID, StrategyId: sid, UserId: strategyTestUserID})
+	_, err = svc.UnmountStrategy(context.Background(), &portfoliov1.UnmountStrategyRequest{PortfolioId: accID, StrategyId: sid, UserId: strategyTestUserID})
 	if err != nil {
 		t.Fatalf("UnmountStrategy (non-active): %v", err)
 	}
 
 	// Active strategy is now sid2
-	ar, err = svc.GetActiveStrategy(context.Background(), &accountv1.GetActiveStrategyRequest{AccountId: accID})
+	ar, err = svc.GetActiveStrategy(context.Background(), &portfoliov1.GetActiveStrategyRequest{PortfolioId: accID})
 	if err != nil {
 		t.Fatalf("GetActiveStrategy after unmount: %v", err)
 	}
@@ -576,17 +576,17 @@ func TestMountActivateUnmount(t *testing.T) {
 func TestMountStrategy_archivedRejected(t *testing.T) {
 	repo := &strategyStubRepo{
 		stubRepo: stubRepo{
-			account: domain.Account{AccountID: 1, UserID: strategyTestUserID},
+			portfolio: domain.Portfolio{PortfolioID: 1, UserID: strategyTestUserID},
 		},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	cr, _ := svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	cr, _ := svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{
 		Name: "s4", Version: "1.0.0", Code: validCode, UserId: strategyTestUserID,
 	})
 	sid := cr.GetStrategy().GetStrategyId()
-	svc.ArchiveStrategy(context.Background(), &accountv1.ArchiveStrategyRequest{StrategyId: sid, UserId: strategyTestUserID}) //nolint:errcheck
+	svc.ArchiveStrategy(context.Background(), &portfoliov1.ArchiveStrategyRequest{StrategyId: sid, UserId: strategyTestUserID}) //nolint:errcheck
 
-	_, err := svc.MountStrategy(context.Background(), &accountv1.MountStrategyRequest{AccountId: 1, StrategyId: sid, UserId: strategyTestUserID})
+	_, err := svc.MountStrategy(context.Background(), &portfoliov1.MountStrategyRequest{PortfolioId: 1, StrategyId: sid, UserId: strategyTestUserID})
 	st, _ := status.FromError(err)
 	if st.Code() != codes.FailedPrecondition {
 		t.Errorf("code: got %v, want FailedPrecondition", st.Code())
@@ -597,18 +597,18 @@ func TestMountStrategy_archivedRejected(t *testing.T) {
 
 func TestListStrategies(t *testing.T) {
 	repo := &strategyStubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	for _, name := range []string{"alpha", "beta", "gamma"} {
-		svc.CreateStrategy(context.Background(), &accountv1.CreateStrategyRequest{ //nolint:errcheck
+		svc.CreateStrategy(context.Background(), &portfoliov1.CreateStrategyRequest{ //nolint:errcheck
 			Name: name, Version: "1.0.0", Code: validCode, UserId: strategyTestUserID,
 		})
 	}
 	// Archive one
-	gr, _ := svc.GetStrategy(context.Background(), &accountv1.GetStrategyRequest{StrategyId: 1, UserId: strategyTestUserID})
-	svc.ArchiveStrategy(context.Background(), &accountv1.ArchiveStrategyRequest{StrategyId: gr.GetStrategy().GetStrategyId(), UserId: strategyTestUserID}) //nolint:errcheck
+	gr, _ := svc.GetStrategy(context.Background(), &portfoliov1.GetStrategyRequest{StrategyId: 1, UserId: strategyTestUserID})
+	svc.ArchiveStrategy(context.Background(), &portfoliov1.ArchiveStrategyRequest{StrategyId: gr.GetStrategy().GetStrategyId(), UserId: strategyTestUserID}) //nolint:errcheck
 
 	// active_only=true should exclude archived
-	resp, err := svc.ListStrategies(context.Background(), &accountv1.ListStrategiesRequest{ActiveOnly: true, UserId: strategyTestUserID})
+	resp, err := svc.ListStrategies(context.Background(), &portfoliov1.ListStrategiesRequest{ActiveOnly: true, UserId: strategyTestUserID})
 	if err != nil {
 		t.Fatalf("ListStrategies: %v", err)
 	}
@@ -627,11 +627,11 @@ func TestListStrategies(t *testing.T) {
 
 func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:     "sess-1",
-		AccountId:     42,
+		PortfolioId:     42,
 		StrategyId:    7,
 		Environment:   2,
 		Interval:      "1m",
@@ -644,7 +644,7 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 		t.Fatalf("SaveSession: %v", err)
 	}
 
-	got, err := svc.GetSession(context.Background(), &accountv1.GetSessionRequest{
+	got, err := svc.GetSession(context.Background(), &portfoliov1.GetSessionRequest{
 		SessionId: "sess-1",
 		UserId:    strategyTestUserID,
 	})
@@ -664,8 +664,8 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 		t.Fatalf("leverage = %g, want 6", got.GetSession().GetLeverage())
 	}
 
-	list, err := svc.ListSessions(context.Background(), &accountv1.ListSessionsRequest{
-		AccountId: 42,
+	list, err := svc.ListSessions(context.Background(), &portfoliov1.ListSessionsRequest{
+		PortfolioId: 42,
 		UserId:    strategyTestUserID,
 	})
 	if err != nil {
@@ -681,11 +681,11 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 
 func TestSaveSessionRequiresRuntimeID(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-no-runtime",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 7,
 	})
 	st, _ := status.FromError(err)
@@ -696,11 +696,11 @@ func TestSaveSessionRequiresRuntimeID(t *testing.T) {
 
 func TestSaveSessionAllowsDebuggingWithoutStrategy(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:      "debug-session-1",
-		AccountId:      42,
+		PortfolioId:      42,
 		StrategyId:     0,
 		Environment:    0,
 		Interval:       "1m",
@@ -715,7 +715,7 @@ func TestSaveSessionAllowsDebuggingWithoutStrategy(t *testing.T) {
 		t.Fatalf("SaveSession debugging: %v", err)
 	}
 
-	got, err := svc.GetSession(context.Background(), &accountv1.GetSessionRequest{
+	got, err := svc.GetSession(context.Background(), &portfoliov1.GetSessionRequest{
 		SessionId: "debug-session-1",
 		UserId:    strategyTestUserID,
 	})
@@ -738,11 +738,11 @@ func TestSaveSessionAllowsDebuggingWithoutStrategy(t *testing.T) {
 
 func TestSaveSessionRejectsBacktestWithoutStrategy(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:   "bad-session-1",
-		AccountId:   42,
+		PortfolioId:   42,
 		StrategyId:  0,
 		Environment: 0,
 		RuntimeId:   "rt-executor-1",
@@ -757,22 +757,22 @@ func TestSaveSessionRejectsBacktestWithoutStrategy(t *testing.T) {
 	}
 }
 
-func TestSaveSessionActiveAccountConflict(t *testing.T) {
+func TestSaveSessionActivePortfolioConflict(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-active-1",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 7,
 		RuntimeId:  "rt-1",
 	})
 	if err != nil {
 		t.Fatalf("first SaveSession: %v", err)
 	}
-	_, err = svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	_, err = svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-active-2",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 8,
 		RuntimeId:  "rt-2",
 	})
@@ -784,10 +784,10 @@ func TestSaveSessionActiveAccountConflict(t *testing.T) {
 
 func TestUpdateSessionRuntimeGuard(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:     "sess-guard",
-		AccountId:     42,
+		PortfolioId:     42,
 		StrategyId:    7,
 		RuntimeId:     "rt-owning",
 		RuntimeSource: "hosted",
@@ -797,7 +797,7 @@ func TestUpdateSessionRuntimeGuard(t *testing.T) {
 		t.Fatalf("SaveSession: %v", err)
 	}
 
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId:     "sess-guard",
 		Status:        "stopped",
 		BarsProcessed: 3,
@@ -808,7 +808,7 @@ func TestUpdateSessionRuntimeGuard(t *testing.T) {
 		t.Fatalf("wrong runtime update code = %v, want NotFound", st.Code())
 	}
 
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId:     "sess-guard",
 		Status:        "stopped",
 		BarsProcessed: 3,
@@ -824,10 +824,10 @@ func TestUpdateSessionRuntimeGuard(t *testing.T) {
 
 func TestUpdateSessionRuntimeGuardAllowsRecoverable(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-recoverable",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 7,
 		RuntimeId:  "rt-owning",
 	})
@@ -835,7 +835,7 @@ func TestUpdateSessionRuntimeGuardAllowsRecoverable(t *testing.T) {
 		t.Fatalf("SaveSession: %v", err)
 	}
 
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId: "sess-recoverable",
 		Status:    "recoverable",
 		Error:     "runtime failed",
@@ -852,17 +852,17 @@ func TestUpdateSessionRuntimeGuardAllowsRecoverable(t *testing.T) {
 
 func TestUpdateSessionRejectsTerminalSessionMutation(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-terminal",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 7,
 		RuntimeId:  "rt-owning",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
 	}
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId: "sess-terminal",
 		Status:    "recoverable",
 		Error:     "runtime failed",
@@ -872,7 +872,7 @@ func TestUpdateSessionRejectsTerminalSessionMutation(t *testing.T) {
 		t.Fatalf("terminal UpdateSession: %v", err)
 	}
 
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId:     "sess-terminal",
 		Status:        "running",
 		BarsProcessed: 12,
@@ -888,17 +888,17 @@ func TestUpdateSessionRejectsTerminalSessionMutation(t *testing.T) {
 
 func TestUpdateSessionAllowsIdempotentTerminalFinalization(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-terminal-final",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 7,
 		RuntimeId:  "rt-owning",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
 	}
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId:     "sess-terminal-final",
 		Status:        "stopped",
 		BarsProcessed: 3,
@@ -907,7 +907,7 @@ func TestUpdateSessionAllowsIdempotentTerminalFinalization(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first terminal UpdateSession: %v", err)
 	}
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId:     "sess-terminal-final",
 		Status:        "stopped",
 		BarsProcessed: 4,
@@ -923,16 +923,16 @@ func TestUpdateSessionAllowsIdempotentTerminalFinalization(t *testing.T) {
 
 func TestUpdatePortfolioSnapshotRejectsTerminalSession(t *testing.T) {
 	repo := newSessionStubRepo()
-	repo.account = domain.Account{
-		AccountID:   42,
+	repo.portfolio = domain.Portfolio{
+		PortfolioID:   42,
 		UserID:      strategyTestUserID,
 		Environment: domain.EnvironmentBacktest,
 	}
-	accountID := repo.account.AccountID
+	portfolioID := repo.portfolio.PortfolioID
 	repo.venues = []domain.Venue{{
 		VenueID:      88,
 		UserID:       strategyTestUserID,
-		AccountID:    &accountID,
+		PortfolioID:    &portfolioID,
 		Exchange:     domain.ExchangeBinance,
 		Environment:  domain.EnvironmentBacktest,
 		Market:       domain.MarketPerpetualFutures,
@@ -940,17 +940,17 @@ func TestUpdatePortfolioSnapshotRejectsTerminalSession(t *testing.T) {
 		MarginMode:   domain.MarginModeCross,
 		PositionMode: domain.PositionModeOneWay,
 	}}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-wallet-terminal",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 7,
 		RuntimeId:  "rt-owning",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
 	}
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId: "sess-wallet-terminal",
 		Status:    "recoverable",
 		Error:     "runtime failed",
@@ -960,8 +960,8 @@ func TestUpdatePortfolioSnapshotRejectsTerminalSession(t *testing.T) {
 		t.Fatalf("terminal UpdateSession: %v", err)
 	}
 
-	_, err = svc.UpdatePortfolioSnapshot(context.Background(), &accountv1.UpdatePortfolioSnapshotRequest{
-		AccountId:      42,
+	_, err = svc.UpdatePortfolioSnapshot(context.Background(), &portfoliov1.UpdatePortfolioSnapshotRequest{
+		PortfolioId:      42,
 		UserId:         strategyTestUserID,
 		StrategyId:     7,
 		SessionId:      "sess-wallet-terminal",
@@ -972,18 +972,18 @@ func TestUpdatePortfolioSnapshotRejectsTerminalSession(t *testing.T) {
 	}
 }
 
-func TestUpdateAccountWalletStateAllowsStrategyEndForTerminalSession(t *testing.T) {
+func TestUpdatePortfolioWalletStateAllowsStrategyEndForTerminalSession(t *testing.T) {
 	repo := newSessionStubRepo()
-	repo.account = domain.Account{
-		AccountID:   42,
+	repo.portfolio = domain.Portfolio{
+		PortfolioID:   42,
 		UserID:      strategyTestUserID,
 		Environment: domain.EnvironmentBacktest,
 	}
-	accountID := repo.account.AccountID
+	portfolioID := repo.portfolio.PortfolioID
 	repo.venues = []domain.Venue{{
 		VenueID:      89,
 		UserID:       strategyTestUserID,
-		AccountID:    &accountID,
+		PortfolioID:    &portfolioID,
 		Exchange:     domain.ExchangeBinance,
 		Environment:  domain.EnvironmentBacktest,
 		Market:       domain.MarketPerpetualFutures,
@@ -991,17 +991,17 @@ func TestUpdateAccountWalletStateAllowsStrategyEndForTerminalSession(t *testing.
 		MarginMode:   domain.MarginModeCross,
 		PositionMode: domain.PositionModeOneWay,
 	}}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-wallet-terminal-end",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 7,
 		RuntimeId:  "rt-owning",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
 	}
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId:     "sess-wallet-terminal-end",
 		Status:        "stopped",
 		BarsProcessed: 3,
@@ -1011,8 +1011,8 @@ func TestUpdateAccountWalletStateAllowsStrategyEndForTerminalSession(t *testing.
 		t.Fatalf("terminal UpdateSession: %v", err)
 	}
 
-	_, err = svc.UpdateAccountWalletState(context.Background(), &accountv1.UpdateAccountWalletStateRequest{
-		AccountId:        42,
+	_, err = svc.UpdatePortfolioWalletState(context.Background(), &portfoliov1.UpdatePortfolioWalletStateRequest{
+		PortfolioId:        42,
 		UserId:           strategyTestUserID,
 		StrategyId:       7,
 		SessionId:        "sess-wallet-terminal-end",
@@ -1020,7 +1020,7 @@ func TestUpdateAccountWalletStateAllowsStrategyEndForTerminalSession(t *testing.
 		TotalValue:       1000,
 		WalletBalance:    1000,
 		AvailableBalance: 1000,
-		Futures: &accountv1.FuturesWallet{
+		Futures: &portfoliov1.FuturesWallet{
 			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			WalletBalance:    1000,
@@ -1032,8 +1032,8 @@ func TestUpdateAccountWalletStateAllowsStrategyEndForTerminalSession(t *testing.
 		t.Fatalf("strategy_end wallet update on terminal session: %v", err)
 	}
 
-	_, err = svc.UpdateAccountWalletState(context.Background(), &accountv1.UpdateAccountWalletStateRequest{
-		AccountId:        42,
+	_, err = svc.UpdatePortfolioWalletState(context.Background(), &portfoliov1.UpdatePortfolioWalletStateRequest{
+		PortfolioId:        42,
 		UserId:           strategyTestUserID,
 		StrategyId:       7,
 		SessionId:        "sess-wallet-terminal-end",
@@ -1041,7 +1041,7 @@ func TestUpdateAccountWalletStateAllowsStrategyEndForTerminalSession(t *testing.
 		TotalValue:       1000,
 		WalletBalance:    1000,
 		AvailableBalance: 1000,
-		Futures: &accountv1.FuturesWallet{
+		Futures: &portfoliov1.FuturesWallet{
 			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			WalletBalance:    1000,
@@ -1056,17 +1056,17 @@ func TestUpdateAccountWalletStateAllowsStrategyEndForTerminalSession(t *testing.
 
 func TestMarkRuntimeSessionsRecoverable(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	for _, req := range []*accountv1.SaveSessionRequest{
-		{SessionId: "sess-r1", AccountId: 42, StrategyId: 7, RuntimeId: "rt-1"},
-		{SessionId: "sess-r2", AccountId: 43, StrategyId: 8, RuntimeId: "rt-2"},
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	for _, req := range []*portfoliov1.SaveSessionRequest{
+		{SessionId: "sess-r1", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-1"},
+		{SessionId: "sess-r2", PortfolioId: 43, StrategyId: 8, RuntimeId: "rt-2"},
 	} {
 		if _, err := svc.SaveSession(context.Background(), req); err != nil {
 			t.Fatalf("SaveSession(%s): %v", req.GetSessionId(), err)
 		}
 	}
 
-	resp, err := svc.MarkRuntimeSessionsRecoverable(context.Background(), &accountv1.MarkRuntimeSessionsRecoverableRequest{
+	resp, err := svc.MarkRuntimeSessionsRecoverable(context.Background(), &portfoliov1.MarkRuntimeSessionsRecoverableRequest{
 		RuntimeId: "rt-1",
 		Error:     "runtime unhealthy",
 	})
@@ -1082,7 +1082,7 @@ func TestMarkRuntimeSessionsRecoverable(t *testing.T) {
 	if got := repo.sessions["sess-r2"]; got.Status != "running" {
 		t.Fatalf("rt-2 session should be unaffected: %+v", got)
 	}
-	resp, err = svc.MarkRuntimeSessionsRecoverable(context.Background(), &accountv1.MarkRuntimeSessionsRecoverableRequest{
+	resp, err = svc.MarkRuntimeSessionsRecoverable(context.Background(), &portfoliov1.MarkRuntimeSessionsRecoverableRequest{
 		RuntimeId: "rt-1",
 		Error:     "runtime unhealthy again",
 	})
@@ -1096,17 +1096,17 @@ func TestMarkRuntimeSessionsRecoverable(t *testing.T) {
 
 func TestListRunningSessionsRuntimeFilter(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	for _, req := range []*accountv1.SaveSessionRequest{
-		{SessionId: "sess-r1", AccountId: 42, StrategyId: 7, RuntimeId: "rt-1"},
-		{SessionId: "sess-r2", AccountId: 43, StrategyId: 8, RuntimeId: "rt-2"},
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	for _, req := range []*portfoliov1.SaveSessionRequest{
+		{SessionId: "sess-r1", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-1"},
+		{SessionId: "sess-r2", PortfolioId: 43, StrategyId: 8, RuntimeId: "rt-2"},
 	} {
 		if _, err := svc.SaveSession(context.Background(), req); err != nil {
 			t.Fatalf("SaveSession(%s): %v", req.GetSessionId(), err)
 		}
 	}
 
-	resp, err := svc.ListRunningSessions(context.Background(), &accountv1.ListRunningSessionsRequest{
+	resp, err := svc.ListRunningSessions(context.Background(), &portfoliov1.ListRunningSessionsRequest{
 		RuntimeId: "rt-1",
 	})
 	if err != nil {
@@ -1119,17 +1119,17 @@ func TestListRunningSessionsRuntimeFilter(t *testing.T) {
 
 func TestListSessionsIncludesRecoverableHistoricalSession(t *testing.T) {
 	repo := newSessionStubRepo()
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &accountv1.SaveSessionRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
 		SessionId:  "sess-history",
-		AccountId:  42,
+		PortfolioId:  42,
 		StrategyId: 7,
 		RuntimeId:  "rt-old",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
 	}
-	_, err = svc.UpdateSession(context.Background(), &accountv1.UpdateSessionRequest{
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
 		SessionId: "sess-history",
 		Status:    "recoverable",
 		Error:     "runtime failed",
@@ -1139,8 +1139,8 @@ func TestListSessionsIncludesRecoverableHistoricalSession(t *testing.T) {
 		t.Fatalf("UpdateSession recoverable: %v", err)
 	}
 
-	list, err := svc.ListSessions(context.Background(), &accountv1.ListSessionsRequest{
-		AccountId: 42,
+	list, err := svc.ListSessions(context.Background(), &portfoliov1.ListSessionsRequest{
+		PortfolioId: 42,
 		UserId:    strategyTestUserID,
 	})
 	if err != nil {
@@ -1154,7 +1154,7 @@ func TestListSessionsIncludesRecoverableHistoricalSession(t *testing.T) {
 		t.Fatalf("history session = %+v, want recoverable runtime-bound row", got)
 	}
 
-	running, err := svc.ListRunningSessions(context.Background(), &accountv1.ListRunningSessionsRequest{
+	running, err := svc.ListRunningSessions(context.Background(), &portfoliov1.ListRunningSessionsRequest{
 		RuntimeId: "rt-old",
 	})
 	if err != nil {

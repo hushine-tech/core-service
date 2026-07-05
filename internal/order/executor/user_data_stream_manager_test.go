@@ -10,7 +10,7 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 )
 
@@ -55,11 +55,11 @@ func (s *streamManagerStore) SaveLifecycleEvent(_ context.Context, event lifecyc
 }
 
 type streamManagerMetaGetter struct {
-	meta accountmeta.Meta
+	meta portfoliometa.Meta
 	err  error
 }
 
-func (g streamManagerMetaGetter) Get(context.Context, int64, int32, int32) (accountmeta.Meta, error) {
+func (g streamManagerMetaGetter) Get(context.Context, int64, int32, int32) (portfoliometa.Meta, error) {
 	return g.meta, g.err
 }
 
@@ -101,8 +101,8 @@ func (f streamManagerFactory) CredentialValidator() (exchangeadapter.CredentialV
 	return streamManagerCredentialValidator{}, nil
 }
 
-func (f streamManagerFactory) AccountSnapshotReader() (exchangeadapter.AccountSnapshotReader, error) {
-	return nil, exchangeadapter.CapabilityUnsupported("account_snapshot_reader")
+func (f streamManagerFactory) PortfolioSnapshotReader() (exchangeadapter.PortfolioSnapshotReader, error) {
+	return nil, exchangeadapter.CapabilityUnsupported("portfolio_snapshot_reader")
 }
 
 func (f streamManagerFactory) SymbolRulesReader() (exchangeadapter.SymbolRulesReader, error) {
@@ -158,7 +158,7 @@ func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
 		savedCh: make(chan lifecycle.Event, 1),
 		openOrders: []lifecycle.OpenOrder{{
 			SessionID:       "sess-1",
-			AccountID:       10,
+			PortfolioID:       10,
 			VenueID:         20,
 			Environment:     int32(domain.EnvironmentDemo),
 			Exchange:        int32(domain.ExchangeBinance),
@@ -173,8 +173,8 @@ func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
 			Symbol:          "ETHUSDT",
 		}},
 	}
-	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: accountmeta.Meta{
-		AccountID:      10,
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID:      10,
 		VenueID:        20,
 		UserID:         30,
 		Environment:    int32(domain.EnvironmentDemo),
@@ -195,7 +195,7 @@ func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
 		t.Fatalf("started streams = %d, want 1", started)
 	}
 	req := <-stream.started
-	if req.AccountID != 10 || req.VenueID != 20 || req.Credential.Metadata["api_key"] != "key" {
+	if req.PortfolioID != 10 || req.VenueID != 20 || req.Credential.Metadata["api_key"] != "key" {
 		t.Fatalf("unexpected stream request: %+v", req)
 	}
 	handle := <-stream.handlers
@@ -234,11 +234,11 @@ func TestUserDataStreamManagerDeduplicatesActiveVenueStream(t *testing.T) {
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 	registry.Register(route, streamManagerFactory{stream: stream})
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
-		{AccountID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
-		{AccountID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1002", ClientOrderID: "cid-2", Symbol: "ETHUSDT", Side: "BUY"},
+		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
+		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1002", ClientOrderID: "cid-2", Symbol: "ETHUSDT", Side: "BUY"},
 	}}
-	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: accountmeta.Meta{
-		AccountID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo),
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo),
 		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
 		APIKey: "key", APISecret: "secret", CredentialJSON: `{"api_secret":"secret"}`,
 	}}, store, UserDataStreamManagerConfig{})
@@ -271,10 +271,10 @@ func TestUserDataStreamManagerSkipsUnsupportedStreamCapability(t *testing.T) {
 	route := exchangeadapter.Route{Exchange: domain.ExchangeOKX, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 	registry.Register(route, streamManagerFactory{})
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
-		{AccountID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeOKX), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
+		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeOKX), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
 	}}
-	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: accountmeta.Meta{
-		AccountID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo),
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo),
 		Exchange: int32(domain.ExchangeOKX), Market: int32(domain.MarketPerpetualFutures),
 		APIKey: "key", APISecret: "secret", CredentialJSON: `{"api_secret":"secret"}`,
 	}}, store, UserDataStreamManagerConfig{})

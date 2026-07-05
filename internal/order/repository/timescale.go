@@ -198,14 +198,14 @@ func (r *TimescaleRepository) UpsertOrderIntent(ctx context.Context, intent Orde
 	statusCode := intentStatusCode(intent.Status)
 	_, err = r.sqlExec.ExecContext(ctx, `
 		INSERT INTO order_intents (
-			intent_id, time, updated_at, account_id, venue_id, user_id, strategy_id, session_id,
+			intent_id, time, updated_at, portfolio_id, venue_id, user_id, strategy_id, session_id,
 			environment, exchange, market, symbol, side, position_side, order_type,
 			requested_qty, requested_price, post_only, good_till_date, reduce_only,
 			status, reject_code, reject_message
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
 		ON CONFLICT (intent_id) DO UPDATE SET
 			updated_at = EXCLUDED.updated_at,
-			account_id = EXCLUDED.account_id,
+			portfolio_id = EXCLUDED.portfolio_id,
 			venue_id = EXCLUDED.venue_id,
 			user_id = EXCLUDED.user_id,
 			strategy_id = EXCLUDED.strategy_id,
@@ -225,7 +225,7 @@ func (r *TimescaleRepository) UpsertOrderIntent(ctx context.Context, intent Orde
 			status = EXCLUDED.status,
 			reject_code = EXCLUDED.reject_code,
 			reject_message = EXCLUDED.reject_message`,
-		intent.IntentID, intent.Time, intent.Time, intent.AccountID, intent.VenueID, intent.UserID, nullableInt64(intent.StrategyID),
+		intent.IntentID, intent.Time, intent.Time, intent.PortfolioID, intent.VenueID, intent.UserID, nullableInt64(intent.StrategyID),
 		nullableString(intent.SessionID), int16(intent.Environment), int16(intent.Exchange), int16(intent.Market),
 		intent.Symbol, sideCode, int16(intent.PositionSide), orderType,
 		intent.RequestedQty, nullableFloat64(intent.RequestedPrice), intent.PostOnly, nullableTimePtr(intent.GoodTillDate), intent.ReduceOnly, statusCode,
@@ -401,9 +401,9 @@ func (r *TimescaleRepository) FinalizeRiskRejectedAttempt(ctx context.Context, i
 	return nil
 }
 
-func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, accountID int64, intentID, attemptID, clientOrderID string) (OrderAttempt, error) {
+func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, portfolioID int64, intentID, attemptID, clientOrderID string) (OrderAttempt, error) {
 	base := `
-		SELECT a.time, a.attempt_id, a.intent_id, i.account_id, i.venue_id, i.user_id,
+		SELECT a.time, a.attempt_id, a.intent_id, i.portfolio_id, i.venue_id, i.user_id,
 		       i.symbol, i.side, i.requested_qty, COALESCE(i.requested_price, 0),
 		       COALESCE(a.mark_price, 0), a.status, a.error_message,
 		       COALESCE(i.strategy_id, 0), COALESCE(i.session_id, ''),
@@ -414,8 +414,8 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, acco
 		FROM order_attempts a
 		JOIN order_intents i ON i.intent_id = a.intent_id
 		LEFT JOIN orders o ON o.attempt_id = a.attempt_id
-		WHERE i.account_id = $1`
-	args := []any{accountID}
+		WHERE i.portfolio_id = $1`
+	args := []any{portfolioID}
 	if userID > 0 {
 		args = append(args, userID)
 		base += fmt.Sprintf(" AND i.user_id = $%d", len(args))
@@ -438,7 +438,7 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, acco
 	var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
 	var goodTillDate sql.NullTime
 	err := r.db.QueryRowContext(ctx, base, args...).Scan(
-		&item.Time, &item.AttemptID, &item.IntentID, &item.AccountID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
+		&item.Time, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
 		&item.RequestedQty, &item.RequestedPrice, &item.MarkPrice, &statusCode, &item.ErrorMessage,
 		&item.StrategyID, &item.SessionID, &item.ClientOrderID, &item.RecoveryError, &item.OrderID, &item.ExchangeOrderID,
 		&env, &exchange, &market, &positionSide, &orderType,
@@ -464,7 +464,7 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, acco
 func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID string) (Order, error) {
 	query := `
 		SELECT o.time, o.order_id, COALESCE(o.exchange_order_id, ''), COALESCE(o.client_order_id, ''),
-		       o.attempt_id, o.intent_id, i.account_id, i.venue_id, i.user_id,
+		       o.attempt_id, o.intent_id, i.portfolio_id, i.venue_id, i.user_id,
 		       i.symbol, i.side, o.orig_qty, o.executed_qty, o.remaining_qty, o.avg_price,
 		       o.status, o.error_message, COALESCE(i.strategy_id, 0), i.environment,
 		       i.exchange, i.market, i.position_side, COALESCE(i.session_id, ''), COALESCE(o.price, 0),
@@ -478,7 +478,7 @@ func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID 
 	var sideCode, statusCode, env, exchange, market, positionSide int16
 	var goodTillDate, recoveryStartedAt, nextCheckAt, recoveryDeadlineAt, forceClosedAt sql.NullTime
 	err := r.db.QueryRowContext(ctx, query, attemptID).Scan(
-		&item.Time, &item.OrderID, &item.ExchangeOrderID, &item.ClientOrderID, &item.AttemptID, &item.IntentID, &item.AccountID, &item.VenueID, &item.UserID,
+		&item.Time, &item.OrderID, &item.ExchangeOrderID, &item.ClientOrderID, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID,
 		&item.Symbol, &sideCode, &item.OrigQty, &item.ExecutedQty, &item.RemainingQty, &item.AvgPrice, &statusCode, &item.ErrorMessage,
 		&item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID, &item.Price,
 		&item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RecoveryStatus, &recoveryStartedAt,
@@ -507,7 +507,7 @@ func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID 
 func (r *TimescaleRepository) ListOrderFillsByAttempt(ctx context.Context, attemptID string) ([]OrderFill, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT f.time, f.fill_id, COALESCE(f.exchange_trade_id, ''), f.order_id, COALESCE(f.exchange_order_id, ''),
-		       f.attempt_id, f.intent_id, i.account_id, i.venue_id, i.user_id, i.symbol, i.side,
+		       f.attempt_id, f.intent_id, i.portfolio_id, i.venue_id, i.user_id, i.symbol, i.side,
 		       f.qty, f.fill_price, f.fee, f.status, COALESCE(i.strategy_id, 0),
 		       i.environment, i.exchange, i.market, i.position_side, COALESCE(i.session_id, '')
 		FROM order_fills f
@@ -524,7 +524,7 @@ func (r *TimescaleRepository) ListOrderFillsByAttempt(ctx context.Context, attem
 		var sideCode, statusCode, env, exchange, market, positionSide int16
 		if err := rows.Scan(
 			&item.Time, &item.FillID, &item.ExchangeTradeID, &item.OrderID, &item.ExchangeOrderID, &item.AttemptID,
-			&item.IntentID, &item.AccountID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode, &item.Qty, &item.FillPrice,
+			&item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode, &item.Qty, &item.FillPrice,
 			&item.Fee, &statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
 		); err != nil {
 			return nil, err
@@ -540,11 +540,11 @@ func (r *TimescaleRepository) ListOrderFillsByAttempt(ctx context.Context, attem
 	return out, rows.Err()
 }
 
-func buildScopedWhere(userID, accountID, strategyID int64, sessionID string) (string, []any, error) {
-	return buildIntentScopedWhere("", userID, accountID, strategyID, sessionID)
+func buildScopedWhere(userID, portfolioID, strategyID int64, sessionID string) (string, []any, error) {
+	return buildIntentScopedWhere("", userID, portfolioID, strategyID, sessionID)
 }
 
-func buildIntentScopedWhere(alias string, userID, accountID, strategyID int64, sessionID string) (string, []any, error) {
+func buildIntentScopedWhere(alias string, userID, portfolioID, strategyID int64, sessionID string) (string, []any, error) {
 	if userID <= 0 {
 		return "", nil, fmt.Errorf("userID is required")
 	}
@@ -557,9 +557,9 @@ func buildIntentScopedWhere(alias string, userID, accountID, strategyID int64, s
 	if sessionID != "" {
 		args = append(args, sessionID)
 		where += fmt.Sprintf(" AND %ssession_id = $%d", prefix, len(args))
-	} else if accountID > 0 {
-		args = append(args, accountID)
-		where += fmt.Sprintf(" AND %saccount_id = $%d", prefix, len(args))
+	} else if portfolioID > 0 {
+		args = append(args, portfolioID)
+		where += fmt.Sprintf(" AND %sportfolio_id = $%d", prefix, len(args))
 	}
 	if strategyID > 0 {
 		args = append(args, strategyID)
@@ -602,8 +602,8 @@ func applyLimitOffset(query string, args []any, limit, offset int) (string, []an
 	return query, pageArgs
 }
 
-func (r *TimescaleRepository) QueryOrderIntentsPaginated(ctx context.Context, userID, accountID, strategyID int64, sessionID string, limit, offset int) ([]OrderIntent, int64, error) {
-	where, args, err := buildScopedWhere(userID, accountID, strategyID, sessionID)
+func (r *TimescaleRepository) QueryOrderIntentsPaginated(ctx context.Context, userID, portfolioID, strategyID int64, sessionID string, limit, offset int) ([]OrderIntent, int64, error) {
+	where, args, err := buildScopedWhere(userID, portfolioID, strategyID, sessionID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -612,7 +612,7 @@ func (r *TimescaleRepository) QueryOrderIntentsPaginated(ctx context.Context, us
 		return nil, 0, fmt.Errorf("count order_intents: %w", err)
 	}
 	query := `
-		SELECT time, intent_id, account_id, venue_id, user_id, COALESCE(strategy_id, 0),
+		SELECT time, intent_id, portfolio_id, venue_id, user_id, COALESCE(strategy_id, 0),
 		       COALESCE(session_id, ''), environment, exchange, market, symbol, side,
 		       position_side, order_type, requested_qty, COALESCE(requested_price, 0),
 		       post_only, good_till_date, reduce_only, status, reject_code, reject_message
@@ -630,7 +630,7 @@ func (r *TimescaleRepository) QueryOrderIntentsPaginated(ctx context.Context, us
 		var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
 		var goodTillDate sql.NullTime
 		if err := rows.Scan(
-			&item.Time, &item.IntentID, &item.AccountID, &item.VenueID, &item.UserID, &item.StrategyID,
+			&item.Time, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.StrategyID,
 			&item.SessionID, &env, &exchange, &market, &item.Symbol, &sideCode,
 			&positionSide, &orderType, &item.RequestedQty, &item.RequestedPrice,
 			&item.PostOnly, &goodTillDate, &item.ReduceOnly, &statusCode, &item.RejectCode, &item.RejectMessage,
@@ -650,8 +650,8 @@ func (r *TimescaleRepository) QueryOrderIntentsPaginated(ctx context.Context, us
 	return out, total, rows.Err()
 }
 
-func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, userID, accountID, strategyID int64, sessionID, intentID string, limit, offset int) ([]OrderAttempt, int64, error) {
-	where, args, err := buildIntentScopedWhere("i", userID, accountID, strategyID, sessionID)
+func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, userID, portfolioID, strategyID int64, sessionID, intentID string, limit, offset int) ([]OrderAttempt, int64, error) {
+	where, args, err := buildIntentScopedWhere("i", userID, portfolioID, strategyID, sessionID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -663,7 +663,7 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 		return nil, 0, fmt.Errorf("count order_attempts: %w", err)
 	}
 	query := `
-		SELECT a.time, a.attempt_id, a.intent_id, i.account_id, i.venue_id, i.user_id, i.symbol, i.side, i.requested_qty,
+		SELECT a.time, a.attempt_id, a.intent_id, i.portfolio_id, i.venue_id, i.user_id, i.symbol, i.side, i.requested_qty,
 		       COALESCE(i.requested_price, 0), COALESCE(a.mark_price, 0), a.status, a.error_message,
 		       COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market, i.position_side, i.order_type,
 		       COALESCE(i.session_id, ''), COALESCE(a.client_order_id, ''), COALESCE(a.recovery_error, ''),
@@ -685,7 +685,7 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 		var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
 		var goodTillDate sql.NullTime
 		if err := rows.Scan(
-			&item.Time, &item.AttemptID, &item.IntentID, &item.AccountID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
+			&item.Time, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
 			&item.RequestedQty, &item.RequestedPrice, &item.MarkPrice, &statusCode, &item.ErrorMessage,
 			&item.StrategyID, &env, &exchange, &market, &positionSide, &orderType,
 			&item.SessionID, &item.ClientOrderID, &item.RecoveryError, &item.OrderID, &item.ExchangeOrderID,
@@ -706,8 +706,8 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 	return out, total, rows.Err()
 }
 
-func (r *TimescaleRepository) QueryOrdersPaginated(ctx context.Context, userID, accountID, strategyID int64, sessionID, intentID, attemptID string, limit, offset int) ([]Order, int64, error) {
-	where, args, err := buildIntentScopedWhere("i", userID, accountID, strategyID, sessionID)
+func (r *TimescaleRepository) QueryOrdersPaginated(ctx context.Context, userID, portfolioID, strategyID int64, sessionID, intentID, attemptID string, limit, offset int) ([]Order, int64, error) {
+	where, args, err := buildIntentScopedWhere("i", userID, portfolioID, strategyID, sessionID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -721,7 +721,7 @@ func (r *TimescaleRepository) QueryOrdersPaginated(ctx context.Context, userID, 
 	}
 	query := `
 		SELECT o.time, o.order_id, COALESCE(o.exchange_order_id, ''), COALESCE(o.client_order_id, ''),
-		       o.attempt_id, o.intent_id, i.account_id, i.venue_id, i.user_id,
+		       o.attempt_id, o.intent_id, i.portfolio_id, i.venue_id, i.user_id,
 		       i.symbol, i.side, o.orig_qty, o.executed_qty, o.remaining_qty, o.avg_price,
 		       o.status, o.error_message, COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market,
 		       i.position_side, COALESCE(i.session_id, ''), COALESCE(o.price, 0),
@@ -742,7 +742,7 @@ func (r *TimescaleRepository) QueryOrdersPaginated(ctx context.Context, userID, 
 		var sideCode, statusCode, env, exchange, market, positionSide int16
 		var goodTillDate, recoveryStartedAt, nextCheckAt, recoveryDeadlineAt, forceClosedAt sql.NullTime
 		if err := rows.Scan(
-			&item.Time, &item.OrderID, &item.ExchangeOrderID, &item.ClientOrderID, &item.AttemptID, &item.IntentID, &item.AccountID, &item.VenueID, &item.UserID,
+			&item.Time, &item.OrderID, &item.ExchangeOrderID, &item.ClientOrderID, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID,
 			&item.Symbol, &sideCode, &item.OrigQty, &item.ExecutedQty, &item.RemainingQty, &item.AvgPrice,
 			&statusCode, &item.ErrorMessage, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID, &item.Price,
 			&item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RecoveryStatus, &recoveryStartedAt,
@@ -766,8 +766,8 @@ func (r *TimescaleRepository) QueryOrdersPaginated(ctx context.Context, userID, 
 	return out, total, rows.Err()
 }
 
-func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, userID, accountID, strategyID int64, sessionID, intentID, attemptID, orderID string, limit, offset int) ([]OrderFill, int64, error) {
-	where, args, err := buildIntentScopedWhere("i", userID, accountID, strategyID, sessionID)
+func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, userID, portfolioID, strategyID int64, sessionID, intentID, attemptID, orderID string, limit, offset int) ([]OrderFill, int64, error) {
+	where, args, err := buildIntentScopedWhere("i", userID, portfolioID, strategyID, sessionID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -782,7 +782,7 @@ func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, user
 	}
 	query := `
 		SELECT f.time, f.fill_id, COALESCE(f.exchange_trade_id, ''), f.order_id, COALESCE(f.exchange_order_id, ''),
-		       f.attempt_id, f.intent_id, i.account_id, i.venue_id, i.user_id,
+		       f.attempt_id, f.intent_id, i.portfolio_id, i.venue_id, i.user_id,
 		       i.symbol, i.side, f.qty, f.fill_price, f.fee, f.status,
 		       COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market, i.position_side,
 		       COALESCE(i.session_id, '')
@@ -801,7 +801,7 @@ func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, user
 		var sideCode, statusCode, env, exchange, market, positionSide int16
 		if err := rows.Scan(
 			&item.Time, &item.FillID, &item.ExchangeTradeID, &item.OrderID, &item.ExchangeOrderID, &item.AttemptID,
-			&item.IntentID, &item.AccountID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode, &item.Qty, &item.FillPrice,
+			&item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode, &item.Qty, &item.FillPrice,
 			&item.Fee, &statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
 		); err != nil {
 			return nil, 0, err
@@ -832,7 +832,7 @@ func (r *TimescaleRepository) ResolveOpenOrderByExchangeRef(ctx context.Context,
 		return lifecycle.OpenOrder{}, lifecycle.ErrOpenOrderNotFound
 	}
 	row := r.db.QueryRowContext(ctx, `
-		SELECT COALESCE(i.session_id, ''), i.account_id, i.venue_id, i.intent_id,
+		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.intent_id,
 		       i.environment, i.exchange, i.market, i.position_side,
 		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
 		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
@@ -883,7 +883,7 @@ func (r *TimescaleRepository) listOpenOrders(ctx context.Context, limit int, due
 		dueFilter = "AND (o.next_check_at IS NULL OR o.next_check_at <= NOW())"
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT COALESCE(i.session_id, ''), i.account_id, i.venue_id, i.intent_id,
+		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.intent_id,
 		       i.environment, i.exchange, i.market, i.position_side,
 		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
 		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
@@ -940,7 +940,7 @@ func scanOpenOrder(scanner openOrderScanner) (lifecycle.OpenOrder, error) {
 	var recoveryStartedAt, nextCheckAt, recoveryDeadlineAt sql.NullTime
 	if err := scanner.Scan(
 		&item.SessionID,
-		&item.AccountID,
+		&item.PortfolioID,
 		&item.VenueID,
 		&item.IntentID,
 		&item.Environment,
@@ -1087,7 +1087,7 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 
 	query := `
 		INSERT INTO order_lifecycle_events (
-			session_id, account_id, venue_id, environment, exchange, market, position_side, side,
+			session_id, portfolio_id, venue_id, environment, exchange, market, position_side, side,
 			intent_id, attempt_id, order_id,
 			exchange_order_id, exchange_trade_id, event_type, event_source, order_status,
 			fill_delta_json, order_state_json, occurred_at, event_identity
@@ -1096,7 +1096,7 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 	conflictUpdate := `
 		DO UPDATE SET
 			session_id = COALESCE(EXCLUDED.session_id, order_lifecycle_events.session_id),
-			account_id = EXCLUDED.account_id,
+			portfolio_id = EXCLUDED.portfolio_id,
 			environment = EXCLUDED.environment,
 			exchange = EXCLUDED.exchange,
 			market = EXCLUDED.market,
@@ -1132,7 +1132,7 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 
 	err = r.db.QueryRowContext(ctx, query,
 		nullableString(event.SessionID),
-		event.AccountID,
+		event.PortfolioID,
 		event.VenueID,
 		event.Environment,
 		event.Exchange,
@@ -1263,7 +1263,7 @@ func (r *TimescaleRepository) ListLifecycleEvents(ctx context.Context, sessionID
 		limit = 500
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT event_id, COALESCE(session_id, ''), account_id, venue_id,
+		SELECT event_id, COALESCE(session_id, ''), portfolio_id, venue_id,
 		       environment, exchange, market, position_side, side,
 		       COALESCE(intent_id, ''), COALESCE(attempt_id, ''), COALESCE(order_id, ''),
 		       COALESCE(exchange_order_id, ''), COALESCE(exchange_trade_id, ''),
@@ -1284,7 +1284,7 @@ func (r *TimescaleRepository) ListLifecycleEvents(ctx context.Context, sessionID
 		if err := rows.Scan(
 			&event.EventID,
 			&event.SessionID,
-			&event.AccountID,
+			&event.PortfolioID,
 			&event.VenueID,
 			&event.Environment,
 			&event.Exchange,

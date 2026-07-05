@@ -2,7 +2,7 @@ package adapter
 
 type Factory interface {
 	CredentialValidator() (CredentialValidator, error)
-	AccountSnapshotReader() (AccountSnapshotReader, error)
+	PortfolioSnapshotReader() (PortfolioSnapshotReader, error)
 	SymbolRulesReader() (SymbolRulesReader, error)
 	OrderExecutor() (OrderExecutor, error)
 	OrderCapabilityProvider() (OrderCapabilityProvider, error)

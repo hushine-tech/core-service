@@ -22,7 +22,7 @@ type metricEvent struct {
 	Kind      string         `json:"kind"` // always "counter"
 	Metric    string         `json:"metric"`
 	Delta     int64          `json:"delta"`
-	AccountID int64          `json:"account_id,omitempty"`
+	PortfolioID int64          `json:"portfolio_id,omitempty"`
 	UserID    int64          `json:"user_id,omitempty"`
 	RunType   string         `json:"run_type,omitempty"`
 	Extra     map[string]any `json:"extra,omitempty"`
@@ -35,18 +35,18 @@ type metricEvent struct {
 //
 // Concurrency: reads/writes happen from reconciliation goroutines, so tests
 // that read the hook output should serialize via their own sync primitives.
-var CounterHook func(name string, accountID, userID int64, runType string, extra map[string]any)
+var CounterHook func(name string, portfolioID, userID int64, runType string, extra map[string]any)
 
 // emitCounter sends one counter increment through the system log type.
 // Failure to marshal is silently dropped — metrics must never affect the
 // reconciliation flow (and definitely must never panic into the goroutine's
 // recover path).
-func emitCounter(ctx context.Context, name string, accountID, userID int64, runType string, extra map[string]any) {
+func emitCounter(ctx context.Context, name string, portfolioID, userID int64, runType string, extra map[string]any) {
 	ev := metricEvent{
 		Kind:      "counter",
 		Metric:    name,
 		Delta:     1,
-		AccountID: accountID,
+		PortfolioID: portfolioID,
 		UserID:    userID,
 		RunType:   runType,
 		Extra:     extra,
@@ -56,6 +56,6 @@ func emitCounter(ctx context.Context, name string, accountID, userID int64, runT
 		logger.Info(ctx, "system", string(data))
 	}
 	if hook := CounterHook; hook != nil {
-		hook(name, accountID, userID, runType, extra)
+		hook(name, portfolioID, userID, runType, extra)
 	}
 }

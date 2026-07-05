@@ -36,12 +36,12 @@ func (r *Registry) CredentialValidator(route Route) (CredentialValidator, error)
 	return factory.CredentialValidator()
 }
 
-func (r *Registry) AccountSnapshotReader(route Route) (AccountSnapshotReader, error) {
+func (r *Registry) PortfolioSnapshotReader(route Route) (PortfolioSnapshotReader, error) {
 	factory, err := r.factory(route)
 	if err != nil {
 		return nil, err
 	}
-	return factory.AccountSnapshotReader()
+	return factory.PortfolioSnapshotReader()
 }
 
 func (r *Registry) SymbolRulesReader(route Route) (SymbolRulesReader, error) {

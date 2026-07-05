@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	ordernotify "github.com/hushine-tech/core-service/internal/order/notification"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
@@ -25,9 +25,9 @@ func (p *recordingNotificationPublisher) Publish(_ context.Context, event ordern
 	return p.err
 }
 
-func notificationMeta(environment int32) accountmeta.Meta {
+func notificationMeta(environment int32) portfoliometa.Meta {
 	meta := testOrderMeta(environment)
-	meta.AccountID = 7
+	meta.PortfolioID = 7
 	meta.VenueID = 70
 	meta.UserID = 42
 	return meta
@@ -35,7 +35,7 @@ func notificationMeta(environment int32) accountmeta.Meta {
 
 func notificationRequest() *orderv1.PlaceOrderRequest {
 	req := testPlaceOrderRequest()
-	req.AccountId = 7
+	req.PortfolioId = 7
 	req.Symbol = "ETHUSDT"
 	req.Side = "BUY"
 	req.Qty = 1
@@ -78,7 +78,7 @@ func TestPlaceOrderPublishesSucceededNotification(t *testing.T) {
 	}
 	event := pub.events[0]
 	if event.UserID != 42 ||
-		event.AccountID != 7 ||
+		event.PortfolioID != 7 ||
 		event.StrategyID != 9 ||
 		event.SessionID != "sess-1" ||
 		event.Category != ordernotify.CategoryStrategy ||

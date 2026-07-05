@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hushine-tech/core-service/gen/accountv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -13,9 +13,9 @@ import (
 
 func TestCreateUserSuccess(t *testing.T) {
 	repo := &stubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	resp, err := svc.CreateUser(context.Background(), &accountv1.CreateUserRequest{
+	resp, err := svc.CreateUser(context.Background(), &portfoliov1.CreateUserRequest{
 		Username: "  Trader_01  ",
 		Password: "secret-123",
 	})
@@ -43,9 +43,9 @@ func TestCreateUserDuplicateUsername(t *testing.T) {
 			"trader_01": {ID: 1, Username: "trader_01", PasswordHash: "hashed", CreatedAt: time.Now().UTC()},
 		},
 	}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
-	_, err := svc.CreateUser(context.Background(), &accountv1.CreateUserRequest{
+	_, err := svc.CreateUser(context.Background(), &portfoliov1.CreateUserRequest{
 		Username: "trader_01",
 		Password: "secret-123",
 	})
@@ -59,8 +59,8 @@ func TestCreateUserDuplicateUsername(t *testing.T) {
 
 func TestVerifyUserPasswordSuccess(t *testing.T) {
 	repo := &stubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	created, err := svc.CreateUser(context.Background(), &accountv1.CreateUserRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	created, err := svc.CreateUser(context.Background(), &portfoliov1.CreateUserRequest{
 		Username: "trader_01",
 		Password: "secret-123",
 	})
@@ -68,7 +68,7 @@ func TestVerifyUserPasswordSuccess(t *testing.T) {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
-	resp, err := svc.VerifyUserPassword(context.Background(), &accountv1.VerifyUserPasswordRequest{
+	resp, err := svc.VerifyUserPassword(context.Background(), &portfoliov1.VerifyUserPasswordRequest{
 		Username: "Trader_01",
 		Password: "secret-123",
 	})
@@ -85,15 +85,15 @@ func TestVerifyUserPasswordSuccess(t *testing.T) {
 
 func TestVerifyUserPasswordInvalidPassword(t *testing.T) {
 	repo := &stubRepo{}
-	svc := NewAccountGRPCService(repo, nil, nil, nil)
-	if _, err := svc.CreateUser(context.Background(), &accountv1.CreateUserRequest{
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	if _, err := svc.CreateUser(context.Background(), &portfoliov1.CreateUserRequest{
 		Username: "trader_01",
 		Password: "secret-123",
 	}); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
-	resp, err := svc.VerifyUserPassword(context.Background(), &accountv1.VerifyUserPasswordRequest{
+	resp, err := svc.VerifyUserPassword(context.Background(), &portfoliov1.VerifyUserPasswordRequest{
 		Username: "trader_01",
 		Password: "wrong-password",
 	})
@@ -108,10 +108,10 @@ func TestVerifyUserPasswordInvalidPassword(t *testing.T) {
 	}
 }
 
-func TestListAccountsRequiresUserID(t *testing.T) {
-	svc := NewAccountGRPCService(&stubRepo{}, nil, nil, nil)
+func TestListPortfoliosRequiresUserID(t *testing.T) {
+	svc := NewPortfolioGRPCService(&stubRepo{}, nil, nil, nil)
 
-	_, err := svc.ListAccounts(context.Background(), &accountv1.ListAccountsRequest{})
+	_, err := svc.ListPortfolios(context.Background(), &portfoliov1.ListPortfoliosRequest{})
 	if err == nil {
 		t.Fatal("expected missing user_id error")
 	}

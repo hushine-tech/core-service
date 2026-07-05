@@ -95,7 +95,7 @@ func IsolatedPositionDisplayEquity(p domain.FuturesPosition) float64 {
 	return im + p.InitialBalance + p.UnrealizedPnl
 }
 
-// Bundle is server-computed display metrics attached to AccountWalletState.
+// Bundle is server-computed display metrics attached to PortfolioWalletState.
 type Bundle struct {
 	SpotEstimated float64
 	FuturesEquity float64
@@ -105,7 +105,7 @@ type Bundle struct {
 }
 
 // ComputeDisplay derives spot/futures breakdown aligned with how total_value is produced for each environment.
-func ComputeDisplay(info domain.OnlineAccountInfo) Bundle {
+func ComputeDisplay(info domain.OnlinePortfolioInfo) Bundle {
 	se := SpotEstimatedExchangeAligned(info.Spot)
 	var fe float64
 

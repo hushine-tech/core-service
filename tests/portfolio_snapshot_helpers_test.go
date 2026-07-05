@@ -11,14 +11,14 @@ import (
 )
 
 type testPortfolioSnapshotFactory struct {
-	reader adapter.AccountSnapshotReader
+	reader adapter.PortfolioSnapshotReader
 }
 
 func (f testPortfolioSnapshotFactory) CredentialValidator() (adapter.CredentialValidator, error) {
 	return testPortfolioCredentialValidator{}, nil
 }
 
-func (f testPortfolioSnapshotFactory) AccountSnapshotReader() (adapter.AccountSnapshotReader, error) {
+func (f testPortfolioSnapshotFactory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, error) {
 	return f.reader, nil
 }
 
@@ -56,20 +56,20 @@ func (testPortfolioCredentialValidator) ValidateCredential(_ context.Context, ra
 }
 
 type testPortfolioSnapshotReader struct {
-	info domain.OnlineAccountInfo
+	info domain.OnlinePortfolioInfo
 	seen adapter.PortfolioSnapshotRequest
 }
 
 func (r *testPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
 	r.seen = req
 	info := r.info
-	info.AccountID = req.AccountID
+	info.PortfolioID = req.PortfolioID
 	if info.UpdatedAt.IsZero() {
 		info.UpdatedAt = time.Now().UTC()
 	}
 	return adapter.PortfolioSnapshot{
 		UserID:           req.UserID,
-		AccountID:        req.AccountID,
+		PortfolioID:        req.PortfolioID,
 		VenueID:          req.VenueID,
 		Exchange:         domain.ExchangeBinance,
 		Environment:      info.Environment,
@@ -82,7 +82,7 @@ func (r *testPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context, r
 	}, nil
 }
 
-func newBinancePerpSnapshotRegistry(reader adapter.AccountSnapshotReader, env domain.Environment) *adapter.Registry {
+func newBinancePerpSnapshotRegistry(reader adapter.PortfolioSnapshotReader, env domain.Environment) *adapter.Registry {
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: env, Market: domain.MarketPerpetualFutures}, testPortfolioSnapshotFactory{reader: reader})
 	return registry

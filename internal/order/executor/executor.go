@@ -5,12 +5,12 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 // OrderRequest is the normalised order payload passed to all executors.
 type OrderRequest struct {
-	AccountID     int64
+	PortfolioID     int64
 	Exchange      int32
 	Market        int32
 	Symbol        string
@@ -28,7 +28,7 @@ type OrderRequest struct {
 }
 
 type RecoveryRequest struct {
-	AccountID       int64
+	PortfolioID       int64
 	Symbol          string
 	ClientOrderID   string
 	ExchangeOrderID string
@@ -65,6 +65,6 @@ var ErrOrderNotFound = errors.New("exchange order not found")
 
 // Executor routes an order to the appropriate execution backend.
 type Executor interface {
-	Execute(ctx context.Context, req OrderRequest, meta accountmeta.Meta) (OrderResult, error)
-	Resolve(ctx context.Context, req RecoveryRequest, meta accountmeta.Meta) (OrderResult, error)
+	Execute(ctx context.Context, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error)
+	Resolve(ctx context.Context, req RecoveryRequest, meta portfoliometa.Meta) (OrderResult, error)
 }

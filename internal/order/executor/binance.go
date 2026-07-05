@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/golang-lib/middleware/httpclient"
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
 )
@@ -79,7 +79,7 @@ type binanceTradeResponse struct {
 	Commission string `json:"commission"`
 }
 
-func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta accountmeta.Meta) (OrderResult, error) {
+func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
 	side, positionSide, err := normalizeBinanceOrderSide(req.Side, meta.PositionMode)
 	if err != nil {
 		return failed(req, err.Error()), nil
@@ -236,7 +236,7 @@ func validateBinanceFuturesGoodTillDate(goodTillDate *time.Time, now time.Time) 
 	return nil
 }
 
-func (e *BinanceExecutor) Resolve(ctx context.Context, req RecoveryRequest, meta accountmeta.Meta) (OrderResult, error) {
+func (e *BinanceExecutor) Resolve(ctx context.Context, req RecoveryRequest, meta portfoliometa.Meta) (OrderResult, error) {
 	params := url.Values{}
 	params.Set("symbol", strings.ToUpper(req.Symbol))
 	if strings.TrimSpace(req.ClientOrderID) != "" {
@@ -270,7 +270,7 @@ func (e *BinanceExecutor) Resolve(ctx context.Context, req RecoveryRequest, meta
 		return OrderResult{}, fmt.Errorf("binance error %d: %s", orderResp.Code, orderResp.Msg)
 	}
 	return e.orderResultFromResponse(ctx, orderResp, OrderRequest{
-		AccountID:     req.AccountID,
+		PortfolioID:     req.PortfolioID,
 		Symbol:        req.Symbol,
 		ClientOrderID: req.ClientOrderID,
 	}, meta)
@@ -325,7 +325,7 @@ func failed(req OrderRequest, msg string) OrderResult {
 	}
 }
 
-func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp binanceOrderResponse, req OrderRequest, meta accountmeta.Meta) (OrderResult, error) {
+func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp binanceOrderResponse, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
 	fillPrice, err := strconv.ParseFloat(orderResp.AvgPrice, 64)
 	if err != nil || fillPrice == 0 {
 		fillPrice = req.MarkPrice
@@ -393,7 +393,7 @@ func (e *BinanceExecutor) queryTradesUntilComplete(
 	symbol string,
 	orderID int64,
 	executedQty float64,
-	meta accountmeta.Meta,
+	meta portfoliometa.Meta,
 ) ([]FillResult, error) {
 	attempts, delay := e.tradeLookupRetry()
 	var lastErr error
@@ -445,7 +445,7 @@ func totalFillQty(fills []FillResult) float64 {
 	return total
 }
 
-func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderID int64, meta accountmeta.Meta) ([]FillResult, error) {
+func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderID int64, meta portfoliometa.Meta) ([]FillResult, error) {
 	if orderID == 0 {
 		return nil, nil
 	}
@@ -488,7 +488,7 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 	return out, nil
 }
 
-func (e *BinanceExecutor) signedRequest(ctx context.Context, method, path string, params url.Values, meta accountmeta.Meta) ([]byte, int, error) {
+func (e *BinanceExecutor) signedRequest(ctx context.Context, method, path string, params url.Values, meta portfoliometa.Meta) ([]byte, int, error) {
 	sig := sign(params.Encode(), meta.APISecret)
 	params.Set("signature", sig)
 

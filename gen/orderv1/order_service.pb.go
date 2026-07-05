@@ -24,7 +24,7 @@ const (
 
 type PlaceOrderRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     int64                  `protobuf:"varint,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId   int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol        string                 `protobuf:"bytes,2,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side          string                 `protobuf:"bytes,3,opt,name=side,proto3" json:"side,omitempty"` // "BUY" / "SELL"; direction belongs in position_side
 	Qty           float64                `protobuf:"fixed64,4,opt,name=qty,proto3" json:"qty,omitempty"`
@@ -76,9 +76,9 @@ func (*PlaceOrderRequest) Descriptor() ([]byte, []int) {
 	return file_order_service_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *PlaceOrderRequest) GetAccountId() int64 {
+func (x *PlaceOrderRequest) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -296,7 +296,7 @@ func (x *PlaceOrderResponse) GetClientOrderId() string {
 
 type ResolveOrderAttemptRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     int64                  `protobuf:"varint,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId   int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	IntentId      string                 `protobuf:"bytes,2,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
 	AttemptId     string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	ClientOrderId string                 `protobuf:"bytes,4,opt,name=client_order_id,json=clientOrderId,proto3" json:"client_order_id,omitempty"`
@@ -334,9 +334,9 @@ func (*ResolveOrderAttemptRequest) Descriptor() ([]byte, []int) {
 	return file_order_service_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *ResolveOrderAttemptRequest) GetAccountId() int64 {
+func (x *ResolveOrderAttemptRequest) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -456,11 +456,11 @@ func (x *ResolveOrderAttemptResponse) GetClientOrderId() string {
 
 type QueryOrderIntentsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     int64                  `protobuf:"varint,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`    // 可选: 0 且 session_id 为空时表示 "user_id 下全部账号"
-	StrategyId    int64                  `protobuf:"varint,2,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"` // 可选，0 = 不过滤
-	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`                             // 默认 100
-	SessionId     string                 `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`     // 可选，非空时按 session_id 过滤
-	Offset        int32                  `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`                           // 可选，默认 0
+	PortfolioId   int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"` // 可选: 0 且 session_id 为空时表示 "user_id 下全部账号"
+	StrategyId    int64                  `protobuf:"varint,2,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`    // 可选，0 = 不过滤
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`                                // 默认 100
+	SessionId     string                 `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`        // 可选，非空时按 session_id 过滤
+	Offset        int32                  `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`                              // 可选，默认 0
 	UserId        int64                  `protobuf:"varint,100,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -496,9 +496,9 @@ func (*QueryOrderIntentsRequest) Descriptor() ([]byte, []int) {
 	return file_order_service_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *QueryOrderIntentsRequest) GetAccountId() int64 {
+func (x *QueryOrderIntentsRequest) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -594,7 +594,7 @@ type OrderIntentEntry struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Time           *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
 	IntentId       string                 `protobuf:"bytes,2,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
-	AccountId      int64                  `protobuf:"varint,3,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId    int64                  `protobuf:"varint,3,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol         string                 `protobuf:"bytes,4,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side           string                 `protobuf:"bytes,5,opt,name=side,proto3" json:"side,omitempty"`
 	RequestedQty   float64                `protobuf:"fixed64,6,opt,name=requested_qty,json=requestedQty,proto3" json:"requested_qty,omitempty"`
@@ -660,9 +660,9 @@ func (x *OrderIntentEntry) GetIntentId() string {
 	return ""
 }
 
-func (x *OrderIntentEntry) GetAccountId() int64 {
+func (x *OrderIntentEntry) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -788,12 +788,12 @@ func (x *OrderIntentEntry) GetReduceOnly() bool {
 
 type QueryOrderAttemptsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     int64                  `protobuf:"varint,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`    // 可选: 0 且 session_id 为空时表示 "user_id 下全部账号"
-	StrategyId    int64                  `protobuf:"varint,2,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"` // 可选，0 = 不过滤
-	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`                             // 默认 100
-	SessionId     string                 `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`     // 可选，非空时按 session_id 过滤
-	Offset        int32                  `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`                           // 可选，默认 0
-	IntentId      string                 `protobuf:"bytes,6,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`        // 可选，非空时只返回属于该 intent 的 attempts
+	PortfolioId   int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"` // 可选: 0 且 session_id 为空时表示 "user_id 下全部账号"
+	StrategyId    int64                  `protobuf:"varint,2,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`    // 可选，0 = 不过滤
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`                                // 默认 100
+	SessionId     string                 `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`        // 可选，非空时按 session_id 过滤
+	Offset        int32                  `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`                              // 可选，默认 0
+	IntentId      string                 `protobuf:"bytes,6,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`           // 可选，非空时只返回属于该 intent 的 attempts
 	UserId        int64                  `protobuf:"varint,100,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -829,9 +829,9 @@ func (*QueryOrderAttemptsRequest) Descriptor() ([]byte, []int) {
 	return file_order_service_proto_rawDescGZIP(), []int{7}
 }
 
-func (x *QueryOrderAttemptsRequest) GetAccountId() int64 {
+func (x *QueryOrderAttemptsRequest) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -932,7 +932,7 @@ func (x *QueryOrderAttemptsResponse) GetTotal() int64 {
 
 type QueryOrdersRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     int64                  `protobuf:"varint,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId   int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	StrategyId    int64                  `protobuf:"varint,2,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
 	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	SessionId     string                 `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -974,9 +974,9 @@ func (*QueryOrdersRequest) Descriptor() ([]byte, []int) {
 	return file_order_service_proto_rawDescGZIP(), []int{9}
 }
 
-func (x *QueryOrdersRequest) GetAccountId() int64 {
+func (x *QueryOrdersRequest) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -1084,7 +1084,7 @@ func (x *QueryOrdersResponse) GetTotal() int64 {
 
 type QueryOrderFillsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	AccountId     int64                  `protobuf:"varint,1,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId   int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	StrategyId    int64                  `protobuf:"varint,2,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
 	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	SessionId     string                 `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -1127,9 +1127,9 @@ func (*QueryOrderFillsRequest) Descriptor() ([]byte, []int) {
 	return file_order_service_proto_rawDescGZIP(), []int{11}
 }
 
-func (x *QueryOrderFillsRequest) GetAccountId() int64 {
+func (x *QueryOrderFillsRequest) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -1249,7 +1249,7 @@ type OrderAttemptEntry struct {
 	IntentId        string                 `protobuf:"bytes,3,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
 	OrderId         string                 `protobuf:"bytes,4,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
 	ExchangeOrderId string                 `protobuf:"bytes,5,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
-	AccountId       int64                  `protobuf:"varint,6,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId     int64                  `protobuf:"varint,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol          string                 `protobuf:"bytes,7,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side            string                 `protobuf:"bytes,8,opt,name=side,proto3" json:"side,omitempty"`
 	RequestedQty    float64                `protobuf:"fixed64,9,opt,name=requested_qty,json=requestedQty,proto3" json:"requested_qty,omitempty"`
@@ -1340,9 +1340,9 @@ func (x *OrderAttemptEntry) GetExchangeOrderId() string {
 	return ""
 }
 
-func (x *OrderAttemptEntry) GetAccountId() int64 {
+func (x *OrderAttemptEntry) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -1502,7 +1502,7 @@ type ExchangeOrderEntry struct {
 	ClientOrderId      string                 `protobuf:"bytes,20,opt,name=client_order_id,json=clientOrderId,proto3" json:"client_order_id,omitempty"`
 	AttemptId          string                 `protobuf:"bytes,4,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	IntentId           string                 `protobuf:"bytes,5,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
-	AccountId          int64                  `protobuf:"varint,6,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId        int64                  `protobuf:"varint,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol             string                 `protobuf:"bytes,7,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side               string                 `protobuf:"bytes,8,opt,name=side,proto3" json:"side,omitempty"`
 	OrigQty            float64                `protobuf:"fixed64,9,opt,name=orig_qty,json=origQty,proto3" json:"orig_qty,omitempty"`
@@ -1603,9 +1603,9 @@ func (x *ExchangeOrderEntry) GetIntentId() string {
 	return ""
 }
 
-func (x *ExchangeOrderEntry) GetAccountId() int64 {
+func (x *ExchangeOrderEntry) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -1787,7 +1787,7 @@ type OrderFillEntry struct {
 	ExchangeOrderId string                 `protobuf:"bytes,5,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
 	AttemptId       string                 `protobuf:"bytes,6,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
 	IntentId        string                 `protobuf:"bytes,7,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
-	AccountId       int64                  `protobuf:"varint,8,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId     int64                  `protobuf:"varint,8,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol          string                 `protobuf:"bytes,9,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side            string                 `protobuf:"bytes,10,opt,name=side,proto3" json:"side,omitempty"`
 	Qty             float64                `protobuf:"fixed64,11,opt,name=qty,proto3" json:"qty,omitempty"`
@@ -1884,9 +1884,9 @@ func (x *OrderFillEntry) GetIntentId() string {
 	return ""
 }
 
-func (x *OrderFillEntry) GetAccountId() int64 {
+func (x *OrderFillEntry) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -2090,7 +2090,7 @@ type OrderLifecycleEventEntry struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	EventId         int64                  `protobuf:"varint,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
 	SessionId       string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	AccountId       int64                  `protobuf:"varint,3,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	PortfolioId     int64                  `protobuf:"varint,3,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	VenueId         int64                  `protobuf:"varint,4,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
 	IntentId        string                 `protobuf:"bytes,5,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
 	AttemptId       string                 `protobuf:"bytes,6,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
@@ -2157,9 +2157,9 @@ func (x *OrderLifecycleEventEntry) GetSessionId() string {
 	return ""
 }
 
-func (x *OrderLifecycleEventEntry) GetAccountId() int64 {
+func (x *OrderLifecycleEventEntry) GetPortfolioId() int64 {
 	if x != nil {
-		return x.AccountId
+		return x.PortfolioId
 	}
 	return 0
 }
@@ -2510,10 +2510,9 @@ var File_order_service_proto protoreflect.FileDescriptor
 
 const file_order_service_proto_rawDesc = "" +
 	"\n" +
-	"\x13order_service.proto\x12\border.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xea\x04\n" +
-	"\x11PlaceOrderRequest\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x01 \x01(\x03R\taccountId\x12\x16\n" +
+	"\x13order_service.proto\x12\border.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xee\x04\n" +
+	"\x11PlaceOrderRequest\x12!\n" +
+	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x12\n" +
 	"\x04side\x18\x03 \x01(\tR\x04side\x12\x10\n" +
 	"\x03qty\x18\x04 \x01(\x01R\x03qty\x12\x19\n" +
@@ -2548,10 +2547,9 @@ const file_order_service_proto_rawDesc = "" +
 	"\x05order\x18\x05 \x01(\v2\x1c.order.v1.ExchangeOrderEntryR\x05order\x129\n" +
 	"\vfill_deltas\x18\x06 \x03(\v2\x18.order.v1.OrderFillEntryR\n" +
 	"fillDeltas\x12&\n" +
-	"\x0fclient_order_id\x18\a \x01(\tR\rclientOrderId\"\x9f\x01\n" +
-	"\x1aResolveOrderAttemptRequest\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x01 \x01(\x03R\taccountId\x12\x1b\n" +
+	"\x0fclient_order_id\x18\a \x01(\tR\rclientOrderId\"\xa3\x01\n" +
+	"\x1aResolveOrderAttemptRequest\x12!\n" +
+	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x1b\n" +
 	"\tintent_id\x18\x02 \x01(\tR\bintentId\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12&\n" +
@@ -2565,10 +2563,9 @@ const file_order_service_proto_rawDesc = "" +
 	"\x05order\x18\x05 \x01(\v2\x1c.order.v1.ExchangeOrderEntryR\x05order\x129\n" +
 	"\vfill_deltas\x18\x06 \x03(\v2\x18.order.v1.OrderFillEntryR\n" +
 	"fillDeltas\x12&\n" +
-	"\x0fclient_order_id\x18\a \x01(\tR\rclientOrderId\"\xc0\x01\n" +
-	"\x18QueryOrderIntentsRequest\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x01 \x01(\x03R\taccountId\x12\x1f\n" +
+	"\x0fclient_order_id\x18\a \x01(\tR\rclientOrderId\"\xc4\x01\n" +
+	"\x18QueryOrderIntentsRequest\x12!\n" +
+	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x1f\n" +
 	"\vstrategy_id\x18\x02 \x01(\x03R\n" +
 	"strategyId\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x1d\n" +
@@ -2578,12 +2575,11 @@ const file_order_service_proto_rawDesc = "" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"g\n" +
 	"\x19QueryOrderIntentsResponse\x124\n" +
 	"\aintents\x18\x01 \x03(\v2\x1a.order.v1.OrderIntentEntryR\aintents\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\xae\x05\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\xb2\x05\n" +
 	"\x10OrderIntentEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x1b\n" +
-	"\tintent_id\x18\x02 \x01(\tR\bintentId\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x03 \x01(\x03R\taccountId\x12\x16\n" +
+	"\tintent_id\x18\x02 \x01(\tR\bintentId\x12!\n" +
+	"\fportfolio_id\x18\x03 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\x04 \x01(\tR\x06symbol\x12\x12\n" +
 	"\x04side\x18\x05 \x01(\tR\x04side\x12#\n" +
 	"\rrequested_qty\x18\x06 \x01(\x01R\frequestedQty\x12'\n" +
@@ -2605,10 +2601,9 @@ const file_order_service_proto_rawDesc = "" +
 	"\tpost_only\x18\x12 \x01(\bR\bpostOnly\x12@\n" +
 	"\x0egood_till_date\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampR\fgoodTillDate\x12\x1f\n" +
 	"\vreduce_only\x18\x14 \x01(\bR\n" +
-	"reduceOnly\"\xde\x01\n" +
-	"\x19QueryOrderAttemptsRequest\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x01 \x01(\x03R\taccountId\x12\x1f\n" +
+	"reduceOnly\"\xe2\x01\n" +
+	"\x19QueryOrderAttemptsRequest\x12!\n" +
+	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x1f\n" +
 	"\vstrategy_id\x18\x02 \x01(\x03R\n" +
 	"strategyId\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x1d\n" +
@@ -2619,10 +2614,9 @@ const file_order_service_proto_rawDesc = "" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"k\n" +
 	"\x1aQueryOrderAttemptsResponse\x127\n" +
 	"\battempts\x18\x01 \x03(\v2\x1b.order.v1.OrderAttemptEntryR\battempts\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\xf6\x01\n" +
-	"\x12QueryOrdersRequest\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x01 \x01(\x03R\taccountId\x12\x1f\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\xfa\x01\n" +
+	"\x12QueryOrdersRequest\x12!\n" +
+	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x1f\n" +
 	"\vstrategy_id\x18\x02 \x01(\x03R\n" +
 	"strategyId\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x1d\n" +
@@ -2635,10 +2629,9 @@ const file_order_service_proto_rawDesc = "" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"a\n" +
 	"\x13QueryOrdersResponse\x124\n" +
 	"\x06orders\x18\x01 \x03(\v2\x1c.order.v1.ExchangeOrderEntryR\x06orders\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\x95\x02\n" +
-	"\x16QueryOrderFillsRequest\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x01 \x01(\x03R\taccountId\x12\x1f\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\x99\x02\n" +
+	"\x16QueryOrderFillsRequest\x12!\n" +
+	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x1f\n" +
 	"\vstrategy_id\x18\x02 \x01(\x03R\n" +
 	"strategyId\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x1d\n" +
@@ -2652,16 +2645,15 @@ const file_order_service_proto_rawDesc = "" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"_\n" +
 	"\x17QueryOrderFillsResponse\x12.\n" +
 	"\x05fills\x18\x01 \x03(\v2\x18.order.v1.OrderFillEntryR\x05fills\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\xad\a\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\xb1\a\n" +
 	"\x11OrderAttemptEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12\x1b\n" +
 	"\tintent_id\x18\x03 \x01(\tR\bintentId\x12\x19\n" +
 	"\border_id\x18\x04 \x01(\tR\aorderId\x12*\n" +
-	"\x11exchange_order_id\x18\x05 \x01(\tR\x0fexchangeOrderId\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x06 \x01(\x03R\taccountId\x12\x16\n" +
+	"\x11exchange_order_id\x18\x05 \x01(\tR\x0fexchangeOrderId\x12!\n" +
+	"\fportfolio_id\x18\x06 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\a \x01(\tR\x06symbol\x12\x12\n" +
 	"\x04side\x18\b \x01(\tR\x04side\x12#\n" +
 	"\rrequested_qty\x18\t \x01(\x01R\frequestedQty\x12'\n" +
@@ -2688,7 +2680,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\tpost_only\x18\x19 \x01(\bR\bpostOnly\x12@\n" +
 	"\x0egood_till_date\x18\x1a \x01(\v2\x1a.google.protobuf.TimestampR\fgoodTillDate\x12\x1f\n" +
 	"\vreduce_only\x18\x1b \x01(\bR\n" +
-	"reduceOnly\"\x8e\t\n" +
+	"reduceOnly\"\x92\t\n" +
 	"\x12ExchangeOrderEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x19\n" +
 	"\border_id\x18\x02 \x01(\tR\aorderId\x12*\n" +
@@ -2696,9 +2688,8 @@ const file_order_service_proto_rawDesc = "" +
 	"\x0fclient_order_id\x18\x14 \x01(\tR\rclientOrderId\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x04 \x01(\tR\tattemptId\x12\x1b\n" +
-	"\tintent_id\x18\x05 \x01(\tR\bintentId\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x06 \x01(\x03R\taccountId\x12\x16\n" +
+	"\tintent_id\x18\x05 \x01(\tR\bintentId\x12!\n" +
+	"\fportfolio_id\x18\x06 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\a \x01(\tR\x06symbol\x12\x12\n" +
 	"\x04side\x18\b \x01(\tR\x04side\x12\x19\n" +
 	"\borig_qty\x18\t \x01(\x01R\aorigQty\x12!\n" +
@@ -2726,7 +2717,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\rnext_check_at\x18\x1c \x01(\v2\x1a.google.protobuf.TimestampR\vnextCheckAt\x12L\n" +
 	"\x14recovery_deadline_at\x18\x1d \x01(\v2\x1a.google.protobuf.TimestampR\x12recoveryDeadlineAt\x12.\n" +
 	"\x13last_recovery_error\x18\x1e \x01(\tR\x11lastRecoveryError\x12B\n" +
-	"\x0fforce_closed_at\x18\x1f \x01(\v2\x1a.google.protobuf.TimestampR\rforceClosedAt\"\x84\x05\n" +
+	"\x0fforce_closed_at\x18\x1f \x01(\v2\x1a.google.protobuf.TimestampR\rforceClosedAt\"\x88\x05\n" +
 	"\x0eOrderFillEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x17\n" +
 	"\afill_id\x18\x02 \x01(\tR\x06fillId\x12*\n" +
@@ -2735,9 +2726,8 @@ const file_order_service_proto_rawDesc = "" +
 	"\x11exchange_order_id\x18\x05 \x01(\tR\x0fexchangeOrderId\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x06 \x01(\tR\tattemptId\x12\x1b\n" +
-	"\tintent_id\x18\a \x01(\tR\bintentId\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\b \x01(\x03R\taccountId\x12\x16\n" +
+	"\tintent_id\x18\a \x01(\tR\bintentId\x12!\n" +
+	"\fportfolio_id\x18\b \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\t \x01(\tR\x06symbol\x12\x12\n" +
 	"\x04side\x18\n" +
 	" \x01(\tR\x04side\x12\x10\n" +
@@ -2761,13 +2751,12 @@ const file_order_service_proto_rawDesc = "" +
 	"\x0eafter_event_id\x18\x02 \x01(\x03R\fafterEventId\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\"^\n" +
 	" ListOrderLifecycleEventsResponse\x12:\n" +
-	"\x06events\x18\x01 \x03(\v2\".order.v1.OrderLifecycleEventEntryR\x06events\"\x9e\x06\n" +
+	"\x06events\x18\x01 \x03(\v2\".order.v1.OrderLifecycleEventEntryR\x06events\"\xa2\x06\n" +
 	"\x18OrderLifecycleEventEntry\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\x03R\aeventId\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1d\n" +
-	"\n" +
-	"account_id\x18\x03 \x01(\x03R\taccountId\x12\x19\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12!\n" +
+	"\fportfolio_id\x18\x03 \x01(\x03R\vportfolioId\x12\x19\n" +
 	"\bvenue_id\x18\x04 \x01(\x03R\avenueId\x12\x1b\n" +
 	"\tintent_id\x18\x05 \x01(\tR\bintentId\x12\x1d\n" +
 	"\n" +

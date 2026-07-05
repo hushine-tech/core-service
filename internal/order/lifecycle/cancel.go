@@ -7,7 +7,7 @@ import (
 
 type CancelTarget struct {
 	SessionID       string
-	AccountID       int64
+	PortfolioID       int64
 	VenueID         int64
 	OrderID         string
 	ExchangeOrderID string

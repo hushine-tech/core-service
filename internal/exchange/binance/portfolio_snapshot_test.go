@@ -15,15 +15,15 @@ type recordingSymbolAwareOnlineInfoFetcher struct {
 	symbolsCalls int
 }
 
-func (f *recordingSymbolAwareOnlineInfoFetcher) FetchOnlineAccountInfo(_ context.Context, _ domain.Account) (domain.OnlineAccountInfo, error) {
+func (f *recordingSymbolAwareOnlineInfoFetcher) FetchOnlinePortfolioInfo(_ context.Context, _ domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
 	f.legacyCalls++
-	return domain.OnlineAccountInfo{UpdatedAt: time.Unix(100, 0).UTC()}, nil
+	return domain.OnlinePortfolioInfo{UpdatedAt: time.Unix(100, 0).UTC()}, nil
 }
 
-func (f *recordingSymbolAwareOnlineInfoFetcher) FetchOnlineAccountInfoForSymbols(_ context.Context, _ domain.Account, symbols []string) (domain.OnlineAccountInfo, error) {
+func (f *recordingSymbolAwareOnlineInfoFetcher) FetchOnlinePortfolioInfoForSymbols(_ context.Context, _ domain.Portfolio, symbols []string) (domain.OnlinePortfolioInfo, error) {
 	f.symbolsCalls++
 	f.symbols = append([]string(nil), symbols...)
-	return domain.OnlineAccountInfo{UpdatedAt: time.Unix(100, 0).UTC()}, nil
+	return domain.OnlinePortfolioInfo{UpdatedAt: time.Unix(100, 0).UTC()}, nil
 }
 
 func TestPortfolioSnapshotReaderForwardsRequestedMetadataSymbols(t *testing.T) {
@@ -35,7 +35,7 @@ func TestPortfolioSnapshotReaderForwardsRequestedMetadataSymbols(t *testing.T) {
 
 	_, err := reader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
 		UserID:    7,
-		AccountID: 11,
+		PortfolioID: 11,
 		VenueID:   22,
 		Credential: adapter.ParsedCredential{Metadata: map[string]string{
 			"api_key":    "key",

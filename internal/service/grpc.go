@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hushine-tech/core-service/gen/accountv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/catalog"
 	"github.com/hushine-tech/core-service/internal/credential"
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -44,8 +44,8 @@ const (
 	sessionTypeDemo       = "demo"
 )
 
-type AccountGRPCService struct {
-	accountv1.UnimplementedAccountServiceServer
+type PortfolioGRPCService struct {
+	portfoliov1.UnimplementedPortfolioServiceServer
 	repo       repository.Repository
 	router     *exchange.AdapterRouter
 	symbols    *catalog.Catalog
@@ -55,28 +55,28 @@ type AccountGRPCService struct {
 	registry   *adapter.Registry
 }
 
-type AccountServiceOption func(*AccountGRPCService)
+type PortfolioServiceOption func(*PortfolioGRPCService)
 
-func WithCredentialManager(manager *credential.Manager) AccountServiceOption {
-	return func(s *AccountGRPCService) {
+func WithCredentialManager(manager *credential.Manager) PortfolioServiceOption {
+	return func(s *PortfolioGRPCService) {
 		s.creds = manager
 	}
 }
 
-func WithExchangeRegistry(registry *adapter.Registry) AccountServiceOption {
-	return func(s *AccountGRPCService) {
+func WithExchangeRegistry(registry *adapter.Registry) PortfolioServiceOption {
+	return func(s *PortfolioGRPCService) {
 		s.registry = registry
 	}
 }
 
-func NewAccountGRPCService(
+func NewPortfolioGRPCService(
 	repo repository.Repository,
 	router *exchange.AdapterRouter,
 	symbols *catalog.Catalog,
 	reconciler *reconciliation.Service,
 	opts ...any,
-) *AccountGRPCService {
-	svc := &AccountGRPCService{
+) *PortfolioGRPCService {
+	svc := &PortfolioGRPCService{
 		repo:       repo,
 		router:     router,
 		symbols:    symbols,
@@ -86,7 +86,7 @@ func NewAccountGRPCService(
 		switch v := opt.(type) {
 		case *notification.Service:
 			svc.notifier = v
-		case AccountServiceOption:
+		case PortfolioServiceOption:
 			v(svc)
 		}
 	}
@@ -202,68 +202,82 @@ func apiSecretFromCredentialJSON(raw string) (string, error) {
 	return "", status.Error(codes.FailedPrecondition, "venue credential missing api_secret")
 }
 
-func (s *AccountGRPCService) accountForExchangeFetch(ctx context.Context, account domain.Account) (domain.Account, error) {
-	if environmentFromAccount(account) == domain.EnvironmentBacktest {
-		return account, nil
+func isVenueExchangeCredentialError(err error) bool {
+	if err == nil {
+		return false
 	}
-	meta, err := s.repo.ResolveVenueRouteMeta(ctx, account.AccountID, domain.ExchangeBinance, domain.MarketPerpetualFutures)
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, `"code":-2015`) ||
+		strings.Contains(msg, `"code":-1022`) ||
+		strings.Contains(msg, "invalid api-key") ||
+		strings.Contains(msg, "invalid api key") ||
+		strings.Contains(msg, "api-key format invalid") ||
+		strings.Contains(msg, "ip, or permissions") ||
+		strings.Contains(msg, "signature for this request is not valid")
+}
+
+func (s *PortfolioGRPCService) portfolioForExchangeFetch(ctx context.Context, portfolio domain.Portfolio) (domain.Portfolio, error) {
+	if environmentFromPortfolio(portfolio) == domain.EnvironmentBacktest {
+		return portfolio, nil
+	}
+	meta, err := s.repo.ResolveVenueRouteMeta(ctx, portfolio.PortfolioID, domain.ExchangeBinance, domain.MarketPerpetualFutures)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return domain.Account{}, status.Error(codes.FailedPrecondition, "no active binance perpetual_futures venue for account")
+			return domain.Portfolio{}, status.Error(codes.FailedPrecondition, "no active binance perpetual_futures venue for portfolio")
 		}
-		return domain.Account{}, mapRepoErr(err)
+		return domain.Portfolio{}, mapRepoErr(err)
 	}
 	if s.creds == nil {
-		return domain.Account{}, status.Error(codes.FailedPrecondition, "credential manager is not configured")
+		return domain.Portfolio{}, status.Error(codes.FailedPrecondition, "credential manager is not configured")
 	}
 	if strings.TrimSpace(meta.CredentialInfo) == "" {
-		return domain.Account{}, status.Error(codes.FailedPrecondition, "venue credential is missing")
+		return domain.Portfolio{}, status.Error(codes.FailedPrecondition, "venue credential is missing")
 	}
 	credentialJSON, err := s.creds.Decrypt(meta.CredentialInfo)
 	if err != nil {
-		return domain.Account{}, status.Errorf(codes.FailedPrecondition, "decrypt venue credential: %v", err)
+		return domain.Portfolio{}, status.Errorf(codes.FailedPrecondition, "decrypt venue credential: %v", err)
 	}
 	apiSecret, err := apiSecretFromCredentialJSON(credentialJSON)
 	if err != nil {
-		return domain.Account{}, err
+		return domain.Portfolio{}, err
 	}
-	account.UserID = meta.UserID
-	account.Environment = meta.Environment
-	account.APIKey = meta.APIKey
-	account.APISecret = apiSecret
-	account.MarginMode = marginModeText(meta.MarginMode)
-	account.PositionMode = positionModeText(meta.PositionMode)
-	account.DefaultFeeRate = meta.DefaultFeeRate
-	account.SlippageBps = meta.SlippageBps
-	return account, nil
+	portfolio.UserID = meta.UserID
+	portfolio.Environment = meta.Environment
+	portfolio.APIKey = meta.APIKey
+	portfolio.APISecret = apiSecret
+	portfolio.MarginMode = marginModeText(meta.MarginMode)
+	portfolio.PositionMode = positionModeText(meta.PositionMode)
+	portfolio.DefaultFeeRate = meta.DefaultFeeRate
+	portfolio.SlippageBps = meta.SlippageBps
+	return portfolio, nil
 }
 
-func (s *AccountGRPCService) ensureVenueCanAttachAccount(ctx context.Context, userID int64, accountID int64, env domain.Environment) error {
-	if accountID == 0 {
+func (s *PortfolioGRPCService) ensureVenueCanAttachPortfolio(ctx context.Context, userID int64, portfolioID int64, env domain.Environment) error {
+	if portfolioID == 0 {
 		return nil
 	}
-	account, err := s.repo.GetAccount(ctx, accountID, userID)
+	portfolio, err := s.repo.GetPortfolio(ctx, portfolioID, userID)
 	if err != nil {
 		return mapRepoErr(err)
 	}
-	if account.Status != 0 && account.Status != domain.AccountStatusActive {
-		return status.Error(codes.FailedPrecondition, "account is not active")
+	if portfolio.Status != 0 && portfolio.Status != domain.PortfolioStatusActive {
+		return status.Error(codes.FailedPrecondition, "portfolio is not active")
 	}
-	if environmentFromAccount(account) != env {
-		return status.Error(codes.FailedPrecondition, "venue environment does not match account environment")
+	if environmentFromPortfolio(portfolio) != env {
+		return status.Error(codes.FailedPrecondition, "venue environment does not match portfolio environment")
 	}
-	if n, err := s.repo.CountActiveSessionsForAccount(ctx, userID, accountID); err != nil {
+	if n, err := s.repo.CountActiveSessionsForPortfolio(ctx, userID, portfolioID); err != nil {
 		return mapRepoErr(err)
 	} else if n > 0 {
-		return status.Error(codes.FailedPrecondition, "account has active sessions")
+		return status.Error(codes.FailedPrecondition, "portfolio has active sessions")
 	}
 	return nil
 }
 
-func environmentFromAccount(account domain.Account) domain.Environment {
-	switch account.Environment {
+func environmentFromPortfolio(portfolio domain.Portfolio) domain.Environment {
+	switch portfolio.Environment {
 	case domain.EnvironmentDemo, domain.EnvironmentLive:
-		return account.Environment
+		return portfolio.Environment
 	default:
 		return domain.EnvironmentBacktest
 	}
@@ -282,10 +296,10 @@ func sameSessionStatus(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
 
-func (s *AccountGRPCService) requireActiveSessionForAccount(
+func (s *PortfolioGRPCService) requireActiveSessionForPortfolio(
 	ctx context.Context,
 	sessionID string,
-	accountID int64,
+	portfolioID int64,
 	strategyID int64,
 	userID int64,
 	allowTerminal bool,
@@ -301,8 +315,8 @@ func (s *AccountGRPCService) requireActiveSessionForAccount(
 		}
 		return status.Errorf(codes.Unavailable, "get session: %v", err)
 	}
-	if sess.AccountID != accountID {
-		return status.Error(codes.PermissionDenied, "session account_id does not match wallet update account_id")
+	if sess.PortfolioID != portfolioID {
+		return status.Error(codes.PermissionDenied, "session portfolio_id does not match wallet update portfolio_id")
 	}
 	if strategyID != 0 && sess.StrategyID != strategyID {
 		return status.Error(codes.PermissionDenied, "session strategy_id does not match wallet update strategy_id")
@@ -324,8 +338,8 @@ func validateUsername(username string) error {
 	return nil
 }
 
-func toProtoUser(user domain.User) *accountv1.User {
-	return &accountv1.User{
+func toProtoUser(user domain.User) *portfoliov1.User {
+	return &portfoliov1.User{
 		Id:        user.ID,
 		Username:  user.Username,
 		CreatedAt: timestamppb.New(user.CreatedAt),
@@ -341,7 +355,7 @@ func isDuplicateErr(err error) bool {
 	return strings.Contains(msg, "duplicate") || strings.Contains(msg, "unique")
 }
 
-func (s *AccountGRPCService) CreateUser(ctx context.Context, req *accountv1.CreateUserRequest) (*accountv1.CreateUserResponse, error) {
+func (s *PortfolioGRPCService) CreateUser(ctx context.Context, req *portfoliov1.CreateUserRequest) (*portfoliov1.CreateUserResponse, error) {
 	username := normalizeUsername(req.GetUsername())
 	if err := validateUsername(username); err != nil {
 		return nil, err
@@ -366,10 +380,10 @@ func (s *AccountGRPCService) CreateUser(ctx context.Context, req *accountv1.Crea
 		}
 		return nil, status.Errorf(codes.Internal, "create user: %v", err)
 	}
-	return &accountv1.CreateUserResponse{User: toProtoUser(user)}, nil
+	return &portfoliov1.CreateUserResponse{User: toProtoUser(user)}, nil
 }
 
-func (s *AccountGRPCService) VerifyUserPassword(ctx context.Context, req *accountv1.VerifyUserPasswordRequest) (*accountv1.VerifyUserPasswordResponse, error) {
+func (s *PortfolioGRPCService) VerifyUserPassword(ctx context.Context, req *portfoliov1.VerifyUserPasswordRequest) (*portfoliov1.VerifyUserPasswordResponse, error) {
 	username := normalizeUsername(req.GetUsername())
 	if err := validateUsername(username); err != nil {
 		return nil, err
@@ -381,19 +395,19 @@ func (s *AccountGRPCService) VerifyUserPassword(ctx context.Context, req *accoun
 	user, err := s.repo.GetUserByUsername(ctx, username)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return &accountv1.VerifyUserPasswordResponse{Valid: false}, nil
+			return &portfoliov1.VerifyUserPasswordResponse{Valid: false}, nil
 		}
 		return nil, status.Errorf(codes.Unavailable, "lookup user: %v", err)
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.GetPassword())); err != nil {
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-			return &accountv1.VerifyUserPasswordResponse{Valid: false}, nil
+			return &portfoliov1.VerifyUserPasswordResponse{Valid: false}, nil
 		}
 		return nil, status.Errorf(codes.Internal, "verify password: %v", err)
 	}
 
-	return &accountv1.VerifyUserPasswordResponse{
+	return &portfoliov1.VerifyUserPasswordResponse{
 		User:  toProtoUser(user),
 		Valid: true,
 	}, nil
@@ -401,7 +415,7 @@ func (s *AccountGRPCService) VerifyUserPassword(ctx context.Context, req *accoun
 
 // GetUser fetches a user by id. Used by control-panel-service to read
 // users.plan_code during runtime quota / route resolution.
-func (s *AccountGRPCService) GetUser(ctx context.Context, req *accountv1.GetUserRequest) (*accountv1.GetUserResponse, error) {
+func (s *PortfolioGRPCService) GetUser(ctx context.Context, req *portfoliov1.GetUserRequest) (*portfoliov1.GetUserResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -412,17 +426,17 @@ func (s *AccountGRPCService) GetUser(ctx context.Context, req *accountv1.GetUser
 		}
 		return nil, status.Errorf(codes.Unavailable, "get user: %v", err)
 	}
-	return &accountv1.GetUserResponse{User: toProtoUser(user)}, nil
+	return &portfoliov1.GetUserResponse{User: toProtoUser(user)}, nil
 }
 
-func (s *AccountGRPCService) requireNotifier() (*notification.Service, error) {
+func (s *PortfolioGRPCService) requireNotifier() (*notification.Service, error) {
 	if s.notifier == nil {
 		return nil, status.Error(codes.FailedPrecondition, "notification service is not configured")
 	}
 	return s.notifier, nil
 }
 
-func (s *AccountGRPCService) GetNotificationSettings(ctx context.Context, req *accountv1.GetNotificationSettingsRequest) (*accountv1.GetNotificationSettingsResponse, error) {
+func (s *PortfolioGRPCService) GetNotificationSettings(ctx context.Context, req *portfoliov1.GetNotificationSettingsRequest) (*portfoliov1.GetNotificationSettingsResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -437,7 +451,7 @@ func (s *AccountGRPCService) GetNotificationSettings(ctx context.Context, req *a
 	return toProtoNotificationSettings(notifier, settings, plan, channel), nil
 }
 
-func (s *AccountGRPCService) UpdateNotificationPreferences(ctx context.Context, req *accountv1.UpdateNotificationPreferencesRequest) (*accountv1.UpdateNotificationPreferencesResponse, error) {
+func (s *PortfolioGRPCService) UpdateNotificationPreferences(ctx context.Context, req *portfoliov1.UpdateNotificationPreferencesRequest) (*portfoliov1.UpdateNotificationPreferencesResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -471,10 +485,10 @@ func (s *AccountGRPCService) UpdateNotificationPreferences(ctx context.Context, 
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.UpdateNotificationPreferencesResponse{Settings: toProtoNotificationSettings(notifier, settings, plan, channel)}, nil
+	return &portfoliov1.UpdateNotificationPreferencesResponse{Settings: toProtoNotificationSettings(notifier, settings, plan, channel)}, nil
 }
 
-func (s *AccountGRPCService) CreateNotificationBindCode(ctx context.Context, req *accountv1.CreateNotificationBindCodeRequest) (*accountv1.CreateNotificationBindCodeResponse, error) {
+func (s *PortfolioGRPCService) CreateNotificationBindCode(ctx context.Context, req *portfoliov1.CreateNotificationBindCodeRequest) (*portfoliov1.CreateNotificationBindCodeResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -489,14 +503,14 @@ func (s *AccountGRPCService) CreateNotificationBindCode(ctx context.Context, req
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.CreateNotificationBindCodeResponse{
+	return &portfoliov1.CreateNotificationBindCodeResponse{
 		BindCode:    code,
 		ExpiresAt:   timestamppb.New(expiresAt),
 		BotUsername: notifier.BotUsername(),
 	}, nil
 }
 
-func (s *AccountGRPCService) ConfirmNotificationBinding(ctx context.Context, req *accountv1.ConfirmNotificationBindingRequest) (*accountv1.ConfirmNotificationBindingResponse, error) {
+func (s *PortfolioGRPCService) ConfirmNotificationBinding(ctx context.Context, req *portfoliov1.ConfirmNotificationBindingRequest) (*portfoliov1.ConfirmNotificationBindingResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -507,17 +521,21 @@ func (s *AccountGRPCService) ConfirmNotificationBinding(ctx context.Context, req
 	if err != nil {
 		return nil, err
 	}
-	if _, err := notifier.ConfirmBinding(ctx, req.GetUserId()); err != nil {
+	channel, err := notifier.ConfirmBinding(ctx, req.GetUserId())
+	if err != nil {
 		return nil, mapRepoErr(err)
+	}
+	if channel.Status != domain.NotificationChannelStatusBound {
+		return nil, status.Error(codes.FailedPrecondition, "telegram binding is still pending; send the latest bind code to the bot and retry")
 	}
 	settings, plan, channel, err := notifier.GetSettings(ctx, req.GetUserId())
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.ConfirmNotificationBindingResponse{Settings: toProtoNotificationSettings(notifier, settings, plan, channel)}, nil
+	return &portfoliov1.ConfirmNotificationBindingResponse{Settings: toProtoNotificationSettings(notifier, settings, plan, channel)}, nil
 }
 
-func (s *AccountGRPCService) UnbindNotificationChannel(ctx context.Context, req *accountv1.UnbindNotificationChannelRequest) (*accountv1.UnbindNotificationChannelResponse, error) {
+func (s *PortfolioGRPCService) UnbindNotificationChannel(ctx context.Context, req *portfoliov1.UnbindNotificationChannelRequest) (*portfoliov1.UnbindNotificationChannelResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -535,10 +553,10 @@ func (s *AccountGRPCService) UnbindNotificationChannel(ctx context.Context, req 
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.UnbindNotificationChannelResponse{Settings: toProtoNotificationSettings(notifier, settings, plan, channel)}, nil
+	return &portfoliov1.UnbindNotificationChannelResponse{Settings: toProtoNotificationSettings(notifier, settings, plan, channel)}, nil
 }
 
-func (s *AccountGRPCService) SendTestNotification(ctx context.Context, req *accountv1.SendTestNotificationRequest) (*accountv1.SendTestNotificationResponse, error) {
+func (s *PortfolioGRPCService) SendTestNotification(ctx context.Context, req *portfoliov1.SendTestNotificationRequest) (*portfoliov1.SendTestNotificationResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -553,15 +571,15 @@ func (s *AccountGRPCService) SendTestNotification(ctx context.Context, req *acco
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.SendTestNotificationResponse{
+	return &portfoliov1.SendTestNotificationResponse{
 		Accepted: true,
 		Settings: toProtoNotificationSettings(notifier, settings, plan, channel),
 	}, nil
 }
 
-func toProtoNotificationSettings(notifier *notification.Service, settings domain.NotificationSettings, plan domain.NotificationPlan, channel domain.NotificationChannel) *accountv1.GetNotificationSettingsResponse {
-	return &accountv1.GetNotificationSettingsResponse{
-		Preferences: &accountv1.NotificationPreferences{
+func toProtoNotificationSettings(notifier *notification.Service, settings domain.NotificationSettings, plan domain.NotificationPlan, channel domain.NotificationChannel) *portfoliov1.GetNotificationSettingsResponse {
+	return &portfoliov1.GetNotificationSettingsResponse{
+		Preferences: &portfoliov1.NotificationPreferences{
 			Enabled:         &settings.Enabled,
 			SystemEnabled:   settings.SystemEnabled,
 			StrategyEnabled: settings.StrategyEnabled,
@@ -573,8 +591,8 @@ func toProtoNotificationSettings(notifier *notification.Service, settings domain
 	}
 }
 
-func toProtoNotificationPlan(plan domain.NotificationPlan) *accountv1.NotificationPlan {
-	return &accountv1.NotificationPlan{
+func toProtoNotificationPlan(plan domain.NotificationPlan) *portfoliov1.NotificationPlan {
+	return &portfoliov1.NotificationPlan{
 		PlanCode:                 plan.PlanCode,
 		NotificationEnabled:      plan.NotificationEnabled,
 		AllowSystem:              plan.AllowSystem,
@@ -585,8 +603,8 @@ func toProtoNotificationPlan(plan domain.NotificationPlan) *accountv1.Notificati
 	}
 }
 
-func toProtoNotificationChannel(channel domain.NotificationChannel) *accountv1.NotificationChannel {
-	out := &accountv1.NotificationChannel{
+func toProtoNotificationChannel(channel domain.NotificationChannel) *portfoliov1.NotificationChannel {
+	out := &portfoliov1.NotificationChannel{
 		Channel:             channel.Channel,
 		Status:              channel.Status,
 		ProviderUsername:    channel.TargetLabel,
@@ -604,7 +622,7 @@ func toProtoNotificationChannel(channel domain.NotificationChannel) *accountv1.N
 }
 
 // ListSymbols returns cached Binance symbol lists for portal pickers.
-func (s *AccountGRPCService) ListSymbols(ctx context.Context, req *accountv1.ListSymbolsRequest) (*accountv1.ListSymbolsResponse, error) {
+func (s *PortfolioGRPCService) ListSymbols(ctx context.Context, req *portfoliov1.ListSymbolsRequest) (*portfoliov1.ListSymbolsResponse, error) {
 	if s.symbols == nil {
 		return nil, status.Error(codes.Unavailable, "symbol catalog not configured")
 	}
@@ -616,11 +634,11 @@ func (s *AccountGRPCService) ListSymbols(ctx context.Context, req *accountv1.Lis
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "symbol list: %v", err)
 	}
-	return &accountv1.ListSymbolsResponse{Symbols: syms, Stale: stale}, nil
+	return &portfoliov1.ListSymbolsResponse{Symbols: syms, Stale: stale}, nil
 }
 
-// CreateAccount persists a new account and returns the auto-assigned BIGINT ID.
-func (s *AccountGRPCService) CreateAccount(ctx context.Context, req *accountv1.CreateAccountRequest) (*accountv1.CreateAccountResponse, error) {
+// CreatePortfolio persists a new portfolio and returns the auto-assigned BIGINT ID.
+func (s *PortfolioGRPCService) CreatePortfolio(ctx context.Context, req *portfoliov1.CreatePortfolioRequest) (*portfoliov1.CreatePortfolioResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -636,12 +654,12 @@ func (s *AccountGRPCService) CreateAccount(ctx context.Context, req *accountv1.C
 	if feeRate == 0 {
 		feeRate = 0.0004
 	}
-	account := domain.Account{
+	portfolio := domain.Portfolio{
 		UserID:         req.GetUserId(),
 		Name:           name,
 		Description:    strings.TrimSpace(req.GetDescription()),
 		Environment:    env,
-		Status:         domain.AccountStatusActive,
+		Status:         domain.PortfolioStatusActive,
 		MarginMode:     "cross",
 		PositionMode:   "one_way",
 		SlippageBps:    req.GetSlippageBps(),
@@ -649,69 +667,69 @@ func (s *AccountGRPCService) CreateAccount(ctx context.Context, req *accountv1.C
 		CreatedAt:      time.Now().UTC(),
 	}
 
-	newID, err := s.repo.CreateAccount(ctx, account)
+	newID, err := s.repo.CreatePortfolio(ctx, portfolio)
 	if err != nil {
 		if errors.Is(err, repository.ErrConflict) {
-			return nil, status.Errorf(codes.AlreadyExists, "account %q already exists", name)
+			return nil, status.Errorf(codes.AlreadyExists, "portfolio %q already exists", name)
 		}
-		return nil, status.Errorf(codes.Internal, "create account: %v", err)
+		return nil, status.Errorf(codes.Internal, "create portfolio: %v", err)
 	}
-	account.AccountID = newID
+	portfolio.PortfolioID = newID
 
-	return &accountv1.CreateAccountResponse{
-		AccountId:   newID,
-		Name:        account.Name,
-		Environment: int32(account.Environment),
-		CreatedAt:   timestamppb.New(account.CreatedAt),
-		Description: account.Description,
-		Status:      int32(account.Status),
+	return &portfoliov1.CreatePortfolioResponse{
+		PortfolioId: newID,
+		Name:        portfolio.Name,
+		Environment: int32(portfolio.Environment),
+		CreatedAt:   timestamppb.New(portfolio.CreatedAt),
+		Description: portfolio.Description,
+		Status:      int32(portfolio.Status),
 	}, nil
 }
 
-// ListAccounts returns all accounts without credentials.
-func (s *AccountGRPCService) ListAccounts(ctx context.Context, req *accountv1.ListAccountsRequest) (*accountv1.ListAccountsResponse, error) {
+// ListPortfolios returns all portfolios without credentials.
+func (s *PortfolioGRPCService) ListPortfolios(ctx context.Context, req *portfoliov1.ListPortfoliosRequest) (*portfoliov1.ListPortfoliosResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
 	if req.GetLimit() > 0 || req.GetOffset() > 0 {
-		accounts, meta, err := s.repo.ListAccountsPage(ctx, req.GetUserId(), int(req.GetLimit()), int(req.GetOffset()))
+		portfolios, meta, err := s.repo.ListPortfoliosPage(ctx, req.GetUserId(), int(req.GetLimit()), int(req.GetOffset()))
 		if err != nil {
-			return nil, status.Errorf(codes.Unavailable, "list accounts: %v", err)
+			return nil, status.Errorf(codes.Unavailable, "list portfolios: %v", err)
 		}
-		out := make([]*accountv1.AccountRegistryEntry, 0, len(accounts))
-		for _, a := range accounts {
+		out := make([]*portfoliov1.PortfolioRegistryEntry, 0, len(portfolios))
+		for _, a := range portfolios {
 			out = append(out, toProtoRegistryEntry(a))
 		}
-		return &accountv1.ListAccountsResponse{Accounts: out, HasMore: meta.HasMore, Total: meta.Total}, nil
+		return &portfoliov1.ListPortfoliosResponse{Portfolios: out, HasMore: meta.HasMore, Total: meta.Total}, nil
 	}
-	accounts, err := s.repo.ListAccounts(ctx, req.GetUserId())
+	portfolios, err := s.repo.ListPortfolios(ctx, req.GetUserId())
 	if err != nil {
-		return nil, status.Errorf(codes.Unavailable, "list accounts: %v", err)
+		return nil, status.Errorf(codes.Unavailable, "list portfolios: %v", err)
 	}
-	out := make([]*accountv1.AccountRegistryEntry, 0, len(accounts))
-	for _, a := range accounts {
+	out := make([]*portfoliov1.PortfolioRegistryEntry, 0, len(portfolios))
+	for _, a := range portfolios {
 		out = append(out, toProtoRegistryEntry(a))
 	}
-	return &accountv1.ListAccountsResponse{Accounts: out, Total: int64(len(out))}, nil
+	return &portfoliov1.ListPortfoliosResponse{Portfolios: out, Total: int64(len(out))}, nil
 }
 
-// GetAccount returns one account without credentials.
-func (s *AccountGRPCService) GetAccount(ctx context.Context, req *accountv1.GetAccountRequest) (*accountv1.GetAccountResponse, error) {
+// GetPortfolio returns one portfolio without credentials.
+func (s *PortfolioGRPCService) GetPortfolio(ctx context.Context, req *portfoliov1.GetPortfolioRequest) (*portfoliov1.GetPortfolioResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	accountID := req.GetAccountId()
-	if accountID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+	portfolioID := req.GetPortfolioId()
+	if portfolioID == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
-	account, err := s.repo.GetAccount(ctx, accountID, req.GetUserId())
+	portfolio, err := s.repo.GetPortfolio(ctx, portfolioID, req.GetUserId())
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.GetAccountResponse{Account: toProtoRegistryEntry(account)}, nil
+	return &portfoliov1.GetPortfolioResponse{Portfolio: toProtoRegistryEntry(portfolio)}, nil
 }
 
-func (s *AccountGRPCService) CreateVenue(ctx context.Context, req *accountv1.CreateVenueRequest) (*accountv1.CreateVenueResponse, error) {
+func (s *PortfolioGRPCService) CreateVenue(ctx context.Context, req *portfoliov1.CreateVenueRequest) (*portfoliov1.CreateVenueResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -738,7 +756,7 @@ func (s *AccountGRPCService) CreateVenue(ctx context.Context, req *accountv1.Cre
 	if statusValue != domain.VenueStatusActive && statusValue != domain.VenueStatusDisabled && statusValue != domain.VenueStatusRevoked {
 		return nil, status.Error(codes.InvalidArgument, "venue status is invalid")
 	}
-	if err := s.ensureVenueCanAttachAccount(ctx, req.GetUserId(), req.GetAccountId(), env); err != nil {
+	if err := s.ensureVenueCanAttachPortfolio(ctx, req.GetUserId(), req.GetPortfolioId(), env); err != nil {
 		return nil, err
 	}
 
@@ -773,15 +791,15 @@ func (s *AccountGRPCService) CreateVenue(ctx context.Context, req *accountv1.Cre
 		credentialKeyVersion = s.creds.KeyVersion()
 		credentialFingerprint = credential.Fingerprint(apiKey)
 	}
-	var accountID *int64
-	if req.GetAccountId() > 0 {
-		id := req.GetAccountId()
-		accountID = &id
+	var portfolioID *int64
+	if req.GetPortfolioId() > 0 {
+		id := req.GetPortfolioId()
+		portfolioID = &id
 	}
 	now := time.Now().UTC()
 	venue, err := s.repo.CreateVenue(ctx, domain.Venue{
 		UserID:                req.GetUserId(),
-		AccountID:             accountID,
+		PortfolioID:           portfolioID,
 		Exchange:              exchangeValue,
 		Market:                market,
 		Environment:           env,
@@ -799,42 +817,42 @@ func (s *AccountGRPCService) CreateVenue(ctx context.Context, req *accountv1.Cre
 	})
 	if err != nil {
 		if errors.Is(err, repository.ErrConflict) {
-			return nil, status.Error(codes.AlreadyExists, "venue already exists for account route or api key scope")
+			return nil, status.Error(codes.AlreadyExists, "venue already exists for portfolio route or api key scope")
 		}
 		return nil, mapRepoErr(err)
 	}
 	if env == domain.EnvironmentBacktest {
-		account := domain.Account{UserID: req.GetUserId(), Environment: domain.EnvironmentBacktest}
-		if accountID != nil {
-			account, err = s.repo.GetAccount(ctx, *accountID, req.GetUserId())
+		portfolio := domain.Portfolio{UserID: req.GetUserId(), Environment: domain.EnvironmentBacktest}
+		if portfolioID != nil {
+			portfolio, err = s.repo.GetPortfolio(ctx, *portfolioID, req.GetUserId())
 			if err != nil {
 				return nil, mapRepoErr(err)
 			}
 		}
-		info := backtestVenueOnlineInfoFromCreateRequest(req, account, venue)
-		if err := s.upsertBacktestVenueWalletState(ctx, account, venue, info); err != nil {
+		info := backtestVenueOnlineInfoFromCreateRequest(req, portfolio, venue)
+		if err := s.upsertBacktestVenueWalletState(ctx, portfolio, venue, info); err != nil {
 			return nil, status.Errorf(codes.Internal, "initialize backtest venue wallet state: %v", err)
 		}
 	}
-	return &accountv1.CreateVenueResponse{Venue: toProtoVenue(venue)}, nil
+	return &portfoliov1.CreateVenueResponse{Venue: toProtoVenue(venue)}, nil
 }
 
-func (s *AccountGRPCService) ListVenues(ctx context.Context, req *accountv1.ListVenuesRequest) (*accountv1.ListVenuesResponse, error) {
+func (s *PortfolioGRPCService) ListVenues(ctx context.Context, req *portfoliov1.ListVenuesRequest) (*portfoliov1.ListVenuesResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	venues, meta, err := s.repo.ListVenues(ctx, req.GetUserId(), req.GetAccountId(), req.GetIncludeUnbound(), req.GetIncludeInactive(), int(req.GetLimit()), int(req.GetOffset()))
+	venues, meta, err := s.repo.ListVenues(ctx, req.GetUserId(), req.GetPortfolioId(), req.GetIncludeUnbound(), req.GetIncludeInactive(), int(req.GetLimit()), int(req.GetOffset()))
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	out := make([]*accountv1.VenueEntry, 0, len(venues))
+	out := make([]*portfoliov1.VenueEntry, 0, len(venues))
 	for _, venue := range venues {
 		out = append(out, toProtoVenue(venue))
 	}
-	return &accountv1.ListVenuesResponse{Venues: out, HasMore: meta.HasMore, Total: meta.Total}, nil
+	return &portfoliov1.ListVenuesResponse{Venues: out, HasMore: meta.HasMore, Total: meta.Total}, nil
 }
 
-func (s *AccountGRPCService) GetVenue(ctx context.Context, req *accountv1.GetVenueRequest) (*accountv1.GetVenueResponse, error) {
+func (s *PortfolioGRPCService) GetVenue(ctx context.Context, req *portfoliov1.GetVenueRequest) (*portfoliov1.GetVenueResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -845,10 +863,10 @@ func (s *AccountGRPCService) GetVenue(ctx context.Context, req *accountv1.GetVen
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.GetVenueResponse{Venue: toProtoVenue(venue)}, nil
+	return &portfoliov1.GetVenueResponse{Venue: toProtoVenue(venue)}, nil
 }
 
-func (s *AccountGRPCService) GetVenueOnlineInfo(ctx context.Context, req *accountv1.GetVenueOnlineInfoRequest) (*accountv1.GetVenueOnlineInfoResponse, error) {
+func (s *PortfolioGRPCService) GetVenueOnlineInfo(ctx context.Context, req *portfoliov1.GetVenueOnlineInfoRequest) (*portfoliov1.GetVenueOnlineInfoResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -863,9 +881,9 @@ func (s *AccountGRPCService) GetVenueOnlineInfo(ctx context.Context, req *accoun
 		return nil, status.Error(codes.FailedPrecondition, "venue is not active")
 	}
 	if venue.Environment == domain.EnvironmentBacktest {
-		account := domain.Account{UserID: req.GetUserId(), Environment: domain.EnvironmentBacktest}
-		if venue.AccountID != nil {
-			account, err = s.repo.GetAccount(ctx, *venue.AccountID, req.GetUserId())
+		portfolio := domain.Portfolio{UserID: req.GetUserId(), Environment: domain.EnvironmentBacktest}
+		if venue.PortfolioID != nil {
+			portfolio, err = s.repo.GetPortfolio(ctx, *venue.PortfolioID, req.GetUserId())
 			if err != nil {
 				return nil, mapRepoErr(err)
 			}
@@ -873,7 +891,7 @@ func (s *AccountGRPCService) GetVenueOnlineInfo(ctx context.Context, req *accoun
 		info, err := s.repo.GetVenueWalletState(ctx, venue.VenueID, req.GetUserId())
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
-				if err := s.ensureBacktestVenueWalletState(ctx, account, venue); err != nil {
+				if err := s.ensureBacktestVenueWalletState(ctx, portfolio, venue); err != nil {
 					return nil, status.Errorf(codes.Internal, "initialize backtest venue wallet state: %v", err)
 				}
 				info, err = s.repo.GetVenueWalletState(ctx, venue.VenueID, req.GetUserId())
@@ -884,10 +902,10 @@ func (s *AccountGRPCService) GetVenueOnlineInfo(ctx context.Context, req *accoun
 				return nil, status.Errorf(codes.Unavailable, "read backtest venue wallet state: %v", err)
 			}
 		}
-		info = ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
-		return &accountv1.GetVenueOnlineInfoResponse{
+		info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+		return &portfoliov1.GetVenueOnlineInfoResponse{
 			Venue:  toProtoVenue(venue),
-			Wallet: toProtoAccountWalletState(info),
+			Wallet: toProtoPortfolioWalletState(info),
 		}, nil
 	}
 	if venue.Exchange != domain.ExchangeBinance || venue.Market != domain.MarketPerpetualFutures {
@@ -907,12 +925,12 @@ func (s *AccountGRPCService) GetVenueOnlineInfo(ctx context.Context, req *accoun
 	if err != nil {
 		return nil, err
 	}
-	accountID := int64(0)
-	if venue.AccountID != nil {
-		accountID = *venue.AccountID
+	portfolioID := int64(0)
+	if venue.PortfolioID != nil {
+		portfolioID = *venue.PortfolioID
 	}
-	info, err := s.router.GetOnlineInfo(ctx, domain.Account{
-		AccountID:      accountID,
+	info, err := s.router.GetOnlineInfo(ctx, domain.Portfolio{
+		PortfolioID:    portfolioID,
 		UserID:         venue.UserID,
 		Environment:    venue.Environment,
 		APIKey:         venue.APIKey,
@@ -922,43 +940,46 @@ func (s *AccountGRPCService) GetVenueOnlineInfo(ctx context.Context, req *accoun
 		DefaultFeeRate: 0.0004,
 	})
 	if err != nil {
+		if isVenueExchangeCredentialError(err) {
+			return nil, status.Errorf(codes.FailedPrecondition, "venue credential is invalid or lacks Binance futures account permission: %v", err)
+		}
 		return nil, status.Errorf(codes.Unavailable, "get venue online info: %v", err)
 	}
-	return &accountv1.GetVenueOnlineInfoResponse{
+	return &portfoliov1.GetVenueOnlineInfoResponse{
 		Venue:  toProtoVenue(venue),
-		Wallet: toProtoAccountWalletState(info),
+		Wallet: toProtoPortfolioWalletState(info),
 	}, nil
 }
 
-func (s *AccountGRPCService) BindVenue(ctx context.Context, req *accountv1.BindVenueRequest) (*accountv1.BindVenueResponse, error) {
+func (s *PortfolioGRPCService) BindVenue(ctx context.Context, req *portfoliov1.BindVenueRequest) (*portfoliov1.BindVenueResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	if req.GetAccountId() == 0 || req.GetVenueId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id and venue_id are required")
+	if req.GetPortfolioId() == 0 || req.GetVenueId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id and venue_id are required")
 	}
-	if n, err := s.repo.CountActiveSessionsForAccount(ctx, req.GetUserId(), req.GetAccountId()); err != nil {
+	if n, err := s.repo.CountActiveSessionsForPortfolio(ctx, req.GetUserId(), req.GetPortfolioId()); err != nil {
 		return nil, mapRepoErr(err)
 	} else if n > 0 {
-		return nil, status.Error(codes.FailedPrecondition, "account has active sessions")
+		return nil, status.Error(codes.FailedPrecondition, "portfolio has active sessions")
 	}
-	venue, err := s.repo.BindVenue(ctx, req.GetUserId(), req.GetAccountId(), req.GetVenueId(), strings.TrimSpace(req.GetReason()))
+	venue, err := s.repo.BindVenue(ctx, req.GetUserId(), req.GetPortfolioId(), req.GetVenueId(), strings.TrimSpace(req.GetReason()))
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
 	if venue.Environment == domain.EnvironmentBacktest {
-		account, err := s.repo.GetAccount(ctx, req.GetAccountId(), req.GetUserId())
+		portfolio, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId())
 		if err != nil {
 			return nil, mapRepoErr(err)
 		}
-		if err := s.attachBacktestVenueWalletState(ctx, account, venue); err != nil {
+		if err := s.attachBacktestVenueWalletState(ctx, portfolio, venue); err != nil {
 			return nil, status.Errorf(codes.Internal, "initialize backtest venue wallet state: %v", err)
 		}
 	}
-	return &accountv1.BindVenueResponse{Venue: toProtoVenue(venue)}, nil
+	return &portfoliov1.BindVenueResponse{Venue: toProtoVenue(venue)}, nil
 }
 
-func (s *AccountGRPCService) ReleaseVenue(ctx context.Context, req *accountv1.ReleaseVenueRequest) (*accountv1.ReleaseVenueResponse, error) {
+func (s *PortfolioGRPCService) ReleaseVenue(ctx context.Context, req *portfoliov1.ReleaseVenueRequest) (*portfoliov1.ReleaseVenueResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -969,21 +990,21 @@ func (s *AccountGRPCService) ReleaseVenue(ctx context.Context, req *accountv1.Re
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	if venue.AccountID != nil {
-		if n, err := s.repo.CountActiveSessionsForAccount(ctx, req.GetUserId(), *venue.AccountID); err != nil {
+	if venue.PortfolioID != nil {
+		if n, err := s.repo.CountActiveSessionsForPortfolio(ctx, req.GetUserId(), *venue.PortfolioID); err != nil {
 			return nil, mapRepoErr(err)
 		} else if n > 0 {
-			return nil, status.Error(codes.FailedPrecondition, "account has active sessions")
+			return nil, status.Error(codes.FailedPrecondition, "portfolio has active sessions")
 		}
 	}
 	venue, err = s.repo.ReleaseVenue(ctx, req.GetUserId(), req.GetVenueId(), strings.TrimSpace(req.GetReason()))
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.ReleaseVenueResponse{Venue: toProtoVenue(venue)}, nil
+	return &portfoliov1.ReleaseVenueResponse{Venue: toProtoVenue(venue)}, nil
 }
 
-func (s *AccountGRPCService) ArchiveVenue(ctx context.Context, req *accountv1.ArchiveVenueRequest) (*accountv1.ArchiveVenueResponse, error) {
+func (s *PortfolioGRPCService) ArchiveVenue(ctx context.Context, req *portfoliov1.ArchiveVenueRequest) (*portfoliov1.ArchiveVenueResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -994,45 +1015,45 @@ func (s *AccountGRPCService) ArchiveVenue(ctx context.Context, req *accountv1.Ar
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	if venue.AccountID != nil {
-		if n, err := s.repo.CountActiveSessionsForAccount(ctx, req.GetUserId(), *venue.AccountID); err != nil {
+	if venue.PortfolioID != nil {
+		if n, err := s.repo.CountActiveSessionsForPortfolio(ctx, req.GetUserId(), *venue.PortfolioID); err != nil {
 			return nil, mapRepoErr(err)
 		} else if n > 0 {
-			return nil, status.Error(codes.FailedPrecondition, "account has active sessions")
+			return nil, status.Error(codes.FailedPrecondition, "portfolio has active sessions")
 		}
 	}
 	if err := s.repo.ArchiveVenue(ctx, req.GetUserId(), req.GetVenueId(), strings.TrimSpace(req.GetReason())); err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.ArchiveVenueResponse{}, nil
+	return &portfoliov1.ArchiveVenueResponse{}, nil
 }
 
-func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *accountv1.PreflightStrategySessionRequest) (*accountv1.PreflightStrategySessionResponse, error) {
+func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req *portfoliov1.PreflightStrategySessionRequest) (*portfoliov1.PreflightStrategySessionResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	if req.GetAccountId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+	if req.GetPortfolioId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
-	account, err := s.repo.GetAccount(ctx, req.GetAccountId(), req.GetUserId())
+	portfolio, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId())
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	var issues []*accountv1.PreflightIssue
-	if account.Status != 0 && account.Status != domain.AccountStatusActive {
-		issues = append(issues, &accountv1.PreflightIssue{Code: "ACCOUNT_INACTIVE", Message: "account is not active"})
+	var issues []*portfoliov1.PreflightIssue
+	if portfolio.Status != 0 && portfolio.Status != domain.PortfolioStatusActive {
+		issues = append(issues, &portfoliov1.PreflightIssue{Code: "PORTFOLIO_INACTIVE", Message: "portfolio is not active"})
 	}
-	if n, err := s.repo.CountActiveSessionsForAccount(ctx, req.GetUserId(), req.GetAccountId()); err != nil {
+	if n, err := s.repo.CountActiveSessionsForPortfolio(ctx, req.GetUserId(), req.GetPortfolioId()); err != nil {
 		return nil, mapRepoErr(err)
 	} else if n > 0 {
-		issues = append(issues, &accountv1.PreflightIssue{Code: "ACTIVE_SESSION_EXISTS", Message: "account already has an active session"})
+		issues = append(issues, &portfoliov1.PreflightIssue{Code: "ACTIVE_SESSION_EXISTS", Message: "portfolio already has an active session"})
 	}
 	requestedLeverage, leverageIssue := parsePreflightLeverage(req.GetLeverage())
 	if leverageIssue != nil {
 		issues = append(issues, leverageIssue)
 	}
 
-	resolved := make([]*accountv1.VenueEntry, 0, len(req.GetRequiredRoutes()))
+	resolved := make([]*portfoliov1.VenueEntry, 0, len(req.GetRequiredRoutes()))
 	for _, required := range req.GetRequiredRoutes() {
 		exchangeValue, err := validateExchange(required.GetExchange())
 		if err != nil {
@@ -1042,10 +1063,10 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 		if err != nil {
 			return nil, err
 		}
-		meta, err := s.repo.ResolveVenueRouteMeta(ctx, req.GetAccountId(), exchangeValue, market)
+		meta, err := s.repo.ResolveVenueRouteMeta(ctx, req.GetPortfolioId(), exchangeValue, market)
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
-				issues = append(issues, &accountv1.PreflightIssue{
+				issues = append(issues, &portfoliov1.PreflightIssue{
 					Code:     "VENUE_MISSING",
 					Message:  "active venue is missing",
 					Exchange: int32(exchangeValue),
@@ -1055,17 +1076,17 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 			}
 			return nil, mapRepoErr(err)
 		}
-		if meta.Environment != environmentFromAccount(account) {
-			issues = append(issues, &accountv1.PreflightIssue{
+		if meta.Environment != environmentFromPortfolio(portfolio) {
+			issues = append(issues, &portfoliov1.PreflightIssue{
 				Code:     "VENUE_ENVIRONMENT_MISMATCH",
-				Message:  "venue environment does not match account environment",
+				Message:  "venue environment does not match portfolio environment",
 				Exchange: int32(exchangeValue),
 				Market:   int32(market),
 			})
 			continue
 		}
 		if meta.Environment != domain.EnvironmentBacktest && strings.TrimSpace(meta.CredentialInfo) == "" {
-			issues = append(issues, &accountv1.PreflightIssue{
+			issues = append(issues, &portfoliov1.PreflightIssue{
 				Code:     "VENUE_CREDENTIAL_MISSING",
 				Message:  "venue credential is missing",
 				Exchange: int32(exchangeValue),
@@ -1073,10 +1094,10 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 			})
 			continue
 		}
-		resolved = append(resolved, &accountv1.VenueEntry{
+		resolved = append(resolved, &portfoliov1.VenueEntry{
 			VenueId:      meta.VenueID,
 			UserId:       meta.UserID,
-			AccountId:    meta.AccountID,
+			PortfolioId:  meta.PortfolioID,
 			Exchange:     int32(meta.Exchange),
 			Market:       int32(meta.Market),
 			Environment:  int32(meta.Environment),
@@ -1098,7 +1119,7 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 		}
 		symbol := strings.ToUpper(strings.TrimSpace(sym.GetSymbol()))
 		if symbol == "" {
-			issues = append(issues, &accountv1.PreflightIssue{
+			issues = append(issues, &portfoliov1.PreflightIssue{
 				Code:     "symbol_rules_missing",
 				Message:  "symbol is required for symbol rules preflight",
 				Exchange: int32(exchangeValue),
@@ -1107,7 +1128,7 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 			continue
 		}
 		if s.registry == nil {
-			issues = append(issues, &accountv1.PreflightIssue{
+			issues = append(issues, &portfoliov1.PreflightIssue{
 				Code:     "symbol_rules_missing",
 				Message:  "symbol rules registry is not configured",
 				Exchange: int32(exchangeValue),
@@ -1118,12 +1139,12 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 		}
 		route := adapter.Route{
 			Exchange:    exchangeValue,
-			Environment: environmentFromAccount(account),
+			Environment: environmentFromPortfolio(portfolio),
 			Market:      market,
 		}
 		reader, err := s.registry.SymbolRulesReader(route)
 		if err != nil || reader == nil {
-			issues = append(issues, &accountv1.PreflightIssue{
+			issues = append(issues, &portfoliov1.PreflightIssue{
 				Code:     "symbol_rules_missing",
 				Message:  "symbol rules reader is unavailable",
 				Exchange: int32(exchangeValue),
@@ -1134,7 +1155,7 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 		}
 		rules, err := reader.ReadSymbolRules(ctx, adapter.SymbolRulesRequest{Symbols: []string{symbol}})
 		if err != nil || !symbolRulesContain(rules, symbol) {
-			issues = append(issues, &accountv1.PreflightIssue{
+			issues = append(issues, &portfoliov1.PreflightIssue{
 				Code:     "symbol_rules_missing",
 				Message:  "symbol rules are missing for requested symbol",
 				Exchange: int32(exchangeValue),
@@ -1147,31 +1168,31 @@ func (s *AccountGRPCService) PreflightStrategySession(ctx context.Context, req *
 			key := fmt.Sprintf("%d:%d:%s", exchangeValue, market, symbol)
 			if _, ok := leverageChecked[key]; !ok {
 				leverageChecked[key] = struct{}{}
-				if issue := s.ensurePreflightFuturesLeverage(ctx, account, exchangeValue, market, symbol, requestedLeverage); issue != nil {
+				if issue := s.ensurePreflightFuturesLeverage(ctx, portfolio, exchangeValue, market, symbol, requestedLeverage); issue != nil {
 					issues = append(issues, issue)
 				}
 			}
 		}
 	}
 	if len(issues) > 0 {
-		if err := s.savePreflightFailedSession(ctx, req, account, issues); err != nil {
+		if err := s.savePreflightFailedSession(ctx, req, portfolio, issues); err != nil {
 			return nil, err
 		}
 	}
-	return &accountv1.PreflightStrategySessionResponse{
+	return &portfoliov1.PreflightStrategySessionResponse{
 		Ok:             len(issues) == 0,
 		Issues:         issues,
 		ResolvedVenues: resolved,
 	}, nil
 }
 
-func parsePreflightLeverage(value float64) (int32, *accountv1.PreflightIssue) {
+func parsePreflightLeverage(value float64) (int32, *portfoliov1.PreflightIssue) {
 	if value <= 0 {
 		return 0, nil
 	}
 	const maxInt32Value = float64(1<<31 - 1)
 	if math.IsNaN(value) || math.IsInf(value, 0) || math.Trunc(value) != value || value > maxInt32Value {
-		return 0, &accountv1.PreflightIssue{
+		return 0, &portfoliov1.PreflightIssue{
 			Code:    "INVALID_LEVERAGE",
 			Message: "Leverage must be a positive whole number.",
 		}
@@ -1179,24 +1200,24 @@ func parsePreflightLeverage(value float64) (int32, *accountv1.PreflightIssue) {
 	return int32(value), nil
 }
 
-func (s *AccountGRPCService) ensurePreflightFuturesLeverage(
+func (s *PortfolioGRPCService) ensurePreflightFuturesLeverage(
 	ctx context.Context,
-	account domain.Account,
+	portfolio domain.Portfolio,
 	exchangeValue domain.Exchange,
 	market domain.Market,
 	symbol string,
 	leverage int32,
-) *accountv1.PreflightIssue {
-	if market != domain.MarketPerpetualFutures || environmentFromAccount(account) == domain.EnvironmentBacktest {
+) *portfoliov1.PreflightIssue {
+	if market != domain.MarketPerpetualFutures || environmentFromPortfolio(portfolio) == domain.EnvironmentBacktest {
 		return nil
 	}
 	if s.registry == nil {
 		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Futures leverage registry is not configured.")
 	}
-	meta, err := s.repo.ResolveVenueRouteMeta(ctx, account.AccountID, exchangeValue, market)
+	meta, err := s.repo.ResolveVenueRouteMeta(ctx, portfolio.PortfolioID, exchangeValue, market)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return &accountv1.PreflightIssue{
+			return &portfoliov1.PreflightIssue{
 				Code:     "VENUE_MISSING",
 				Message:  "active venue is missing",
 				Exchange: int32(exchangeValue),
@@ -1206,17 +1227,17 @@ func (s *AccountGRPCService) ensurePreflightFuturesLeverage(
 		}
 		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Failed to resolve futures venue before leverage check: %v", err)
 	}
-	if meta.Environment != environmentFromAccount(account) {
-		return &accountv1.PreflightIssue{
+	if meta.Environment != environmentFromPortfolio(portfolio) {
+		return &portfoliov1.PreflightIssue{
 			Code:     "VENUE_ENVIRONMENT_MISMATCH",
-			Message:  "venue environment does not match account environment",
+			Message:  "venue environment does not match portfolio environment",
 			Exchange: int32(exchangeValue),
 			Market:   int32(market),
 			Symbol:   symbol,
 		}
 	}
 	if strings.TrimSpace(meta.CredentialInfo) == "" {
-		return &accountv1.PreflightIssue{
+		return &portfoliov1.PreflightIssue{
 			Code:     "VENUE_CREDENTIAL_MISSING",
 			Message:  "venue credential is missing",
 			Exchange: int32(exchangeValue),
@@ -1233,11 +1254,11 @@ func (s *AccountGRPCService) ensurePreflightFuturesLeverage(
 	if err != nil || manager == nil {
 		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Futures leverage manager is unavailable: %v", err)
 	}
-	accountID := meta.AccountID
+	portfolioID := meta.PortfolioID
 	venue := domain.Venue{
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
-		AccountID:      &accountID,
+		PortfolioID:    &portfolioID,
 		Exchange:       meta.Exchange,
 		Market:         meta.Market,
 		Environment:    meta.Environment,
@@ -1252,12 +1273,12 @@ func (s *AccountGRPCService) ensurePreflightFuturesLeverage(
 		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Failed to validate futures credential before leverage check: %v", err)
 	}
 	req := adapter.FuturesLeverageRequest{
-		UserID:     account.UserID,
-		AccountID:  account.AccountID,
-		VenueID:    meta.VenueID,
-		Symbol:     symbol,
-		Leverage:   leverage,
-		Credential: parsed,
+		UserID:      portfolio.UserID,
+		PortfolioID: portfolio.PortfolioID,
+		VenueID:     meta.VenueID,
+		Symbol:      symbol,
+		Leverage:    leverage,
+		Credential:  parsed,
 	}
 	current, err := manager.GetFuturesLeverage(ctx, req)
 	if err != nil {
@@ -1276,12 +1297,12 @@ func (s *AccountGRPCService) ensurePreflightFuturesLeverage(
 	return nil
 }
 
-func leverageIssue(code string, exchangeValue domain.Exchange, market domain.Market, symbol string, format string, args ...any) *accountv1.PreflightIssue {
+func leverageIssue(code string, exchangeValue domain.Exchange, market domain.Market, symbol string, format string, args ...any) *portfoliov1.PreflightIssue {
 	message := format
 	if len(args) > 0 {
 		message = fmt.Sprintf(format, args...)
 	}
-	return &accountv1.PreflightIssue{
+	return &portfoliov1.PreflightIssue{
 		Code:     code,
 		Message:  message,
 		Exchange: int32(exchangeValue),
@@ -1290,11 +1311,11 @@ func leverageIssue(code string, exchangeValue domain.Exchange, market domain.Mar
 	}
 }
 
-func (s *AccountGRPCService) savePreflightFailedSession(
+func (s *PortfolioGRPCService) savePreflightFailedSession(
 	ctx context.Context,
-	req *accountv1.PreflightStrategySessionRequest,
-	account domain.Account,
-	issues []*accountv1.PreflightIssue,
+	req *portfoliov1.PreflightStrategySessionRequest,
+	portfolio domain.Portfolio,
+	issues []*portfoliov1.PreflightIssue,
 ) error {
 	sessionID := strings.TrimSpace(req.GetSessionId())
 	if sessionID == "" || len(issues) == 0 {
@@ -1325,11 +1346,11 @@ func (s *AccountGRPCService) savePreflightFailedSession(
 		return status.Errorf(codes.Internal, "marshal preflight issues: %v", err)
 	}
 	now := time.Now().UTC()
-	env := environmentFromAccount(account)
+	env := environmentFromPortfolio(portfolio)
 	sess := domain.StrategySession{
 		SessionID:       sessionID,
-		AccountID:       req.GetAccountId(),
-		UserID:          account.UserID,
+		PortfolioID:     req.GetPortfolioId(),
+		UserID:          portfolio.UserID,
 		StrategyID:      req.GetStrategyId(),
 		Environment:     env,
 		Status:          domain.SessionStatusPreflightFailed,
@@ -1354,9 +1375,9 @@ func symbolRulesContain(rules adapter.SymbolRules, symbol string) bool {
 	return false
 }
 
-func (s *AccountGRPCService) GetVenueRouteMeta(ctx context.Context, req *accountv1.GetVenueRouteMetaRequest) (*accountv1.GetVenueRouteMetaResponse, error) {
-	if req.GetAccountId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+func (s *PortfolioGRPCService) GetVenueRouteMeta(ctx context.Context, req *portfoliov1.GetVenueRouteMetaRequest) (*portfoliov1.GetVenueRouteMetaResponse, error) {
+	if req.GetPortfolioId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
 	exchangeValue, err := validateExchange(req.GetExchange())
 	if err != nil {
@@ -1366,7 +1387,7 @@ func (s *AccountGRPCService) GetVenueRouteMeta(ctx context.Context, req *account
 	if err != nil {
 		return nil, err
 	}
-	meta, err := s.repo.ResolveVenueRouteMeta(ctx, req.GetAccountId(), exchangeValue, market)
+	meta, err := s.repo.ResolveVenueRouteMeta(ctx, req.GetPortfolioId(), exchangeValue, market)
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
@@ -1383,8 +1404,8 @@ func (s *AccountGRPCService) GetVenueRouteMeta(ctx context.Context, req *account
 			return nil, status.Errorf(codes.FailedPrecondition, "decrypt venue credential: %v", err)
 		}
 	}
-	return &accountv1.GetVenueRouteMetaResponse{
-		AccountId:      meta.AccountID,
+	return &portfoliov1.GetVenueRouteMetaResponse{
+		PortfolioId:    meta.PortfolioID,
 		VenueId:        meta.VenueID,
 		UserId:         meta.UserID,
 		Environment:    int32(meta.Environment),
@@ -1399,14 +1420,14 @@ func (s *AccountGRPCService) GetVenueRouteMeta(ctx context.Context, req *account
 	}, nil
 }
 
-func toProtoRegistryEntry(a domain.Account) *accountv1.AccountRegistryEntry {
-	env := environmentFromAccount(a)
+func toProtoRegistryEntry(a domain.Portfolio) *portfoliov1.PortfolioRegistryEntry {
+	env := environmentFromPortfolio(a)
 	statusValue := a.Status
 	if statusValue == 0 {
-		statusValue = domain.AccountStatusActive
+		statusValue = domain.PortfolioStatusActive
 	}
-	return &accountv1.AccountRegistryEntry{
-		AccountId:   a.AccountID,
+	return &portfoliov1.PortfolioRegistryEntry{
+		PortfolioId: a.PortfolioID,
 		Name:        a.Name,
 		Environment: int32(env),
 		CreatedAt:   timestamppb.New(a.CreatedAt),
@@ -1416,15 +1437,15 @@ func toProtoRegistryEntry(a domain.Account) *accountv1.AccountRegistryEntry {
 	}
 }
 
-func toProtoVenue(v domain.Venue) *accountv1.VenueEntry {
-	var accountID int64
-	if v.AccountID != nil {
-		accountID = *v.AccountID
+func toProtoVenue(v domain.Venue) *portfoliov1.VenueEntry {
+	var portfolioID int64
+	if v.PortfolioID != nil {
+		portfolioID = *v.PortfolioID
 	}
-	out := &accountv1.VenueEntry{
+	out := &portfoliov1.VenueEntry{
 		VenueId:               v.VenueID,
 		UserId:                v.UserID,
-		AccountId:             accountID,
+		PortfolioId:           portfolioID,
 		Exchange:              int32(v.Exchange),
 		Market:                int32(v.Market),
 		Environment:           int32(v.Environment),
@@ -1448,74 +1469,74 @@ func toProtoVenue(v domain.Venue) *accountv1.VenueEntry {
 	return out
 }
 
-func (s *AccountGRPCService) GetPortfolioSnapshot(ctx context.Context, req *accountv1.GetPortfolioSnapshotRequest) (*accountv1.GetPortfolioSnapshotResponse, error) {
+func (s *PortfolioGRPCService) GetPortfolioSnapshot(ctx context.Context, req *portfoliov1.GetPortfolioSnapshotRequest) (*portfoliov1.GetPortfolioSnapshotResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	accountID := req.GetAccountId()
-	if accountID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+	portfolioID := req.GetPortfolioId()
+	if portfolioID == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
-	account, err := s.repo.GetAccount(ctx, accountID, req.GetUserId())
+	portfolio, err := s.repo.GetPortfolio(ctx, portfolioID, req.GetUserId())
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	requiredSymbols, err := requiredSnapshotSymbolsByRoute(account, req.GetRequiredSymbols())
+	requiredSymbols, err := requiredSnapshotSymbolsByRoute(portfolio, req.GetRequiredSymbols())
 	if err != nil {
 		return nil, err
 	}
-	snapshot, err := s.readPortfolioSnapshot(ctx, account, requiredSymbols)
+	snapshot, err := s.readPortfolioSnapshot(ctx, portfolio, requiredSymbols)
 	if err != nil {
 		return nil, err
 	}
-	return &accountv1.GetPortfolioSnapshotResponse{Snapshot: toProtoPortfolioSnapshot(snapshot)}, nil
+	return &portfoliov1.GetPortfolioSnapshotResponse{Snapshot: toProtoPortfolioSnapshot(snapshot)}, nil
 }
 
-func (s *AccountGRPCService) UpdatePortfolioSnapshot(ctx context.Context, req *accountv1.UpdatePortfolioSnapshotRequest) (*accountv1.UpdatePortfolioSnapshotResponse, error) {
+func (s *PortfolioGRPCService) UpdatePortfolioSnapshot(ctx context.Context, req *portfoliov1.UpdatePortfolioSnapshotRequest) (*portfoliov1.UpdatePortfolioSnapshotResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	accountID := req.GetAccountId()
-	if accountID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+	portfolioID := req.GetPortfolioId()
+	if portfolioID == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
-	account, err := s.repo.GetAccount(ctx, accountID, req.GetUserId())
+	portfolio, err := s.repo.GetPortfolio(ctx, portfolioID, req.GetUserId())
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	if err := s.requireActiveSessionForAccount(ctx, req.GetSessionId(), accountID, req.GetStrategyId(), account.UserID, false); err != nil {
+	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, false); err != nil {
 		return nil, err
 	}
-	snapshot, err := s.readPortfolioSnapshot(ctx, account, nil)
+	snapshot, err := s.readPortfolioSnapshot(ctx, portfolio, nil)
 	if err != nil {
 		return nil, err
 	}
-	info := onlineInfoFromPortfolioSnapshot(snapshot, account)
-	if err := s.repo.UpdateAccountState(ctx, info); err != nil {
-		return nil, status.Errorf(codes.Unavailable, "update account state: %v", err)
+	info := onlineInfoFromPortfolioSnapshot(snapshot, portfolio)
+	if err := s.repo.UpdatePortfolioState(ctx, info); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "update portfolio state: %v", err)
 	}
 	if reason := domain.SnapshotReason(req.GetSnapshotReason()); reason > 0 {
-		if err := s.repo.SaveSnapshot(ctx, accountID, reason, req.GetStrategyId(), req.GetSessionId(), requestTimestampOrZero(req.GetSnapshotTime())); err != nil {
+		if err := s.repo.SaveSnapshot(ctx, portfolioID, reason, req.GetStrategyId(), req.GetSessionId(), requestTimestampOrZero(req.GetSnapshotTime())); err != nil {
 			return nil, status.Errorf(codes.Unavailable, "save snapshot: %v", err)
 		}
 	}
-	return &accountv1.UpdatePortfolioSnapshotResponse{Snapshot: toProtoPortfolioSnapshot(snapshot)}, nil
+	return &portfoliov1.UpdatePortfolioSnapshotResponse{Snapshot: toProtoPortfolioSnapshot(snapshot)}, nil
 }
 
-func (s *AccountGRPCService) UpdateAccountWalletState(ctx context.Context, req *accountv1.UpdateAccountWalletStateRequest) (*accountv1.UpdateAccountWalletStateResponse, error) {
+func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, req *portfoliov1.UpdatePortfolioWalletStateRequest) (*portfoliov1.UpdatePortfolioWalletStateResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	accountID := req.GetAccountId()
-	if accountID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+	portfolioID := req.GetPortfolioId()
+	if portfolioID == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
-	account, err := s.repo.GetAccount(ctx, accountID, req.GetUserId())
+	portfolio, err := s.repo.GetPortfolio(ctx, portfolioID, req.GetUserId())
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
 	allowTerminalSession := domain.SnapshotReason(req.GetSnapshotReason()) == domain.SnapshotReasonStrategyEnd
-	if err := s.requireActiveSessionForAccount(ctx, req.GetSessionId(), accountID, req.GetStrategyId(), account.UserID, allowTerminalSession); err != nil {
+	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, allowTerminalSession); err != nil {
 		return nil, err
 	}
 	hasFutures := req.GetFutures() != nil
@@ -1527,42 +1548,42 @@ func (s *AccountGRPCService) UpdateAccountWalletState(ctx context.Context, req *
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
 	}
-	localVenues, err := s.localVenueWalletSnapshotsFromWalletStateRequest(ctx, req, account, updatedAt, hasFutures, hasSpot)
+	localVenues, err := s.localVenueWalletSnapshotsFromWalletStateRequest(ctx, req, portfolio, updatedAt, hasFutures, hasSpot)
 	if err != nil {
 		return nil, err
 	}
-	localInfo := aggregateVenueWalletSnapshots(account, localVenues, updatedAt)
-	accountEnv := environmentFromAccount(account)
-	if accountEnv == domain.EnvironmentBacktest {
-		if err := s.updateBacktestVenueWalletStates(ctx, account, localInfo, hasFutures, hasSpot); err != nil {
+	localInfo := aggregateVenueWalletSnapshots(portfolio, localVenues, updatedAt)
+	portfolioEnv := environmentFromPortfolio(portfolio)
+	if portfolioEnv == domain.EnvironmentBacktest {
+		if err := s.updateBacktestVenueWalletStates(ctx, portfolio, localInfo, hasFutures, hasSpot); err != nil {
 			return nil, err
 		}
 	}
-	snapshot, err := s.readPortfolioSnapshot(ctx, account, nil)
+	snapshot, err := s.readPortfolioSnapshot(ctx, portfolio, nil)
 	if err != nil {
 		return nil, err
 	}
 	var exchangeCompareVenues []domain.VenueWalletSnapshot
-	if accountEnv != domain.EnvironmentBacktest {
-		exchangeVenues := venueWalletSnapshotsFromPortfolioSnapshot(snapshot, account)
+	if portfolioEnv != domain.EnvironmentBacktest {
+		exchangeVenues := venueWalletSnapshotsFromPortfolioSnapshot(snapshot, portfolio)
 		exchangeCompareVenues = matchVenueWalletSnapshots(exchangeVenues, localVenues)
-		if err := s.updateVenueWalletStatesFromSnapshots(ctx, account, exchangeCompareVenues); err != nil {
+		if err := s.updateVenueWalletStatesFromSnapshots(ctx, portfolio, exchangeCompareVenues); err != nil {
 			return nil, err
 		}
 	}
-	accountInfo := onlineInfoFromPortfolioSnapshot(snapshot, account)
-	if err := s.repo.UpdateAccountState(ctx, accountInfo); err != nil {
-		return nil, status.Errorf(codes.Unavailable, "update account state: %v", err)
+	portfolioInfo := onlineInfoFromPortfolioSnapshot(snapshot, portfolio)
+	if err := s.repo.UpdatePortfolioState(ctx, portfolioInfo); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "update portfolio state: %v", err)
 	}
 	if reason := domain.SnapshotReason(req.GetSnapshotReason()); reason > 0 {
-		if err := s.repo.SaveSnapshot(ctx, accountID, reason, req.GetStrategyId(), req.GetSessionId(), requestTimestampOrZero(req.GetSnapshotTime())); err != nil {
+		if err := s.repo.SaveSnapshot(ctx, portfolioID, reason, req.GetStrategyId(), req.GetSessionId(), requestTimestampOrZero(req.GetSnapshotTime())); err != nil {
 			return nil, status.Errorf(codes.Unavailable, "save snapshot: %v", err)
 		}
-		if accountEnv != domain.EnvironmentBacktest {
+		if portfolioEnv != domain.EnvironmentBacktest {
 			s.reconciler.LaunchAsync(reconciliation.Task{
-				Account:        account,
+				Portfolio:      portfolio,
 				Local:          localInfo,
-				Exchange:       aggregateVenueWalletSnapshots(account, exchangeCompareVenues, updatedAt),
+				Exchange:       aggregateVenueWalletSnapshots(portfolio, exchangeCompareVenues, updatedAt),
 				LocalVenues:    localVenues,
 				ExchangeVenues: exchangeCompareVenues,
 				SessionID:      req.GetSessionId(),
@@ -1572,13 +1593,13 @@ func (s *AccountGRPCService) UpdateAccountWalletState(ctx context.Context, req *
 			})
 		}
 	}
-	return &accountv1.UpdateAccountWalletStateResponse{Wallet: toProtoAccountWalletState(accountInfo)}, nil
+	return &portfoliov1.UpdatePortfolioWalletStateResponse{Wallet: toProtoPortfolioWalletState(portfolioInfo)}, nil
 }
 
-func onlineInfoFromWalletStateRequest(req *accountv1.UpdateAccountWalletStateRequest, account domain.Account, updatedAt time.Time, hasFutures bool, hasSpot bool) domain.OnlineAccountInfo {
-	info := domain.OnlineAccountInfo{
-		AccountID:        req.GetAccountId(),
-		Environment:      environmentFromAccount(account),
+func onlineInfoFromWalletStateRequest(req *portfoliov1.UpdatePortfolioWalletStateRequest, portfolio domain.Portfolio, updatedAt time.Time, hasFutures bool, hasSpot bool) domain.OnlinePortfolioInfo {
+	info := domain.OnlinePortfolioInfo{
+		PortfolioID:      req.GetPortfolioId(),
+		Environment:      environmentFromPortfolio(portfolio),
 		TotalValue:       req.GetTotalValue(),
 		WalletBalance:    req.GetWalletBalance(),
 		AvailableBalance: req.GetAvailableBalance(),
@@ -1593,22 +1614,22 @@ func onlineInfoFromWalletStateRequest(req *accountv1.UpdateAccountWalletStateReq
 	return info
 }
 
-func (s *AccountGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
+func (s *PortfolioGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
 	ctx context.Context,
-	req *accountv1.UpdateAccountWalletStateRequest,
-	account domain.Account,
+	req *portfoliov1.UpdatePortfolioWalletStateRequest,
+	portfolio domain.Portfolio,
 	updatedAt time.Time,
 	hasFutures bool,
 	hasSpot bool,
 ) ([]domain.VenueWalletSnapshot, error) {
-	venues, err := s.repo.ListActiveAccountVenues(ctx, account.UserID, account.AccountID)
+	venues, err := s.repo.ListActivePortfolioVenues(ctx, portfolio.UserID, portfolio.PortfolioID)
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
 	if len(venues) == 0 {
-		return nil, status.Error(codes.FailedPrecondition, "account has no active venue")
+		return nil, status.Error(codes.FailedPrecondition, "portfolio has no active venue")
 	}
-	base := onlineInfoFromWalletStateRequest(req, account, updatedAt, hasFutures, hasSpot)
+	base := onlineInfoFromWalletStateRequest(req, portfolio, updatedAt, hasFutures, hasSpot)
 	out := make([]domain.VenueWalletSnapshot, 0, len(venues))
 	for _, venue := range venues {
 		switch venue.Market {
@@ -1619,7 +1640,7 @@ func (s *AccountGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
 			info := base
 			info.Spot = domain.SpotWallet{}
 			info = futuresOnlyBacktestVenueInfo(info)
-			info = ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
+			info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
 			out = append(out, domain.VenueWalletSnapshot{
 				VenueID:     venue.VenueID,
 				Exchange:    venue.Exchange,
@@ -1634,7 +1655,7 @@ func (s *AccountGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
 			info := base
 			info.Futures = domain.FuturesWallet{}
 			info = spotOnlyBacktestVenueInfo(info)
-			info = ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
+			info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
 			out = append(out, domain.VenueWalletSnapshot{
 				VenueID:     venue.VenueID,
 				Exchange:    venue.Exchange,
@@ -1645,19 +1666,19 @@ func (s *AccountGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
 		}
 	}
 	if len(out) == 0 {
-		return nil, status.Error(codes.FailedPrecondition, "account has no active venue for wallet payload")
+		return nil, status.Error(codes.FailedPrecondition, "portfolio has no active venue for wallet payload")
 	}
 	return out, nil
 }
 
-func venueWalletSnapshotsFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, account domain.Account) []domain.VenueWalletSnapshot {
+func venueWalletSnapshotsFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, portfolio domain.Portfolio) []domain.VenueWalletSnapshot {
 	sourceVenues := snapshot.VenueSnapshots
 	if len(sourceVenues) == 0 && snapshot.VenueID != 0 {
 		sourceVenues = []adapter.PortfolioSnapshot{snapshot}
 	}
 	out := make([]domain.VenueWalletSnapshot, 0, len(sourceVenues))
 	for _, venueSnapshot := range sourceVenues {
-		info := onlineInfoFromPortfolioSnapshot(venueSnapshot, account)
+		info := onlineInfoFromPortfolioSnapshot(venueSnapshot, portfolio)
 		if venueSnapshot.VenueID != 0 {
 			out = append(out, domain.VenueWalletSnapshot{
 				VenueID:     venueSnapshot.VenueID,
@@ -1685,16 +1706,16 @@ func matchVenueWalletSnapshots(source []domain.VenueWalletSnapshot, wanted []dom
 	return out
 }
 
-func aggregateVenueWalletSnapshots(account domain.Account, venues []domain.VenueWalletSnapshot, updatedAt time.Time) domain.OnlineAccountInfo {
-	var merged *domain.OnlineAccountInfo
+func aggregateVenueWalletSnapshots(portfolio domain.Portfolio, venues []domain.VenueWalletSnapshot, updatedAt time.Time) domain.OnlinePortfolioInfo {
+	var merged *domain.OnlinePortfolioInfo
 	for _, venue := range venues {
 		info := venue.Snapshot
-		merged = mergePortfolioOnlineInfo(merged, &info, account)
+		merged = mergePortfolioOnlineInfo(merged, &info, portfolio)
 	}
 	if merged == nil {
-		return domain.OnlineAccountInfo{
-			AccountID:   account.AccountID,
-			Environment: environmentFromAccount(account),
+		return domain.OnlinePortfolioInfo{
+			PortfolioID: portfolio.PortfolioID,
+			Environment: environmentFromPortfolio(portfolio),
 			UpdatedAt:   updatedAt,
 		}
 	}
@@ -1704,7 +1725,7 @@ func aggregateVenueWalletSnapshots(account domain.Account, venues []domain.Venue
 	return *merged
 }
 
-func requiredSnapshotSymbolsByRoute(account domain.Account, required []*accountv1.RequiredSymbol) (map[adapter.Route][]string, error) {
+func requiredSnapshotSymbolsByRoute(portfolio domain.Portfolio, required []*portfoliov1.RequiredSymbol) (map[adapter.Route][]string, error) {
 	if len(required) == 0 {
 		return nil, nil
 	}
@@ -1725,7 +1746,7 @@ func requiredSnapshotSymbolsByRoute(account domain.Account, required []*accountv
 		}
 		route := adapter.Route{
 			Exchange:    exchangeValue,
-			Environment: environmentFromAccount(account),
+			Environment: environmentFromPortfolio(portfolio),
 			Market:      market,
 		}
 		key := fmt.Sprintf("%d:%d:%d:%s", route.Exchange, route.Environment, route.Market, symbol)
@@ -1738,67 +1759,67 @@ func requiredSnapshotSymbolsByRoute(account domain.Account, required []*accountv
 	return out, nil
 }
 
-func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account domain.Account, requiredSymbols map[adapter.Route][]string) (adapter.PortfolioSnapshot, error) {
-	if environmentFromAccount(account) == domain.EnvironmentBacktest {
-		venues, err := s.repo.ListActiveAccountVenues(ctx, account.UserID, account.AccountID)
+func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfolio domain.Portfolio, requiredSymbols map[adapter.Route][]string) (adapter.PortfolioSnapshot, error) {
+	if environmentFromPortfolio(portfolio) == domain.EnvironmentBacktest {
+		venues, err := s.repo.ListActivePortfolioVenues(ctx, portfolio.UserID, portfolio.PortfolioID)
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, mapRepoErr(err)
 		}
 		if len(venues) == 0 {
-			return emptyPortfolioSnapshot(account), nil
+			return emptyPortfolioSnapshot(portfolio), nil
 		}
 		snapshot := adapter.PortfolioSnapshot{
-			UserID:      account.UserID,
-			AccountID:   account.AccountID,
-			Environment: environmentFromAccount(account),
+			UserID:      portfolio.UserID,
+			PortfolioID: portfolio.PortfolioID,
+			Environment: environmentFromPortfolio(portfolio),
 			UpdatedAt:   time.Now().UTC(),
 		}
 		for _, venue := range venues {
-			info, err := s.repo.GetVenueWalletState(ctx, venue.VenueID, account.UserID)
+			info, err := s.repo.GetVenueWalletState(ctx, venue.VenueID, portfolio.UserID)
 			if err != nil {
 				if errors.Is(err, repository.ErrNotFound) {
 					return adapter.PortfolioSnapshot{}, status.Errorf(codes.FailedPrecondition, "backtest venue wallet state is missing for venue_id=%d", venue.VenueID)
 				}
 				return adapter.PortfolioSnapshot{}, status.Errorf(codes.Unavailable, "read backtest venue wallet state: %v", err)
 			}
-			info = ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
-			venueSnapshot := portfolioSnapshotFromOnlineInfoForVenue(info, account, venue)
+			info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+			venueSnapshot := portfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue)
 			snapshot.TotalValue += venueSnapshot.TotalValue
 			snapshot.WalletBalance += venueSnapshot.WalletBalance
 			snapshot.AvailableBalance += venueSnapshot.AvailableBalance
 			snapshot.Balances = append(snapshot.Balances, venueSnapshot.Balances...)
 			snapshot.Positions = append(snapshot.Positions, venueSnapshot.Positions...)
-			snapshot.OnlineInfo = mergePortfolioOnlineInfo(snapshot.OnlineInfo, venueSnapshot.OnlineInfo, account)
+			snapshot.OnlineInfo = mergePortfolioOnlineInfo(snapshot.OnlineInfo, venueSnapshot.OnlineInfo, portfolio)
 			if venueSnapshot.UpdatedAt.After(snapshot.UpdatedAt) {
 				snapshot.UpdatedAt = venueSnapshot.UpdatedAt
 			}
 			snapshot.VenueSnapshots = append(snapshot.VenueSnapshots, venueSnapshot)
 		}
 		if snapshot.OnlineInfo == nil {
-			info := domain.OnlineAccountInfo{
-				AccountID:   account.AccountID,
-				Environment: environmentFromAccount(account),
+			info := domain.OnlinePortfolioInfo{
+				PortfolioID: portfolio.PortfolioID,
+				Environment: environmentFromPortfolio(portfolio),
 				UpdatedAt:   snapshot.UpdatedAt,
 			}
 			snapshot.OnlineInfo = &info
 		}
 		return snapshot, nil
 	}
-	venues, err := s.repo.ListActiveAccountVenues(ctx, account.UserID, account.AccountID)
+	venues, err := s.repo.ListActivePortfolioVenues(ctx, portfolio.UserID, portfolio.PortfolioID)
 	if err != nil {
 		return adapter.PortfolioSnapshot{}, mapRepoErr(err)
 	}
 	if len(venues) == 0 {
-		return emptyPortfolioSnapshot(account), nil
+		return emptyPortfolioSnapshot(portfolio), nil
 	}
 	if s.registry == nil {
 		return adapter.PortfolioSnapshot{}, status.Error(codes.FailedPrecondition, "exchange capability registry is not configured")
 	}
 
 	out := adapter.PortfolioSnapshot{
-		UserID:      account.UserID,
-		AccountID:   account.AccountID,
-		Environment: account.Environment,
+		UserID:      portfolio.UserID,
+		PortfolioID: portfolio.PortfolioID,
+		Environment: portfolio.Environment,
 		UpdatedAt:   time.Now().UTC(),
 	}
 	for _, venue := range venues {
@@ -1807,7 +1828,7 @@ func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account 
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, status.Errorf(codes.FailedPrecondition, "credential validator: %v", err)
 		}
-		reader, err := s.registry.AccountSnapshotReader(route)
+		reader, err := s.registry.PortfolioSnapshotReader(route)
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, status.Errorf(codes.FailedPrecondition, "portfolio snapshot reader: %v", err)
 		}
@@ -1816,11 +1837,11 @@ func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account 
 			return adapter.PortfolioSnapshot{}, err
 		}
 		venueSnapshot, err := reader.ReadPortfolioSnapshot(ctx, adapter.PortfolioSnapshotRequest{
-			UserID:     account.UserID,
-			AccountID:  account.AccountID,
-			VenueID:    venue.VenueID,
-			Credential: parsed,
-			Symbols:    requiredSymbols[route],
+			UserID:      portfolio.UserID,
+			PortfolioID: portfolio.PortfolioID,
+			VenueID:     venue.VenueID,
+			Credential:  parsed,
+			Symbols:     requiredSymbols[route],
 		})
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, status.Errorf(codes.Unavailable, "read venue portfolio snapshot: %v", err)
@@ -1828,11 +1849,11 @@ func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account 
 		if venueSnapshot.VenueID == 0 {
 			venueSnapshot.VenueID = venue.VenueID
 		}
-		if venueSnapshot.AccountID == 0 {
-			venueSnapshot.AccountID = account.AccountID
+		if venueSnapshot.PortfolioID == 0 {
+			venueSnapshot.PortfolioID = portfolio.PortfolioID
 		}
 		if venueSnapshot.UserID == 0 {
-			venueSnapshot.UserID = account.UserID
+			venueSnapshot.UserID = portfolio.UserID
 		}
 		if venueSnapshot.Exchange == 0 {
 			venueSnapshot.Exchange = venue.Exchange
@@ -1848,7 +1869,7 @@ func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account 
 		out.AvailableBalance += venueSnapshot.AvailableBalance
 		out.Balances = append(out.Balances, venueSnapshot.Balances...)
 		out.Positions = append(out.Positions, venueSnapshot.Positions...)
-		out.OnlineInfo = mergePortfolioOnlineInfo(out.OnlineInfo, venueSnapshot.OnlineInfo, account)
+		out.OnlineInfo = mergePortfolioOnlineInfo(out.OnlineInfo, venueSnapshot.OnlineInfo, portfolio)
 		out.RawPayload = venueSnapshot.RawPayload
 		if venueSnapshot.UpdatedAt.After(out.UpdatedAt) {
 			out.UpdatedAt = venueSnapshot.UpdatedAt
@@ -1858,57 +1879,57 @@ func (s *AccountGRPCService) readPortfolioSnapshot(ctx context.Context, account 
 	return out, nil
 }
 
-func emptyPortfolioSnapshot(account domain.Account) adapter.PortfolioSnapshot {
+func emptyPortfolioSnapshot(portfolio domain.Portfolio) adapter.PortfolioSnapshot {
 	updatedAt := time.Now().UTC()
-	info := domain.OnlineAccountInfo{
-		AccountID:   account.AccountID,
-		Environment: environmentFromAccount(account),
+	info := domain.OnlinePortfolioInfo{
+		PortfolioID: portfolio.PortfolioID,
+		Environment: environmentFromPortfolio(portfolio),
 		UpdatedAt:   updatedAt,
 	}
 	return adapter.PortfolioSnapshot{
-		UserID:      account.UserID,
-		AccountID:   account.AccountID,
-		Environment: environmentFromAccount(account),
+		UserID:      portfolio.UserID,
+		PortfolioID: portfolio.PortfolioID,
+		Environment: environmentFromPortfolio(portfolio),
 		UpdatedAt:   updatedAt,
 		OnlineInfo:  &info,
 	}
 }
 
-func (s *AccountGRPCService) ensureBacktestVenueWalletState(ctx context.Context, account domain.Account, venue domain.Venue) error {
-	if environmentFromAccount(account) != domain.EnvironmentBacktest || venue.Environment != domain.EnvironmentBacktest {
+func (s *PortfolioGRPCService) ensureBacktestVenueWalletState(ctx context.Context, portfolio domain.Portfolio, venue domain.Venue) error {
+	if environmentFromPortfolio(portfolio) != domain.EnvironmentBacktest || venue.Environment != domain.EnvironmentBacktest {
 		return nil
 	}
-	info := defaultBacktestVenueOnlineInfo(account, venue)
-	return s.upsertBacktestVenueWalletState(ctx, account, venue, info)
+	info := defaultBacktestVenueOnlineInfo(portfolio, venue)
+	return s.upsertBacktestVenueWalletState(ctx, portfolio, venue, info)
 }
 
-func (s *AccountGRPCService) upsertBacktestVenueWalletState(ctx context.Context, account domain.Account, venue domain.Venue, info domain.OnlineAccountInfo) error {
-	if environmentFromAccount(account) != domain.EnvironmentBacktest || venue.Environment != domain.EnvironmentBacktest {
+func (s *PortfolioGRPCService) upsertBacktestVenueWalletState(ctx context.Context, portfolio domain.Portfolio, venue domain.Venue, info domain.OnlinePortfolioInfo) error {
+	if environmentFromPortfolio(portfolio) != domain.EnvironmentBacktest || venue.Environment != domain.EnvironmentBacktest {
 		return nil
 	}
-	info = ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
+	info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
 	return s.repo.UpsertVenueWalletState(ctx, venue, info)
 }
 
-func (s *AccountGRPCService) attachBacktestVenueWalletState(ctx context.Context, account domain.Account, venue domain.Venue) error {
-	if environmentFromAccount(account) != domain.EnvironmentBacktest || venue.Environment != domain.EnvironmentBacktest {
+func (s *PortfolioGRPCService) attachBacktestVenueWalletState(ctx context.Context, portfolio domain.Portfolio, venue domain.Venue) error {
+	if environmentFromPortfolio(portfolio) != domain.EnvironmentBacktest || venue.Environment != domain.EnvironmentBacktest {
 		return nil
 	}
-	info, err := s.repo.GetVenueWalletState(ctx, venue.VenueID, account.UserID)
+	info, err := s.repo.GetVenueWalletState(ctx, venue.VenueID, portfolio.UserID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return s.ensureBacktestVenueWalletState(ctx, account, venue)
+			return s.ensureBacktestVenueWalletState(ctx, portfolio, venue)
 		}
 		return err
 	}
-	info.AccountID = account.AccountID
-	info = ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
+	info.PortfolioID = portfolio.PortfolioID
+	info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
 	return s.repo.UpsertVenueWalletState(ctx, venue, info)
 }
 
-func backtestVenueOnlineInfoFromCreateRequest(req *accountv1.CreateVenueRequest, account domain.Account, venue domain.Venue) domain.OnlineAccountInfo {
-	info := domain.OnlineAccountInfo{
-		AccountID:        account.AccountID,
+func backtestVenueOnlineInfoFromCreateRequest(req *portfoliov1.CreateVenueRequest, portfolio domain.Portfolio, venue domain.Venue) domain.OnlinePortfolioInfo {
+	info := domain.OnlinePortfolioInfo{
+		PortfolioID:      portfolio.PortfolioID,
 		Environment:      venue.Environment,
 		TotalValue:       req.GetTotalValue(),
 		WalletBalance:    req.GetWalletBalance(),
@@ -1921,16 +1942,16 @@ func backtestVenueOnlineInfoFromCreateRequest(req *accountv1.CreateVenueRequest,
 	if sp := req.GetSpot(); sp != nil {
 		info.Spot = fromProtoSpotWallet(sp)
 	}
-	return ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
+	return ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
 }
 
-func (s *AccountGRPCService) updateBacktestVenueWalletStates(ctx context.Context, account domain.Account, info domain.OnlineAccountInfo, hasFutures bool, hasSpot bool) error {
-	venues, err := s.repo.ListActiveAccountVenues(ctx, account.UserID, account.AccountID)
+func (s *PortfolioGRPCService) updateBacktestVenueWalletStates(ctx context.Context, portfolio domain.Portfolio, info domain.OnlinePortfolioInfo, hasFutures bool, hasSpot bool) error {
+	venues, err := s.repo.ListActivePortfolioVenues(ctx, portfolio.UserID, portfolio.PortfolioID)
 	if err != nil {
 		return mapRepoErr(err)
 	}
 	if len(venues) == 0 {
-		return status.Error(codes.FailedPrecondition, "account has no active venue")
+		return status.Error(codes.FailedPrecondition, "portfolio has no active venue")
 	}
 	wrote := false
 	for _, venue := range venues {
@@ -1945,7 +1966,7 @@ func (s *AccountGRPCService) updateBacktestVenueWalletStates(ctx context.Context
 				if hasFutures {
 					venueInfo = futuresOnlyBacktestVenueInfo(venueInfo)
 				}
-				venueInfo = ensureBacktestVenueOnlineInfoDefaults(venueInfo, account, venue)
+				venueInfo = ensureBacktestVenueOnlineInfoDefaults(venueInfo, portfolio, venue)
 				if err := s.repo.UpsertVenueWalletState(ctx, venue, venueInfo); err != nil {
 					return status.Errorf(codes.Unavailable, "update backtest venue wallet state: %v", err)
 				}
@@ -1956,7 +1977,7 @@ func (s *AccountGRPCService) updateBacktestVenueWalletStates(ctx context.Context
 				venueInfo := info
 				venueInfo.Futures = domain.FuturesWallet{}
 				venueInfo = spotOnlyBacktestVenueInfo(venueInfo)
-				venueInfo = ensureBacktestVenueOnlineInfoDefaults(venueInfo, account, venue)
+				venueInfo = ensureBacktestVenueOnlineInfoDefaults(venueInfo, portfolio, venue)
 				if err := s.repo.UpsertVenueWalletState(ctx, venue, venueInfo); err != nil {
 					return status.Errorf(codes.Unavailable, "update backtest venue wallet state: %v", err)
 				}
@@ -1965,16 +1986,16 @@ func (s *AccountGRPCService) updateBacktestVenueWalletStates(ctx context.Context
 		}
 	}
 	if !wrote {
-		return status.Error(codes.FailedPrecondition, "account has no active venue for wallet payload")
+		return status.Error(codes.FailedPrecondition, "portfolio has no active venue for wallet payload")
 	}
 	return nil
 }
 
-func (s *AccountGRPCService) updateVenueWalletStatesFromSnapshots(ctx context.Context, account domain.Account, snapshots []domain.VenueWalletSnapshot) error {
+func (s *PortfolioGRPCService) updateVenueWalletStatesFromSnapshots(ctx context.Context, portfolio domain.Portfolio, snapshots []domain.VenueWalletSnapshot) error {
 	if len(snapshots) == 0 {
 		return nil
 	}
-	venues, err := s.repo.ListActiveAccountVenues(ctx, account.UserID, account.AccountID)
+	venues, err := s.repo.ListActivePortfolioVenues(ctx, portfolio.UserID, portfolio.PortfolioID)
 	if err != nil {
 		return mapRepoErr(err)
 	}
@@ -1987,7 +2008,7 @@ func (s *AccountGRPCService) updateVenueWalletStatesFromSnapshots(ctx context.Co
 		if !ok {
 			continue
 		}
-		info := ensureBacktestVenueOnlineInfoDefaults(snapshot.Snapshot, account, venue)
+		info := ensureBacktestVenueOnlineInfoDefaults(snapshot.Snapshot, portfolio, venue)
 		if err := s.repo.UpsertVenueWalletState(ctx, venue, info); err != nil {
 			return status.Errorf(codes.Unavailable, "update venue wallet state: %v", err)
 		}
@@ -1995,7 +2016,7 @@ func (s *AccountGRPCService) updateVenueWalletStatesFromSnapshots(ctx context.Co
 	return nil
 }
 
-func futuresOnlyBacktestVenueInfo(info domain.OnlineAccountInfo) domain.OnlineAccountInfo {
+func futuresOnlyBacktestVenueInfo(info domain.OnlinePortfolioInfo) domain.OnlinePortfolioInfo {
 	value := futuresWalletBootstrapValue(info.Futures)
 	info.TotalValue = value
 	info.WalletBalance = value
@@ -2009,7 +2030,7 @@ func futuresOnlyBacktestVenueInfo(info domain.OnlineAccountInfo) domain.OnlineAc
 	return info
 }
 
-func spotOnlyBacktestVenueInfo(info domain.OnlineAccountInfo) domain.OnlineAccountInfo {
+func spotOnlyBacktestVenueInfo(info domain.OnlinePortfolioInfo) domain.OnlinePortfolioInfo {
 	value := spotWalletBootstrapValue(info.Spot)
 	info.TotalValue = value
 	info.WalletBalance = value
@@ -2048,9 +2069,9 @@ func spotWalletBootstrapValue(s domain.SpotWallet) float64 {
 	return total
 }
 
-func defaultBacktestVenueOnlineInfo(account domain.Account, venue domain.Venue) domain.OnlineAccountInfo {
-	info := domain.OnlineAccountInfo{
-		AccountID:        account.AccountID,
+func defaultBacktestVenueOnlineInfo(portfolio domain.Portfolio, venue domain.Venue) domain.OnlinePortfolioInfo {
+	info := domain.OnlinePortfolioInfo{
+		PortfolioID:      portfolio.PortfolioID,
 		Environment:      venue.Environment,
 		TotalValue:       0,
 		WalletBalance:    0,
@@ -2064,14 +2085,14 @@ func defaultBacktestVenueOnlineInfo(account domain.Account, venue domain.Venue) 
 			PositionMode: positionModeText(venue.PositionMode),
 		}
 	}
-	return ensureBacktestVenueOnlineInfoDefaults(info, account, venue)
+	return ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
 }
 
-func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlineAccountInfo, account domain.Account, venue domain.Venue) domain.OnlineAccountInfo {
-	if venue.AccountID != nil {
-		info.AccountID = *venue.AccountID
+func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) domain.OnlinePortfolioInfo {
+	if venue.PortfolioID != nil {
+		info.PortfolioID = *venue.PortfolioID
 	} else {
-		info.AccountID = account.AccountID
+		info.PortfolioID = portfolio.PortfolioID
 	}
 	info.Environment = venue.Environment
 	if info.UpdatedAt.IsZero() {
@@ -2083,7 +2104,7 @@ func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlineAccountInfo, accoun
 			info.Futures.MarginMode = marginModeText(venue.MarginMode)
 		}
 		if info.Futures.MarginMode == "" {
-			info.Futures.MarginMode = account.MarginMode
+			info.Futures.MarginMode = portfolio.MarginMode
 		}
 		if info.Futures.MarginMode == "" {
 			info.Futures.MarginMode = "cross"
@@ -2092,7 +2113,7 @@ func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlineAccountInfo, accoun
 			info.Futures.PositionMode = positionModeText(venue.PositionMode)
 		}
 		if info.Futures.PositionMode == "" {
-			info.Futures.PositionMode = account.PositionMode
+			info.Futures.PositionMode = portfolio.PositionMode
 		}
 		if info.Futures.PositionMode == "" {
 			info.Futures.PositionMode = "one_way"
@@ -2136,7 +2157,7 @@ func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlineAccountInfo, accoun
 	return info
 }
 
-func (s *AccountGRPCService) parsedCredentialForVenue(ctx context.Context, venue domain.Venue, validator adapter.CredentialValidator) (adapter.ParsedCredential, error) {
+func (s *PortfolioGRPCService) parsedCredentialForVenue(ctx context.Context, venue domain.Venue, validator adapter.CredentialValidator) (adapter.ParsedCredential, error) {
 	if venue.Environment == domain.EnvironmentBacktest {
 		return adapter.ParsedCredential{Exchange: venue.Exchange, Environment: venue.Environment}, nil
 	}
@@ -2172,14 +2193,14 @@ func (s *AccountGRPCService) parsedCredentialForVenue(ctx context.Context, venue
 	return parsed, nil
 }
 
-func portfolioSnapshotFromOnlineInfo(info domain.OnlineAccountInfo, account domain.Account) adapter.PortfolioSnapshot {
+func portfolioSnapshotFromOnlineInfo(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio) adapter.PortfolioSnapshot {
 	if info.UpdatedAt.IsZero() {
 		info.UpdatedAt = time.Now().UTC()
 	}
 	snapshot := adapter.PortfolioSnapshot{
-		UserID:           account.UserID,
-		AccountID:        account.AccountID,
-		Environment:      account.Environment,
+		UserID:           portfolio.UserID,
+		PortfolioID:      portfolio.PortfolioID,
+		Environment:      portfolio.Environment,
 		TotalValue:       info.TotalValue,
 		WalletBalance:    info.WalletBalance,
 		AvailableBalance: info.AvailableBalance,
@@ -2208,14 +2229,14 @@ func portfolioSnapshotFromOnlineInfo(info domain.OnlineAccountInfo, account doma
 	return snapshot
 }
 
-func portfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInfo, account domain.Account, venue domain.Venue) adapter.PortfolioSnapshot {
+func portfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) adapter.PortfolioSnapshot {
 	switch venue.Market {
 	case domain.MarketSpot:
-		return spotPortfolioSnapshotFromOnlineInfoForVenue(info, account, venue)
+		return spotPortfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue)
 	case domain.MarketPerpetualFutures, domain.MarketDeliveryFutures:
-		return futuresPortfolioSnapshotFromOnlineInfoForVenue(info, account, venue)
+		return futuresPortfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue)
 	}
-	snapshot := portfolioSnapshotFromOnlineInfo(info, account)
+	snapshot := portfolioSnapshotFromOnlineInfo(info, portfolio)
 	snapshot.VenueID = venue.VenueID
 	snapshot.Exchange = venue.Exchange
 	snapshot.Environment = venue.Environment
@@ -2224,7 +2245,7 @@ func portfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInfo, acco
 	return snapshot
 }
 
-func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInfo, account domain.Account, venue domain.Venue) adapter.PortfolioSnapshot {
+func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) adapter.PortfolioSnapshot {
 	if info.UpdatedAt.IsZero() {
 		info.UpdatedAt = time.Now().UTC()
 	}
@@ -2248,8 +2269,8 @@ func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInf
 	if totalValue == 0 {
 		totalValue = walletBalance
 	}
-	venueInfo := domain.OnlineAccountInfo{
-		AccountID:        account.AccountID,
+	venueInfo := domain.OnlinePortfolioInfo{
+		PortfolioID:      portfolio.PortfolioID,
 		Environment:      venue.Environment,
 		Futures:          futures,
 		TotalValue:       totalValue,
@@ -2258,8 +2279,8 @@ func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInf
 		UpdatedAt:        info.UpdatedAt,
 	}
 	snapshot := adapter.PortfolioSnapshot{
-		UserID:           account.UserID,
-		AccountID:        account.AccountID,
+		UserID:           portfolio.UserID,
+		PortfolioID:      portfolio.PortfolioID,
 		VenueID:          venue.VenueID,
 		Exchange:         venue.Exchange,
 		Environment:      venue.Environment,
@@ -2292,7 +2313,7 @@ func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInf
 	return snapshot
 }
 
-func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInfo, account domain.Account, venue domain.Venue) adapter.PortfolioSnapshot {
+func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) adapter.PortfolioSnapshot {
 	if info.UpdatedAt.IsZero() {
 		info.UpdatedAt = time.Now().UTC()
 	}
@@ -2322,8 +2343,8 @@ func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInfo, 
 			ValueUSDT:        valueUSDT,
 		})
 	}
-	venueInfo := domain.OnlineAccountInfo{
-		AccountID:        account.AccountID,
+	venueInfo := domain.OnlinePortfolioInfo{
+		PortfolioID:      portfolio.PortfolioID,
 		Environment:      venue.Environment,
 		Spot:             spot,
 		TotalValue:       totalValue,
@@ -2332,8 +2353,8 @@ func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInfo, 
 		UpdatedAt:        info.UpdatedAt,
 	}
 	return adapter.PortfolioSnapshot{
-		UserID:           account.UserID,
-		AccountID:        account.AccountID,
+		UserID:           portfolio.UserID,
+		PortfolioID:      portfolio.PortfolioID,
 		VenueID:          venue.VenueID,
 		Exchange:         venue.Exchange,
 		Environment:      venue.Environment,
@@ -2347,19 +2368,19 @@ func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlineAccountInfo, 
 	}
 }
 
-func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, account domain.Account) domain.OnlineAccountInfo {
+func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, portfolio domain.Portfolio) domain.OnlinePortfolioInfo {
 	if snapshot.OnlineInfo != nil {
 		info := *snapshot.OnlineInfo
-		info.AccountID = account.AccountID
-		info.Environment = environmentFromAccount(account)
+		info.PortfolioID = portfolio.PortfolioID
+		info.Environment = environmentFromPortfolio(portfolio)
 		if info.UpdatedAt.IsZero() {
 			info.UpdatedAt = snapshot.UpdatedAt
 		}
 		return info
 	}
 	futures := domain.FuturesWallet{
-		MarginMode:       account.MarginMode,
-		PositionMode:     account.PositionMode,
+		MarginMode:       portfolio.MarginMode,
+		PositionMode:     portfolio.PositionMode,
 		WalletBalance:    snapshot.WalletBalance,
 		AvailableBalance: snapshot.AvailableBalance,
 		MarginBalance:    snapshot.WalletBalance,
@@ -2376,9 +2397,9 @@ func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, account
 			LiquidationPrice: position.LiquidationPrice,
 		})
 	}
-	return domain.OnlineAccountInfo{
-		AccountID:        account.AccountID,
-		Environment:      environmentFromAccount(account),
+	return domain.OnlinePortfolioInfo{
+		PortfolioID:      portfolio.PortfolioID,
+		Environment:      environmentFromPortfolio(portfolio),
 		Futures:          futures,
 		TotalValue:       snapshot.TotalValue,
 		WalletBalance:    snapshot.WalletBalance,
@@ -2387,13 +2408,13 @@ func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, account
 	}
 }
 
-func mergePortfolioOnlineInfo(current *domain.OnlineAccountInfo, next *domain.OnlineAccountInfo, account domain.Account) *domain.OnlineAccountInfo {
+func mergePortfolioOnlineInfo(current *domain.OnlinePortfolioInfo, next *domain.OnlinePortfolioInfo, portfolio domain.Portfolio) *domain.OnlinePortfolioInfo {
 	if next == nil {
 		return current
 	}
 	merged := *next
-	merged.AccountID = account.AccountID
-	merged.Environment = environmentFromAccount(account)
+	merged.PortfolioID = portfolio.PortfolioID
+	merged.Environment = environmentFromPortfolio(portfolio)
 	if current == nil {
 		return &merged
 	}
@@ -2408,14 +2429,14 @@ func mergePortfolioOnlineInfo(current *domain.OnlineAccountInfo, next *domain.On
 	return &merged
 }
 
-func toProtoPortfolioSnapshot(snapshot adapter.PortfolioSnapshot) *accountv1.PortfolioSnapshot {
-	wallet := toProtoAccountWalletState(onlineInfoFromPortfolioSnapshot(snapshot, domain.Account{
-		AccountID:   snapshot.AccountID,
+func toProtoPortfolioSnapshot(snapshot adapter.PortfolioSnapshot) *portfoliov1.PortfolioSnapshot {
+	wallet := toProtoPortfolioWalletState(onlineInfoFromPortfolioSnapshot(snapshot, domain.Portfolio{
+		PortfolioID: snapshot.PortfolioID,
 		UserID:      snapshot.UserID,
 		Environment: snapshot.Environment,
 	}))
-	out := &accountv1.PortfolioSnapshot{
-		AccountId:        snapshot.AccountID,
+	out := &portfoliov1.PortfolioSnapshot{
+		PortfolioId:      snapshot.PortfolioID,
 		UserId:           snapshot.UserID,
 		TotalValue:       snapshot.TotalValue,
 		WalletBalance:    snapshot.WalletBalance,
@@ -2433,13 +2454,13 @@ func toProtoPortfolioSnapshot(snapshot adapter.PortfolioSnapshot) *accountv1.Por
 	return out
 }
 
-func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *accountv1.VenueSnapshot {
-	wallet := toProtoAccountWalletState(onlineInfoFromPortfolioSnapshot(snapshot, domain.Account{
-		AccountID:   snapshot.AccountID,
+func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *portfoliov1.VenueSnapshot {
+	wallet := toProtoPortfolioWalletState(onlineInfoFromPortfolioSnapshot(snapshot, domain.Portfolio{
+		PortfolioID: snapshot.PortfolioID,
 		UserID:      snapshot.UserID,
 		Environment: snapshot.Environment,
 	}))
-	out := &accountv1.VenueSnapshot{
+	out := &portfoliov1.VenueSnapshot{
 		VenueId:          snapshot.VenueID,
 		Exchange:         int32(snapshot.Exchange),
 		Environment:      int32(snapshot.Environment),
@@ -2451,7 +2472,7 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *accountv1.VenueSn
 		Wallet:           wallet,
 	}
 	for _, balance := range snapshot.Balances {
-		out.Balances = append(out.Balances, &accountv1.BalanceEntry{
+		out.Balances = append(out.Balances, &portfoliov1.BalanceEntry{
 			Asset:            balance.Asset,
 			WalletBalance:    balance.WalletBalance,
 			AvailableBalance: balance.AvailableBalance,
@@ -2460,7 +2481,7 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *accountv1.VenueSn
 		})
 	}
 	for _, position := range snapshot.Positions {
-		out.Positions = append(out.Positions, &accountv1.PositionEntry{
+		out.Positions = append(out.Positions, &portfoliov1.PositionEntry{
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
 			Qty:              position.Qty,
@@ -2474,9 +2495,9 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *accountv1.VenueSn
 	return out
 }
 
-func toProtoAccountWalletState(info domain.OnlineAccountInfo) *accountv1.AccountWalletState {
+func toProtoPortfolioWalletState(info domain.OnlinePortfolioInfo) *portfoliov1.PortfolioWalletState {
 	disp := walletmetrics.ComputeDisplay(info)
-	return &accountv1.AccountWalletState{
+	return &portfoliov1.PortfolioWalletState{
 		Futures:               toProtoFuturesWalletWithDisplay(info.Futures, disp.PositionDisplay),
 		Spot:                  toProtoSpotWallet(info.Spot),
 		TotalValue:            info.TotalValue,
@@ -2488,8 +2509,8 @@ func toProtoAccountWalletState(info domain.OnlineAccountInfo) *accountv1.Account
 	}
 }
 
-func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64) *accountv1.FuturesWallet {
-	positions := make([]*accountv1.FuturesPosition, 0, len(fw.Positions))
+func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64) *portfoliov1.FuturesWallet {
+	positions := make([]*portfoliov1.FuturesPosition, 0, len(fw.Positions))
 	for i, p := range fw.Positions {
 		positionQty := p.PositionQty
 		if positionQty == 0 {
@@ -2505,7 +2526,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		if marginMode == "" {
 			marginMode = "cross"
 		}
-		fp := &accountv1.FuturesPosition{
+		fp := &portfoliov1.FuturesPosition{
 			Symbol:         p.Symbol,
 			Direction:      p.Direction,
 			InitialBalance: p.InitialBalance,
@@ -2535,11 +2556,11 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		}
 		positions = append(positions, fp)
 	}
-	riskMetadata := make([]*accountv1.FuturesRiskMetadata, 0, len(fw.RiskMetadata))
+	riskMetadata := make([]*portfoliov1.FuturesRiskMetadata, 0, len(fw.RiskMetadata))
 	for _, item := range fw.RiskMetadata {
-		brackets := make([]*accountv1.FuturesRiskBracket, 0, len(item.Brackets))
+		brackets := make([]*portfoliov1.FuturesRiskBracket, 0, len(item.Brackets))
 		for _, bracket := range item.Brackets {
-			brackets = append(brackets, &accountv1.FuturesRiskBracket{
+			brackets = append(brackets, &portfoliov1.FuturesRiskBracket{
 				Bracket:          bracket.Bracket,
 				NotionalFloor:    bracket.NotionalFloor,
 				NotionalCap:      bracket.NotionalCap,
@@ -2548,7 +2569,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 				Cumulative:       bracket.Cumulative,
 			})
 		}
-		riskMetadata = append(riskMetadata, &accountv1.FuturesRiskMetadata{
+		riskMetadata = append(riskMetadata, &portfoliov1.FuturesRiskMetadata{
 			Symbol:               item.Symbol,
 			ConfiguredLeverage:   item.ConfiguredLeverage,
 			ConfiguredMarginMode: item.ConfiguredMarginMode,
@@ -2575,7 +2596,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 	if positionMode == "" {
 		positionMode = "one_way"
 	}
-	return &accountv1.FuturesWallet{
+	return &portfoliov1.FuturesWallet{
 		MarginMode:         walletMarginMode,
 		PositionMode:       positionMode,
 		InitialBalance:     fw.InitialBalance,
@@ -2585,7 +2606,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		WalletBalance:      fw.WalletBalance,
 		AvailableBalance:   fw.AvailableBalance,
 		TotalUnrealizedPnl: fw.TotalUnrealizedPnl,
-		// Phase A additive account-level fields
+		// Phase A additive portfolio-level fields
 		TotalMarginBalance:          fw.TotalMarginBalance,
 		TotalPositionInitialMargin:  fw.TotalPositionInitialMargin,
 		TotalOpenOrderInitialMargin: fw.TotalOpenOrderInitialMargin,
@@ -2603,10 +2624,10 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 	}
 }
 
-func toProtoSpotWallet(sw domain.SpotWallet) *accountv1.SpotWallet {
-	assets := make([]*accountv1.SpotAsset, 0, len(sw.Assets))
+func toProtoSpotWallet(sw domain.SpotWallet) *portfoliov1.SpotWallet {
+	assets := make([]*portfoliov1.SpotAsset, 0, len(sw.Assets))
 	for _, a := range sw.Assets {
-		asset := &accountv1.SpotAsset{
+		asset := &portfoliov1.SpotAsset{
 			Symbol:        a.Symbol,
 			Qty:           a.Qty,
 			Locked:        a.Locked,
@@ -2617,10 +2638,10 @@ func toProtoSpotWallet(sw domain.SpotWallet) *accountv1.SpotWallet {
 		}
 		assets = append(assets, asset)
 	}
-	return &accountv1.SpotWallet{Free: sw.Free, Locked: sw.Locked, Assets: assets}
+	return &portfoliov1.SpotWallet{Free: sw.Free, Locked: sw.Locked, Assets: assets}
 }
 
-func fromProtoFuturesWallet(f *accountv1.FuturesWallet) domain.FuturesWallet {
+func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 	positions := make([]domain.FuturesPosition, 0, len(f.GetPositions()))
 	for _, p := range f.GetPositions() {
 		positionQty := p.GetPositionQty()
@@ -2719,7 +2740,7 @@ func fromProtoFuturesWallet(f *accountv1.FuturesWallet) domain.FuturesWallet {
 		WalletBalance:      f.GetWalletBalance(),
 		AvailableBalance:   f.GetAvailableBalance(),
 		TotalUnrealizedPnl: f.GetTotalUnrealizedPnl(),
-		// Phase A additive account-level fields
+		// Phase A additive portfolio-level fields
 		TotalMarginBalance:          totalMarginBalance,
 		TotalPositionInitialMargin:  f.GetTotalPositionInitialMargin(),
 		TotalOpenOrderInitialMargin: f.GetTotalOpenOrderInitialMargin(),
@@ -2737,7 +2758,7 @@ func fromProtoFuturesWallet(f *accountv1.FuturesWallet) domain.FuturesWallet {
 	}
 }
 
-func fromProtoSpotWallet(s *accountv1.SpotWallet) domain.SpotWallet {
+func fromProtoSpotWallet(s *portfoliov1.SpotWallet) domain.SpotWallet {
 	assets := make([]domain.SpotAsset, 0, len(s.GetAssets()))
 	for _, a := range s.GetAssets() {
 		asset := domain.SpotAsset{
@@ -2754,33 +2775,33 @@ func fromProtoSpotWallet(s *accountv1.SpotWallet) domain.SpotWallet {
 	return domain.SpotWallet{Free: s.GetFree(), Locked: s.GetLocked(), Assets: assets}
 }
 
-// GetAccountMeta returns full account config including API credentials.
+// GetPortfolioMeta returns full portfolio config including API credentials.
 // Internal use only — intended for the internal order module; NOT safe to expose to BFFs.
-func (s *AccountGRPCService) GetAccountMeta(ctx context.Context, req *accountv1.GetAccountMetaRequest) (*accountv1.GetAccountMetaResponse, error) {
-	accountID := req.GetAccountId()
-	if accountID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+func (s *PortfolioGRPCService) GetPortfolioMeta(ctx context.Context, req *portfoliov1.GetPortfolioMetaRequest) (*portfoliov1.GetPortfolioMetaResponse, error) {
+	portfolioID := req.GetPortfolioId()
+	if portfolioID == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
-	account, err := s.repo.GetAccount(ctx, accountID, 0)
+	portfolio, err := s.repo.GetPortfolio(ctx, portfolioID, 0)
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.GetAccountMetaResponse{
-		AccountId:      account.AccountID,
-		Environment:    int32(environmentFromAccount(account)),
-		MarginMode:     account.MarginMode,
-		PositionMode:   account.PositionMode,
-		ApiKey:         account.APIKey,
-		ApiSecret:      account.APISecret,
-		DefaultFeeRate: account.DefaultFeeRate,
-		SlippageBps:    account.SlippageBps,
-		UserId:         account.UserID,
+	return &portfoliov1.GetPortfolioMetaResponse{
+		PortfolioId:    portfolio.PortfolioID,
+		Environment:    int32(environmentFromPortfolio(portfolio)),
+		MarginMode:     portfolio.MarginMode,
+		PositionMode:   portfolio.PositionMode,
+		ApiKey:         portfolio.APIKey,
+		ApiSecret:      portfolio.APISecret,
+		DefaultFeeRate: portfolio.DefaultFeeRate,
+		SlippageBps:    portfolio.SlippageBps,
+		UserId:         portfolio.UserID,
 	}, nil
 }
 
 // ── 策略管理 RPC ──────────────────────────────────────────────────────────────
 
-func (s *AccountGRPCService) CreateStrategy(ctx context.Context, req *accountv1.CreateStrategyRequest) (*accountv1.CreateStrategyResponse, error) {
+func (s *PortfolioGRPCService) CreateStrategy(ctx context.Context, req *portfoliov1.CreateStrategyRequest) (*portfoliov1.CreateStrategyResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -2818,10 +2839,10 @@ func (s *AccountGRPCService) CreateStrategy(ctx context.Context, req *accountv1.
 		return nil, status.Errorf(codes.Internal, "create strategy: %v", err)
 	}
 	st.StrategyID = id
-	return &accountv1.CreateStrategyResponse{Strategy: toProtoStrategy(st, true)}, nil
+	return &portfoliov1.CreateStrategyResponse{Strategy: toProtoStrategy(st, true)}, nil
 }
 
-func (s *AccountGRPCService) ListStrategies(ctx context.Context, req *accountv1.ListStrategiesRequest) (*accountv1.ListStrategiesResponse, error) {
+func (s *PortfolioGRPCService) ListStrategies(ctx context.Context, req *portfoliov1.ListStrategiesRequest) (*portfoliov1.ListStrategiesResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -2830,24 +2851,24 @@ func (s *AccountGRPCService) ListStrategies(ctx context.Context, req *accountv1.
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "list strategies: %v", err)
 		}
-		out := make([]*accountv1.StrategyEntry, 0, len(list))
+		out := make([]*portfoliov1.StrategyEntry, 0, len(list))
 		for _, st := range list {
 			out = append(out, toProtoStrategy(st, false))
 		}
-		return &accountv1.ListStrategiesResponse{Strategies: out, HasMore: meta.HasMore, Total: meta.Total}, nil
+		return &portfoliov1.ListStrategiesResponse{Strategies: out, HasMore: meta.HasMore, Total: meta.Total}, nil
 	}
 	list, err := s.repo.ListStrategies(ctx, req.GetUserId(), req.GetNamePrefix(), req.GetActiveOnly())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list strategies: %v", err)
 	}
-	out := make([]*accountv1.StrategyEntry, 0, len(list))
+	out := make([]*portfoliov1.StrategyEntry, 0, len(list))
 	for _, st := range list {
 		out = append(out, toProtoStrategy(st, false)) // no code in list
 	}
-	return &accountv1.ListStrategiesResponse{Strategies: out, Total: int64(len(out))}, nil
+	return &portfoliov1.ListStrategiesResponse{Strategies: out, Total: int64(len(out))}, nil
 }
 
-func (s *AccountGRPCService) GetStrategy(ctx context.Context, req *accountv1.GetStrategyRequest) (*accountv1.GetStrategyResponse, error) {
+func (s *PortfolioGRPCService) GetStrategy(ctx context.Context, req *portfoliov1.GetStrategyRequest) (*portfoliov1.GetStrategyResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -2858,10 +2879,10 @@ func (s *AccountGRPCService) GetStrategy(ctx context.Context, req *accountv1.Get
 	if err != nil {
 		return nil, mapStrategyErr(err)
 	}
-	return &accountv1.GetStrategyResponse{Strategy: toProtoStrategy(st, true)}, nil
+	return &portfoliov1.GetStrategyResponse{Strategy: toProtoStrategy(st, true)}, nil
 }
 
-func (s *AccountGRPCService) ArchiveStrategy(ctx context.Context, req *accountv1.ArchiveStrategyRequest) (*accountv1.ArchiveStrategyResponse, error) {
+func (s *PortfolioGRPCService) ArchiveStrategy(ctx context.Context, req *portfoliov1.ArchiveStrategyRequest) (*portfoliov1.ArchiveStrategyResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -2874,17 +2895,17 @@ func (s *AccountGRPCService) ArchiveStrategy(ctx context.Context, req *accountv1
 	if err := s.repo.ArchiveStrategy(ctx, req.GetStrategyId()); err != nil {
 		return nil, mapStrategyErr(err)
 	}
-	return &accountv1.ArchiveStrategyResponse{}, nil
+	return &portfoliov1.ArchiveStrategyResponse{}, nil
 }
 
-func (s *AccountGRPCService) MountStrategy(ctx context.Context, req *accountv1.MountStrategyRequest) (*accountv1.MountStrategyResponse, error) {
+func (s *PortfolioGRPCService) MountStrategy(ctx context.Context, req *portfoliov1.MountStrategyRequest) (*portfoliov1.MountStrategyResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	if req.GetAccountId() == 0 || req.GetStrategyId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id and strategy_id are required")
+	if req.GetPortfolioId() == 0 || req.GetStrategyId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id and strategy_id are required")
 	}
-	if _, err := s.repo.GetAccount(ctx, req.GetAccountId(), req.GetUserId()); err != nil {
+	if _, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId()); err != nil {
 		return nil, mapRepoErr(err)
 	}
 	// Verify strategy exists and is not archived
@@ -2895,115 +2916,115 @@ func (s *AccountGRPCService) MountStrategy(ctx context.Context, req *accountv1.M
 	if st.Archived {
 		return nil, status.Error(codes.FailedPrecondition, "cannot mount an archived strategy")
 	}
-	if err := s.repo.MountStrategy(ctx, req.GetAccountId(), req.GetStrategyId()); err != nil {
+	if err := s.repo.MountStrategy(ctx, req.GetPortfolioId(), req.GetStrategyId()); err != nil {
 		return nil, status.Errorf(codes.Internal, "mount strategy: %v", err)
 	}
-	return &accountv1.MountStrategyResponse{}, nil
+	return &portfoliov1.MountStrategyResponse{}, nil
 }
 
-func (s *AccountGRPCService) UnmountStrategy(ctx context.Context, req *accountv1.UnmountStrategyRequest) (*accountv1.UnmountStrategyResponse, error) {
+func (s *PortfolioGRPCService) UnmountStrategy(ctx context.Context, req *portfoliov1.UnmountStrategyRequest) (*portfoliov1.UnmountStrategyResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	if req.GetAccountId() == 0 || req.GetStrategyId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id and strategy_id are required")
+	if req.GetPortfolioId() == 0 || req.GetStrategyId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id and strategy_id are required")
 	}
-	if _, err := s.repo.GetAccount(ctx, req.GetAccountId(), req.GetUserId()); err != nil {
+	if _, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId()); err != nil {
 		return nil, mapRepoErr(err)
 	}
 	if _, err := s.repo.GetStrategy(ctx, req.GetStrategyId(), req.GetUserId()); err != nil {
 		return nil, mapStrategyErr(err)
 	}
 	// 检查是否在尝试卸载 active 策略
-	active, err := s.repo.GetActiveStrategy(ctx, req.GetAccountId())
+	active, err := s.repo.GetActiveStrategy(ctx, req.GetPortfolioId())
 	if err == nil && active.StrategyID == req.GetStrategyId() {
 		return nil, status.Error(codes.FailedPrecondition, "cannot unmount the active strategy; deactivate it first")
 	}
-	if err := s.repo.UnmountStrategy(ctx, req.GetAccountId(), req.GetStrategyId()); err != nil {
+	if err := s.repo.UnmountStrategy(ctx, req.GetPortfolioId(), req.GetStrategyId()); err != nil {
 		return nil, mapStrategyErr(err)
 	}
-	return &accountv1.UnmountStrategyResponse{}, nil
+	return &portfoliov1.UnmountStrategyResponse{}, nil
 }
 
-func (s *AccountGRPCService) ActivateStrategy(ctx context.Context, req *accountv1.ActivateStrategyRequest) (*accountv1.ActivateStrategyResponse, error) {
+func (s *PortfolioGRPCService) ActivateStrategy(ctx context.Context, req *portfoliov1.ActivateStrategyRequest) (*portfoliov1.ActivateStrategyResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	if req.GetAccountId() == 0 || req.GetStrategyId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id and strategy_id are required")
+	if req.GetPortfolioId() == 0 || req.GetStrategyId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id and strategy_id are required")
 	}
-	if _, err := s.repo.GetAccount(ctx, req.GetAccountId(), req.GetUserId()); err != nil {
+	if _, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId()); err != nil {
 		return nil, mapRepoErr(err)
 	}
 	if _, err := s.repo.GetStrategy(ctx, req.GetStrategyId(), req.GetUserId()); err != nil {
 		return nil, mapStrategyErr(err)
 	}
-	if err := s.repo.ActivateStrategy(ctx, req.GetAccountId(), req.GetStrategyId()); err != nil {
+	if err := s.repo.ActivateStrategy(ctx, req.GetPortfolioId(), req.GetStrategyId()); err != nil {
 		return nil, mapStrategyErr(err)
 	}
-	return &accountv1.ActivateStrategyResponse{}, nil
+	return &portfoliov1.ActivateStrategyResponse{}, nil
 }
 
-func (s *AccountGRPCService) DeactivateStrategy(ctx context.Context, req *accountv1.DeactivateStrategyRequest) (*accountv1.DeactivateStrategyResponse, error) {
+func (s *PortfolioGRPCService) DeactivateStrategy(ctx context.Context, req *portfoliov1.DeactivateStrategyRequest) (*portfoliov1.DeactivateStrategyResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	if req.GetAccountId() == 0 || req.GetStrategyId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id and strategy_id are required")
+	if req.GetPortfolioId() == 0 || req.GetStrategyId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id and strategy_id are required")
 	}
-	if _, err := s.repo.GetAccount(ctx, req.GetAccountId(), req.GetUserId()); err != nil {
+	if _, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId()); err != nil {
 		return nil, mapRepoErr(err)
 	}
 	if _, err := s.repo.GetStrategy(ctx, req.GetStrategyId(), req.GetUserId()); err != nil {
 		return nil, mapStrategyErr(err)
 	}
-	if err := s.repo.DeactivateStrategy(ctx, req.GetAccountId(), req.GetStrategyId()); err != nil {
+	if err := s.repo.DeactivateStrategy(ctx, req.GetPortfolioId(), req.GetStrategyId()); err != nil {
 		return nil, mapStrategyErr(err)
 	}
-	return &accountv1.DeactivateStrategyResponse{}, nil
+	return &portfoliov1.DeactivateStrategyResponse{}, nil
 }
 
-func (s *AccountGRPCService) ListAccountStrategies(ctx context.Context, req *accountv1.ListAccountStrategiesRequest) (*accountv1.ListAccountStrategiesResponse, error) {
+func (s *PortfolioGRPCService) ListPortfolioStrategies(ctx context.Context, req *portfoliov1.ListPortfolioStrategiesRequest) (*portfoliov1.ListPortfolioStrategiesResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
-	if req.GetAccountId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+	if req.GetPortfolioId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
-	if _, err := s.repo.GetAccount(ctx, req.GetAccountId(), req.GetUserId()); err != nil {
+	if _, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId()); err != nil {
 		return nil, mapRepoErr(err)
 	}
-	list, err := s.repo.ListAccountStrategies(ctx, req.GetAccountId())
+	list, err := s.repo.ListPortfolioStrategies(ctx, req.GetPortfolioId())
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "list account strategies: %v", err)
+		return nil, status.Errorf(codes.Internal, "list portfolio strategies: %v", err)
 	}
-	out := make([]*accountv1.AccountStrategyEntry, 0, len(list))
+	out := make([]*portfoliov1.PortfolioStrategyEntry, 0, len(list))
 	for _, entry := range list {
 		if entry.Strategy.UserID != 0 && entry.Strategy.UserID != req.GetUserId() {
 			continue
 		}
-		out = append(out, &accountv1.AccountStrategyEntry{
+		out = append(out, &portfoliov1.PortfolioStrategyEntry{
 			Strategy:  toProtoStrategy(entry.Strategy, false),
 			Active:    entry.Active,
 			MountedAt: timestamppb.New(entry.MountedAt),
 		})
 	}
-	return &accountv1.ListAccountStrategiesResponse{Entries: out}, nil
+	return &portfoliov1.ListPortfolioStrategiesResponse{Entries: out}, nil
 }
 
-func (s *AccountGRPCService) GetActiveStrategy(ctx context.Context, req *accountv1.GetActiveStrategyRequest) (*accountv1.GetActiveStrategyResponse, error) {
-	if req.GetAccountId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "account_id is required")
+func (s *PortfolioGRPCService) GetActiveStrategy(ctx context.Context, req *portfoliov1.GetActiveStrategyRequest) (*portfoliov1.GetActiveStrategyResponse, error) {
+	if req.GetPortfolioId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
-	st, err := s.repo.GetActiveStrategy(ctx, req.GetAccountId())
+	st, err := s.repo.GetActiveStrategy(ctx, req.GetPortfolioId())
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			// No active strategy — return zero ID
-			return &accountv1.GetActiveStrategyResponse{StrategyId: 0}, nil
+			return &portfoliov1.GetActiveStrategyResponse{StrategyId: 0}, nil
 		}
 		return nil, status.Errorf(codes.Internal, "get active strategy: %v", err)
 	}
-	return &accountv1.GetActiveStrategyResponse{
+	return &portfoliov1.GetActiveStrategyResponse{
 		StrategyId:     st.StrategyID,
 		Code:           st.Code,
 		Name:           st.Name,
@@ -3013,8 +3034,8 @@ func (s *AccountGRPCService) GetActiveStrategy(ctx context.Context, req *account
 	}, nil
 }
 
-func toProtoStrategy(st domain.Strategy, includeCode bool) *accountv1.StrategyEntry {
-	e := &accountv1.StrategyEntry{
+func toProtoStrategy(st domain.Strategy, includeCode bool) *portfoliov1.StrategyEntry {
+	e := &portfoliov1.StrategyEntry{
 		StrategyId:     st.StrategyID,
 		Name:           st.Name,
 		Version:        st.Version,
@@ -3033,9 +3054,9 @@ func toProtoStrategy(st domain.Strategy, includeCode bool) *accountv1.StrategyEn
 
 // ── Session RPC ─────────────────────────────────────────────────────────────
 
-func (s *AccountGRPCService) SaveSession(ctx context.Context, req *accountv1.SaveSessionRequest) (*accountv1.SaveSessionResponse, error) {
-	if req.GetSessionId() == "" || req.GetAccountId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "session_id and account_id are required")
+func (s *PortfolioGRPCService) SaveSession(ctx context.Context, req *portfoliov1.SaveSessionRequest) (*portfoliov1.SaveSessionResponse, error) {
+	if req.GetSessionId() == "" || req.GetPortfolioId() == 0 {
+		return nil, status.Error(codes.InvalidArgument, "session_id and portfolio_id are required")
 	}
 	if req.GetStrategyId() == 0 && strings.TrimSpace(req.GetSessionType()) != sessionTypeDebugging {
 		return nil, status.Error(codes.InvalidArgument, "strategy_id is required unless session_type=debugging")
@@ -3043,16 +3064,16 @@ func (s *AccountGRPCService) SaveSession(ctx context.Context, req *accountv1.Sav
 	if strings.TrimSpace(req.GetRuntimeId()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "runtime_id is required")
 	}
-	account, err := s.repo.GetAccount(ctx, req.GetAccountId(), req.GetUserId())
+	portfolio, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId())
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	env := environmentFromAccount(account)
+	env := environmentFromPortfolio(portfolio)
 	sessionType := normalizeServiceSessionType(env, req.GetSessionType())
 	sess := domain.StrategySession{
 		SessionID:      req.GetSessionId(),
-		AccountID:      req.GetAccountId(),
-		UserID:         account.UserID,
+		PortfolioID:    req.GetPortfolioId(),
+		UserID:         portfolio.UserID,
 		StrategyID:     req.GetStrategyId(),
 		Environment:    env,
 		Status:         "running",
@@ -3080,10 +3101,10 @@ func (s *AccountGRPCService) SaveSession(ctx context.Context, req *accountv1.Sav
 	if err := s.repo.SaveSession(ctx, sess); err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.SaveSessionResponse{}, nil
+	return &portfoliov1.SaveSessionResponse{}, nil
 }
 
-func (s *AccountGRPCService) UpdateSession(ctx context.Context, req *accountv1.UpdateSessionRequest) (*accountv1.UpdateSessionResponse, error) {
+func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfoliov1.UpdateSessionRequest) (*portfoliov1.UpdateSessionResponse, error) {
 	if req.GetSessionId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "session_id is required")
 	}
@@ -3103,10 +3124,10 @@ func (s *AccountGRPCService) UpdateSession(ctx context.Context, req *accountv1.U
 		}
 		return nil, status.Errorf(codes.Internal, "update session: %v", err)
 	}
-	return &accountv1.UpdateSessionResponse{}, nil
+	return &portfoliov1.UpdateSessionResponse{}, nil
 }
 
-func (s *AccountGRPCService) GetSession(ctx context.Context, req *accountv1.GetSessionRequest) (*accountv1.GetSessionResponse, error) {
+func (s *PortfolioGRPCService) GetSession(ctx context.Context, req *portfoliov1.GetSessionRequest) (*portfoliov1.GetSessionResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -3120,15 +3141,15 @@ func (s *AccountGRPCService) GetSession(ctx context.Context, req *accountv1.GetS
 		}
 		return nil, status.Errorf(codes.Internal, "get session: %v", err)
 	}
-	return &accountv1.GetSessionResponse{Session: toProtoSession(sess)}, nil
+	return &portfoliov1.GetSessionResponse{Session: toProtoSession(sess)}, nil
 }
 
-func (s *AccountGRPCService) ListSessions(ctx context.Context, req *accountv1.ListSessionsRequest) (*accountv1.ListSessionsResponse, error) {
+func (s *PortfolioGRPCService) ListSessions(ctx context.Context, req *portfoliov1.ListSessionsRequest) (*portfoliov1.ListSessionsResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
 	list, meta, err := s.repo.ListSessionsPage(ctx, repository.SessionListFilter{
-		AccountID:         req.GetAccountId(),
+		PortfolioID:       req.GetPortfolioId(),
 		UserID:            req.GetUserId(),
 		RuntimeID:         strings.TrimSpace(req.GetRuntimeId()),
 		StrategyID:        req.GetStrategyId(),
@@ -3144,26 +3165,26 @@ func (s *AccountGRPCService) ListSessions(ctx context.Context, req *accountv1.Li
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list sessions: %v", err)
 	}
-	out := make([]*accountv1.StrategySessionEntry, 0, len(list))
+	out := make([]*portfoliov1.StrategySessionEntry, 0, len(list))
 	for _, sess := range list {
 		out = append(out, toProtoSession(sess))
 	}
-	return &accountv1.ListSessionsResponse{Sessions: out, HasMore: meta.HasMore, Total: meta.Total}, nil
+	return &portfoliov1.ListSessionsResponse{Sessions: out, HasMore: meta.HasMore, Total: meta.Total}, nil
 }
 
-func (s *AccountGRPCService) ListRunningSessions(ctx context.Context, req *accountv1.ListRunningSessionsRequest) (*accountv1.ListRunningSessionsResponse, error) {
+func (s *PortfolioGRPCService) ListRunningSessions(ctx context.Context, req *portfoliov1.ListRunningSessionsRequest) (*portfoliov1.ListRunningSessionsResponse, error) {
 	list, err := s.repo.ListRunningSessions(ctx, req.GetRuntimeId())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list running sessions: %v", err)
 	}
-	out := make([]*accountv1.StrategySessionEntry, 0, len(list))
+	out := make([]*portfoliov1.StrategySessionEntry, 0, len(list))
 	for _, sess := range list {
 		out = append(out, toProtoSession(sess))
 	}
-	return &accountv1.ListRunningSessionsResponse{Sessions: out}, nil
+	return &portfoliov1.ListRunningSessionsResponse{Sessions: out}, nil
 }
 
-func (s *AccountGRPCService) MarkRuntimeSessionsRecoverable(ctx context.Context, req *accountv1.MarkRuntimeSessionsRecoverableRequest) (*accountv1.MarkRuntimeSessionsRecoverableResponse, error) {
+func (s *PortfolioGRPCService) MarkRuntimeSessionsRecoverable(ctx context.Context, req *portfoliov1.MarkRuntimeSessionsRecoverableRequest) (*portfoliov1.MarkRuntimeSessionsRecoverableResponse, error) {
 	runtimeID := strings.TrimSpace(req.GetRuntimeId())
 	if runtimeID == "" {
 		return nil, status.Error(codes.InvalidArgument, "runtime_id is required")
@@ -3172,7 +3193,7 @@ func (s *AccountGRPCService) MarkRuntimeSessionsRecoverable(ctx context.Context,
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	return &accountv1.MarkRuntimeSessionsRecoverableResponse{SessionsMarked: count}, nil
+	return &portfoliov1.MarkRuntimeSessionsRecoverableResponse{SessionsMarked: count}, nil
 }
 
 // Pagination bounds shared by every session-scoped audit list endpoint;
@@ -3203,7 +3224,7 @@ func clampAuditListOffset(raw int32) int {
 	return v
 }
 
-func (s *AccountGRPCService) ListSessionSnapshots(ctx context.Context, req *accountv1.ListSessionSnapshotsRequest) (*accountv1.ListSessionSnapshotsResponse, error) {
+func (s *PortfolioGRPCService) ListSessionSnapshots(ctx context.Context, req *portfoliov1.ListSessionSnapshotsRequest) (*portfoliov1.ListSessionSnapshotsResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -3216,11 +3237,11 @@ func (s *AccountGRPCService) ListSessionSnapshots(ctx context.Context, req *acco
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list session snapshots: %v", err)
 	}
-	out := make([]*accountv1.SnapshotEntry, 0, len(rows))
+	out := make([]*portfoliov1.SnapshotEntry, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, &accountv1.SnapshotEntry{
+		out = append(out, &portfoliov1.SnapshotEntry{
 			Time:             timestamppb.New(r.Time),
-			AccountId:        r.AccountID,
+			PortfolioId:      r.PortfolioID,
 			SnapshotReason:   int32(r.SnapshotReason),
 			TotalValue:       r.TotalValue,
 			WalletBalance:    r.WalletBalance,
@@ -3231,7 +3252,7 @@ func (s *AccountGRPCService) ListSessionSnapshots(ctx context.Context, req *acco
 			StrategyId:       r.StrategyID,
 		})
 	}
-	return &accountv1.ListSessionSnapshotsResponse{
+	return &portfoliov1.ListSessionSnapshotsResponse{
 		Items:      out,
 		NextOffset: int32(offset + len(out)),
 		HasMore:    hasMore,
@@ -3239,7 +3260,7 @@ func (s *AccountGRPCService) ListSessionSnapshots(ctx context.Context, req *acco
 	}, nil
 }
 
-func (s *AccountGRPCService) ListReconciliationRuns(ctx context.Context, req *accountv1.ListReconciliationRunsRequest) (*accountv1.ListReconciliationRunsResponse, error) {
+func (s *PortfolioGRPCService) ListReconciliationRuns(ctx context.Context, req *portfoliov1.ListReconciliationRunsRequest) (*portfoliov1.ListReconciliationRunsResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -3255,7 +3276,7 @@ func (s *AccountGRPCService) ListReconciliationRuns(ctx context.Context, req *ac
 		return nil, status.Errorf(codes.Internal, "list reconciliation runs: %v", err)
 	}
 
-	out := make([]*accountv1.ReconciliationRunEntry, 0, len(runs))
+	out := make([]*portfoliov1.ReconciliationRunEntry, 0, len(runs))
 	for _, run := range runs {
 		localJSON, err := json.Marshal(run.LocalSnapshot)
 		if err != nil {
@@ -3270,10 +3291,10 @@ func (s *AccountGRPCService) ListReconciliationRuns(ctx context.Context, req *ac
 			return nil, status.Errorf(codes.Internal, "marshal venue diffs for run %s: %v", run.RunID, err)
 		}
 
-		entry := &accountv1.ReconciliationRunEntry{
+		entry := &portfoliov1.ReconciliationRunEntry{
 			Time:                 timestamppb.New(run.Time),
 			RunId:                run.RunID,
-			AccountId:            run.AccountID,
+			PortfolioId:          run.PortfolioID,
 			StrategyId:           run.StrategyID,
 			SessionId:            run.SessionID,
 			SnapshotReason:       int32(run.SnapshotReason),
@@ -3294,7 +3315,7 @@ func (s *AccountGRPCService) ListReconciliationRuns(ctx context.Context, req *ac
 		out = append(out, entry)
 	}
 
-	return &accountv1.ListReconciliationRunsResponse{
+	return &portfoliov1.ListReconciliationRunsResponse{
 		Items:      out,
 		NextOffset: int32(offset + len(out)),
 		HasMore:    hasMore,
@@ -3302,7 +3323,7 @@ func (s *AccountGRPCService) ListReconciliationRuns(ctx context.Context, req *ac
 	}, nil
 }
 
-func (s *AccountGRPCService) GetSessionReconciliationSummary(ctx context.Context, req *accountv1.GetSessionReconciliationSummaryRequest) (*accountv1.GetSessionReconciliationSummaryResponse, error) {
+func (s *PortfolioGRPCService) GetSessionReconciliationSummary(ctx context.Context, req *portfoliov1.GetSessionReconciliationSummaryRequest) (*portfoliov1.GetSessionReconciliationSummaryResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
 	}
@@ -3313,21 +3334,235 @@ func (s *AccountGRPCService) GetSessionReconciliationSummary(ctx context.Context
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "session reconciliation summary: %v", err)
 	}
-	return &accountv1.GetSessionReconciliationSummaryResponse{
+	return &portfoliov1.GetSessionReconciliationSummaryResponse{
 		TotalRuns:    totalRuns,
 		HardFailRuns: hardFailRuns,
 		SoftFailRuns: softFailRuns,
 	}, nil
 }
 
-func toProtoFieldDiff(diff domain.FieldDiff) *accountv1.FieldDiffEntry {
+func (s *PortfolioGRPCService) SaveStrategyIndicators(ctx context.Context, req *portfoliov1.SaveStrategyIndicatorsRequest) (*portfoliov1.SaveStrategyIndicatorsResponse, error) {
+	session, sessionID, err := s.requireStrategyIndicatorSession(ctx, req.GetSessionId(), req.GetUserId())
+	if err != nil {
+		return nil, err
+	}
+	defs, err := strategyIndicatorDefinitionsFromProto(sessionID, session.StrategyID, req.GetDefinitions())
+	if err != nil {
+		return nil, err
+	}
+	chunks, err := strategyIndicatorChunksFromProto(sessionID, req.GetChunks())
+	if err != nil {
+		return nil, err
+	}
+	defsSaved, chunksSaved, err := s.repo.SaveStrategyIndicators(ctx, sessionID, defs, chunks)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	return &portfoliov1.SaveStrategyIndicatorsResponse{
+		DefinitionsSaved: int32(defsSaved),
+		ChunksSaved:      int32(chunksSaved),
+	}, nil
+}
+
+func (s *PortfolioGRPCService) ListStrategyIndicators(ctx context.Context, req *portfoliov1.ListStrategyIndicatorsRequest) (*portfoliov1.ListStrategyIndicatorsResponse, error) {
+	_, sessionID, err := s.requireStrategyIndicatorSession(ctx, req.GetSessionId(), req.GetUserId())
+	if err != nil {
+		return nil, err
+	}
+	defs, err := s.repo.ListStrategyIndicatorDefinitions(ctx, sessionID, strings.TrimSpace(req.GetStreamKey()))
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	out := make([]*portfoliov1.StrategyIndicatorDefinition, 0, len(defs))
+	for _, def := range defs {
+		out = append(out, strategyIndicatorDefinitionToProto(def))
+	}
+	return &portfoliov1.ListStrategyIndicatorsResponse{Definitions: out}, nil
+}
+
+func (s *PortfolioGRPCService) ListStrategyIndicatorChunks(ctx context.Context, req *portfoliov1.ListStrategyIndicatorChunksRequest) (*portfoliov1.ListStrategyIndicatorChunksResponse, error) {
+	_, sessionID, err := s.requireStrategyIndicatorSession(ctx, req.GetSessionId(), req.GetUserId())
+	if err != nil {
+		return nil, err
+	}
+	streamKey := strings.TrimSpace(req.GetStreamKey())
+	if streamKey == "" {
+		return nil, status.Error(codes.InvalidArgument, "stream_key is required")
+	}
+	if req.GetStartTimeMs() <= 0 || req.GetEndTimeMs() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "start_time_ms and end_time_ms are required")
+	}
+	if req.GetEndTimeMs() < req.GetStartTimeMs() {
+		return nil, status.Error(codes.InvalidArgument, "end_time_ms must be greater than or equal to start_time_ms")
+	}
+	chunks, err := s.repo.ListStrategyIndicatorChunks(ctx, repository.StrategyIndicatorChunkFilter{
+		SessionID:     sessionID,
+		StreamKey:     streamKey,
+		IndicatorKeys: trimNonEmptyStrings(req.GetIndicatorKeys()),
+		StartTimeMS:   req.GetStartTimeMs(),
+		EndTimeMS:     req.GetEndTimeMs(),
+	})
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	out := make([]*portfoliov1.StrategyIndicatorChunk, 0, len(chunks))
+	for _, chunk := range chunks {
+		out = append(out, strategyIndicatorChunkToProto(chunk))
+	}
+	return &portfoliov1.ListStrategyIndicatorChunksResponse{Chunks: out}, nil
+}
+
+func (s *PortfolioGRPCService) requireStrategyIndicatorSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, string, error) {
+	if err := requireUserID(userID); err != nil {
+		return domain.StrategySession{}, "", err
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return domain.StrategySession{}, "", status.Error(codes.InvalidArgument, "session_id is required")
+	}
+	session, err := s.repo.GetSession(ctx, sessionID, userID)
+	if err != nil {
+		return domain.StrategySession{}, "", mapRepoErr(err)
+	}
+	return session, sessionID, nil
+}
+
+func strategyIndicatorDefinitionsFromProto(sessionID string, strategyID int64, in []*portfoliov1.StrategyIndicatorDefinition) ([]domain.StrategyIndicatorDefinition, error) {
+	out := make([]domain.StrategyIndicatorDefinition, 0, len(in))
+	for i, def := range in {
+		if def == nil {
+			return nil, status.Errorf(codes.InvalidArgument, "definition[%d] is required", i)
+		}
+		streamKey := strings.TrimSpace(def.GetStreamKey())
+		indicatorKey := strings.TrimSpace(def.GetIndicatorKey())
+		indicatorType := strings.TrimSpace(def.GetType())
+		pane := strings.TrimSpace(def.GetPane())
+		if streamKey == "" || indicatorKey == "" || indicatorType == "" || pane == "" {
+			return nil, status.Errorf(codes.InvalidArgument, "definition[%d] stream_key, indicator_key, type, and pane are required", i)
+		}
+		switch indicatorType {
+		case "line", "histogram", "marker":
+		default:
+			return nil, status.Errorf(codes.InvalidArgument, "definition[%d] type is invalid", i)
+		}
+		configJSON := strings.TrimSpace(def.GetConfigJson())
+		if configJSON == "" {
+			configJSON = "{}"
+		}
+		if !json.Valid([]byte(configJSON)) {
+			return nil, status.Errorf(codes.InvalidArgument, "definition[%d] config_json must be valid JSON", i)
+		}
+		out = append(out, domain.StrategyIndicatorDefinition{
+			SessionID:    sessionID,
+			StrategyID:   strategyID,
+			StreamKey:    streamKey,
+			IndicatorKey: indicatorKey,
+			Name:         strings.TrimSpace(def.GetName()),
+			Type:         indicatorType,
+			Pane:         pane,
+			Color:        strings.TrimSpace(def.GetColor()),
+			Unit:         strings.TrimSpace(def.GetUnit()),
+			Description:  strings.TrimSpace(def.GetDescription()),
+			ConfigJSON:   configJSON,
+		})
+	}
+	return out, nil
+}
+
+func strategyIndicatorChunksFromProto(sessionID string, in []*portfoliov1.StrategyIndicatorChunk) ([]domain.StrategyIndicatorChunk, error) {
+	out := make([]domain.StrategyIndicatorChunk, 0, len(in))
+	for i, chunk := range in {
+		if chunk == nil {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] is required", i)
+		}
+		streamKey := strings.TrimSpace(chunk.GetStreamKey())
+		indicatorKey := strings.TrimSpace(chunk.GetIndicatorKey())
+		valuesJSON := strings.TrimSpace(chunk.GetValuesJson())
+		if streamKey == "" || indicatorKey == "" {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] stream_key and indicator_key are required", i)
+		}
+		if chunk.GetChunkIndex() < 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] chunk_index must be non-negative", i)
+		}
+		if chunk.GetStartTimeMs() <= 0 || chunk.GetEndTimeMs() <= 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] start_time_ms and end_time_ms are required", i)
+		}
+		if chunk.GetEndTimeMs() < chunk.GetStartTimeMs() {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] end_time_ms must be greater than or equal to start_time_ms", i)
+		}
+		if chunk.GetIntervalMs() <= 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] interval_ms is required", i)
+		}
+		if chunk.GetCount() < 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] count must be non-negative", i)
+		}
+		if valuesJSON == "" || !json.Valid([]byte(valuesJSON)) {
+			return nil, status.Errorf(codes.InvalidArgument, "chunk[%d] values_json must be valid JSON", i)
+		}
+		out = append(out, domain.StrategyIndicatorChunk{
+			SessionID:    sessionID,
+			StreamKey:    streamKey,
+			IndicatorKey: indicatorKey,
+			ChunkIndex:   int(chunk.GetChunkIndex()),
+			StartTimeMS:  chunk.GetStartTimeMs(),
+			EndTimeMS:    chunk.GetEndTimeMs(),
+			IntervalMS:   chunk.GetIntervalMs(),
+			Count:        int(chunk.GetCount()),
+			ValuesJSON:   valuesJSON,
+		})
+	}
+	return out, nil
+}
+
+func strategyIndicatorDefinitionToProto(def domain.StrategyIndicatorDefinition) *portfoliov1.StrategyIndicatorDefinition {
+	return &portfoliov1.StrategyIndicatorDefinition{
+		SessionId:    def.SessionID,
+		StrategyId:   def.StrategyID,
+		StreamKey:    def.StreamKey,
+		IndicatorKey: def.IndicatorKey,
+		Name:         def.Name,
+		Type:         def.Type,
+		Pane:         def.Pane,
+		Color:        def.Color,
+		Unit:         def.Unit,
+		Description:  def.Description,
+		ConfigJson:   def.ConfigJSON,
+	}
+}
+
+func strategyIndicatorChunkToProto(chunk domain.StrategyIndicatorChunk) *portfoliov1.StrategyIndicatorChunk {
+	return &portfoliov1.StrategyIndicatorChunk{
+		SessionId:    chunk.SessionID,
+		StreamKey:    chunk.StreamKey,
+		IndicatorKey: chunk.IndicatorKey,
+		ChunkIndex:   int32(chunk.ChunkIndex),
+		StartTimeMs:  chunk.StartTimeMS,
+		EndTimeMs:    chunk.EndTimeMS,
+		IntervalMs:   chunk.IntervalMS,
+		Count:        int32(chunk.Count),
+		ValuesJson:   chunk.ValuesJSON,
+	}
+}
+
+func trimNonEmptyStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, item := range in {
+		item = strings.TrimSpace(item)
+		if item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func toProtoFieldDiff(diff domain.FieldDiff) *portfoliov1.FieldDiffEntry {
 	thresholdJSON := ""
 	if diff.Threshold != nil {
 		if b, err := json.Marshal(diff.Threshold); err == nil {
 			thresholdJSON = string(b)
 		}
 	}
-	return &accountv1.FieldDiffEntry{
+	return &portfoliov1.FieldDiffEntry{
 		Field:         diff.Field,
 		Severity:      string(diff.Severity),
 		Exchange:      diff.Exchange,
@@ -3339,10 +3574,10 @@ func toProtoFieldDiff(diff domain.FieldDiff) *accountv1.FieldDiffEntry {
 	}
 }
 
-func toProtoSession(s domain.StrategySession) *accountv1.StrategySessionEntry {
-	e := &accountv1.StrategySessionEntry{
+func toProtoSession(s domain.StrategySession) *portfoliov1.StrategySessionEntry {
+	e := &portfoliov1.StrategySessionEntry{
 		SessionId:       s.SessionID,
-		AccountId:       s.AccountID,
+		PortfolioId:     s.PortfolioID,
 		StrategyId:      s.StrategyID,
 		Environment:     int32(s.Environment),
 		Status:          s.Status,

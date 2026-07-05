@@ -7,22 +7,22 @@
 CREATE EXTENSION IF NOT EXISTS timescaledb;
 -- gen_random_uuid() lives in pgcrypto. The extension exposes a server-side
 -- UUID generator so the repository INSERT doesn't need to pre-allocate IDs,
--- and so two back-to-back reconciliation runs on the same (time, account_id)
+-- and so two back-to-back reconciliation runs on the same (time, portfolio_id)
 -- can't collide on the primary key.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE IF NOT EXISTS reconciliation_runs (
     time              TIMESTAMPTZ      NOT NULL,
     run_id            UUID             NOT NULL DEFAULT gen_random_uuid(),
-    account_id        BIGINT           NOT NULL,
+    portfolio_id        BIGINT           NOT NULL,
     user_id           BIGINT           NOT NULL,
     session_id        TEXT             NULL,
     strategy_id       BIGINT           NULL,
     environment       INTEGER          NOT NULL,   -- 1 demo / 2 live
     snapshot_reason   SMALLINT         NOT NULL,   -- matches domain.SnapshotReason
     run_type          TEXT             NOT NULL,   -- checkpoint / event / sampled
-    exchange_snapshot JSONB            NOT NULL,   -- canonical AccountWalletState
-    local_snapshot    JSONB            NOT NULL,   -- canonical AccountWalletState
+    exchange_snapshot JSONB            NOT NULL,   -- canonical PortfolioWalletState
+    local_snapshot    JSONB            NOT NULL,   -- canonical PortfolioWalletState
     field_diffs       JSONB            NOT NULL,   -- Hard + Soft tier diffs
     advisory_diffs    JSONB            NOT NULL,   -- Advisory tier diffs (not gated)
     hard_pass         BOOLEAN          NOT NULL,
@@ -37,7 +37,7 @@ SELECT create_hypertable('reconciliation_runs', 'time',
     if_not_exists => TRUE);
 
 CREATE INDEX IF NOT EXISTS idx_reconciliation_runs_user_time
-    ON reconciliation_runs (user_id, account_id, time DESC);
+    ON reconciliation_runs (user_id, portfolio_id, time DESC);
 
 CREATE INDEX IF NOT EXISTS idx_reconciliation_runs_session_time
     ON reconciliation_runs (session_id, time DESC)

@@ -1,4 +1,4 @@
-package accountmeta
+package portfoliometa
 
 import (
 	"context"
@@ -8,38 +8,38 @@ import (
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/credential"
-	accountdomain "github.com/hushine-tech/core-service/internal/domain"
+	portfoliodomain "github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/repository"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-type AccountRepository interface {
-	ResolveVenueRouteMeta(ctx context.Context, accountID int64, exchange accountdomain.Exchange, market accountdomain.Market) (accountdomain.VenueRouteMeta, error)
-	GetSession(ctx context.Context, sessionID string, userID int64) (accountdomain.StrategySession, error)
+type PortfolioRepository interface {
+	ResolveVenueRouteMeta(ctx context.Context, portfolioID int64, exchange portfoliodomain.Exchange, market portfoliodomain.Market) (portfoliodomain.VenueRouteMeta, error)
+	GetSession(ctx context.Context, sessionID string, userID int64) (portfoliodomain.StrategySession, error)
 }
 
 type Adapter struct {
-	repo  AccountRepository
+	repo  PortfolioRepository
 	creds *credential.Manager
 }
 
-func NewAdapter(repo AccountRepository, creds *credential.Manager) *Adapter {
+func NewAdapter(repo PortfolioRepository, creds *credential.Manager) *Adapter {
 	return &Adapter{repo: repo, creds: creds}
 }
 
-func (a *Adapter) Get(ctx context.Context, accountID int64, exchange int32, market int32) (Meta, error) {
-	meta, err := a.repo.ResolveVenueRouteMeta(ctx, accountID, accountdomain.Exchange(exchange), accountdomain.Market(market))
+func (a *Adapter) Get(ctx context.Context, portfolioID int64, exchange int32, market int32) (Meta, error) {
+	meta, err := a.repo.ResolveVenueRouteMeta(ctx, portfolioID, portfoliodomain.Exchange(exchange), portfoliodomain.Market(market))
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return Meta{}, status.Error(codes.FailedPrecondition, "no active venue route for account/exchange/market")
+			return Meta{}, status.Error(codes.FailedPrecondition, "no active venue route for portfolio/exchange/market")
 		}
 		return Meta{}, mapRepositoryError(err)
 	}
 
 	credentialJSON := ""
 	apiSecret := ""
-	if meta.Environment != accountdomain.EnvironmentBacktest {
+	if meta.Environment != portfoliodomain.EnvironmentBacktest {
 		if a.creds == nil {
 			return Meta{}, status.Error(codes.FailedPrecondition, "credential manager is not configured")
 		}
@@ -57,7 +57,7 @@ func (a *Adapter) Get(ctx context.Context, accountID int64, exchange int32, mark
 	}
 
 	return Meta{
-		AccountID:      meta.AccountID,
+		PortfolioID:      meta.PortfolioID,
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
 		Environment:    int32(meta.Environment),
@@ -83,8 +83,8 @@ func (a *Adapter) ValidateActiveSession(ctx context.Context, meta Meta, strategy
 	if err != nil {
 		return mapRepositoryError(err)
 	}
-	if session.AccountID != meta.AccountID {
-		return status.Errorf(codes.PermissionDenied, "session %s does not belong to account %d", sessionID, meta.AccountID)
+	if session.PortfolioID != meta.PortfolioID {
+		return status.Errorf(codes.PermissionDenied, "session %s does not belong to portfolio %d", sessionID, meta.PortfolioID)
 	}
 	if strategyID != 0 && session.StrategyID != strategyID {
 		return status.Errorf(codes.PermissionDenied, "session %s does not belong to strategy %d", sessionID, strategyID)
@@ -112,22 +112,22 @@ func apiSecretFromCredentialJSON(raw string) (string, error) {
 	return "", status.Error(codes.FailedPrecondition, "venue credential missing api_secret")
 }
 
-func marginModeText(mode accountdomain.MarginMode) string {
+func marginModeText(mode portfoliodomain.MarginMode) string {
 	switch mode {
-	case accountdomain.MarginModeCross:
+	case portfoliodomain.MarginModeCross:
 		return "cross"
-	case accountdomain.MarginModeIsolated:
+	case portfoliodomain.MarginModeIsolated:
 		return "isolated"
 	default:
 		return ""
 	}
 }
 
-func positionModeText(mode accountdomain.PositionMode) string {
+func positionModeText(mode portfoliodomain.PositionMode) string {
 	switch mode {
-	case accountdomain.PositionModeOneWay:
+	case portfoliodomain.PositionModeOneWay:
 		return "one_way"
-	case accountdomain.PositionModeHedge:
+	case portfoliodomain.PositionModeHedge:
 		return "hedge"
 	default:
 		return ""

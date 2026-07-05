@@ -17,7 +17,7 @@ type BacktestBar struct {
 
 type BacktestLimitOrder struct {
 	SessionID       string
-	AccountID       int64
+	PortfolioID       int64
 	VenueID         int64
 	Environment     int32
 	Exchange        int32
@@ -74,7 +74,7 @@ func MatchBacktestLimitGTC(order BacktestLimitOrder, bar BacktestBar) BacktestMa
 		State: state,
 		Event: &Event{
 			SessionID:       order.SessionID,
-			AccountID:       order.AccountID,
+			PortfolioID:       order.PortfolioID,
 			VenueID:         order.VenueID,
 			Environment:     order.Environment,
 			Exchange:        order.Exchange,
@@ -107,7 +107,7 @@ func CancelBacktestLimitOrder(order BacktestLimitOrder, at time.Time) Event {
 	}
 	return Event{
 		SessionID:       order.SessionID,
-		AccountID:       order.AccountID,
+		PortfolioID:       order.PortfolioID,
 		VenueID:         order.VenueID,
 		Environment:     order.Environment,
 		Exchange:        order.Exchange,

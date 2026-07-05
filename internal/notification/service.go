@@ -5,11 +5,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/repository"
 )
 
 type Repository interface {
@@ -102,8 +104,8 @@ func (s *Service) DeliverEvent(ctx context.Context, event Event) error {
 		return err
 	}
 
-	if status, ok := s.blockedStatus(event, settings, plan, channel); !ok {
-		_ = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, status, "", s.now())
+	if status, reason, ok := s.blockedStatus(event, settings, plan, channel); !ok {
+		_ = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, status, reason, s.now())
 		return nil
 	}
 	if event.Category == CategoryCustom {
@@ -138,40 +140,58 @@ func (s *Service) deliveryEnabled() bool {
 	return *s.cfg.DeliveryEnabled
 }
 
-func (s *Service) blockedStatus(event Event, settings domain.NotificationSettings, plan domain.NotificationPlan, channel domain.NotificationChannel) (string, bool) {
+func (s *Service) blockedStatus(event Event, settings domain.NotificationSettings, plan domain.NotificationPlan, channel domain.NotificationChannel) (string, string, bool) {
 	if !plan.NotificationEnabled {
-		return domain.NotificationDeliveryPlanDisabled, false
+		return domain.NotificationDeliveryPlanDisabled, "", false
 	}
 	if !settings.Enabled {
-		return domain.NotificationDeliveryDisabled, false
+		return domain.NotificationDeliveryDisabled, "", false
 	}
 	switch event.Category {
 	case CategorySystem:
 		if !plan.AllowSystem {
-			return domain.NotificationDeliveryPlanDisabled, false
+			return domain.NotificationDeliveryPlanDisabled, "", false
 		}
 		if !settings.SystemEnabled {
-			return domain.NotificationDeliveryDisabled, false
+			return domain.NotificationDeliveryDisabled, "", false
 		}
 	case CategoryStrategy:
 		if !plan.AllowStrategy {
-			return domain.NotificationDeliveryPlanDisabled, false
+			return domain.NotificationDeliveryPlanDisabled, "", false
 		}
 		if !settings.StrategyEnabled {
-			return domain.NotificationDeliveryDisabled, false
+			return domain.NotificationDeliveryDisabled, "", false
 		}
 	case CategoryCustom:
 		if !plan.AllowCustom {
-			return domain.NotificationDeliveryPlanDisabled, false
+			return domain.NotificationDeliveryPlanDisabled, "", false
 		}
 		if !settings.CustomEnabled {
-			return domain.NotificationDeliveryDisabled, false
+			return domain.NotificationDeliveryDisabled, "", false
 		}
 	}
 	if channel.Status != domain.NotificationChannelStatusBound || strings.TrimSpace(channel.TargetID) == "" {
-		return domain.NotificationDeliveryUnbound, false
+		return domain.NotificationDeliveryUnbound, s.telegramBindingBlockedReason(channel), false
 	}
-	return "", true
+	return "", "", true
+}
+
+func (s *Service) telegramBindingBlockedReason(channel domain.NotificationChannel) string {
+	bot := strings.TrimSpace(s.cfg.BotUsername)
+	if bot != "" && !strings.HasPrefix(bot, "@") {
+		bot = "@" + bot
+	}
+	switch channel.Status {
+	case domain.NotificationChannelStatusPending:
+		if bot != "" {
+			return fmt.Sprintf("telegram binding is pending; send the latest bind code to %s, then confirm binding", bot)
+		}
+		return "telegram binding is pending; send the latest bind code to the bot, then confirm binding"
+	case domain.NotificationChannelStatusRevoked:
+		return "telegram channel was unbound; generate a new bind code before notifications can be sent"
+	default:
+		return "telegram channel is not bound; generate a bind code before notifications can be sent"
+	}
 }
 
 func formatMessage(event Event) string {
@@ -189,7 +209,10 @@ func formatMessage(event Event) string {
 func (s *Service) GetSettings(ctx context.Context, userID int64) (domain.NotificationSettings, domain.NotificationPlan, domain.NotificationChannel, error) {
 	user, err := s.repo.GetUser(ctx, userID)
 	if err != nil {
-		return domain.NotificationSettings{}, domain.NotificationPlan{}, domain.NotificationChannel{}, err
+		if !errors.Is(err, repository.ErrNotFound) {
+			return domain.NotificationSettings{}, domain.NotificationPlan{}, domain.NotificationChannel{}, err
+		}
+		user = domain.User{ID: userID, PlanCode: "free"}
 	}
 	settings, err := s.repo.GetNotificationSettings(ctx, userID)
 	if err != nil {

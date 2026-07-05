@@ -125,7 +125,7 @@ Mock 是 adapter 的一部分，不是所有交易所共用一套公共 mock。
 
 ```text
 PlaceOrder
-  -> validate route/session/account
+  -> validate route/session/portfolio
   -> upsert intent
   -> create attempt(PENDING)
   -> RiskGate.Review
@@ -155,7 +155,7 @@ PlaceOrder
   - `reduce_only` 只能减少或关闭现有仓位。
   - 缺少必要 risk metadata 时 fail-closed。
 - Pending execution block：
-  - 同一 `(account_id, venue_id, exchange, market, symbol, position_side)` 存在未终结订单、`PARTIALLY_FILLED`、`FILL_PENDING`、`FEE_MISSING`、`RECOVERING` 时阻塞新开仓或反向单。
+  - 同一 `(portfolio_id, venue_id, exchange, market, symbol, position_side)` 存在未终结订单、`PARTIALLY_FILLED`、`FILL_PENDING`、`FEE_MISSING`、`RECOVERING` 时阻塞新开仓或反向单。
 - 同 tick 多订单组合审查：
   - 先聚合资金占用和 route 冲突。
   - 不提供跨交易所原子保证。
@@ -273,7 +273,7 @@ strategy-runtime
 - hosted runtime 也不依赖一条只有 hosted 能用的订单接口。
 - 本地开发可以保留 direct gRPC，但不能作为产品路径依赖。
 - `ProxyOrderClient` 必须透传全部公共订单字段，包括 `order_type`、`time_in_force`、`post_only`、`good_till_date`、`reduce_only`。
-- control-panel `platform_proxy` 必须统一做 runtime/account/session owner 审计，然后把请求转发给 core-service。
+- control-panel `platform_proxy` 必须统一做 runtime/portfolio/session owner 审计，然后把请求转发给 core-service。
 
 ## Strategy Runtime 钱包更新
 
@@ -337,7 +337,7 @@ strategy-service：
 
 control-panel-service：
 
-- platform proxy 对 order 请求做 runtime/account/session owner 审计。
+- platform proxy 对 order 请求做 runtime/portfolio/session owner 审计。
 - hosted/self-hosted 使用相同 method 和 proto payload。
 - 不允许 self-hosted 绕过 RuntimeChannel。
 

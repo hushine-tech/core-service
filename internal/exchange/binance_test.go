@@ -20,9 +20,9 @@ type routeResponse struct {
 	signed bool
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfo_MapsPhaseASnapshot(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T) {
 	server, hits := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -141,7 +141,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_MapsPhaseASnapshot(t *testing.T) 
 				]
 			}`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -159,9 +159,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_MapsPhaseASnapshot(t *testing.T) 
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlineAccountInfo(context.Background(), testExchangeAccount())
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
 	if err != nil {
-		t.Fatalf("FetchOnlineAccountInfo() error = %v", err)
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
 
 	if got, want := info.TotalValue, 1720.5; got != want {
@@ -207,14 +207,14 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_MapsPhaseASnapshot(t *testing.T) 
 	}
 
 	for _, path := range []string{
-		"/fapi/v3/account",
+		"/fapi/v3/portfolio",
 		"/fapi/v1/multiAssetsMargin",
 		"/fapi/v3/balance",
 		"/fapi/v3/positionRisk",
 		"/fapi/v1/symbolConfig",
 		"/fapi/v1/leverageBracket",
 		"/fapi/v1/exchangeInfo",
-		"/api/v3/account",
+		"/api/v3/portfolio",
 		"/api/v3/ticker/price",
 	} {
 		if hits.count(path) != 1 {
@@ -223,9 +223,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_MapsPhaseASnapshot(t *testing.T) 
 	}
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfo_CountsStablecoinSpotAssets(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_CountsStablecoinSpotAssets(t *testing.T) {
 	server, _ := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -270,7 +270,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_CountsStablecoinSpotAssets(t *tes
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -288,9 +288,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_CountsStablecoinSpotAssets(t *tes
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlineAccountInfo(context.Background(), testExchangeAccount())
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
 	if err != nil {
-		t.Fatalf("FetchOnlineAccountInfo() error = %v", err)
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
 
 	if math.Abs(info.TotalValue-10497.9) > 1e-9 {
@@ -304,15 +304,15 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_CountsStablecoinSpotAssets(t *tes
 	}
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfo_UnpricedSpotAssetsDoNotBlockFetch(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_UnpricedSpotAssetsDoNotBlockFetch(t *testing.T) {
 	// Regression for canonical-wallet-display-boundary review #2:
 	// a dust / delisted spot asset whose USDT price cannot be resolved MUST
 	// NOT fail the whole exchange snapshot call; that would block
-	// futures-only strategy startup for any account carrying such an asset.
+	// futures-only strategy startup for any portfolio carrying such an asset.
 	// The asset is preserved with Price=nil; canonical spot runtime falls
 	// back to free+locked at that point.
 	server, _ := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -357,7 +357,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_UnpricedSpotAssetsDoNotBlockFetch
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -375,7 +375,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_UnpricedSpotAssetsDoNotBlockFetch
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlineAccountInfo(context.Background(), testExchangeAccount())
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -407,9 +407,9 @@ func containsAll(s string, parts []string) bool {
 	return true
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfo_SpotFailureDoesNotBlockFuturesPhaseA(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_SpotFailureDoesNotBlockFuturesPhaseA(t *testing.T) {
 	server, _ := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -454,7 +454,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_SpotFailureDoesNotBlockFuturesPha
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusForbidden,
 			signed: true,
 			body:   `{"code":-2015,"msg":"Invalid API-key, IP, or permissions for action."}`,
@@ -463,9 +463,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_SpotFailureDoesNotBlockFuturesPha
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlineAccountInfo(context.Background(), testExchangeAccount())
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
 	if err != nil {
-		t.Fatalf("FetchOnlineAccountInfo() error = %v", err)
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
 
 	if info.TotalValue != 925 {
@@ -476,9 +476,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_SpotFailureDoesNotBlockFuturesPha
 	}
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfo_RepeatedReadsRemainStable(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_RepeatedReadsRemainStable(t *testing.T) {
 	server, _ := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -541,7 +541,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_RepeatedReadsRemainStable(t *test
 			status: http.StatusOK,
 			body:   `{"symbols":[{"symbol":"BTCUSDT","pricePrecision":2,"quantityPrecision":3,"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.10"},{"filterType":"LOT_SIZE","stepSize":"0.001"}]}]}`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body:   `{"balances":[{"asset":"USDT","free":"50","locked":"0"}]}`,
@@ -550,13 +550,13 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_RepeatedReadsRemainStable(t *test
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	account := testExchangeAccount()
+	portfolio := testExchangePortfolio()
 
-	first, err := adapter.FetchOnlineAccountInfo(context.Background(), account)
+	first, err := adapter.FetchOnlinePortfolioInfo(context.Background(), portfolio)
 	if err != nil {
 		t.Fatalf("first read error = %v", err)
 	}
-	second, err := adapter.FetchOnlineAccountInfo(context.Background(), account)
+	second, err := adapter.FetchOnlinePortfolioInfo(context.Background(), portfolio)
 	if err != nil {
 		t.Fatalf("second read error = %v", err)
 	}
@@ -581,9 +581,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_RepeatedReadsRemainStable(t *test
 	}
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfo_OmitsRiskMetadataWhenNoOpenPositions(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_OmitsRiskMetadataWhenNoOpenPositions(t *testing.T) {
 	server, hits := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -614,7 +614,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_OmitsRiskMetadataWhenNoOpenPositi
 			signed: true,
 			body:   `[]`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body:   `{"balances":[]}`,
@@ -623,9 +623,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_OmitsRiskMetadataWhenNoOpenPositi
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlineAccountInfo(context.Background(), testExchangeAccount())
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
 	if err != nil {
-		t.Fatalf("FetchOnlineAccountInfo() error = %v", err)
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
 
 	if len(info.Futures.Positions) != 0 {
@@ -639,9 +639,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_OmitsRiskMetadataWhenNoOpenPositi
 	}
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfoForSymbolsFetchesMetadataWhenFlat(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfoForSymbolsFetchesMetadataWhenFlat(t *testing.T) {
 	server, hits := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -694,7 +694,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfoForSymbolsFetchesMetadataWhenFlat(
 				]}
 			]}`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body:   `{"balances":[]}`,
@@ -703,9 +703,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfoForSymbolsFetchesMetadataWhenFlat(
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlineAccountInfoForSymbols(context.Background(), testExchangeAccount(), []string{"ETHUSDT"})
+	info, err := adapter.FetchOnlinePortfolioInfoForSymbols(context.Background(), testExchangePortfolio(), []string{"ETHUSDT"})
 	if err != nil {
-		t.Fatalf("FetchOnlineAccountInfoForSymbols() error = %v", err)
+		t.Fatalf("FetchOnlinePortfolioInfoForSymbols() error = %v", err)
 	}
 	if len(info.Futures.Positions) != 0 {
 		t.Fatalf("expected no open positions, got %+v", info.Futures.Positions)
@@ -763,7 +763,7 @@ func TestBinanceAdapter_FetchPhaseAMetadata_ParsesSymbolRulesAndBrackets(t *test
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	meta, err := adapter.fetchPhaseAMetadata(context.Background(), testExchangeAccount(), []string{"BTCUSDT"})
+	meta, err := adapter.fetchPhaseAMetadata(context.Background(), testExchangePortfolio(), []string{"BTCUSDT"})
 	if err != nil {
 		t.Fatalf("fetchPhaseAMetadata() error = %v", err)
 	}
@@ -835,7 +835,7 @@ func TestBinanceAdapter_FetchPhaseAMetadata_BulkFallbackFiltersRequestedSymbols(
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
 	meta, err := adapter.fetchPhaseAMetadata(
 		context.Background(),
-		testExchangeAccount(),
+		testExchangePortfolio(),
 		[]string{"ETHUSDT", "BTCUSDT", "SOLUSDT", "XRPUSDT"},
 	)
 	if err != nil {
@@ -852,9 +852,9 @@ func TestBinanceAdapter_FetchPhaseAMetadata_BulkFallbackFiltersRequestedSymbols(
 	}
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfo_MultiAssetsKeepsCanonicalPrimaryAssetAndUSDDisplayTotals(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_MultiAssetsKeepsCanonicalPrimaryAssetAndUSDDisplayTotals(t *testing.T) {
 	server, _ := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -903,7 +903,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_MultiAssetsKeepsCanonicalPrimaryA
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body:   `{"balances":[]}`,
@@ -912,9 +912,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_MultiAssetsKeepsCanonicalPrimaryA
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlineAccountInfo(context.Background(), testExchangeAccount())
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
 	if err != nil {
-		t.Fatalf("FetchOnlineAccountInfo() error = %v", err)
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
 
 	if !info.Futures.MultiAssetsMode {
@@ -937,9 +937,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_MultiAssetsKeepsCanonicalPrimaryA
 	}
 }
 
-func TestBinanceAdapter_FetchOnlineAccountInfo_SingleAssetStillPublishesUSDDisplayTotals(t *testing.T) {
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_SingleAssetStillPublishesUSDDisplayTotals(t *testing.T) {
 	server, _ := newBinanceTestServer(t, map[string]routeResponse{
-		"/fapi/v3/account": {
+		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body: `{
@@ -997,7 +997,7 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_SingleAssetStillPublishesUSDDispl
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/account": {
+		"/api/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
 			body:   `{"balances":[]}`,
@@ -1014,9 +1014,9 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_SingleAssetStillPublishesUSDDispl
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlineAccountInfo(context.Background(), testExchangeAccount())
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
 	if err != nil {
-		t.Fatalf("FetchOnlineAccountInfo() error = %v", err)
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
 
 	if info.Futures.MultiAssetsMode {
@@ -1042,6 +1042,71 @@ func TestBinanceAdapter_FetchOnlineAccountInfo_SingleAssetStillPublishesUSDDispl
 	}
 }
 
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_FallsBackToFuturesAccountWhenPortfolioEndpointUnsupported(t *testing.T) {
+	server, hits := newBinanceTestServer(t, map[string]routeResponse{
+		"/fapi/v3/portfolio": {
+			status: http.StatusNotFound,
+			signed: true,
+			body:   `{"code":-5000,"msg":"Path /fapi/v3/portfolio, Method GET is invalid"}`,
+		},
+		"/fapi/v3/account": {
+			status: http.StatusOK,
+			signed: true,
+			body: `{
+				"totalWalletBalance":"1200.0",
+				"totalUnrealizedProfit":"15.0",
+				"totalMarginBalance":"1215.0",
+				"totalPositionInitialMargin":"30.0",
+				"totalOpenOrderInitialMargin":"0.0",
+				"totalMaintMargin":"2.0",
+				"totalCrossWalletBalance":"1200.0",
+				"totalCrossUnPnl":"15.0",
+				"availableBalance":"1185.0",
+				"assets":[
+					{"asset":"USDT","walletBalance":"1200.0","unrealizedProfit":"15.0","marginBalance":"1215.0"}
+				],
+				"positions":[]
+			}`,
+		},
+		"/fapi/v1/multiAssetsMargin": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `{"multiAssetsMargin":false}`,
+		},
+		"/fapi/v3/balance": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `[{"asset":"USDT","balance":"1200.0","crossWalletBalance":"1200.0","crossUnPnl":"15.0","availableBalance":"1185.0","marginAvailable":true}]`,
+		},
+		"/fapi/v3/positionRisk": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `[]`,
+		},
+		"/api/v3/portfolio": {
+			status: http.StatusOK,
+			signed: true,
+			body:   `{"balances":[]}`,
+		},
+	})
+	defer server.Close()
+
+	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
+	if err != nil {
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
+	}
+	if got, want := info.Futures.WalletBalance, 1200.0; got != want {
+		t.Fatalf("WalletBalance = %v, want %v", got, want)
+	}
+	if got, want := info.Futures.MarginBalance, 1215.0; got != want {
+		t.Fatalf("MarginBalance = %v, want %v", got, want)
+	}
+	if hits.count("/fapi/v3/portfolio") != 1 || hits.count("/fapi/v3/account") != 1 {
+		t.Fatalf("fallback hits portfolio/account = %d/%d, want 1/1", hits.count("/fapi/v3/portfolio"), hits.count("/fapi/v3/account"))
+	}
+}
+
 func TestBinanceAdapter_signedGet_AppendsSignatureLast(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := r.URL.RawQuery
@@ -1055,7 +1120,7 @@ func TestBinanceAdapter_signedGet_AppendsSignatureLast(t *testing.T) {
 		if strings.Contains(parts[1], "&") {
 			t.Fatalf("signature should be the final query param, raw query = %q", raw)
 		}
-		if got, want := parts[1], signHMAC(testExchangeAccount().APISecret, parts[0]); got != want {
+		if got, want := parts[1], signHMAC(testExchangePortfolio().APISecret, parts[0]); got != want {
 			t.Fatalf("signature = %q, want %q for payload %q", got, want, parts[0])
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -1064,14 +1129,14 @@ func TestBinanceAdapter_signedGet_AppendsSignatureLast(t *testing.T) {
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	if _, err := adapter.signedGet(context.Background(), testExchangeAccount(), server.URL+"/fapi/v3/account", nil); err != nil {
+	if _, err := adapter.signedGet(context.Background(), testExchangePortfolio(), server.URL+"/fapi/v3/portfolio", nil); err != nil {
 		t.Fatalf("signedGet() error = %v", err)
 	}
 }
 
-func testExchangeAccount() domain.Account {
-	return domain.Account{
-		AccountID:   42,
+func testExchangePortfolio() domain.Portfolio {
+	return domain.Portfolio{
+		PortfolioID:   42,
 		Environment: domain.EnvironmentDemo,
 		APIKey:      "acct-key",
 		APISecret:   "acct-secret",

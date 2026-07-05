@@ -13,7 +13,7 @@ var ErrNotFound = errors.New("not found")
 type OrderIntent struct {
 	IntentID       string
 	Time           time.Time
-	AccountID      int64
+	PortfolioID      int64
 	VenueID        int64
 	UserID         int64
 	StrategyID     int64
@@ -39,7 +39,7 @@ type OrderAttempt struct {
 	AttemptID       string
 	IntentID        string
 	Time            time.Time
-	AccountID       int64
+	PortfolioID       int64
 	VenueID         int64
 	UserID          int64
 	StrategyID      int64
@@ -74,7 +74,7 @@ type Order struct {
 	AttemptID          string
 	IntentID           string
 	Time               time.Time
-	AccountID          int64
+	PortfolioID          int64
 	VenueID            int64
 	UserID             int64
 	StrategyID         int64
@@ -111,7 +111,7 @@ type OrderFill struct {
 	AttemptID       string
 	IntentID        string
 	Time            time.Time
-	AccountID       int64
+	PortfolioID       int64
 	VenueID         int64
 	UserID          int64
 	Symbol          string
@@ -133,14 +133,14 @@ type Repository interface {
 	UpsertOrderIntent(ctx context.Context, intent OrderIntent) error
 	CreateOrderAttempt(ctx context.Context, attempt OrderAttempt) error
 	FinalizeOrderAttempt(ctx context.Context, attempt OrderAttempt, order *Order, fills []OrderFill) error
-	FindOrderAttempt(ctx context.Context, userID, accountID int64, intentID, attemptID, clientOrderID string) (OrderAttempt, error)
+	FindOrderAttempt(ctx context.Context, userID, portfolioID int64, intentID, attemptID, clientOrderID string) (OrderAttempt, error)
 	FindOrderByAttempt(ctx context.Context, attemptID string) (Order, error)
 	ListOrderFillsByAttempt(ctx context.Context, attemptID string) ([]OrderFill, error)
-	QueryOrderIntentsPaginated(ctx context.Context, userID, accountID, strategyID int64, sessionID string, limit, offset int) ([]OrderIntent, int64, error)
+	QueryOrderIntentsPaginated(ctx context.Context, userID, portfolioID, strategyID int64, sessionID string, limit, offset int) ([]OrderIntent, int64, error)
 	// Ancestor IDs are optional; pass "" to skip.
-	QueryOrderAttemptsPaginated(ctx context.Context, userID, accountID, strategyID int64, sessionID, intentID string, limit, offset int) ([]OrderAttempt, int64, error)
-	QueryOrdersPaginated(ctx context.Context, userID, accountID, strategyID int64, sessionID, intentID, attemptID string, limit, offset int) ([]Order, int64, error)
-	QueryOrderFillsPaginated(ctx context.Context, userID, accountID, strategyID int64, sessionID, intentID, attemptID, orderID string, limit, offset int) ([]OrderFill, int64, error)
+	QueryOrderAttemptsPaginated(ctx context.Context, userID, portfolioID, strategyID int64, sessionID, intentID string, limit, offset int) ([]OrderAttempt, int64, error)
+	QueryOrdersPaginated(ctx context.Context, userID, portfolioID, strategyID int64, sessionID, intentID, attemptID string, limit, offset int) ([]Order, int64, error)
+	QueryOrderFillsPaginated(ctx context.Context, userID, portfolioID, strategyID int64, sessionID, intentID, attemptID, orderID string, limit, offset int) ([]OrderFill, int64, error)
 	ListOpenOrders(ctx context.Context, limit int) ([]lifecycle.OpenOrder, error)
 	ListDueOpenOrders(ctx context.Context, limit int) ([]lifecycle.OpenOrder, error)
 	ResolveOpenOrderByExchangeRef(ctx context.Context, venueID int64, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error)

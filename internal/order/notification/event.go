@@ -30,7 +30,7 @@ type Event struct {
 	EventType     string            `json:"event_type"`
 	Severity      string            `json:"severity,omitempty"`
 	SourceService string            `json:"source_service,omitempty"`
-	AccountID     int64             `json:"account_id,omitempty"`
+	PortfolioID     int64             `json:"portfolio_id,omitempty"`
 	StrategyID    int64             `json:"strategy_id,omitempty"`
 	SessionID     string            `json:"session_id,omitempty"`
 	OrderID       string            `json:"order_id,omitempty"`

@@ -44,8 +44,8 @@ func NewDefaultGate(cfg DefaultGateConfig) *DefaultGate {
 
 func (g *DefaultGate) Review(ctx context.Context, req ReviewRequest) (Decision, error) {
 	reviewedAt := g.reviewedAt()
-	if req.AccountID <= 0 || req.VenueID <= 0 {
-		return reject(reviewedAt, "INVALID_ROUTE", "account_id and venue_id are required"), nil
+	if req.PortfolioID <= 0 || req.VenueID <= 0 {
+		return reject(reviewedAt, "INVALID_ROUTE", "portfolio_id and venue_id are required"), nil
 	}
 	req.Symbol = strings.ToUpper(strings.TrimSpace(req.Symbol))
 	req.Side = strings.ToUpper(strings.TrimSpace(req.Side))
@@ -138,7 +138,7 @@ func (AllowGate) Review(_ context.Context, _ ReviewRequest) (Decision, error) {
 
 func routeKey(req ReviewRequest) RouteKey {
 	return RouteKey{
-		AccountID:   req.AccountID,
+		PortfolioID:   req.PortfolioID,
 		VenueID:     req.VenueID,
 		UserID:      req.UserID,
 		Environment: req.Environment,
@@ -149,7 +149,7 @@ func routeKey(req ReviewRequest) RouteKey {
 
 func pendingKey(req ReviewRequest) PendingRouteKey {
 	return PendingRouteKey{
-		AccountID:    req.AccountID,
+		PortfolioID:    req.PortfolioID,
 		VenueID:      req.VenueID,
 		Environment:  req.Environment,
 		Exchange:     req.Exchange,

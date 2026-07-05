@@ -6,8 +6,8 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 )
 
-func TestToProtoAccountWalletState_liveDisplayMetrics(t *testing.T) {
-	info := domain.OnlineAccountInfo{
+func TestToProtoPortfolioWalletState_liveDisplayMetrics(t *testing.T) {
+	info := domain.OnlinePortfolioInfo{
 		Environment:      domain.EnvironmentLive,
 		TotalValue:       9040,
 		WalletBalance:    8910,
@@ -24,7 +24,7 @@ func TestToProtoAccountWalletState_liveDisplayMetrics(t *testing.T) {
 			DisplayUnrealizedPnlUsd: 20,
 		},
 	}
-	w := toProtoAccountWalletState(info)
+	w := toProtoPortfolioWalletState(info)
 	if w.GetSpotEstimatedValue() != 110 {
 		t.Fatalf("spot %v", w.GetSpotEstimatedValue())
 	}
@@ -57,8 +57,8 @@ func TestToProtoAccountWalletState_liveDisplayMetrics(t *testing.T) {
 	}
 }
 
-func TestToProtoAccountWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T) {
-	info := domain.OnlineAccountInfo{
+func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T) {
+	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		TotalValue:  5000,
 		Futures: domain.FuturesWallet{
@@ -82,7 +82,7 @@ func TestToProtoAccountWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T) 
 		},
 	}
 
-	w := toProtoAccountWalletState(info)
+	w := toProtoPortfolioWalletState(info)
 
 	if got := w.GetFutures().GetMarginMode(); got != "cross" {
 		t.Fatalf("futures.margin_mode = %q, want cross", got)

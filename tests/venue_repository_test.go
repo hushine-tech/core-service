@@ -38,17 +38,17 @@ func createVenueTestUser(t *testing.T, ctx context.Context, repo *repository.Tim
 	return user
 }
 
-func createVenueTestAccount(t *testing.T, ctx context.Context, repo *repository.TimescaleRepository, userID int64, env domain.Environment) int64 {
+func createVenueTestPortfolio(t *testing.T, ctx context.Context, repo *repository.TimescaleRepository, userID int64, env domain.Environment) int64 {
 	t.Helper()
-	id, err := repo.CreateAccount(ctx, domain.Account{
+	id, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      userID,
-		Name:        fmt.Sprintf("venue-account-%d", time.Now().UnixNano()),
+		Name:        fmt.Sprintf("venue-portfolio-%d", time.Now().UnixNano()),
 		Environment: env,
-		Status:      domain.AccountStatusActive,
+		Status:      domain.PortfolioStatusActive,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
 	return id
 }
@@ -79,7 +79,7 @@ func createVenueFixture(t *testing.T, ctx context.Context, repo *repository.Time
 func TestVenueRepositoryCreateGetList(t *testing.T) {
 	repo, ctx := venueTestRepo(t)
 	user := createVenueTestUser(t, ctx, repo)
-	accountID := createVenueTestAccount(t, ctx, repo, user.ID, domain.EnvironmentDemo)
+	portfolioID := createVenueTestPortfolio(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 	venue := createVenueFixture(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 
 	got, err := repo.GetVenue(ctx, venue.VenueID, user.ID)
@@ -90,15 +90,15 @@ func TestVenueRepositoryCreateGetList(t *testing.T) {
 		t.Fatalf("venue = %+v, want created venue for user/env", got)
 	}
 
-	bound, err := repo.BindVenue(ctx, user.ID, accountID, venue.VenueID, "test bind")
+	bound, err := repo.BindVenue(ctx, user.ID, portfolioID, venue.VenueID, "test bind")
 	if err != nil {
 		t.Fatalf("bind venue: %v", err)
 	}
-	if bound.AccountID == nil || *bound.AccountID != accountID {
-		t.Fatalf("bound venue account_id = %v, want %d", bound.AccountID, accountID)
+	if bound.PortfolioID == nil || *bound.PortfolioID != portfolioID {
+		t.Fatalf("bound venue portfolio_id = %v, want %d", bound.PortfolioID, portfolioID)
 	}
 
-	items, meta, err := repo.ListVenues(ctx, user.ID, accountID, false, false, 20, 0)
+	items, meta, err := repo.ListVenues(ctx, user.ID, portfolioID, false, false, 20, 0)
 	if err != nil {
 		t.Fatalf("list venues: %v", err)
 	}
@@ -110,23 +110,23 @@ func TestVenueRepositoryCreateGetList(t *testing.T) {
 func TestVenueRepositoryBindRejectsEnvironmentMismatch(t *testing.T) {
 	repo, ctx := venueTestRepo(t)
 	user := createVenueTestUser(t, ctx, repo)
-	accountID := createVenueTestAccount(t, ctx, repo, user.ID, domain.EnvironmentDemo)
+	portfolioID := createVenueTestPortfolio(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 	venue := createVenueFixture(t, ctx, repo, user.ID, domain.EnvironmentLive)
 
-	if _, err := repo.BindVenue(ctx, user.ID, accountID, venue.VenueID, "wrong env"); err == nil {
+	if _, err := repo.BindVenue(ctx, user.ID, portfolioID, venue.VenueID, "wrong env"); err == nil {
 		t.Fatal("BindVenue environment mismatch = nil, want error")
 	}
 }
 
-func TestVenueRepositoryBindRejectsActiveSessionAccount(t *testing.T) {
+func TestVenueRepositoryBindRejectsActiveSessionPortfolio(t *testing.T) {
 	repo, ctx := venueTestRepo(t)
 	user := createVenueTestUser(t, ctx, repo)
-	accountID := createVenueTestAccount(t, ctx, repo, user.ID, domain.EnvironmentDemo)
+	portfolioID := createVenueTestPortfolio(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 	venue := createVenueFixture(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:   fmt.Sprintf("venue-active-%d", time.Now().UnixNano()),
-		AccountID:   accountID,
+		PortfolioID:   portfolioID,
 		UserID:      user.ID,
 		Environment: domain.EnvironmentDemo,
 		Status:      "running",
@@ -135,17 +135,17 @@ func TestVenueRepositoryBindRejectsActiveSessionAccount(t *testing.T) {
 		t.Fatalf("save active session: %v", err)
 	}
 
-	if _, err := repo.BindVenue(ctx, user.ID, accountID, venue.VenueID, "active session"); err != repository.ErrConflict {
+	if _, err := repo.BindVenue(ctx, user.ID, portfolioID, venue.VenueID, "active session"); err != repository.ErrConflict {
 		t.Fatalf("BindVenue active session err = %v, want ErrConflict", err)
 	}
 }
 
-func TestVenueRepositoryReleaseClearsAccountID(t *testing.T) {
+func TestVenueRepositoryReleaseClearsPortfolioID(t *testing.T) {
 	repo, ctx := venueTestRepo(t)
 	user := createVenueTestUser(t, ctx, repo)
-	accountID := createVenueTestAccount(t, ctx, repo, user.ID, domain.EnvironmentDemo)
+	portfolioID := createVenueTestPortfolio(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 	venue := createVenueFixture(t, ctx, repo, user.ID, domain.EnvironmentDemo)
-	if _, err := repo.BindVenue(ctx, user.ID, accountID, venue.VenueID, "bind before release"); err != nil {
+	if _, err := repo.BindVenue(ctx, user.ID, portfolioID, venue.VenueID, "bind before release"); err != nil {
 		t.Fatalf("bind venue: %v", err)
 	}
 
@@ -153,26 +153,26 @@ func TestVenueRepositoryReleaseClearsAccountID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("release venue: %v", err)
 	}
-	if released.AccountID != nil {
-		t.Fatalf("released account_id = %v, want nil", *released.AccountID)
+	if released.PortfolioID != nil {
+		t.Fatalf("released portfolio_id = %v, want nil", *released.PortfolioID)
 	}
 }
 
 func TestVenueRepositoryResolveRouteMeta(t *testing.T) {
 	repo, ctx := venueTestRepo(t)
 	user := createVenueTestUser(t, ctx, repo)
-	accountID := createVenueTestAccount(t, ctx, repo, user.ID, domain.EnvironmentDemo)
+	portfolioID := createVenueTestPortfolio(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 	venue := createVenueFixture(t, ctx, repo, user.ID, domain.EnvironmentDemo)
-	if _, err := repo.BindVenue(ctx, user.ID, accountID, venue.VenueID, "route bind"); err != nil {
+	if _, err := repo.BindVenue(ctx, user.ID, portfolioID, venue.VenueID, "route bind"); err != nil {
 		t.Fatalf("bind venue: %v", err)
 	}
 
-	meta, err := repo.ResolveVenueRouteMeta(ctx, accountID, domain.ExchangeBinance, domain.MarketPerpetualFutures)
+	meta, err := repo.ResolveVenueRouteMeta(ctx, portfolioID, domain.ExchangeBinance, domain.MarketPerpetualFutures)
 	if err != nil {
 		t.Fatalf("resolve route meta: %v", err)
 	}
-	if meta.VenueID != venue.VenueID || meta.AccountID != accountID || meta.APIKey != venue.APIKey {
-		t.Fatalf("route meta = %+v, want bound venue/account/API key", meta)
+	if meta.VenueID != venue.VenueID || meta.PortfolioID != portfolioID || meta.APIKey != venue.APIKey {
+		t.Fatalf("route meta = %+v, want bound venue/portfolio/API key", meta)
 	}
 	if meta.MarginMode != domain.MarginModeCross || meta.PositionMode != domain.PositionModeOneWay {
 		t.Fatalf("route modes = %d/%d, want cross/one_way", meta.MarginMode, meta.PositionMode)
@@ -182,16 +182,16 @@ func TestVenueRepositoryResolveRouteMeta(t *testing.T) {
 func TestVenueRepositorySaveSessionSnapshotsActiveVenues(t *testing.T) {
 	repo, ctx := venueTestRepo(t)
 	user := createVenueTestUser(t, ctx, repo)
-	accountID := createVenueTestAccount(t, ctx, repo, user.ID, domain.EnvironmentDemo)
+	portfolioID := createVenueTestPortfolio(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 	venue := createVenueFixture(t, ctx, repo, user.ID, domain.EnvironmentDemo)
-	if _, err := repo.BindVenue(ctx, user.ID, accountID, venue.VenueID, "snapshot bind"); err != nil {
+	if _, err := repo.BindVenue(ctx, user.ID, portfolioID, venue.VenueID, "snapshot bind"); err != nil {
 		t.Fatalf("bind venue: %v", err)
 	}
 
 	sessionID := fmt.Sprintf("venue-session-%d", time.Now().UnixNano())
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentDemo,
 		Status:         "running",
@@ -208,33 +208,33 @@ func TestVenueRepositorySaveSessionSnapshotsActiveVenues(t *testing.T) {
 	}
 	defer db.Close() //nolint:errcheck
 	var gotVenueID int64
-	var gotAccountID int64
+	var gotPortfolioID int64
 	var gotExchange int16
 	var gotMarket int16
 	if err := db.QueryRowContext(ctx, `
-		SELECT venue_id, account_id, exchange, market
+		SELECT venue_id, portfolio_id, exchange, market
 		FROM session_venues
-		WHERE session_id = $1`, sessionID).Scan(&gotVenueID, &gotAccountID, &gotExchange, &gotMarket); err != nil {
+		WHERE session_id = $1`, sessionID).Scan(&gotVenueID, &gotPortfolioID, &gotExchange, &gotMarket); err != nil {
 		t.Fatalf("query session_venues: %v", err)
 	}
-	if gotVenueID != venue.VenueID || gotAccountID != accountID || domain.Exchange(gotExchange) != domain.ExchangeBinance || domain.Market(gotMarket) != domain.MarketPerpetualFutures {
-		t.Fatalf("session venue = venue:%d account:%d exchange:%d market:%d", gotVenueID, gotAccountID, gotExchange, gotMarket)
+	if gotVenueID != venue.VenueID || gotPortfolioID != portfolioID || domain.Exchange(gotExchange) != domain.ExchangeBinance || domain.Market(gotMarket) != domain.MarketPerpetualFutures {
+		t.Fatalf("session venue = venue:%d portfolio:%d exchange:%d market:%d", gotVenueID, gotPortfolioID, gotExchange, gotMarket)
 	}
 }
 
 func TestVenueRepositoryFailedSessionSaveDoesNotSnapshotVenues(t *testing.T) {
 	repo, ctx := venueTestRepo(t)
 	user := createVenueTestUser(t, ctx, repo)
-	accountID := createVenueTestAccount(t, ctx, repo, user.ID, domain.EnvironmentDemo)
+	portfolioID := createVenueTestPortfolio(t, ctx, repo, user.ID, domain.EnvironmentDemo)
 	venue := createVenueFixture(t, ctx, repo, user.ID, domain.EnvironmentDemo)
-	if _, err := repo.BindVenue(ctx, user.ID, accountID, venue.VenueID, "snapshot rollback bind"); err != nil {
+	if _, err := repo.BindVenue(ctx, user.ID, portfolioID, venue.VenueID, "snapshot rollback bind"); err != nil {
 		t.Fatalf("bind venue: %v", err)
 	}
 
 	sessionID := fmt.Sprintf("venue-session-fail-%d", time.Now().UnixNano())
 	err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentLive,
 		Status:         "running",

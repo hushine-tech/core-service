@@ -10,7 +10,7 @@ import (
 
 // Route selects a concrete exchange capability implementation.
 //
-// It intentionally excludes account_id, venue_id, and symbol. Those values
+// It intentionally excludes portfolio_id, venue_id, and symbol. Those values
 // belong to requests handled by the selected capability, not to implementation
 // selection.
 type Route struct {
@@ -28,7 +28,7 @@ type ParsedCredential struct {
 
 type PortfolioSnapshotRequest struct {
 	UserID     int64
-	AccountID  int64
+	PortfolioID  int64
 	VenueID    int64
 	Credential ParsedCredential
 	Symbols    []string
@@ -36,7 +36,7 @@ type PortfolioSnapshotRequest struct {
 
 type PortfolioSnapshot struct {
 	UserID           int64
-	AccountID        int64
+	PortfolioID        int64
 	VenueID          int64
 	Exchange         domain.Exchange
 	Environment      domain.Environment
@@ -47,7 +47,7 @@ type PortfolioSnapshot struct {
 	Balances         []BalanceEntry
 	Positions        []PositionEntry
 	VenueSnapshots   []PortfolioSnapshot
-	OnlineInfo       *domain.OnlineAccountInfo
+	OnlineInfo       *domain.OnlinePortfolioInfo
 	UpdatedAt        time.Time
 	RawPayload       json.RawMessage
 }
@@ -91,7 +91,7 @@ type SymbolRule struct {
 
 type FuturesLeverageRequest struct {
 	UserID     int64
-	AccountID  int64
+	PortfolioID  int64
 	VenueID    int64
 	Symbol     string
 	Leverage   int32
@@ -106,7 +106,7 @@ type FuturesLeverageState struct {
 
 type OrderRequest struct {
 	UserID         int64
-	AccountID      int64
+	PortfolioID      int64
 	VenueID        int64
 	Exchange       domain.Exchange
 	Environment    domain.Environment
@@ -159,7 +159,7 @@ type OrderResult struct {
 }
 
 type QueryOrderRequest struct {
-	AccountID       int64
+	PortfolioID       int64
 	VenueID         int64
 	Symbol          string
 	ClientOrderID   string
@@ -168,7 +168,7 @@ type QueryOrderRequest struct {
 }
 
 type QueryTradesRequest struct {
-	AccountID       int64
+	PortfolioID       int64
 	VenueID         int64
 	Symbol          string
 	ExchangeOrderID string
@@ -200,7 +200,7 @@ type FillDelta struct {
 }
 
 type CancelOrderRequest struct {
-	AccountID       int64
+	PortfolioID       int64
 	VenueID         int64
 	Symbol          string
 	ClientOrderID   string
@@ -217,7 +217,7 @@ type CancelOrderResult struct {
 }
 
 type UserDataStreamRequest struct {
-	AccountID  int64
+	PortfolioID  int64
 	VenueID    int64
 	Credential ParsedCredential
 }
@@ -249,7 +249,7 @@ type CredentialValidator interface {
 	ValidateCredential(ctx context.Context, raw json.RawMessage) (ParsedCredential, error)
 }
 
-type AccountSnapshotReader interface {
+type PortfolioSnapshotReader interface {
 	ReadPortfolioSnapshot(ctx context.Context, req PortfolioSnapshotRequest) (PortfolioSnapshot, error)
 }
 

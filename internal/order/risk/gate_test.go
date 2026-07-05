@@ -78,7 +78,7 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 	})
 
 	decision, err := gate.Review(context.Background(), ReviewRequest{
-		AccountID:   1,
+		PortfolioID:   1,
 		VenueID:     10,
 		UserID:      77,
 		SessionID:   "sess-leverage-default",
@@ -103,7 +103,7 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 
 func TestDefaultGateReview(t *testing.T) {
 	baseReq := ReviewRequest{
-		AccountID:    1,
+		PortfolioID:    1,
 		VenueID:      10,
 		UserID:       77,
 		Environment:  int32(domain.EnvironmentDemo),
@@ -334,7 +334,7 @@ func TestDefaultGateMergesSymbolRulesWithoutDroppingConfiguredLeverage(t *testin
 	})
 
 	decision, err := gate.Review(context.Background(), ReviewRequest{
-		AccountID:   1,
+		PortfolioID:   1,
 		VenueID:     10,
 		UserID:      77,
 		Environment: int32(domain.EnvironmentDemo),
@@ -358,7 +358,7 @@ func TestDefaultGateMergesSymbolRulesWithoutDroppingConfiguredLeverage(t *testin
 
 func TestDefaultGateRejectsSymbolRuleStepAndTickMisalignment(t *testing.T) {
 	baseReq := ReviewRequest{
-		AccountID:   1,
+		PortfolioID:   1,
 		VenueID:     10,
 		UserID:      77,
 		Environment: int32(domain.EnvironmentDemo),
@@ -453,7 +453,7 @@ func TestDefaultGateDoesNotRequireFuturesSymbolRulesForSpot(t *testing.T) {
 	})
 
 	decision, err := gate.Review(context.Background(), ReviewRequest{
-		AccountID:   1,
+		PortfolioID:   1,
 		VenueID:     10,
 		UserID:      77,
 		Environment: int32(domain.EnvironmentDemo),

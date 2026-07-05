@@ -22,15 +22,15 @@ type SaveRunRepo interface {
 // Task is the compare payload the gRPC handler hands to LaunchAsync.
 //
 // Ownership contract: once LaunchAsync is called, the caller MUST NOT mutate
-// Task fields (including slices inside the embedded OnlineAccountInfo such as
+// Task fields (including slices inside the embedded OnlinePortfolioInfo such as
 // Futures.Positions / RiskMetadata / Spot.Assets). The goroutine reads them
 // asynchronously. Struct fields are copied by value, but slice headers share
 // their backing arrays — current callers hand us freshly-built snapshots and
 // never touch them again, which satisfies the contract.
 type Task struct {
-	Account        domain.Account
-	Local          domain.OnlineAccountInfo // strategy-computed canonical state
-	Exchange       domain.OnlineAccountInfo // exchange authoritative, already fetched by main flow
+	Portfolio        domain.Portfolio
+	Local          domain.OnlinePortfolioInfo // strategy-computed canonical state
+	Exchange       domain.OnlinePortfolioInfo // exchange authoritative, already fetched by main flow
 	LocalVenues    []domain.VenueWalletSnapshot
 	ExchangeVenues []domain.VenueWalletSnapshot
 	SessionID      string
@@ -77,7 +77,7 @@ func (s *Service) LaunchAsync(task Task) {
 		return
 	}
 	// Backtest has no external oracle → nothing to compare against.
-	if task.Account.Environment == domain.EnvironmentBacktest {
+	if task.Portfolio.Environment == domain.EnvironmentBacktest {
 		return
 	}
 	// Non-compare snapshot reasons (InitialSeed, ReconciliationLocal/Exchange)
@@ -100,21 +100,21 @@ func (s *Service) runIsolated(task Task) {
 	// Panic tomb — log + increment error counter, never propagate.
 	defer func() {
 		if r := recover(); r != nil {
-			emitCounter(ctx, MetricErrorTotal, task.Account.AccountID, task.Account.UserID, string(runType),
+			emitCounter(ctx, MetricErrorTotal, task.Portfolio.PortfolioID, task.Portfolio.UserID, string(runType),
 				map[string]any{"cause": "panic"})
 			logger.Error(ctx, "system", fmt.Sprintf(
-				"reconciliation goroutine panic: account=%d session=%s reason=%d cause=%v stack=%s",
-				task.Account.AccountID, task.SessionID, task.SnapshotReason, r, debug.Stack(),
+				"reconciliation goroutine panic: portfolio=%d session=%s reason=%d cause=%v stack=%s",
+				task.Portfolio.PortfolioID, task.SessionID, task.SnapshotReason, r, debug.Stack(),
 			))
 		}
 	}()
 
 	// Every run increments the total counter — this is the denominator for
 	// soft-fail-ratio observation.
-	emitCounter(ctx, MetricRunsTotal, task.Account.AccountID, task.Account.UserID, string(runType), nil)
+	emitCounter(ctx, MetricRunsTotal, task.Portfolio.PortfolioID, task.Portfolio.UserID, string(runType), nil)
 
-	// Reconciliation is venue-scoped. Account snapshots are persisted as raw
-	// audit context, but account-level aggregate fields are not compared.
+	// Reconciliation is venue-scoped. Portfolio snapshots are persisted as raw
+	// audit context, but portfolio-level aggregate fields are not compared.
 	venueDiffs := CompareVenues(task.LocalVenues, task.ExchangeVenues, s.thresholds)
 	result := CompareResult{
 		FieldDiffs:    []domain.FieldDiff{},
@@ -134,18 +134,18 @@ func (s *Service) runIsolated(task Task) {
 	// Decide log level + DB-write policy by severity.
 	allPass := result.HardPass && result.SoftPass
 	summary := fmt.Sprintf(
-		"reconciliation account=%d user=%d session=%s reason=%d run_type=%s hard=%t soft=%t field_diffs=%d advisory=%d venue_diffs=%d",
-		task.Account.AccountID, task.Account.UserID, task.SessionID,
+		"reconciliation portfolio=%d user=%d session=%s reason=%d run_type=%s hard=%t soft=%t field_diffs=%d advisory=%d venue_diffs=%d",
+		task.Portfolio.PortfolioID, task.Portfolio.UserID, task.SessionID,
 		task.SnapshotReason, runType,
 		result.HardPass, result.SoftPass,
 		len(result.FieldDiffs), len(result.AdvisoryDiffs), len(venueDiffs),
 	)
 	switch {
 	case !result.HardPass:
-		emitCounter(ctx, MetricHardFailTotal, task.Account.AccountID, task.Account.UserID, string(runType), nil)
+		emitCounter(ctx, MetricHardFailTotal, task.Portfolio.PortfolioID, task.Portfolio.UserID, string(runType), nil)
 		logger.Error(ctx, "system", summary)
 	case !result.SoftPass:
-		emitCounter(ctx, MetricSoftFailTotal, task.Account.AccountID, task.Account.UserID, string(runType), nil)
+		emitCounter(ctx, MetricSoftFailTotal, task.Portfolio.PortfolioID, task.Portfolio.UserID, string(runType), nil)
 		logger.Warn(ctx, "system", summary)
 	default:
 		logger.Info(ctx, "system", summary)
@@ -156,11 +156,11 @@ func (s *Service) runIsolated(task Task) {
 	// threshold outcome.
 	run := domain.ReconciliationRun{
 		Time:             task.TriggerTime,
-		AccountID:        task.Account.AccountID,
-		UserID:           task.Account.UserID,
+		PortfolioID:        task.Portfolio.PortfolioID,
+		UserID:           task.Portfolio.UserID,
 		SessionID:        task.SessionID,
 		StrategyID:       task.StrategyID,
-		Environment:      task.Account.Environment,
+		Environment:      task.Portfolio.Environment,
 		SnapshotReason:   task.SnapshotReason,
 		RunType:          runType,
 		ExchangeSnapshot: task.Exchange,
@@ -172,7 +172,7 @@ func (s *Service) runIsolated(task Task) {
 		SoftPass:         result.SoftPass,
 	}
 	if err := s.repo.SaveReconciliationRun(ctx, run); err != nil {
-		emitCounter(ctx, MetricErrorTotal, task.Account.AccountID, task.Account.UserID, string(runType),
+		emitCounter(ctx, MetricErrorTotal, task.Portfolio.PortfolioID, task.Portfolio.UserID, string(runType),
 			map[string]any{"cause": "db_write_failed"})
 		// Log with a sample of the payload so we can diagnose without
 		// keeping the DB round-trip on the request path.
@@ -182,8 +182,8 @@ func (s *Service) runIsolated(task Task) {
 			"field_diff_len": len(run.FieldDiffs),
 		})
 		logger.Error(ctx, "system", fmt.Sprintf(
-			"reconciliation DB write failed: account=%d reason=%d err=%v sample=%s",
-			task.Account.AccountID, task.SnapshotReason, err, string(sampleJSON),
+			"reconciliation DB write failed: portfolio=%d reason=%d err=%v sample=%s",
+			task.Portfolio.PortfolioID, task.SnapshotReason, err, string(sampleJSON),
 		))
 	}
 	_ = allPass // summary was already logged above; keep local for clarity

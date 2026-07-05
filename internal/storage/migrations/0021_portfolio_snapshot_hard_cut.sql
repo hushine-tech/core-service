@@ -1,6 +1,6 @@
 CREATE OR REPLACE VIEW current_portfolio_snapshots AS
 SELECT
-    account_id,
+    portfolio_id,
     user_id,
     environment,
     total_value,
@@ -9,4 +9,4 @@ SELECT
     snapshot_json,
     state_updated_at,
     updated_at
-FROM accounts;
+FROM portfolios;

@@ -10,7 +10,7 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
-// ErrConflict 表示请求违反唯一运行约束，例如同一个 account 已有 active session。
+// ErrConflict 表示请求违反唯一运行约束，例如同一个 portfolio 已有 active session。
 var ErrConflict = errors.New("conflict")
 
 // ErrPermissionDenied 用于用户试图读/写不属于自己的资源 (如 cancel 他人的 request).
@@ -22,7 +22,7 @@ type PageMeta struct {
 }
 
 type SessionListFilter struct {
-	AccountID         int64
+	PortfolioID         int64
 	UserID            int64
 	RuntimeID         string
 	StrategyID        int64
@@ -36,6 +36,14 @@ type SessionListFilter struct {
 	Offset            int
 }
 
+type StrategyIndicatorChunkFilter struct {
+	SessionID     string
+	StreamKey     string
+	IndicatorKeys []string
+	StartTimeMS   int64
+	EndTimeMS     int64
+}
+
 // Repository is the unified data access interface for core-service.
 type Repository interface {
 	// User management
@@ -43,31 +51,31 @@ type Repository interface {
 	GetUserByUsername(ctx context.Context, username string) (domain.User, error)
 	GetUser(ctx context.Context, userID int64) (domain.User, error)
 
-	// Account management
-	CreateAccount(ctx context.Context, account domain.Account) (int64, error)
-	GetAccount(ctx context.Context, accountID, userID int64) (domain.Account, error)
-	ListAccounts(ctx context.Context, userID int64) ([]domain.Account, error)
-	ListAccountsPage(ctx context.Context, userID int64, limit, offset int) ([]domain.Account, PageMeta, error)
+	// Portfolio management
+	CreatePortfolio(ctx context.Context, portfolio domain.Portfolio) (int64, error)
+	GetPortfolio(ctx context.Context, portfolioID, userID int64) (domain.Portfolio, error)
+	ListPortfolios(ctx context.Context, userID int64) ([]domain.Portfolio, error)
+	ListPortfoliosPage(ctx context.Context, userID int64, limit, offset int) ([]domain.Portfolio, PageMeta, error)
 	CreateVenue(ctx context.Context, venue domain.Venue) (domain.Venue, error)
 	GetVenue(ctx context.Context, venueID, userID int64) (domain.Venue, error)
-	ListVenues(ctx context.Context, userID, accountID int64, includeUnbound bool, includeInactive bool, limit, offset int) ([]domain.Venue, PageMeta, error)
-	BindVenue(ctx context.Context, userID, accountID, venueID int64, reason string) (domain.Venue, error)
+	ListVenues(ctx context.Context, userID, portfolioID int64, includeUnbound bool, includeInactive bool, limit, offset int) ([]domain.Venue, PageMeta, error)
+	BindVenue(ctx context.Context, userID, portfolioID, venueID int64, reason string) (domain.Venue, error)
 	ReleaseVenue(ctx context.Context, userID, venueID int64, reason string) (domain.Venue, error)
 	ArchiveVenue(ctx context.Context, userID, venueID int64, reason string) error
-	ListActiveAccountVenues(ctx context.Context, userID, accountID int64) ([]domain.Venue, error)
-	CountActiveSessionsForAccount(ctx context.Context, userID, accountID int64) (int64, error)
+	ListActivePortfolioVenues(ctx context.Context, userID, portfolioID int64) ([]domain.Venue, error)
+	CountActiveSessionsForPortfolio(ctx context.Context, userID, portfolioID int64) (int64, error)
 	SaveSessionVenues(ctx context.Context, sessionID string, venues []domain.Venue) error
-	ResolveVenueRouteMeta(ctx context.Context, accountID int64, exchange domain.Exchange, market domain.Market) (domain.VenueRouteMeta, error)
+	ResolveVenueRouteMeta(ctx context.Context, portfolioID int64, exchange domain.Exchange, market domain.Market) (domain.VenueRouteMeta, error)
 
 	// Current state management
-	UpdateAccountState(ctx context.Context, info domain.OnlineAccountInfo) error
-	GetAccountState(ctx context.Context, accountID int64) (domain.OnlineAccountInfo, error)
-	UpsertVenueWalletState(ctx context.Context, venue domain.Venue, info domain.OnlineAccountInfo) error
-	GetVenueWalletState(ctx context.Context, venueID, userID int64) (domain.OnlineAccountInfo, error)
+	UpdatePortfolioState(ctx context.Context, info domain.OnlinePortfolioInfo) error
+	GetPortfolioState(ctx context.Context, portfolioID int64) (domain.OnlinePortfolioInfo, error)
+	UpsertVenueWalletState(ctx context.Context, venue domain.Venue, info domain.OnlinePortfolioInfo) error
+	GetVenueWalletState(ctx context.Context, venueID, userID int64) (domain.OnlinePortfolioInfo, error)
 
 	// Snapshot (archive) management — event-driven writes only
 	// strategyID=0 means no strategy (manual or system-triggered snapshot).
-	SaveSnapshot(ctx context.Context, accountID int64, reason domain.SnapshotReason, strategyID int64, sessionID string, snapshotTime time.Time) error
+	SaveSnapshot(ctx context.Context, portfolioID int64, reason domain.SnapshotReason, strategyID int64, sessionID string, snapshotTime time.Time) error
 
 	// Strategy management
 	CreateStrategy(ctx context.Context, s domain.Strategy) (int64, error)
@@ -80,10 +88,13 @@ type Repository interface {
 	SaveSession(ctx context.Context, s domain.StrategySession) error
 	UpdateSession(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string) error
 	GetSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, error)
-	ListSessions(ctx context.Context, accountID, userID int64, limit, offset int) ([]domain.StrategySession, error)
+	ListSessions(ctx context.Context, portfolioID, userID int64, limit, offset int) ([]domain.StrategySession, error)
 	ListSessionsPage(ctx context.Context, filter SessionListFilter) ([]domain.StrategySession, PageMeta, error)
 	ListRunningSessions(ctx context.Context, runtimeID string) ([]domain.StrategySession, error)
 	MarkRuntimeSessionsRecoverable(ctx context.Context, runtimeID string, errMsg string) (int64, error)
+	SaveStrategyIndicators(ctx context.Context, sessionID string, defs []domain.StrategyIndicatorDefinition, chunks []domain.StrategyIndicatorChunk) (int, int, error)
+	ListStrategyIndicatorDefinitions(ctx context.Context, sessionID, streamKey string) ([]domain.StrategyIndicatorDefinition, error)
+	ListStrategyIndicatorChunks(ctx context.Context, filter StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error)
 	// ListSessionSnapshots returns up to ``limit`` snapshots for a session,
 	// ordered ``time DESC`` (newest first). ``offset`` supports offset-based
 	// paging. See ``paginate-session-detail-lists`` — repository fetches
@@ -92,13 +103,13 @@ type Repository interface {
 	// First / Last / jump-to-page controls).
 	ListSessionSnapshots(ctx context.Context, sessionID string, userID int64, limit, offset int) (items []domain.SnapshotRow, total int64, hasMore bool, err error)
 
-	// Account strategy mount management
-	MountStrategy(ctx context.Context, accountID, strategyID int64) error
-	UnmountStrategy(ctx context.Context, accountID, strategyID int64) error
-	ActivateStrategy(ctx context.Context, accountID, strategyID int64) error
-	DeactivateStrategy(ctx context.Context, accountID, strategyID int64) error
-	ListAccountStrategies(ctx context.Context, accountID int64) ([]domain.AccountStrategy, error)
-	GetActiveStrategy(ctx context.Context, accountID int64) (domain.Strategy, error)
+	// Portfolio strategy mount management
+	MountStrategy(ctx context.Context, portfolioID, strategyID int64) error
+	UnmountStrategy(ctx context.Context, portfolioID, strategyID int64) error
+	ActivateStrategy(ctx context.Context, portfolioID, strategyID int64) error
+	DeactivateStrategy(ctx context.Context, portfolioID, strategyID int64) error
+	ListPortfolioStrategies(ctx context.Context, portfolioID int64) ([]domain.PortfolioStrategy, error)
+	GetActiveStrategy(ctx context.Context, portfolioID int64) (domain.Strategy, error)
 
 	// Reconciliation (Phase C)
 	SaveReconciliationRun(ctx context.Context, run domain.ReconciliationRun) error

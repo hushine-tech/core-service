@@ -65,7 +65,7 @@ func (r AdapterSymbolRulesReader) ReadSymbolRules(ctx context.Context, req Snaps
 }
 
 type VenueWalletStateReader interface {
-	GetVenueWalletState(ctx context.Context, venueID, userID int64) (domain.OnlineAccountInfo, error)
+	GetVenueWalletState(ctx context.Context, venueID, userID int64) (domain.OnlinePortfolioInfo, error)
 }
 
 type StrategySessionReader interface {
@@ -104,7 +104,7 @@ func (r StrategySessionConfigReader) ReadSessionConfig(ctx context.Context, req 
 	return SessionConfig{Leverage: session.Leverage}, nil
 }
 
-func snapshotFromOnlineInfo(info domain.OnlineAccountInfo) Snapshot {
+func snapshotFromOnlineInfo(info domain.OnlinePortfolioInfo) Snapshot {
 	out := Snapshot{
 		AvailableBalance: info.AvailableBalance,
 	}
@@ -167,7 +167,7 @@ func (r OpenOrderPendingReader) HasPendingRoute(ctx context.Context, key Pending
 }
 
 func pendingOrderMatches(order lifecycle.OpenOrder, key PendingRouteKey) bool {
-	return order.AccountID == key.AccountID &&
+	return order.PortfolioID == key.PortfolioID &&
 		order.VenueID == key.VenueID &&
 		order.Environment == key.Environment &&
 		order.Exchange == key.Exchange &&

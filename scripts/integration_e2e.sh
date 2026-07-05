@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# End-to-end: TimescaleDB + core-service (HTTP + gRPC) for backtest account flow.
+# End-to-end: TimescaleDB + core-service (HTTP + gRPC) for backtest portfolio flow.
 #
 # Prerequisites: Go 1.22+, TimescaleDB reachable, Python 3 (for JSON) or jq.
 #
 # Usage:
 #   ./scripts/integration_e2e.sh
-#   TIMESCALEDB_DSN="host=... dbname=account ..." ./scripts/integration_e2e.sh
+#   TIMESCALEDB_DSN="host=... dbname=portfolio ..." ./scripts/integration_e2e.sh
 #
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-export TIMESCALEDB_DSN="${TIMESCALEDB_DSN:-host=192.168.88.10 port=5432 user=postgres password=postgres dbname=account sslmode=disable}"
+export TIMESCALEDB_DSN="${TIMESCALEDB_DSN:-host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable}"
 export HTTP_ADDR="${HTTP_ADDR:-:18080}"
 export GRPC_ADDR="${GRPC_ADDR:-:18081}"
 export BINLOG_PATH="${BINLOG_PATH:-./logs}"
@@ -49,7 +49,7 @@ trap cleanup EXIT
 # wait for HTTP
 HTTP_OK=0
 for _ in $(seq 1 60); do
-  if curl -sf "${HTTP_BASE}/accounts?user_id=1" >/dev/null 2>&1; then
+  if curl -sf "${HTTP_BASE}/portfolios?user_id=1" >/dev/null 2>&1; then
     HTTP_OK=1
     sleep 0.3
     break
@@ -63,9 +63,9 @@ fi
 
 extract_id() {
   if command -v jq >/dev/null 2>&1; then
-    jq -r .account_id
+    jq -r .portfolio_id
   else
-    python3 -c "import sys,json; print(json.load(sys.stdin)['account_id'])"
+    python3 -c "import sys,json; print(json.load(sys.stdin)['portfolio_id'])"
   fi
 }
 
@@ -77,14 +77,14 @@ if [[ -z "$USER_ID" ]]; then
 fi
 echo "=== gRPC: created user ${USERNAME} (user_id=${USER_ID}) ==="
 
-echo "=== curl: create backtest account context ==="
-BT_JSON="$(curl -sS -X POST "${HTTP_BASE}/accounts" \
+echo "=== curl: create backtest portfolio context ==="
+BT_JSON="$(curl -sS -X POST "${HTTP_BASE}/portfolios" \
   -H 'Content-Type: application/json' \
   -d "{\"user_id\":${USER_ID},\"name\":\"${BT_NAME}\",\"environment\":0}")"
 echo "$BT_JSON"
 BT_ID="$(echo "$BT_JSON" | extract_id)"
 
-echo "=== gRPC client: backtest scenario (account ${BT_ID}) ==="
-go run ./cmd/integration-grpc-client -addr "$GRPC_HOSTPORT" -account "$BT_ID" -user "$USER_ID" -scenario backtest
+echo "=== gRPC client: backtest scenario (portfolio ${BT_ID}) ==="
+go run ./cmd/integration-grpc-client -addr "$GRPC_HOSTPORT" -portfolio "$BT_ID" -user "$USER_ID" -scenario backtest
 
 echo "=== OK: e2e finished (data persisted to TimescaleDB) ==="

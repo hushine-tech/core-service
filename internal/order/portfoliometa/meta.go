@@ -1,8 +1,8 @@
-package accountmeta
+package portfoliometa
 
-// Meta holds account configuration needed by the order domain to route and execute orders.
+// Meta holds portfolio configuration needed by the order domain to route and execute orders.
 type Meta struct {
-	AccountID      int64
+	PortfolioID      int64
 	VenueID        int64
 	UserID         int64
 	Environment    int32

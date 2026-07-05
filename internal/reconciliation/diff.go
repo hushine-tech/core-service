@@ -40,7 +40,7 @@ type CompareResult struct {
 //
 // All run types (checkpoint / event / sampled) produce the same compare
 // structure — Hard + Soft are always evaluated, Advisory is always recorded.
-func Compare(local, exchange domain.OnlineAccountInfo, t Thresholds) CompareResult {
+func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareResult {
 	res := CompareResult{
 		FieldDiffs:    []domain.FieldDiff{},
 		AdvisoryDiffs: []domain.FieldDiff{},
@@ -48,7 +48,7 @@ func Compare(local, exchange domain.OnlineAccountInfo, t Thresholds) CompareResu
 		SoftPass:      true,
 	}
 
-	// ── Account-level Soft fields ────────────────────────────────────────
+	// ── Portfolio-level Soft fields ────────────────────────────────────────
 	res.addSoft("futures.wallet_balance",
 		exchange.Futures.WalletBalance, local.Futures.WalletBalance,
 		t.raw.WalletBalanceAbsToleranceUSDT, t.raw.WalletBalanceRatioTolerance)
@@ -221,7 +221,7 @@ func Compare(local, exchange domain.OnlineAccountInfo, t Thresholds) CompareResu
 // symmetric form keeps the threshold behavior identical when either side is
 // the "authoritative" reference — exchange is still treated as the intended
 // source of truth for pass/fail semantics because `exchange - local` defines
-// sign and magnitude — but edge cases like "fresh account: exchange=0, local
+// sign and magnitude — but edge cases like "fresh portfolio: exchange=0, local
 // just bootstrapped to X" collapse to abs-only under an asymmetric denom and
 // get unexpectedly strict calibration. The symmetric denom gives the same
 // result regardless of which side happens to be zero.

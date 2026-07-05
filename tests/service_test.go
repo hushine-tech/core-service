@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hushine-tech/core-service/gen/accountv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/catalog"
 	"github.com/hushine-tech/core-service/internal/credential"
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -24,25 +24,25 @@ func testCatalog() *catalog.Catalog {
 	)
 }
 
-// setupService creates a service with one pre-seeded backtest account (ID=1, balance=10000).
-func setupService(t *testing.T) (*service.AccountGRPCService, *mockRepo, int64) {
+// setupService creates a service with one pre-seeded backtest portfolio (ID=1, balance=10000).
+func setupService(t *testing.T) (*service.PortfolioGRPCService, *mockRepo, int64) {
 	t.Helper()
 	repo := newMockRepo()
 	ctx := context.Background()
 
-	id, err := repo.CreateAccount(ctx, domain.Account{
+	id, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      testsUserID,
 		Name:        "test-backtest",
 		Environment: domain.EnvironmentBacktest,
 		CreatedAt:   time.Now(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
 
 	venue, err := repo.CreateVenue(ctx, domain.Venue{
 		UserID:       testsUserID,
-		AccountID:    &id,
+		PortfolioID:    &id,
 		Exchange:     domain.ExchangeBinance,
 		Market:       domain.MarketPerpetualFutures,
 		Environment:  domain.EnvironmentBacktest,
@@ -57,8 +57,8 @@ func setupService(t *testing.T) (*service.AccountGRPCService, *mockRepo, int64) 
 		t.Fatalf("create venue: %v", err)
 	}
 
-	info := domain.OnlineAccountInfo{
-		AccountID:   id,
+	info := domain.OnlinePortfolioInfo{
+		PortfolioID:   id,
 		Environment: domain.EnvironmentBacktest,
 		Futures: domain.FuturesWallet{
 			MarginMode:         "cross",
@@ -75,13 +75,13 @@ func setupService(t *testing.T) (*service.AccountGRPCService, *mockRepo, int64) 
 		UpdatedAt:        time.Now(),
 	}
 	_ = repo.UpsertVenueWalletState(ctx, venue, info)
-	_ = repo.UpdateAccountState(ctx, info)
+	_ = repo.UpdatePortfolioState(ctx, info)
 
-	router := exchange.NewAdapterRouter(nil, repo.GetAccountState)
-	return service.NewAccountGRPCService(repo, router, testCatalog(), nil), repo, id
+	router := exchange.NewAdapterRouter(nil, repo.GetPortfolioState)
+	return service.NewPortfolioGRPCService(repo, router, testCatalog(), nil), repo, id
 }
 
-func seedBinancePerpVenue(t *testing.T, repo *mockRepo, accountID int64, env domain.Environment, apiKey, apiSecret string) *credential.Manager {
+func seedBinancePerpVenue(t *testing.T, repo *mockRepo, portfolioID int64, env domain.Environment, apiKey, apiSecret string) *credential.Manager {
 	t.Helper()
 	credManager, err := credential.NewManager("0123456789abcdef0123456789abcdef", "v1")
 	if err != nil {
@@ -93,7 +93,7 @@ func seedBinancePerpVenue(t *testing.T, repo *mockRepo, accountID int64, env dom
 	}
 	_, err = repo.CreateVenue(context.Background(), domain.Venue{
 		UserID:         testsUserID,
-		AccountID:      &accountID,
+		PortfolioID:      &portfolioID,
 		Exchange:       domain.ExchangeBinance,
 		Market:         domain.MarketPerpetualFutures,
 		Environment:    env,
@@ -113,8 +113,8 @@ func seedBinancePerpVenue(t *testing.T, repo *mockRepo, accountID int64, env dom
 
 func TestGetPortfolioSnapshot_Backtest(t *testing.T) {
 	svc, _, id := setupService(t)
-	resp, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: id,
+	resp, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: id,
 		UserId:    testsUserID,
 	})
 	if err != nil {
@@ -135,18 +135,18 @@ func TestGetPortfolioSnapshot_Backtest(t *testing.T) {
 func TestUpdatePortfolioSnapshot_TestnetFetchesExchangeAndRefreshesStoredState(t *testing.T) {
 	repo := newMockRepo()
 	ctx := context.Background()
-	accountID, err := repo.CreateAccount(ctx, domain.Account{
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      testsUserID,
 		Name:        "testnet",
 		Environment: domain.EnvironmentDemo,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
-	credManager := seedBinancePerpVenue(t, repo, accountID, domain.EnvironmentDemo, "test-key", "test-secret")
-	_ = repo.UpdateAccountState(ctx, domain.OnlineAccountInfo{
-		AccountID:   accountID,
+	credManager := seedBinancePerpVenue(t, repo, portfolioID, domain.EnvironmentDemo, "test-key", "test-secret")
+	_ = repo.UpdatePortfolioState(ctx, domain.OnlinePortfolioInfo{
+		PortfolioID:   portfolioID,
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			MarginMode:       "cross",
@@ -161,7 +161,7 @@ func TestUpdatePortfolioSnapshot_TestnetFetchesExchangeAndRefreshesStoredState(t
 		UpdatedAt:        time.Now().Add(-time.Hour),
 	})
 
-	exchangeInfo := domain.OnlineAccountInfo{
+	exchangeInfo := domain.OnlinePortfolioInfo{
 		Futures: domain.FuturesWallet{
 			MarginMode:         "cross",
 			PositionMode:       "one_way",
@@ -176,15 +176,15 @@ func TestUpdatePortfolioSnapshot_TestnetFetchesExchangeAndRefreshesStoredState(t
 		UpdatedAt:        time.Now().UTC(),
 	}
 	reader := &testPortfolioSnapshotReader{info: exchangeInfo}
-	router := exchange.NewAdapterRouter(nil, func(_ context.Context, _ int64) (domain.OnlineAccountInfo, error) {
+	router := exchange.NewAdapterRouter(nil, func(_ context.Context, _ int64) (domain.OnlinePortfolioInfo, error) {
 		t.Fatal("testnet portfolio snapshot must not read local wallet state")
-		return domain.OnlineAccountInfo{}, nil
+		return domain.OnlinePortfolioInfo{}, nil
 	})
 	registry := newBinancePerpSnapshotRegistry(reader, domain.EnvironmentDemo)
-	svc := service.NewAccountGRPCService(repo, router, testCatalog(), nil, service.WithCredentialManager(credManager), service.WithExchangeRegistry(registry))
+	svc := service.NewPortfolioGRPCService(repo, router, testCatalog(), nil, service.WithCredentialManager(credManager), service.WithExchangeRegistry(registry))
 
-	resp, err := svc.UpdatePortfolioSnapshot(ctx, &accountv1.UpdatePortfolioSnapshotRequest{
-		AccountId: accountID,
+	resp, err := svc.UpdatePortfolioSnapshot(ctx, &portfoliov1.UpdatePortfolioSnapshotRequest{
+		PortfolioId: portfolioID,
 		UserId:    testsUserID,
 	})
 	if err != nil {
@@ -201,44 +201,44 @@ func TestUpdatePortfolioSnapshot_TestnetFetchesExchangeAndRefreshesStoredState(t
 		t.Fatalf("exchange snapshot did not receive venue credentials: %+v", reader.seen.Credential.Metadata)
 	}
 
-	stored, err := repo.GetAccountState(ctx, accountID)
+	stored, err := repo.GetPortfolioState(ctx, portfolioID)
 	if err != nil {
-		t.Fatalf("GetAccountState: %v", err)
+		t.Fatalf("GetPortfolioState: %v", err)
 	}
 	if stored.WalletBalance != 4321 || stored.AvailableBalance != 4200 {
 		t.Fatalf("stored state was not refreshed from exchange: %+v", stored)
 	}
 }
 
-func TestCreateAccount_BacktestDoesNotCreateDefaultVenue(t *testing.T) {
+func TestCreatePortfolio_BacktestDoesNotCreateDefaultVenue(t *testing.T) {
 	repo := newMockRepo()
-	router := exchange.NewAdapterRouter(nil, repo.GetAccountState)
-	svc := service.NewAccountGRPCService(repo, router, testCatalog(), nil)
+	router := exchange.NewAdapterRouter(nil, repo.GetPortfolioState)
+	svc := service.NewPortfolioGRPCService(repo, router, testCatalog(), nil)
 
-	resp, err := svc.CreateAccount(context.Background(), &accountv1.CreateAccountRequest{
+	resp, err := svc.CreatePortfolio(context.Background(), &portfoliov1.CreatePortfolioRequest{
 		Name:        "backtest",
 		Environment: int32(domain.EnvironmentBacktest),
 		UserId:      testsUserID,
 	})
 	if err != nil {
-		t.Fatalf("CreateAccount: %v", err)
+		t.Fatalf("CreatePortfolio: %v", err)
 	}
 
 	if len(repo.snapshots) != 0 {
 		t.Fatalf("unexpected snapshot log: %+v", repo.snapshots)
 	}
-	if resp.GetAccountId() == 0 {
-		t.Fatal("account_id = 0, want persisted account")
+	if resp.GetPortfolioId() == 0 {
+		t.Fatal("portfolio_id = 0, want persisted portfolio")
 	}
 	if len(repo.venues) != 0 {
 		t.Fatalf("venues len = %d, want 0", len(repo.venues))
 	}
 }
 
-func TestGetPortfolioSnapshot_ZeroAccountID(t *testing.T) {
+func TestGetPortfolioSnapshot_ZeroPortfolioID(t *testing.T) {
 	svc, _, _ := setupService(t)
-	_, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: 0,
+	_, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: 0,
 		UserId:    testsUserID,
 	})
 	if err == nil {
@@ -251,8 +251,8 @@ func TestGetPortfolioSnapshot_ZeroAccountID(t *testing.T) {
 
 func TestGetPortfolioSnapshot_NotFound(t *testing.T) {
 	svc, _, _ := setupService(t)
-	_, err := svc.GetPortfolioSnapshot(context.Background(), &accountv1.GetPortfolioSnapshotRequest{
-		AccountId: 9999,
+	_, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: 9999,
 		UserId:    testsUserID,
 	})
 	if err == nil {
@@ -266,7 +266,7 @@ func TestGetPortfolioSnapshot_NotFound(t *testing.T) {
 func TestUpdatePortfolioSnapshot_Live_NoAdapter(t *testing.T) {
 	repo := newMockRepo()
 	ctx := context.Background()
-	id, err := repo.CreateAccount(ctx, domain.Account{
+	id, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      testsUserID,
 		Name:        "live",
 		Environment: domain.EnvironmentLive,
@@ -276,10 +276,10 @@ func TestUpdatePortfolioSnapshot_Live_NoAdapter(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	credManager := seedBinancePerpVenue(t, repo, id, domain.EnvironmentLive, "live-key", "live-secret")
-	router := exchange.NewAdapterRouter(nil, repo.GetAccountState)
-	svc := service.NewAccountGRPCService(repo, router, testCatalog(), nil, service.WithCredentialManager(credManager))
+	router := exchange.NewAdapterRouter(nil, repo.GetPortfolioState)
+	svc := service.NewPortfolioGRPCService(repo, router, testCatalog(), nil, service.WithCredentialManager(credManager))
 
-	_, err = svc.UpdatePortfolioSnapshot(ctx, &accountv1.UpdatePortfolioSnapshotRequest{AccountId: id, UserId: testsUserID})
+	_, err = svc.UpdatePortfolioSnapshot(ctx, &portfoliov1.UpdatePortfolioSnapshotRequest{PortfolioId: id, UserId: testsUserID})
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -295,7 +295,7 @@ func TestGetPortfolioSnapshot_DoesNotWriteSnapshot(t *testing.T) {
 	ctx := context.Background()
 
 	before := len(repo.snapshots)
-	_, err := svc.GetPortfolioSnapshot(ctx, &accountv1.GetPortfolioSnapshotRequest{AccountId: id, UserId: testsUserID})
+	_, err := svc.GetPortfolioSnapshot(ctx, &portfoliov1.GetPortfolioSnapshotRequest{PortfolioId: id, UserId: testsUserID})
 	if err != nil {
 		t.Fatalf("GetPortfolioSnapshot: %v", err)
 	}
@@ -311,8 +311,8 @@ func TestUpdatePortfolioSnapshot_NoSnapshotReason(t *testing.T) {
 	ctx := context.Background()
 	before := len(repo.snapshots)
 
-	_, err := svc.UpdatePortfolioSnapshot(ctx, &accountv1.UpdatePortfolioSnapshotRequest{
-		AccountId:      id,
+	_, err := svc.UpdatePortfolioSnapshot(ctx, &portfoliov1.UpdatePortfolioSnapshotRequest{
+		PortfolioId:      id,
 		UserId:         testsUserID,
 		SnapshotReason: 0, // no snapshot
 	})
@@ -330,8 +330,8 @@ func TestUpdatePortfolioSnapshot_WithSnapshotReason(t *testing.T) {
 	ctx := context.Background()
 	before := len(repo.snapshots)
 
-	_, err := svc.UpdatePortfolioSnapshot(ctx, &accountv1.UpdatePortfolioSnapshotRequest{
-		AccountId:      id,
+	_, err := svc.UpdatePortfolioSnapshot(ctx, &portfoliov1.UpdatePortfolioSnapshotRequest{
+		PortfolioId:      id,
 		UserId:         testsUserID,
 		SnapshotReason: 1, // order_fill
 	})
@@ -346,10 +346,10 @@ func TestUpdatePortfolioSnapshot_WithSnapshotReason(t *testing.T) {
 	}
 }
 
-func TestUpdatePortfolioSnapshot_ZeroAccountID(t *testing.T) {
+func TestUpdatePortfolioSnapshot_ZeroPortfolioID(t *testing.T) {
 	svc, _, _ := setupService(t)
-	_, err := svc.UpdatePortfolioSnapshot(context.Background(), &accountv1.UpdatePortfolioSnapshotRequest{
-		AccountId: 0,
+	_, err := svc.UpdatePortfolioSnapshot(context.Background(), &portfoliov1.UpdatePortfolioSnapshotRequest{
+		PortfolioId: 0,
 		UserId:    testsUserID,
 	})
 	if err == nil {
@@ -363,7 +363,7 @@ func TestUpdatePortfolioSnapshot_ZeroAccountID(t *testing.T) {
 func TestListSymbols(t *testing.T) {
 	svc, _, _ := setupService(t)
 	ctx := context.Background()
-	resp, err := svc.ListSymbols(ctx, &accountv1.ListSymbolsRequest{Market: "spot", Query: "BTC", Limit: 10})
+	resp, err := svc.ListSymbols(ctx, &portfoliov1.ListSymbolsRequest{Market: "spot", Query: "BTC", Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

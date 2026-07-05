@@ -14,29 +14,29 @@ func TestUpdateSessionFinishedPersistsBarsAndCompletion(t *testing.T) {
 	repo, ctx := notificationTestRepo(t)
 	user := createNotificationTestUser(t, ctx, repo)
 
-	accountID, err := repo.CreateAccount(ctx, domain.Account{
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      user.ID,
 		Name:        fmt.Sprintf("session-update-%d", time.Now().UnixNano()),
 		Description: "session update regression",
 		Environment: domain.EnvironmentBacktest,
-		Status:      domain.AccountStatusActive,
+		Status:      domain.PortfolioStatusActive,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
 
 	sessionID := fmt.Sprintf("session-update-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
 		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_sessions WHERE session_id = $1`, sessionID)
-		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM accounts WHERE account_id = $1`, accountID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolios WHERE portfolio_id = $1`, portfolioID)
 	})
 
 	startMs := int64(1779465600000)
 	endMs := int64(1779552000000)
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentBacktest,
 		Status:         "running",
@@ -76,27 +76,27 @@ func TestUpdateSessionAllowsSameTerminalFinalizationOnly(t *testing.T) {
 	repo, ctx := notificationTestRepo(t)
 	user := createNotificationTestUser(t, ctx, repo)
 
-	accountID, err := repo.CreateAccount(ctx, domain.Account{
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      user.ID,
 		Name:        fmt.Sprintf("session-terminal-final-%d", time.Now().UnixNano()),
 		Description: "terminal finalization regression",
 		Environment: domain.EnvironmentDemo,
-		Status:      domain.AccountStatusActive,
+		Status:      domain.PortfolioStatusActive,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
 
 	sessionID := fmt.Sprintf("session-terminal-final-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
 		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_sessions WHERE session_id = $1`, sessionID)
-		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM accounts WHERE account_id = $1`, accountID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolios WHERE portfolio_id = $1`, portfolioID)
 	})
 
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentDemo,
 		Status:         "running",
@@ -129,33 +129,33 @@ func TestUpdateSessionAllowsSameTerminalFinalizationOnly(t *testing.T) {
 	}
 }
 
-func TestRecoverableSessionDoesNotBlockAccountStart(t *testing.T) {
+func TestRecoverableSessionDoesNotBlockPortfolioStart(t *testing.T) {
 	repo, ctx := notificationTestRepo(t)
 	user := createNotificationTestUser(t, ctx, repo)
 
-	accountID, err := repo.CreateAccount(ctx, domain.Account{
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      user.ID,
 		Name:        fmt.Sprintf("session-recoverable-restart-%d", time.Now().UnixNano()),
 		Description: "recoverable session restart regression",
 		Environment: domain.EnvironmentDemo,
-		Status:      domain.AccountStatusActive,
+		Status:      domain.PortfolioStatusActive,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
 
 	recoverableSessionID := fmt.Sprintf("session-recoverable-%d", time.Now().UnixNano())
 	runningSessionID := fmt.Sprintf("session-running-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
 		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_sessions WHERE session_id IN ($1, $2)`, recoverableSessionID, runningSessionID)
-		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM accounts WHERE account_id = $1`, accountID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolios WHERE portfolio_id = $1`, portfolioID)
 	})
 
 	completedAt := time.Now().UTC()
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      recoverableSessionID,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentDemo,
 		Status:         "recoverable",
@@ -173,17 +173,17 @@ func TestRecoverableSessionDoesNotBlockAccountStart(t *testing.T) {
 		t.Fatalf("save recoverable session: %v", err)
 	}
 
-	count, err := repo.CountActiveSessionsForAccount(ctx, user.ID, accountID)
+	count, err := repo.CountActiveSessionsForPortfolio(ctx, user.ID, portfolioID)
 	if err != nil {
 		t.Fatalf("count active sessions: %v", err)
 	}
 	if count != 0 {
-		t.Fatalf("active session count = %d, want 0 for recoverable-only account", count)
+		t.Fatalf("active session count = %d, want 0 for recoverable-only portfolio", count)
 	}
 
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      runningSessionID,
-		AccountID:      accountID,
+		PortfolioID:      portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentDemo,
 		Status:         "running",
@@ -203,27 +203,27 @@ func TestSaveSnapshotAllowsRepeatedBacktestMarketTimeAcrossSessions(t *testing.T
 	repo, ctx := notificationTestRepo(t)
 	user := createNotificationTestUser(t, ctx, repo)
 
-	accountID, err := repo.CreateAccount(ctx, domain.Account{
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      user.ID,
 		Name:        fmt.Sprintf("snapshot-repeat-%d", time.Now().UnixNano()),
 		Description: "snapshot repeat regression",
 		Environment: domain.EnvironmentBacktest,
-		Status:      domain.AccountStatusActive,
+		Status:      domain.PortfolioStatusActive,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
 
 	sessionOne := fmt.Sprintf("snapshot-repeat-a-%d", time.Now().UnixNano())
 	sessionTwo := fmt.Sprintf("snapshot-repeat-b-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
-		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM account_snapshots WHERE account_id = $1`, accountID)
-		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM accounts WHERE account_id = $1`, accountID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolio_snapshots WHERE portfolio_id = $1`, portfolioID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolios WHERE portfolio_id = $1`, portfolioID)
 	})
 
-	if err := repo.UpdateAccountState(ctx, domain.OnlineAccountInfo{
-		AccountID:        accountID,
+	if err := repo.UpdatePortfolioState(ctx, domain.OnlinePortfolioInfo{
+		PortfolioID:        portfolioID,
 		Environment:      domain.EnvironmentBacktest,
 		TotalValue:       1600,
 		WalletBalance:    1600,
@@ -235,14 +235,14 @@ func TestSaveSnapshotAllowsRepeatedBacktestMarketTimeAcrossSessions(t *testing.T
 			WalletBalance:  1600,
 		},
 	}); err != nil {
-		t.Fatalf("update account state: %v", err)
+		t.Fatalf("update portfolio state: %v", err)
 	}
 
 	marketTime := time.UnixMilli(1780243200000).UTC()
-	if err := repo.SaveSnapshot(ctx, accountID, domain.SnapshotReasonStrategyStart, 44, sessionOne, marketTime); err != nil {
+	if err := repo.SaveSnapshot(ctx, portfolioID, domain.SnapshotReasonStrategyStart, 44, sessionOne, marketTime); err != nil {
 		t.Fatalf("save first snapshot: %v", err)
 	}
-	if err := repo.SaveSnapshot(ctx, accountID, domain.SnapshotReasonStrategyStart, 44, sessionTwo, marketTime); err != nil {
+	if err := repo.SaveSnapshot(ctx, portfolioID, domain.SnapshotReasonStrategyStart, 44, sessionTwo, marketTime); err != nil {
 		t.Fatalf("save second snapshot at same market time: %v", err)
 	}
 
@@ -264,28 +264,28 @@ func TestSavePreflightFailedSessionPersistsStructuredError(t *testing.T) {
 	repo, ctx := notificationTestRepo(t)
 	user := createNotificationTestUser(t, ctx, repo)
 
-	accountID, err := repo.CreateAccount(ctx, domain.Account{
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
 		UserID:      user.ID,
 		Name:        fmt.Sprintf("preflight-failed-%d", time.Now().UnixNano()),
 		Description: "preflight failed regression",
 		Environment: domain.EnvironmentDemo,
-		Status:      domain.AccountStatusActive,
+		Status:      domain.PortfolioStatusActive,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
-		t.Fatalf("create account: %v", err)
+		t.Fatalf("create portfolio: %v", err)
 	}
 
 	sessionID := fmt.Sprintf("preflight-failed-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
 		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_sessions WHERE session_id = $1`, sessionID)
-		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM accounts WHERE account_id = $1`, accountID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolios WHERE portfolio_id = $1`, portfolioID)
 	})
 
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:       sessionID,
 		UserID:          user.ID,
-		AccountID:       accountID,
+		PortfolioID:       portfolioID,
 		StrategyID:      2,
 		Environment:     domain.EnvironmentDemo,
 		Status:          domain.SessionStatusPreflightFailed,

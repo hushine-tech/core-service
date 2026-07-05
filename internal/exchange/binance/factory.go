@@ -41,8 +41,8 @@ func (f *Factory) CredentialValidator() (adapter.CredentialValidator, error) {
 	return credentialValidator{route: f.route}, nil
 }
 
-func (f *Factory) AccountSnapshotReader() (adapter.AccountSnapshotReader, error) {
-	if err := f.requirePerpetualFutures("account_snapshot_reader"); err != nil {
+func (f *Factory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, error) {
+	if err := f.requirePerpetualFutures("portfolio_snapshot_reader"); err != nil {
 		return nil, err
 	}
 	switch f.route.Environment {
@@ -59,7 +59,7 @@ func (f *Factory) AccountSnapshotReader() (adapter.AccountSnapshotReader, error)
 			client: legacyexchange.NewBinanceAdapter(legacyexchange.EnvLive, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_futures"),
 		}, nil
 	default:
-		return nil, adapter.CapabilityUnsupported("account_snapshot_reader")
+		return nil, adapter.CapabilityUnsupported("portfolio_snapshot_reader")
 	}
 }
 

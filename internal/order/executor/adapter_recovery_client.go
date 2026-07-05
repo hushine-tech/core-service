@@ -4,12 +4,12 @@ import (
 	"context"
 
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/accountmeta"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 )
 
 type RecoveryMetaGetter interface {
-	Get(ctx context.Context, accountID int64, exchange int32, market int32) (accountmeta.Meta, error)
+	Get(ctx context.Context, portfolioID int64, exchange int32, market int32) (portfoliometa.Meta, error)
 }
 
 type AdapterRecoveryClient struct {
@@ -34,7 +34,7 @@ func (c *AdapterRecoveryClient) QueryOrder(ctx context.Context, order lifecycle.
 		return lifecycle.OrderState{}, err
 	}
 	state, err := reader.QueryOrder(ctx, exchangeadapter.QueryOrderRequest{
-		AccountID:       order.AccountID,
+		PortfolioID:       order.PortfolioID,
 		VenueID:         meta.VenueID,
 		Symbol:          order.Symbol,
 		ClientOrderID:   order.ClientOrderID,
@@ -67,7 +67,7 @@ func (c *AdapterRecoveryClient) QueryTrades(ctx context.Context, order lifecycle
 		return nil, err
 	}
 	trades, err := reader.QueryTrades(ctx, exchangeadapter.QueryTradesRequest{
-		AccountID:       order.AccountID,
+		PortfolioID:       order.PortfolioID,
 		VenueID:         meta.VenueID,
 		Symbol:          order.Symbol,
 		ExchangeOrderID: order.ExchangeOrderID,
@@ -103,7 +103,7 @@ func (c *AdapterRecoveryClient) CancelOrder(ctx context.Context, order lifecycle
 		return lifecycle.CancelResult{}, err
 	}
 	result, err := canceller.CancelOrder(ctx, exchangeadapter.CancelOrderRequest{
-		AccountID:       order.AccountID,
+		PortfolioID:       order.PortfolioID,
 		VenueID:         meta.VenueID,
 		Symbol:          order.Symbol,
 		ClientOrderID:   order.ClientOrderID,
@@ -120,15 +120,15 @@ func (c *AdapterRecoveryClient) CancelOrder(ctx context.Context, order lifecycle
 	}, nil
 }
 
-func (c *AdapterRecoveryClient) resolve(ctx context.Context, order lifecycle.OpenOrder) (accountmeta.Meta, exchangeadapter.Route, exchangeadapter.ParsedCredential, error) {
-	meta, err := c.metaGetter.Get(ctx, order.AccountID, order.Exchange, order.Market)
+func (c *AdapterRecoveryClient) resolve(ctx context.Context, order lifecycle.OpenOrder) (portfoliometa.Meta, exchangeadapter.Route, exchangeadapter.ParsedCredential, error) {
+	meta, err := c.metaGetter.Get(ctx, order.PortfolioID, order.Exchange, order.Market)
 	if err != nil {
-		return accountmeta.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
+		return portfoliometa.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
 	}
 	route := routeFromMeta(meta)
 	credential, err := c.router.parseCredential(ctx, route, meta)
 	if err != nil {
-		return accountmeta.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
+		return portfoliometa.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
 	}
 	return meta, route, credential, nil
 }

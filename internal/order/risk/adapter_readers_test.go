@@ -16,8 +16,8 @@ func (f riskTestFactory) CredentialValidator() (adapter.CredentialValidator, err
 	return nil, adapter.CapabilityUnsupported("credential_validator")
 }
 
-func (f riskTestFactory) AccountSnapshotReader() (adapter.AccountSnapshotReader, error) {
-	return nil, adapter.CapabilityUnsupported("account_snapshot_reader")
+func (f riskTestFactory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, error) {
+	return nil, adapter.CapabilityUnsupported("portfolio_snapshot_reader")
 }
 
 func (f riskTestFactory) SymbolRulesReader() (adapter.SymbolRulesReader, error) {

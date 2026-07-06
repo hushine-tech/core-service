@@ -385,8 +385,8 @@ type portfolioSnapshotJSON struct {
 type reconciliationPortfolioDiffJSON struct {
 	ExchangeSnapshot domain.OnlinePortfolioInfo `json:"exchange_snapshot"`
 	LocalSnapshot    domain.OnlinePortfolioInfo `json:"local_snapshot"`
-	FieldDiffs       []domain.FieldDiff       `json:"field_diffs"`
-	AdvisoryDiffs    []domain.FieldDiff       `json:"advisory_diffs"`
+	FieldDiffs       []domain.FieldDiff         `json:"field_diffs"`
+	AdvisoryDiffs    []domain.FieldDiff         `json:"advisory_diffs"`
 }
 
 type reconciliationVenueDiffJSON []domain.VenueReconciliationDiff
@@ -1494,17 +1494,18 @@ ON CONFLICT (session_id, stream_key, indicator_key) DO UPDATE SET
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO strategy_indicator_chunks
-(session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json, updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,NOW())
+(session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json, finalized, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,NOW())
 ON CONFLICT (session_id, stream_key, indicator_key, chunk_index) DO UPDATE SET
   start_time_ms=EXCLUDED.start_time_ms,
   end_time_ms=EXCLUDED.end_time_ms,
   interval_ms=EXCLUDED.interval_ms,
   count=EXCLUDED.count,
   values_json=EXCLUDED.values_json,
+  finalized=EXCLUDED.finalized,
   updated_at=NOW()`,
 			chunk.SessionID, chunk.StreamKey, chunk.IndicatorKey, chunk.ChunkIndex,
-			chunk.StartTimeMS, chunk.EndTimeMS, chunk.IntervalMS, chunk.Count, chunk.ValuesJSON,
+			chunk.StartTimeMS, chunk.EndTimeMS, chunk.IntervalMS, chunk.Count, chunk.ValuesJSON, chunk.Finalized,
 		); err != nil {
 			return 0, 0, err
 		}
@@ -1549,7 +1550,7 @@ WHERE session_id = $1`
 
 func (r *TimescaleRepository) ListStrategyIndicatorChunks(ctx context.Context, filter StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error) {
 	query := `
-SELECT session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json::text
+SELECT session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json::text, finalized
 FROM strategy_indicator_chunks
 WHERE session_id = $1 AND stream_key = $2 AND end_time_ms >= $3 AND start_time_ms <= $4`
 	args := []any{filter.SessionID, filter.StreamKey, filter.StartTimeMS, filter.EndTimeMS}
@@ -1579,7 +1580,7 @@ WHERE session_id = $1 AND stream_key = $2 AND end_time_ms >= $3 AND start_time_m
 		var item domain.StrategyIndicatorChunk
 		if err := rows.Scan(
 			&item.SessionID, &item.StreamKey, &item.IndicatorKey, &item.ChunkIndex,
-			&item.StartTimeMS, &item.EndTimeMS, &item.IntervalMS, &item.Count, &item.ValuesJSON,
+			&item.StartTimeMS, &item.EndTimeMS, &item.IntervalMS, &item.Count, &item.ValuesJSON, &item.Finalized,
 		); err != nil {
 			return nil, err
 		}

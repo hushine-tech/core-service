@@ -32,6 +32,7 @@ func TestStrategyIndicatorProtoContract(t *testing.T) {
 			IntervalMs:   60000,
 			Count:        2,
 			ValuesJson:   `{"values":[0.12,0.15],"times":null}`,
+			Finalized:    true,
 		}},
 	}
 
@@ -40,5 +41,8 @@ func TestStrategyIndicatorProtoContract(t *testing.T) {
 	}
 	if req.GetChunks()[0].GetCount() != 2 {
 		t.Fatalf("chunk count mismatch")
+	}
+	if !req.GetChunks()[0].GetFinalized() {
+		t.Fatalf("chunk finalized mismatch")
 	}
 }

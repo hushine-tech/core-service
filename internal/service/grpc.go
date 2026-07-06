@@ -3509,6 +3509,7 @@ func strategyIndicatorChunksFromProto(sessionID string, in []*portfoliov1.Strate
 			IntervalMS:   chunk.GetIntervalMs(),
 			Count:        int(chunk.GetCount()),
 			ValuesJSON:   valuesJSON,
+			Finalized:    chunk.GetFinalized(),
 		})
 	}
 	return out, nil
@@ -3541,6 +3542,7 @@ func strategyIndicatorChunkToProto(chunk domain.StrategyIndicatorChunk) *portfol
 		IntervalMs:   chunk.IntervalMS,
 		Count:        int32(chunk.Count),
 		ValuesJson:   chunk.ValuesJSON,
+		Finalized:    chunk.Finalized,
 	}
 }
 

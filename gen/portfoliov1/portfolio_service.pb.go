@@ -7013,6 +7013,7 @@ type StrategyIndicatorChunk struct {
 	IntervalMs    int64                  `protobuf:"varint,7,opt,name=interval_ms,json=intervalMs,proto3" json:"interval_ms,omitempty"`
 	Count         int32                  `protobuf:"varint,8,opt,name=count,proto3" json:"count,omitempty"`
 	ValuesJson    string                 `protobuf:"bytes,9,opt,name=values_json,json=valuesJson,proto3" json:"values_json,omitempty"`
+	Finalized     bool                   `protobuf:"varint,10,opt,name=finalized,proto3" json:"finalized,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7108,6 +7109,13 @@ func (x *StrategyIndicatorChunk) GetValuesJson() string {
 		return x.ValuesJson
 	}
 	return ""
+}
+
+func (x *StrategyIndicatorChunk) GetFinalized() bool {
+	if x != nil {
+		return x.Finalized
+	}
+	return false
 }
 
 type SaveStrategyIndicatorsRequest struct {
@@ -9468,7 +9476,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\vdescription\x18\n" +
 	" \x01(\tR\vdescription\x12\x1f\n" +
 	"\vconfig_json\x18\v \x01(\tR\n" +
-	"configJson\"\xb8\x02\n" +
+	"configJson\"\xd6\x02\n" +
 	"\x16StrategyIndicatorChunk\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1d\n" +
@@ -9483,7 +9491,9 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"intervalMs\x12\x14\n" +
 	"\x05count\x18\b \x01(\x05R\x05count\x12\x1f\n" +
 	"\vvalues_json\x18\t \x01(\tR\n" +
-	"valuesJson\"\xe2\x01\n" +
+	"valuesJson\x12\x1c\n" +
+	"\tfinalized\x18\n" +
+	" \x01(\bR\tfinalized\"\xe2\x01\n" +
 	"\x1dSaveStrategyIndicatorsRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12K\n" +

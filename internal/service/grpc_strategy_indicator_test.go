@@ -14,12 +14,12 @@ import (
 func TestSaveAndListStrategyIndicatorsThroughGRPC(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.sessions["sess-indicators-grpc"] = domain.StrategySession{
-		SessionID:  "sess-indicators-grpc",
-		PortfolioID:  42,
-		UserID:     strategyTestUserID,
-		StrategyID: 9,
-		Status:     "running",
-		StartedAt:  time.Now().UTC(),
+		SessionID:   "sess-indicators-grpc",
+		PortfolioID: 42,
+		UserID:      strategyTestUserID,
+		StrategyID:  9,
+		Status:      "running",
+		StartedAt:   time.Now().UTC(),
 	}
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	streamKey := "binance:perpetual_futures:ETHUSDT:1m"
@@ -44,6 +44,7 @@ func TestSaveAndListStrategyIndicatorsThroughGRPC(t *testing.T) {
 			IntervalMs:   1000,
 			Count:        2,
 			ValuesJson:   `{"values":[0.12,0.15],"times":null}`,
+			Finalized:    true,
 		}},
 	})
 	if err != nil {
@@ -79,17 +80,20 @@ func TestSaveAndListStrategyIndicatorsThroughGRPC(t *testing.T) {
 	if len(chunks.GetChunks()) != 1 || chunks.GetChunks()[0].GetValuesJson() == "" {
 		t.Fatalf("chunks = %+v", chunks.GetChunks())
 	}
+	if !chunks.GetChunks()[0].GetFinalized() {
+		t.Fatalf("chunk finalized = false, want true")
+	}
 }
 
 func TestSaveStrategyIndicatorsRejectsForeignSession(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.sessions["sess-indicators-foreign"] = domain.StrategySession{
-		SessionID:  "sess-indicators-foreign",
-		PortfolioID:  42,
-		UserID:     strategyTestUserID,
-		StrategyID: 9,
-		Status:     "running",
-		StartedAt:  time.Now().UTC(),
+		SessionID:   "sess-indicators-foreign",
+		PortfolioID: 42,
+		UserID:      strategyTestUserID,
+		StrategyID:  9,
+		Status:      "running",
+		StartedAt:   time.Now().UTC(),
 	}
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
@@ -112,12 +116,12 @@ func TestSaveStrategyIndicatorsRejectsForeignSession(t *testing.T) {
 func TestSaveStrategyIndicatorsRejectsInvalidChunkJSON(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.sessions["sess-indicators-invalid"] = domain.StrategySession{
-		SessionID:  "sess-indicators-invalid",
-		PortfolioID:  42,
-		UserID:     strategyTestUserID,
-		StrategyID: 9,
-		Status:     "running",
-		StartedAt:  time.Now().UTC(),
+		SessionID:   "sess-indicators-invalid",
+		PortfolioID: 42,
+		UserID:      strategyTestUserID,
+		StrategyID:  9,
+		Status:      "running",
+		StartedAt:   time.Now().UTC(),
 	}
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 

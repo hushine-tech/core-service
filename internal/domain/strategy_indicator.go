@@ -24,4 +24,5 @@ type StrategyIndicatorChunk struct {
 	IntervalMS   int64
 	Count        int
 	ValuesJSON   string
+	Finalized    bool
 }

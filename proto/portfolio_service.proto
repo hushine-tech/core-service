@@ -926,6 +926,7 @@ message StrategyIndicatorChunk {
   int64 interval_ms = 7;
   int32 count = 8;
   string values_json = 9;
+  bool finalized = 10;
 }
 
 message SaveStrategyIndicatorsRequest {

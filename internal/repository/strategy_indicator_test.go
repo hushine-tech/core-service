@@ -33,7 +33,7 @@ func TestStrategyIndicatorRepositorySavesAndListsDefinitionsAndChunks(t *testing
 	})
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		UserID:         user.ID,
 		StrategyID:     9,
 		Environment:    domain.EnvironmentBacktest,
@@ -70,6 +70,7 @@ func TestStrategyIndicatorRepositorySavesAndListsDefinitionsAndChunks(t *testing
 			IntervalMS:   1000,
 			Count:        2,
 			ValuesJSON:   `{"values":[0.12,0.15],"times":null}`,
+			Finalized:    true,
 		}},
 	)
 	if err != nil {
@@ -99,5 +100,8 @@ func TestStrategyIndicatorRepositorySavesAndListsDefinitionsAndChunks(t *testing
 	}
 	if len(chunks) != 1 || chunks[0].ValuesJSON == "" {
 		t.Fatalf("chunks = %+v", chunks)
+	}
+	if !chunks[0].Finalized {
+		t.Fatalf("chunk Finalized = false, want true")
 	}
 }

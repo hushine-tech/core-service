@@ -1492,7 +1492,7 @@ ON CONFLICT (session_id, stream_key, indicator_key) DO UPDATE SET
 		if chunk.SessionID == "" {
 			chunk.SessionID = sessionID
 		}
-		if _, err := tx.ExecContext(ctx, `
+		result, err := tx.ExecContext(ctx, `
 INSERT INTO strategy_indicator_chunks
 (session_id, stream_key, indicator_key, chunk_index, start_time_ms, end_time_ms, interval_ms, count, values_json, finalized, updated_at)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,NOW())
@@ -1503,13 +1503,29 @@ ON CONFLICT (session_id, stream_key, indicator_key, chunk_index) DO UPDATE SET
   count=EXCLUDED.count,
   values_json=EXCLUDED.values_json,
   finalized=EXCLUDED.finalized,
-  updated_at=NOW()`,
+  updated_at=NOW()
+WHERE strategy_indicator_chunks.finalized=FALSE
+  AND EXCLUDED.count >= strategy_indicator_chunks.count
+  AND (
+    EXCLUDED.count > strategy_indicator_chunks.count
+    OR (
+      EXCLUDED.finalized=TRUE
+      AND EXCLUDED.count=strategy_indicator_chunks.count
+      AND EXCLUDED.end_time_ms=strategy_indicator_chunks.end_time_ms
+      AND EXCLUDED.values_json=strategy_indicator_chunks.values_json
+    )
+  )`,
 			chunk.SessionID, chunk.StreamKey, chunk.IndicatorKey, chunk.ChunkIndex,
 			chunk.StartTimeMS, chunk.EndTimeMS, chunk.IntervalMS, chunk.Count, chunk.ValuesJSON, chunk.Finalized,
-		); err != nil {
+		)
+		if err != nil {
 			return 0, 0, err
 		}
-		chunksSaved++
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return 0, 0, err
+		}
+		chunksSaved += int(rowsAffected)
 	}
 
 	if err := tx.Commit(); err != nil {

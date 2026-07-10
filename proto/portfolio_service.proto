@@ -35,7 +35,6 @@ service PortfolioService {
   rpc ReleaseVenue(ReleaseVenueRequest) returns (ReleaseVenueResponse);
   rpc ArchiveVenue(ArchiveVenueRequest) returns (ArchiveVenueResponse);
   rpc PreflightStrategySession(PreflightStrategySessionRequest) returns (PreflightStrategySessionResponse);
-  rpc GetVenueRouteMeta(GetVenueRouteMetaRequest) returns (GetVenueRouteMetaResponse);
 
   // Phase 2 canonical portfolio snapshot API. It reads active portfolio venues
   // through the exchange capability registry and returns portfolio-level summary
@@ -54,9 +53,6 @@ service PortfolioService {
   // Cached tradable symbols for portal pickers (Binance public exchangeInfo). market: "spot" | "usdm_futures".
   rpc ListSymbols(ListSymbolsRequest) returns (ListSymbolsResponse);
 
-  // Internal RPC: returns full portfolio config including API credentials.
-  // Intended for the internal order module only; NOT exposed to BFFs/portals.
-  rpc GetPortfolioMeta(GetPortfolioMetaRequest) returns (GetPortfolioMetaResponse);
 
   // ── 策略管理 ────────────────────────────────────────────────────────────────
 
@@ -395,27 +391,6 @@ message PreflightStrategySessionResponse {
   repeated VenueEntry resolved_venues = 3;
 }
 
-message GetVenueRouteMetaRequest {
-  int64 portfolio_id = 1;
-  int32 exchange = 2;
-  int32 market = 3;
-}
-
-message GetVenueRouteMetaResponse {
-  int64 portfolio_id = 1;
-  int64 venue_id = 2;
-  int64 user_id = 3;
-  int32 environment = 4;
-  int32 exchange = 5;
-  int32 market = 6;
-  int32 margin_mode = 7;
-  int32 position_mode = 8;
-  string api_key = 9;
-  string credential_json = 10;
-  double default_fee_rate = 11;
-  double slippage_bps = 12;
-}
-
 message GetPortfolioSnapshotRequest {
   int64 portfolio_id = 1;
   repeated RequiredSymbol required_symbols = 2;
@@ -623,23 +598,6 @@ message ListSymbolsResponse {
   repeated string symbols = 1;
   // True when serving last good cache because refresh failed.
   bool stale = 2;
-}
-
-message GetPortfolioMetaRequest {
-  int64 portfolio_id = 1;
-}
-
-// Full portfolio config returned to the internal order module (internal use only — contains API credentials).
-message GetPortfolioMetaResponse {
-  int64 portfolio_id = 1;
-  int32 environment = 2;     // 0=backtest, 1=demo, 2=live
-  string margin_mode = 3;    // "cross" / "isolated"
-  string position_mode = 4;  // "one_way" / "hedge"
-  string api_key = 5;
-  string api_secret = 6;
-  double default_fee_rate = 7;
-  double slippage_bps = 8;
-  int64 user_id = 9;
 }
 
 // ── 策略管理消息 ─────────────────────────────────────────────────────────────

@@ -1375,51 +1375,6 @@ func symbolRulesContain(rules adapter.SymbolRules, symbol string) bool {
 	return false
 }
 
-func (s *PortfolioGRPCService) GetVenueRouteMeta(ctx context.Context, req *portfoliov1.GetVenueRouteMetaRequest) (*portfoliov1.GetVenueRouteMetaResponse, error) {
-	if req.GetPortfolioId() == 0 {
-		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
-	}
-	exchangeValue, err := validateExchange(req.GetExchange())
-	if err != nil {
-		return nil, err
-	}
-	market, err := validateMarket(req.GetMarket())
-	if err != nil {
-		return nil, err
-	}
-	meta, err := s.repo.ResolveVenueRouteMeta(ctx, req.GetPortfolioId(), exchangeValue, market)
-	if err != nil {
-		return nil, mapRepoErr(err)
-	}
-	credentialJSON := ""
-	if meta.Environment != domain.EnvironmentBacktest {
-		if s.creds == nil {
-			return nil, status.Error(codes.FailedPrecondition, "credential manager is not configured")
-		}
-		if strings.TrimSpace(meta.CredentialInfo) == "" {
-			return nil, status.Error(codes.FailedPrecondition, "venue credential is missing")
-		}
-		credentialJSON, err = s.creds.Decrypt(meta.CredentialInfo)
-		if err != nil {
-			return nil, status.Errorf(codes.FailedPrecondition, "decrypt venue credential: %v", err)
-		}
-	}
-	return &portfoliov1.GetVenueRouteMetaResponse{
-		PortfolioId:    meta.PortfolioID,
-		VenueId:        meta.VenueID,
-		UserId:         meta.UserID,
-		Environment:    int32(meta.Environment),
-		Exchange:       int32(meta.Exchange),
-		Market:         int32(meta.Market),
-		MarginMode:     int32(meta.MarginMode),
-		PositionMode:   int32(meta.PositionMode),
-		ApiKey:         meta.APIKey,
-		CredentialJson: credentialJSON,
-		DefaultFeeRate: meta.DefaultFeeRate,
-		SlippageBps:    meta.SlippageBps,
-	}, nil
-}
-
 func toProtoRegistryEntry(a domain.Portfolio) *portfoliov1.PortfolioRegistryEntry {
 	env := environmentFromPortfolio(a)
 	statusValue := a.Status
@@ -2773,30 +2728,6 @@ func fromProtoSpotWallet(s *portfoliov1.SpotWallet) domain.SpotWallet {
 		assets = append(assets, asset)
 	}
 	return domain.SpotWallet{Free: s.GetFree(), Locked: s.GetLocked(), Assets: assets}
-}
-
-// GetPortfolioMeta returns full portfolio config including API credentials.
-// Internal use only — intended for the internal order module; NOT safe to expose to BFFs.
-func (s *PortfolioGRPCService) GetPortfolioMeta(ctx context.Context, req *portfoliov1.GetPortfolioMetaRequest) (*portfoliov1.GetPortfolioMetaResponse, error) {
-	portfolioID := req.GetPortfolioId()
-	if portfolioID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
-	}
-	portfolio, err := s.repo.GetPortfolio(ctx, portfolioID, 0)
-	if err != nil {
-		return nil, mapRepoErr(err)
-	}
-	return &portfoliov1.GetPortfolioMetaResponse{
-		PortfolioId:    portfolio.PortfolioID,
-		Environment:    int32(environmentFromPortfolio(portfolio)),
-		MarginMode:     portfolio.MarginMode,
-		PositionMode:   portfolio.PositionMode,
-		ApiKey:         portfolio.APIKey,
-		ApiSecret:      portfolio.APISecret,
-		DefaultFeeRate: portfolio.DefaultFeeRate,
-		SlippageBps:    portfolio.SlippageBps,
-		UserId:         portfolio.UserID,
-	}, nil
 }
 
 // ── 策略管理 RPC ──────────────────────────────────────────────────────────────

@@ -132,7 +132,7 @@ func TestOrderMigrationsIncludeLifecycleEventIdentityIndex(t *testing.T) {
 		combined.Write(content)
 		combined.WriteByte('\n')
 	}
-	pattern := regexp.MustCompile(`(?is)CREATE\s+UNIQUE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+uidx_order_lifecycle_event_identity\s+ON\s+order_lifecycle_events\s*\(\s*venue_id\s*,\s*event_identity\s*\)\s+WHERE\s+event_identity\s+IS\s+NOT\s+NULL`)
+	pattern := regexp.MustCompile(`(?is)CREATE\s+UNIQUE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+uidx_order_lifecycle_event_identity\s+ON\s+order_lifecycle_events(?:\s+USING\s+btree)?\s*\(\s*venue_id\s*,\s*event_identity\s*\)\s+WHERE\s*\(?\s*event_identity\s+IS\s+NOT\s+NULL\s*\)?`)
 	if !pattern.MatchString(combined.String()) {
 		t.Fatal("migrations must add unique lifecycle event_identity index")
 	}
@@ -161,7 +161,7 @@ func TestOrderMigrationsAllowRiskRejectedAttemptStatus(t *testing.T) {
 		combined.Write(content)
 		combined.WriteByte('\n')
 	}
-	pattern := regexp.MustCompile(`(?is)ALTER\s+TABLE\s+order_attempts[^;]*ADD\s+CONSTRAINT\s+chk_order_attempts_status[^;]*status\s+IN\s*\([^)]*\b8\b[^)]*\)`)
+	pattern := regexp.MustCompile(`(?is)chk_order_attempts_status\s+CHECK\s*\([^;]*status[^;]*\b8\b`)
 	if !pattern.MatchString(combined.String()) {
 		t.Fatal("migrations must update chk_order_attempts_status to allow RISK_REJECTED=8")
 	}

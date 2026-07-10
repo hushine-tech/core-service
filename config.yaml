@@ -19,17 +19,15 @@ order_database:
   sslmode: "disable"
 
 exchange:
-  # Testnet rollout must use the real Binance adapter. Per-portfolio
-  # api_key / api_secret is still read from the portfolios table.
+  # Demo/live exchange access uses the real adapter selected by the bound venue.
+  # API credentials are stored and decrypted at the venue boundary; portfolios
+  # do not carry a fallback exchange credential.
   mock_binance: false
   symbol_cache_ttl: "6h"
-  # Per-portfolio api_key / api_secret is stored in the portfolios table.
-  # There is no global/fallback Binance credential config — every
-  # exchange-backed portfolio must carry its own credentials.
 
-  # Phase C shadow-compare / reconciliation (async, non-blocking).
-  # Enabled=false keeps Phase B behavior unchanged. Turn on in mode=2 testnet only.
-  # Calibration-phase defaults; thresholds re-tuned in Phase C3 based on diff distribution.
+  # Asynchronous, non-blocking reconciliation for exchange-backed sessions.
+  # Thresholds control hard/soft/advisory diff classification; configuration
+  # values below are runtime defaults and are unchanged by documentation cleanup.
   reconciliation:
     enabled: true
     goroutine_timeout_seconds: 5

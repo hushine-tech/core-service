@@ -1511,7 +1511,9 @@ WHERE strategy_indicator_chunks.finalized=FALSE
     OR (
       EXCLUDED.finalized=TRUE
       AND EXCLUDED.count=strategy_indicator_chunks.count
+      AND EXCLUDED.start_time_ms=strategy_indicator_chunks.start_time_ms
       AND EXCLUDED.end_time_ms=strategy_indicator_chunks.end_time_ms
+      AND EXCLUDED.interval_ms=strategy_indicator_chunks.interval_ms
       AND EXCLUDED.values_json=strategy_indicator_chunks.values_json
     )
   )`,

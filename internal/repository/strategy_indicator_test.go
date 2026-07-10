@@ -71,6 +71,12 @@ func TestStrategyIndicatorRepositoryChunkUpsertIsMonotonic(t *testing.T) {
 	stale.ValuesJSON = `{"values":[9],"times":null}`
 	assertIndicatorChunksSaved(t, repo, ctx, sessionID, stale, 0)
 
+	changedTiming := open
+	changedTiming.StartTimeMS = 500
+	changedTiming.IntervalMS = 500
+	changedTiming.Finalized = true
+	assertIndicatorChunksSaved(t, repo, ctx, sessionID, changedTiming, 0)
+
 	finalized := open
 	finalized.Finalized = true
 	assertIndicatorChunksSaved(t, repo, ctx, sessionID, finalized, 1)

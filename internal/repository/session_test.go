@@ -36,7 +36,7 @@ func TestUpdateSessionFinishedPersistsBarsAndCompletion(t *testing.T) {
 	endMs := int64(1779552000000)
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentBacktest,
 		Status:         "running",
@@ -96,7 +96,7 @@ func TestUpdateSessionAllowsSameTerminalFinalizationOnly(t *testing.T) {
 
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentDemo,
 		Status:         "running",
@@ -129,6 +129,137 @@ func TestUpdateSessionAllowsSameTerminalFinalizationOnly(t *testing.T) {
 	}
 }
 
+func createPendingTransitionFixture(t *testing.T, prefix string) (*TimescaleRepository, context.Context, domain.User, int64) {
+	t.Helper()
+	repo, ctx := notificationTestRepo(t)
+	user := createNotificationTestUser(t, ctx, repo)
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
+		UserID:      user.ID,
+		Name:        fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()),
+		Description: "pending session transition regression",
+		Environment: domain.EnvironmentBacktest,
+		Status:      domain.PortfolioStatusActive,
+		CreatedAt:   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("create portfolio: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_sessions WHERE portfolio_id = $1`, portfolioID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolios WHERE portfolio_id = $1`, portfolioID)
+	})
+	return repo, ctx, user, portfolioID
+}
+
+func savePendingTransitionSession(t *testing.T, repo *TimescaleRepository, ctx context.Context, user domain.User, portfolioID int64, sessionID string) {
+	t.Helper()
+	if err := repo.SaveSession(ctx, domain.StrategySession{
+		SessionID:      sessionID,
+		PortfolioID:    portfolioID,
+		UserID:         user.ID,
+		StrategyID:     7,
+		Environment:    domain.EnvironmentBacktest,
+		Status:         "pending",
+		Interval:       "1m",
+		RuntimeID:      "rt-pending-transition",
+		RuntimeSource:  "hosted",
+		RuntimeName:    "pending-transition-runtime",
+		SessionType:    "backtest",
+		RuntimeVersion: "test",
+		StartedAt:      time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("save pending session: %v", err)
+	}
+}
+
+func TestPendingSessionRoundTrip(t *testing.T) {
+	repo, ctx, user, portfolioID := createPendingTransitionFixture(t, "pending-round-trip")
+	sessionID := fmt.Sprintf("pending-round-trip-%d", time.Now().UnixNano())
+	savePendingTransitionSession(t, repo, ctx, user, portfolioID, sessionID)
+
+	got, err := repo.GetSession(ctx, sessionID, user.ID)
+	if err != nil {
+		t.Fatalf("get pending session: %v", err)
+	}
+	if got.SessionID != sessionID || got.PortfolioID != portfolioID || got.UserID != user.ID {
+		t.Fatalf("pending ownership round trip = %+v", got)
+	}
+	if got.Status != "pending" || got.RuntimeID != "rt-pending-transition" {
+		t.Fatalf("pending lifecycle round trip = %+v", got)
+	}
+	if got.StartedAt.IsZero() {
+		t.Fatal("pending started_at is zero")
+	}
+	if got.CompletedAt != nil {
+		t.Fatalf("pending completed_at = %v, want nil", got.CompletedAt)
+	}
+}
+
+func TestPendingTransitionsOnlyToRunningOrFailed(t *testing.T) {
+	repo, ctx, user, portfolioID := createPendingTransitionFixture(t, "pending-transitions")
+	runningID := fmt.Sprintf("pending-running-%d", time.Now().UnixNano())
+	failedID := fmt.Sprintf("pending-failed-%d", time.Now().UnixNano())
+	savePendingTransitionSession(t, repo, ctx, user, portfolioID, runningID)
+	savePendingTransitionSession(t, repo, ctx, user, portfolioID, failedID)
+
+	if err := repo.UpdateSession(ctx, runningID, "stopped", 0, "", "rt-pending-transition"); err != ErrNotFound {
+		t.Fatalf("pending -> stopped error = %v, want ErrNotFound", err)
+	}
+	if err := repo.UpdateSession(ctx, runningID, "running", 0, "", "rt-pending-transition"); err != nil {
+		t.Fatalf("pending -> running: %v", err)
+	}
+	if got, err := repo.GetSession(ctx, runningID, user.ID); err != nil || got.Status != "running" {
+		t.Fatalf("running transition result = %+v, err=%v", got, err)
+	}
+	if err := repo.UpdateSession(ctx, runningID, "pending", 0, "", "rt-pending-transition"); err != ErrNotFound {
+		t.Fatalf("running -> pending error = %v, want ErrNotFound", err)
+	}
+
+	if err := repo.UpdateSession(ctx, failedID, "recoverable", 0, "startup failed", "rt-pending-transition"); err != ErrNotFound {
+		t.Fatalf("pending -> recoverable error = %v, want ErrNotFound", err)
+	}
+	if err := repo.UpdateSession(ctx, failedID, "failed", 0, "startup failed", "rt-pending-transition"); err != nil {
+		t.Fatalf("pending -> failed: %v", err)
+	}
+	if got, err := repo.GetSession(ctx, failedID, user.ID); err != nil || got.Status != "failed" {
+		t.Fatalf("failed transition result = %+v, err=%v", got, err)
+	}
+}
+
+func TestPendingTransitionCompletionTimestamps(t *testing.T) {
+	repo, ctx, user, portfolioID := createPendingTransitionFixture(t, "pending-completion")
+	sessionID := fmt.Sprintf("pending-completion-%d", time.Now().UnixNano())
+	savePendingTransitionSession(t, repo, ctx, user, portfolioID, sessionID)
+
+	pending, err := repo.GetSession(ctx, sessionID, user.ID)
+	if err != nil {
+		t.Fatalf("get pending session: %v", err)
+	}
+	if pending.CompletedAt != nil {
+		t.Fatalf("pending completed_at = %v, want nil", pending.CompletedAt)
+	}
+	if err := repo.UpdateSession(ctx, sessionID, "running", 0, "", "rt-pending-transition"); err != nil {
+		t.Fatalf("pending -> running: %v", err)
+	}
+	running, err := repo.GetSession(ctx, sessionID, user.ID)
+	if err != nil {
+		t.Fatalf("get running session: %v", err)
+	}
+	if running.CompletedAt != nil {
+		t.Fatalf("running completed_at = %v, want nil", running.CompletedAt)
+	}
+	if err := repo.UpdateSession(ctx, sessionID, "failed", 0, "startup failed", "rt-pending-transition"); err != nil {
+		t.Fatalf("running -> failed: %v", err)
+	}
+	failed, err := repo.GetSession(ctx, sessionID, user.ID)
+	if err != nil {
+		t.Fatalf("get failed session: %v", err)
+	}
+	if failed.CompletedAt == nil {
+		t.Fatal("failed completed_at is nil")
+	}
+}
+
 func TestRecoverableSessionDoesNotBlockPortfolioStart(t *testing.T) {
 	repo, ctx := notificationTestRepo(t)
 	user := createNotificationTestUser(t, ctx, repo)
@@ -155,7 +286,7 @@ func TestRecoverableSessionDoesNotBlockPortfolioStart(t *testing.T) {
 	completedAt := time.Now().UTC()
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      recoverableSessionID,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentDemo,
 		Status:         "recoverable",
@@ -183,7 +314,7 @@ func TestRecoverableSessionDoesNotBlockPortfolioStart(t *testing.T) {
 
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      runningSessionID,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentDemo,
 		Status:         "running",
@@ -223,7 +354,7 @@ func TestSaveSnapshotAllowsRepeatedBacktestMarketTimeAcrossSessions(t *testing.T
 	})
 
 	if err := repo.UpdatePortfolioState(ctx, domain.OnlinePortfolioInfo{
-		PortfolioID:        portfolioID,
+		PortfolioID:      portfolioID,
 		Environment:      domain.EnvironmentBacktest,
 		TotalValue:       1600,
 		WalletBalance:    1600,
@@ -285,7 +416,7 @@ func TestSavePreflightFailedSessionPersistsStructuredError(t *testing.T) {
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:       sessionID,
 		UserID:          user.ID,
-		PortfolioID:       portfolioID,
+		PortfolioID:     portfolioID,
 		StrategyID:      2,
 		Environment:     domain.EnvironmentDemo,
 		Status:          domain.SessionStatusPreflightFailed,

@@ -292,6 +292,27 @@ func isActiveSessionStatus(raw string) bool {
 	}
 }
 
+func isTerminalSessionStatus(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "completed", "finished", "stopped", "failed", "stop_failed", "recoverable", domain.SessionStatusPreflightFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+func isPendingSessionTransition(current string, target string) bool {
+	if !strings.EqualFold(strings.TrimSpace(current), "pending") {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "running", "failed":
+		return true
+	default:
+		return false
+	}
+}
+
 func sameSessionStatus(a, b string) bool {
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 }
@@ -303,6 +324,7 @@ func (s *PortfolioGRPCService) requireActiveSessionForPortfolio(
 	strategyID int64,
 	userID int64,
 	allowTerminal bool,
+	allowPending bool,
 ) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
@@ -321,10 +343,16 @@ func (s *PortfolioGRPCService) requireActiveSessionForPortfolio(
 	if strategyID != 0 && sess.StrategyID != strategyID {
 		return status.Error(codes.PermissionDenied, "session strategy_id does not match wallet update strategy_id")
 	}
-	if !isActiveSessionStatus(sess.Status) && !allowTerminal {
-		return status.Errorf(codes.FailedPrecondition, "session %s is not active: %s", sessionID, sess.Status)
+	if isActiveSessionStatus(sess.Status) {
+		return nil
 	}
-	return nil
+	if allowPending && strings.EqualFold(strings.TrimSpace(sess.Status), "pending") {
+		return nil
+	}
+	if allowTerminal && isTerminalSessionStatus(sess.Status) {
+		return nil
+	}
+	return status.Errorf(codes.FailedPrecondition, "session %s is not active: %s", sessionID, sess.Status)
 }
 
 func normalizeUsername(username string) string {
@@ -1459,7 +1487,9 @@ func (s *PortfolioGRPCService) UpdatePortfolioSnapshot(ctx context.Context, req 
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, false); err != nil {
+	reason := domain.SnapshotReason(req.GetSnapshotReason())
+	allowPending := reason == domain.SnapshotReasonStrategyStart
+	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, false, allowPending); err != nil {
 		return nil, err
 	}
 	snapshot, err := s.readPortfolioSnapshot(ctx, portfolio, nil)
@@ -1470,7 +1500,7 @@ func (s *PortfolioGRPCService) UpdatePortfolioSnapshot(ctx context.Context, req 
 	if err := s.repo.UpdatePortfolioState(ctx, info); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "update portfolio state: %v", err)
 	}
-	if reason := domain.SnapshotReason(req.GetSnapshotReason()); reason > 0 {
+	if reason > 0 {
 		if err := s.repo.SaveSnapshot(ctx, portfolioID, reason, req.GetStrategyId(), req.GetSessionId(), requestTimestampOrZero(req.GetSnapshotTime())); err != nil {
 			return nil, status.Errorf(codes.Unavailable, "save snapshot: %v", err)
 		}
@@ -1491,7 +1521,7 @@ func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, r
 		return nil, mapRepoErr(err)
 	}
 	allowTerminalSession := domain.SnapshotReason(req.GetSnapshotReason()) == domain.SnapshotReasonStrategyEnd
-	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, allowTerminalSession); err != nil {
+	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, allowTerminalSession, false); err != nil {
 		return nil, err
 	}
 	hasFutures := req.GetFutures() != nil
@@ -2995,6 +3025,14 @@ func (s *PortfolioGRPCService) SaveSession(ctx context.Context, req *portfoliov1
 	if strings.TrimSpace(req.GetRuntimeId()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "runtime_id is required")
 	}
+	initialStatus := strings.ToLower(strings.TrimSpace(req.GetInitialStatus()))
+	switch initialStatus {
+	case "":
+		initialStatus = "running"
+	case "pending":
+	default:
+		return nil, status.Error(codes.InvalidArgument, "initial_status must be empty or pending")
+	}
 	portfolio, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId())
 	if err != nil {
 		return nil, mapRepoErr(err)
@@ -3007,7 +3045,7 @@ func (s *PortfolioGRPCService) SaveSession(ctx context.Context, req *portfoliov1
 		UserID:         portfolio.UserID,
 		StrategyID:     req.GetStrategyId(),
 		Environment:    env,
-		Status:         "running",
+		Status:         initialStatus,
 		Interval:       req.GetInterval(),
 		RuntimeID:      req.GetRuntimeId(),
 		RuntimeSource:  req.GetRuntimeSource(),
@@ -3039,6 +3077,9 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 	if req.GetSessionId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "session_id is required")
 	}
+	if strings.EqualFold(strings.TrimSpace(req.GetStatus()), "pending") {
+		return nil, status.Error(codes.InvalidArgument, "pending is only valid as an initial session status")
+	}
 	existing, err := s.repo.GetSession(ctx, req.GetSessionId(), 0)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -3046,7 +3087,9 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 		}
 		return nil, status.Errorf(codes.Internal, "get session: %v", err)
 	}
-	if !isActiveSessionStatus(existing.Status) && !sameSessionStatus(existing.Status, req.GetStatus()) {
+	if !isActiveSessionStatus(existing.Status) &&
+		!sameSessionStatus(existing.Status, req.GetStatus()) &&
+		!isPendingSessionTransition(existing.Status, req.GetStatus()) {
 		return nil, status.Errorf(codes.FailedPrecondition, "session %s is not active: %s", req.GetSessionId(), existing.Status)
 	}
 	if err := s.repo.UpdateSession(ctx, req.GetSessionId(), req.GetStatus(), int(req.GetBarsProcessed()), req.GetError(), req.GetRuntimeId()); err != nil {

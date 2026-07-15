@@ -767,6 +767,9 @@ message SaveSessionRequest {
   string runtime_version = 12;
   string session_name = 13;
   double leverage = 14;
+  // Empty preserves legacy running startup; runtime workers persist pending
+  // until their complete activation barrier succeeds.
+  string initial_status = 15;
   int64 user_id = 100;
 }
 

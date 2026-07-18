@@ -10,11 +10,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
+	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/logger"
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	ordernotify "github.com/hushine-tech/core-service/internal/order/notification"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/repository"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"google.golang.org/grpc/codes"
@@ -42,6 +43,7 @@ type OrderGRPCService struct {
 	repo       repository.Repository
 	notifier   ordernotify.Publisher
 	riskGate   orderrisk.Gate
+	spotPolicy *capability.Policy
 }
 
 const (
@@ -81,7 +83,14 @@ func NewOrderGRPCService(meta MetaGetter, router RouterExecutor, repo repository
 	if len(notifierOpt) > 0 && notifierOpt[0] != nil {
 		notifier = notifierOpt[0]
 	}
-	return &OrderGRPCService{metaGetter: meta, routerExec: router, repo: repo, notifier: notifier, riskGate: orderrisk.AllowGate{}}
+	return &OrderGRPCService{
+		metaGetter: meta,
+		routerExec: router,
+		repo:       repo,
+		notifier:   notifier,
+		riskGate:   orderrisk.AllowGate{},
+		spotPolicy: capability.NewDisabledPolicy(),
+	}
 }
 
 func (s *OrderGRPCService) SetRiskGate(gate orderrisk.Gate) {
@@ -90,6 +99,14 @@ func (s *OrderGRPCService) SetRiskGate(gate orderrisk.Gate) {
 		return
 	}
 	s.riskGate = gate
+}
+
+func (s *OrderGRPCService) SetProductCapabilityPolicy(policy *capability.Policy) {
+	if policy == nil {
+		s.spotPolicy = capability.NewDisabledPolicy()
+		return
+	}
+	s.spotPolicy = policy
 }
 
 func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRequest) (*orderv1.PlaceOrderResponse, error) {
@@ -157,7 +174,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	intent := repository.OrderIntent{
 		IntentID:       intentID,
 		Time:           eventTime,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
 		StrategyID:     req.GetStrategyId(),
@@ -184,7 +201,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		AttemptID:      attemptID,
 		IntentID:       intentID,
 		Time:           eventTime,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
 		StrategyID:     req.GetStrategyId(),
@@ -210,7 +227,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	}
 
 	orderReq := executor.OrderRequest{
-		PortfolioID:     portfolioID,
+		PortfolioID:   portfolioID,
 		Symbol:        req.GetSymbol(),
 		Side:          side,
 		Qty:           req.GetQty(),
@@ -411,7 +428,7 @@ func (s *OrderGRPCService) reviewRisk(
 		gate = orderrisk.AllowGate{}
 	}
 	return gate.Review(ctx, orderrisk.ReviewRequest{
-		PortfolioID:    req.GetPortfolioId(),
+		PortfolioID:  req.GetPortfolioId(),
 		VenueID:      meta.VenueID,
 		UserID:       meta.UserID,
 		SessionID:    req.GetSessionId(),
@@ -490,7 +507,7 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 	intent := repository.OrderIntent{
 		IntentID:       intentID,
 		Time:           eventTime,
-		PortfolioID:      req.GetPortfolioId(),
+		PortfolioID:    req.GetPortfolioId(),
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
 		StrategyID:     req.GetStrategyId(),
@@ -515,7 +532,7 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 		AttemptID:       attemptID,
 		IntentID:        intentID,
 		Time:            eventTime,
-		PortfolioID:       req.GetPortfolioId(),
+		PortfolioID:     req.GetPortfolioId(),
 		VenueID:         meta.VenueID,
 		UserID:          meta.UserID,
 		StrategyID:      req.GetStrategyId(),
@@ -651,7 +668,7 @@ func (s *OrderGRPCService) resolveAttempt(
 	market int32,
 ) (*orderv1.PlaceOrderResponse, error) {
 	resolveReq := executor.RecoveryRequest{
-		PortfolioID:       attempt.PortfolioID,
+		PortfolioID:     attempt.PortfolioID,
 		Symbol:          attempt.Symbol,
 		ClientOrderID:   attempt.ClientOrderID,
 		ExchangeOrderID: attempt.ExchangeOrderID,
@@ -755,7 +772,7 @@ func (s *OrderGRPCService) emitLifecycleEvents(ctx context.Context, order *repos
 	for _, fill := range fills {
 		event := lifecycle.Event{
 			SessionID:       fill.SessionID,
-			PortfolioID:       fill.PortfolioID,
+			PortfolioID:     fill.PortfolioID,
 			VenueID:         fill.VenueID,
 			Environment:     fill.Environment,
 			Exchange:        fill.Exchange,
@@ -817,7 +834,7 @@ func (s *OrderGRPCService) publishOrderNotification(ctx context.Context, attempt
 		Category:      ordernotify.CategoryStrategy,
 		EventType:     eventType,
 		Severity:      severity,
-		PortfolioID:     attempt.PortfolioID,
+		PortfolioID:   attempt.PortfolioID,
 		StrategyID:    attempt.StrategyID,
 		SessionID:     attempt.SessionID,
 		AttemptID:     attempt.AttemptID,
@@ -931,7 +948,7 @@ func buildPersistedExecution(
 		AttemptID:       attempt.AttemptID,
 		IntentID:        attempt.IntentID,
 		Time:            now,
-		PortfolioID:       attempt.PortfolioID,
+		PortfolioID:     attempt.PortfolioID,
 		VenueID:         attempt.VenueID,
 		UserID:          meta.UserID,
 		StrategyID:      strategyID,
@@ -969,7 +986,7 @@ func buildPersistedExecution(
 			AttemptID:       attempt.AttemptID,
 			IntentID:        attempt.IntentID,
 			Time:            now,
-			PortfolioID:       attempt.PortfolioID,
+			PortfolioID:     attempt.PortfolioID,
 			VenueID:         attempt.VenueID,
 			UserID:          meta.UserID,
 			Environment:     attempt.Environment,
@@ -1086,7 +1103,7 @@ func toProtoIntent(item repository.OrderIntent) *orderv1.OrderIntentEntry {
 	return &orderv1.OrderIntentEntry{
 		Time:           timestamppb.New(item.Time),
 		IntentId:       item.IntentID,
-		PortfolioId:      item.PortfolioID,
+		PortfolioId:    item.PortfolioID,
 		VenueId:        item.VenueID,
 		Symbol:         item.Symbol,
 		Side:           item.Side,
@@ -1114,7 +1131,7 @@ func toProtoAttempt(item repository.OrderAttempt) *orderv1.OrderAttemptEntry {
 		IntentId:        item.IntentID,
 		OrderId:         item.OrderID,
 		ExchangeOrderId: item.ExchangeOrderID,
-		PortfolioId:       item.PortfolioID,
+		PortfolioId:     item.PortfolioID,
 		Symbol:          item.Symbol,
 		Side:            item.Side,
 		RequestedQty:    item.RequestedQty,
@@ -1147,7 +1164,7 @@ func toProtoOrder(item repository.Order) *orderv1.ExchangeOrderEntry {
 		ClientOrderId:      item.ClientOrderID,
 		AttemptId:          item.AttemptID,
 		IntentId:           item.IntentID,
-		PortfolioId:          item.PortfolioID,
+		PortfolioId:        item.PortfolioID,
 		Symbol:             item.Symbol,
 		Side:               item.Side,
 		OrigQty:            item.OrigQty,
@@ -1184,7 +1201,7 @@ func toProtoFill(item repository.OrderFill) *orderv1.OrderFillEntry {
 		ExchangeOrderId: item.ExchangeOrderID,
 		AttemptId:       item.AttemptID,
 		IntentId:        item.IntentID,
-		PortfolioId:       item.PortfolioID,
+		PortfolioId:     item.PortfolioID,
 		Symbol:          item.Symbol,
 		Side:            item.Side,
 		Qty:             item.Qty,
@@ -1205,7 +1222,7 @@ func toProtoLifecycleEvent(item lifecycle.Event) *orderv1.OrderLifecycleEventEnt
 	return &orderv1.OrderLifecycleEventEntry{
 		EventId:         item.EventID,
 		SessionId:       item.SessionID,
-		PortfolioId:       item.PortfolioID,
+		PortfolioId:     item.PortfolioID,
 		VenueId:         item.VenueID,
 		Environment:     item.Environment,
 		Exchange:        item.Exchange,

@@ -19,8 +19,9 @@ import (
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
 	"google.golang.org/grpc"
 
-	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/gen/orderv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
+	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/catalog"
 	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/credential"
@@ -29,10 +30,10 @@ import (
 	"github.com/hushine-tech/core-service/internal/httpserver"
 	"github.com/hushine-tech/core-service/internal/logger"
 	"github.com/hushine-tech/core-service/internal/notification"
-	orderportfoliometa "github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
 	orderlifecycle "github.com/hushine-tech/core-service/internal/order/lifecycle"
 	ordernotify "github.com/hushine-tech/core-service/internal/order/notification"
+	orderportfoliometa "github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	orderrepository "github.com/hushine-tech/core-service/internal/order/repository"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	ordersvc "github.com/hushine-tech/core-service/internal/order/service"
@@ -54,7 +55,10 @@ func main() {
 			log.Fatalf("load config: %v", err)
 		}
 	}
-	cfg.ApplyEnvOverrides()
+	if err := cfg.ApplyEnvOverrides(); err != nil {
+		log.Fatalf("apply config environment overrides: %v", err)
+	}
+	productCapabilityPolicy := newProductCapabilityPolicy(cfg)
 
 	// ── Logger ────────────────────────────────────────────────────────────────
 	if err := logger.InitWithConfig(&cfg.Log); err != nil {
@@ -200,6 +204,7 @@ func main() {
 
 	orderMetaGetter := orderportfoliometa.NewAdapter(repo, credentialManager)
 	orderService := ordersvc.NewOrderGRPCService(orderMetaGetter, orderRouter, orderRepository, orderPublisher)
+	orderService.SetProductCapabilityPolicy(productCapabilityPolicy)
 	orderService.SetRiskGate(orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
 		CapabilityReader:    orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
 		SnapshotReader:      orderrisk.NewVenueWalletSnapshotReader(repo),
@@ -257,7 +262,7 @@ func main() {
 	grpcSrv := grpc.NewServer(
 		grpc.UnaryInterceptor(grpcmw.UnaryServerInterceptor(logger.Instance())),
 	)
-	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry)))
+	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry), service.WithProductCapabilityPolicy(productCapabilityPolicy)))
 	orderv1.RegisterOrderServiceServer(grpcSrv, orderService)
 
 	lis, err := net.Listen("tcp", grpcAddr)
@@ -296,4 +301,11 @@ func main() {
 	})
 
 	logger.Info(context.Background(), "system", "core-service stopped")
+}
+
+func newProductCapabilityPolicy(cfg *config.Config) *capability.Policy {
+	if cfg == nil {
+		return capability.NewDisabledPolicy()
+	}
+	return capability.NewPolicy(cfg.ProductCapabilities.SpotUSDT)
 }

@@ -41,7 +41,9 @@ func run() error {
 			return fmt.Errorf("load config: %w", err)
 		}
 	}
-	cfg.ApplyEnvOverrides()
+	if err := cfg.ApplyEnvOverrides(); err != nil {
+		return fmt.Errorf("apply config environment overrides: %w", err)
+	}
 
 	orderDB := cfg.OrderDatabase
 	if strings.TrimSpace(orderDB.DBName) == "" {

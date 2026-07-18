@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
+	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/catalog"
 	"github.com/hushine-tech/core-service/internal/credential"
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -53,6 +55,7 @@ type PortfolioGRPCService struct {
 	notifier   *notification.Service
 	creds      *credential.Manager
 	registry   *adapter.Registry
+	spotPolicy *capability.Policy
 }
 
 type PortfolioServiceOption func(*PortfolioGRPCService)
@@ -69,6 +72,14 @@ func WithExchangeRegistry(registry *adapter.Registry) PortfolioServiceOption {
 	}
 }
 
+func WithProductCapabilityPolicy(policy *capability.Policy) PortfolioServiceOption {
+	return func(s *PortfolioGRPCService) {
+		if policy != nil {
+			s.spotPolicy = policy
+		}
+	}
+}
+
 func NewPortfolioGRPCService(
 	repo repository.Repository,
 	router *exchange.AdapterRouter,
@@ -81,6 +92,7 @@ func NewPortfolioGRPCService(
 		router:     router,
 		symbols:    symbols,
 		reconciler: reconciler,
+		spotPolicy: capability.NewDisabledPolicy(),
 	}
 	for _, opt := range opts {
 		switch v := opt.(type) {
@@ -675,6 +687,32 @@ func (s *PortfolioGRPCService) ListSymbols(ctx context.Context, req *portfoliov1
 		})
 	}
 	return &portfoliov1.ListSymbolsResponse{Symbols: syms, Stale: stale, Entries: protoEntries}, nil
+}
+
+// GetProductCapabilities returns core-owned configured/effective feature
+// truth. It intentionally exposes no exchange endpoint or credential detail.
+func (s *PortfolioGRPCService) GetProductCapabilities(context.Context, *portfoliov1.GetProductCapabilitiesRequest) (*portfoliov1.GetProductCapabilitiesResponse, error) {
+	policy := s.spotPolicy
+	if policy == nil {
+		policy = capability.NewDisabledPolicy()
+	}
+	snapshot := policy.Snapshot()
+	names := make([]string, 0, len(snapshot))
+	for name := range snapshot {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	states := make([]*portfoliov1.ProductCapabilityState, 0, len(names))
+	for _, name := range names {
+		decision := snapshot[name]
+		states = append(states, &portfoliov1.ProductCapabilityState{
+			Name:       name,
+			Configured: decision.Configured,
+			Effective:  decision.Effective,
+			Reason:     decision.Code,
+		})
+	}
+	return &portfoliov1.GetProductCapabilitiesResponse{Capabilities: states}, nil
 }
 
 // CreatePortfolio persists a new portfolio and returns the auto-assigned BIGINT ID.

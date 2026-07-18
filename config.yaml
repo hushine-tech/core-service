@@ -18,6 +18,15 @@ order_database:
   dbname: "order"
   sslmode: "disable"
 
+product_capabilities:
+  spot_usdt:
+    # Additive Spot paths stay dark until their individual acceptance gates pass.
+    backtest_spot_usdt: false
+    demo_spot_usdt: false
+    offline_spot_usdt: false
+    # This configured value is still overridden by the independent Live guard.
+    live_spot_usdt: false
+
 exchange:
   # Demo/live exchange access uses the real adapter selected by the bound venue.
   # API credentials are stored and decrypted at the venue boundary; portfolios

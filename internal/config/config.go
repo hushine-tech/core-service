@@ -12,13 +12,25 @@ import (
 )
 
 type Config struct {
-	Server        ServerConfig       `yaml:"server"`
-	Database      DatabaseConfig     `yaml:"database"`
-	OrderDatabase DatabaseConfig     `yaml:"order_database"`
-	Exchange      ExchangeConfig     `yaml:"exchange"`
-	Credential    CredentialConfig   `yaml:"credential"`
-	Notification  NotificationConfig `yaml:"notification"`
-	Log           elog.Config        `yaml:"log"`
+	Server              ServerConfig              `yaml:"server"`
+	Database            DatabaseConfig            `yaml:"database"`
+	OrderDatabase       DatabaseConfig            `yaml:"order_database"`
+	Exchange            ExchangeConfig            `yaml:"exchange"`
+	Credential          CredentialConfig          `yaml:"credential"`
+	Notification        NotificationConfig        `yaml:"notification"`
+	ProductCapabilities ProductCapabilitiesConfig `yaml:"product_capabilities"`
+	Log                 elog.Config               `yaml:"log"`
+}
+
+type ProductCapabilitiesConfig struct {
+	SpotUSDT SpotUSDTFlags `yaml:"spot_usdt"`
+}
+
+type SpotUSDTFlags struct {
+	Backtest bool `yaml:"backtest_spot_usdt"`
+	Demo     bool `yaml:"demo_spot_usdt"`
+	Offline  bool `yaml:"offline_spot_usdt"`
+	Live     bool `yaml:"live_spot_usdt"`
 }
 
 type ServerConfig struct {
@@ -247,7 +259,7 @@ func Load(path string) (*Config, error) {
 // ApplyEnvOverrides overrides config fields from environment variables.
 // Legacy names (TIMESCALEDB_DSN, MOCK_BINANCE, SYMBOL_CACHE_TTL, HTTP_ADDR, GRPC_ADDR)
 // are honored for backward compatibility.
-func (c *Config) ApplyEnvOverrides() {
+func (c *Config) ApplyEnvOverrides() error {
 	// Server overrides
 	if v := os.Getenv("SERVER_HTTP_ADDR"); v != "" {
 		c.Server.HTTPAddr = v
@@ -317,6 +329,27 @@ func (c *Config) ApplyEnvOverrides() {
 	if v := os.Getenv("SYMBOL_CACHE_TTL"); v != "" {
 		c.Exchange.SymbolCacheTTL = v
 	}
+	spotFlags := c.ProductCapabilities.SpotUSDT
+	for _, override := range []struct {
+		name   string
+		target *bool
+	}{
+		{name: "BACKTEST_SPOT_USDT_ENABLED", target: &spotFlags.Backtest},
+		{name: "DEMO_SPOT_USDT_ENABLED", target: &spotFlags.Demo},
+		{name: "OFFLINE_SPOT_USDT_ENABLED", target: &spotFlags.Offline},
+		{name: "LIVE_SPOT_USDT_ENABLED", target: &spotFlags.Live},
+	} {
+		raw, ok := os.LookupEnv(override.name)
+		if !ok || strings.TrimSpace(raw) == "" {
+			continue
+		}
+		value, err := strconv.ParseBool(strings.TrimSpace(raw))
+		if err != nil {
+			return fmt.Errorf("%s must be a boolean: %w", override.name, err)
+		}
+		*override.target = value
+	}
+	c.ProductCapabilities.SpotUSDT = spotFlags
 	// Binance credentials are intentionally NOT taken from env. Per-portfolio
 	// api_key / api_secret live on the portfolios table.
 
@@ -361,6 +394,7 @@ func (c *Config) ApplyEnvOverrides() {
 	if v := os.Getenv("NOTIFICATION_DELIVERY_ENABLED"); v != "" {
 		c.Notification.Delivery.Enabled = parseBool(v)
 	}
+	return nil
 }
 
 func parseBool(v string) bool {

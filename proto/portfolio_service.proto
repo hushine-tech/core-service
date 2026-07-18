@@ -35,6 +35,7 @@ service PortfolioService {
   rpc ReleaseVenue(ReleaseVenueRequest) returns (ReleaseVenueResponse);
   rpc ArchiveVenue(ArchiveVenueRequest) returns (ArchiveVenueResponse);
   rpc PreflightStrategySession(PreflightStrategySessionRequest) returns (PreflightStrategySessionResponse);
+  rpc GetProductCapabilities(GetProductCapabilitiesRequest) returns (GetProductCapabilitiesResponse);
 
   // Phase 2 canonical portfolio snapshot API. It reads active portfolio venues
   // through the exchange capability registry and returns portfolio-level summary
@@ -389,6 +390,19 @@ message PreflightStrategySessionResponse {
   bool ok = 1;
   repeated PreflightIssue issues = 2;
   repeated VenueEntry resolved_venues = 3;
+}
+
+message ProductCapabilityState {
+  string name = 1;
+  bool configured = 2;
+  bool effective = 3;
+  string reason = 4;
+}
+
+message GetProductCapabilitiesRequest {}
+
+message GetProductCapabilitiesResponse {
+  repeated ProductCapabilityState capabilities = 1;
 }
 
 message GetPortfolioSnapshotRequest {

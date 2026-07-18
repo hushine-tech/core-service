@@ -6,6 +6,54 @@ import (
 	"testing"
 )
 
+func TestSpotUSDTCapabilitiesDefaultFalseAndStrictEnvOverrides(t *testing.T) {
+	cfg := Default()
+	if cfg.ProductCapabilities.SpotUSDT.Backtest || cfg.ProductCapabilities.SpotUSDT.Demo || cfg.ProductCapabilities.SpotUSDT.Offline || cfg.ProductCapabilities.SpotUSDT.Live {
+		t.Fatalf("default Spot flags = %+v, want all false", cfg.ProductCapabilities.SpotUSDT)
+	}
+
+	t.Setenv("BACKTEST_SPOT_USDT_ENABLED", "true")
+	t.Setenv("DEMO_SPOT_USDT_ENABLED", "1")
+	t.Setenv("OFFLINE_SPOT_USDT_ENABLED", "false")
+	t.Setenv("LIVE_SPOT_USDT_ENABLED", "0")
+	if err := cfg.ApplyEnvOverrides(); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.ProductCapabilities.SpotUSDT.Backtest || !cfg.ProductCapabilities.SpotUSDT.Demo || cfg.ProductCapabilities.SpotUSDT.Offline || cfg.ProductCapabilities.SpotUSDT.Live {
+		t.Fatalf("overridden Spot flags = %+v", cfg.ProductCapabilities.SpotUSDT)
+	}
+}
+
+func TestSpotUSDTCapabilitiesRejectInvalidEnvBoolean(t *testing.T) {
+	cfg := Default()
+	t.Setenv("DEMO_SPOT_USDT_ENABLED", "sometimes")
+	if err := cfg.ApplyEnvOverrides(); err == nil {
+		t.Fatal("invalid product capability boolean must fail config override")
+	}
+}
+
+func TestSpotUSDTCapabilitiesLoadExactYAMLSection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(`
+product_capabilities:
+  spot_usdt:
+    backtest_spot_usdt: true
+    demo_spot_usdt: false
+    offline_spot_usdt: true
+    live_spot_usdt: true
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.ProductCapabilities.SpotUSDT
+	if !got.Backtest || got.Demo || !got.Offline || !got.Live {
+		t.Fatalf("YAML Spot flags = %+v", got)
+	}
+}
+
 func TestNotificationDefaultsAndEnvOverrides(t *testing.T) {
 	cfg := Default()
 	if cfg.Notification.Kafka.Topic != "notification.events" {

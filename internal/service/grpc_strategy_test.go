@@ -888,6 +888,44 @@ func TestPendingStrategyStartSnapshotIsAccepted(t *testing.T) {
 	}
 }
 
+func TestPendingStrategyStartWalletSnapshotIsAccepted(t *testing.T) {
+	svc, repo := pendingSessionService(t, "sess-pending-wallet-snapshot")
+	portfolioID := repo.portfolio.PortfolioID
+	repo.venues = []domain.Venue{{
+		VenueID:      88,
+		UserID:       strategyTestUserID,
+		PortfolioID:  &portfolioID,
+		Exchange:     domain.ExchangeBinance,
+		Environment:  domain.EnvironmentBacktest,
+		Market:       domain.MarketPerpetualFutures,
+		Status:       domain.VenueStatusActive,
+		MarginMode:   domain.MarginModeCross,
+		PositionMode: domain.PositionModeOneWay,
+	}}
+
+	_, err := svc.UpdatePortfolioWalletState(context.Background(), &portfoliov1.UpdatePortfolioWalletStateRequest{
+		PortfolioId:    portfolioID,
+		UserId:         strategyTestUserID,
+		StrategyId:     7,
+		SessionId:      "sess-pending-wallet-snapshot",
+		SnapshotReason: int32(domain.SnapshotReasonStrategyStart),
+		Futures: &portfoliov1.FuturesWallet{
+			MarginMode:       "cross",
+			PositionMode:     "one_way",
+			InitialBalance:   1000,
+			WalletBalance:    1000,
+			AvailableBalance: 1000,
+			MarginBalance:    1000,
+		},
+	})
+	if err != nil {
+		t.Fatalf("strategy_start wallet snapshot for pending session: %v", err)
+	}
+	if len(repo.snapshotTimes) != 1 {
+		t.Fatalf("saved wallet snapshot count = %d, want 1", len(repo.snapshotTimes))
+	}
+}
+
 func TestPendingSessionRejectsOrdersAndWalletMutation(t *testing.T) {
 	svc, repo := pendingSessionService(t, "sess-pending-mutation")
 	orderMeta := portfoliometa.NewAdapter(repo, nil)

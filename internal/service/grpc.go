@@ -1520,8 +1520,10 @@ func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, r
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
-	allowTerminalSession := domain.SnapshotReason(req.GetSnapshotReason()) == domain.SnapshotReasonStrategyEnd
-	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, allowTerminalSession, false); err != nil {
+	reason := domain.SnapshotReason(req.GetSnapshotReason())
+	allowTerminalSession := reason == domain.SnapshotReasonStrategyEnd
+	allowPendingSession := reason == domain.SnapshotReasonStrategyStart
+	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, allowTerminalSession, allowPendingSession); err != nil {
 		return nil, err
 	}
 	hasFutures := req.GetFutures() != nil
@@ -1560,7 +1562,7 @@ func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, r
 	if err := s.repo.UpdatePortfolioState(ctx, portfolioInfo); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "update portfolio state: %v", err)
 	}
-	if reason := domain.SnapshotReason(req.GetSnapshotReason()); reason > 0 {
+	if reason > 0 {
 		if err := s.repo.SaveSnapshot(ctx, portfolioID, reason, req.GetStrategyId(), req.GetSessionId(), requestTimestampOrZero(req.GetSnapshotTime())); err != nil {
 			return nil, status.Errorf(codes.Unavailable, "save snapshot: %v", err)
 		}

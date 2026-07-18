@@ -1284,7 +1284,7 @@ func TestPreflightStrategySessionSymbolPreflightSucceedsWhenRulesContainSymbol(t
 		}},
 	}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{
+	registry.Register(adapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
@@ -1352,7 +1352,7 @@ func TestPreflightStrategySessionSetsRequestedFuturesLeverage(t *testing.T) {
 	}
 	leverage := &preflightLeverageManager{currentLeverage: 5}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{
+	registry.Register(adapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
@@ -1429,7 +1429,7 @@ func TestPreflightStrategySessionReportsLeverageSetFailure(t *testing.T) {
 	}
 	leverage := &preflightLeverageManager{currentLeverage: 5, setErr: errors.New("binance rejected leverage")}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{
+	registry.Register(adapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
@@ -1565,7 +1565,7 @@ func TestPreflightStrategySessionReportsMissingSymbolRulesWhenReaderOmitsSymbol(
 		Status:      domain.PortfolioStatusActive,
 	}}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{
+	registry.Register(adapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
@@ -1618,7 +1618,7 @@ func TestPreflightStrategySessionReportsMissingSymbolRules(t *testing.T) {
 		}},
 	}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{
+	registry.Register(adapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,

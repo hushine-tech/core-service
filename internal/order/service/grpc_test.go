@@ -11,9 +11,9 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	exchangebinance "github.com/hushine-tech/core-service/internal/exchange/binance"
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/repository"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"google.golang.org/grpc/codes"
@@ -237,7 +237,7 @@ func (s *stubRepo) ResolveOpenOrderByExchangeRef(_ context.Context, _ int64, exc
 		if (exchangeOrderID != "" && order.ExchangeOrderID == exchangeOrderID) || (clientOrderID != "" && order.ClientOrderID == clientOrderID) {
 			return lifecycle.OpenOrder{
 				SessionID:       order.SessionID,
-				PortfolioID:       order.PortfolioID,
+				PortfolioID:     order.PortfolioID,
 				VenueID:         order.VenueID,
 				Environment:     order.Environment,
 				Exchange:        order.Exchange,
@@ -292,7 +292,7 @@ func newTestSvc(meta portfoliometa.Meta, metaErr error, result executor.OrderRes
 
 func testOrderMeta(environment int32) portfoliometa.Meta {
 	return portfoliometa.Meta{
-		PortfolioID:      1,
+		PortfolioID:    1,
 		VenueID:        10,
 		UserID:         77,
 		Environment:    environment,
@@ -306,7 +306,7 @@ func testOrderMeta(environment int32) portfoliometa.Meta {
 
 func testPlaceOrderRequest() *orderv1.PlaceOrderRequest {
 	return &orderv1.PlaceOrderRequest{
-		PortfolioId:    1,
+		PortfolioId:  1,
 		Exchange:     exchangeBinance,
 		Market:       marketPerpetualFutures,
 		PositionSide: positionSideBoth,
@@ -566,7 +566,7 @@ func TestPlaceOrderBacktestLimitRemainsOpenWhenAdapterMarkDoesNotTouch(t *testin
 		Environment: domain.EnvironmentBacktest,
 		Market:      domain.MarketPerpetualFutures,
 	}
-	registry.Register(route, exchangebinance.NewBacktestFactory(route))
+	registry.Register(route.Implementation(), exchangebinance.NewBacktestFactory(route))
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, executor.NewAdapterRouter(registry), repo)
 
@@ -841,7 +841,7 @@ func TestBuildPersistedExecutionSetsRecoveryDeadlineForPartialOrder(t *testing.T
 	attempt := repository.OrderAttempt{
 		AttemptID:       "attempt-partial",
 		IntentID:        "intent-partial",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         meta.VenueID,
 		UserID:          meta.UserID,
 		StrategyID:      9,
@@ -1018,7 +1018,7 @@ func TestResolveOrderAttempt_notFoundReturnsFailed(t *testing.T) {
 
 	resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{
 		PortfolioId: 1,
-		IntentId:  "missing-intent",
+		IntentId:    "missing-intent",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1035,7 +1035,7 @@ func TestResolveOrderAttempt_riskRejectedIsTerminal(t *testing.T) {
 	repo.attempts = append(repo.attempts, repository.OrderAttempt{
 		IntentID:        "intent-risk",
 		AttemptID:       "attempt-risk",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		UserID:          7,
 		VenueID:         10,
 		StrategyID:      9,
@@ -1053,7 +1053,7 @@ func TestResolveOrderAttempt_riskRejectedIsTerminal(t *testing.T) {
 
 	resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{
 		PortfolioId: 1,
-		IntentId:  "intent-risk",
+		IntentId:    "intent-risk",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1324,7 +1324,7 @@ func TestEmitLifecycleEventsAllowsPositionSideBoth(t *testing.T) {
 		OrderID:         "order-1",
 		ExchangeOrderID: "exchange-1",
 		ClientOrderID:   "client-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		UserID:          77,
 		Environment:     environmentBacktest,
@@ -1342,7 +1342,7 @@ func TestEmitLifecycleEventsAllowsPositionSideBoth(t *testing.T) {
 		ExchangeTradeID: "trade-1",
 		OrderID:         "order-1",
 		ExchangeOrderID: "exchange-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		UserID:          77,
 		Environment:     environmentBacktest,

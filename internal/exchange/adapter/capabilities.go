@@ -8,15 +8,38 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 )
 
-// Route selects a concrete exchange capability implementation.
-//
-// It intentionally excludes portfolio_id, venue_id, and symbol. Those values
-// belong to requests handled by the selected capability, not to implementation
-// selection.
+// Route binds a capability implementation to one concrete Venue route.
 type Route struct {
+	VenueID     int64
 	Exchange    domain.Exchange
 	Environment domain.Environment
 	Market      domain.Market
+}
+
+// ImplementationRoute selects reusable stateless exchange implementations.
+// Credentials and account state remain request-scoped and are never stored in
+// this key.
+type ImplementationRoute struct {
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+}
+
+func (r Route) Implementation() ImplementationRoute {
+	return ImplementationRoute{
+		Exchange:    r.Exchange,
+		Environment: r.Environment,
+		Market:      r.Market,
+	}
+}
+
+func (r ImplementationRoute) Bind(venueID int64) Route {
+	return Route{
+		VenueID:     venueID,
+		Exchange:    r.Exchange,
+		Environment: r.Environment,
+		Market:      r.Market,
+	}
 }
 
 type ParsedCredential struct {
@@ -27,16 +50,19 @@ type ParsedCredential struct {
 }
 
 type PortfolioSnapshotRequest struct {
-	UserID     int64
-	PortfolioID  int64
-	VenueID    int64
-	Credential ParsedCredential
-	Symbols    []string
+	UserID      int64
+	PortfolioID int64
+	VenueID     int64
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	Credential  ParsedCredential
+	Symbols     []string
 }
 
 type PortfolioSnapshot struct {
 	UserID           int64
-	PortfolioID        int64
+	PortfolioID      int64
 	VenueID          int64
 	Exchange         domain.Exchange
 	Environment      domain.Environment
@@ -115,8 +141,12 @@ type PositionEntry struct {
 }
 
 type SymbolRulesRequest struct {
-	Credential ParsedCredential
-	Symbols    []string
+	VenueID     int64
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	Credential  ParsedCredential
+	Symbols     []string
 }
 
 type SymbolRules struct {
@@ -133,12 +163,15 @@ type SymbolRule struct {
 }
 
 type FuturesLeverageRequest struct {
-	UserID     int64
-	PortfolioID  int64
-	VenueID    int64
-	Symbol     string
-	Leverage   int32
-	Credential ParsedCredential
+	UserID      int64
+	PortfolioID int64
+	VenueID     int64
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	Symbol      string
+	Leverage    int32
+	Credential  ParsedCredential
 }
 
 type FuturesLeverageState struct {
@@ -149,7 +182,7 @@ type FuturesLeverageState struct {
 
 type OrderRequest struct {
 	UserID         int64
-	PortfolioID      int64
+	PortfolioID    int64
 	VenueID        int64
 	Exchange       domain.Exchange
 	Environment    domain.Environment
@@ -202,8 +235,11 @@ type OrderResult struct {
 }
 
 type QueryOrderRequest struct {
-	PortfolioID       int64
+	PortfolioID     int64
 	VenueID         int64
+	Exchange        domain.Exchange
+	Environment     domain.Environment
+	Market          domain.Market
 	Symbol          string
 	ClientOrderID   string
 	ExchangeOrderID string
@@ -211,8 +247,11 @@ type QueryOrderRequest struct {
 }
 
 type QueryTradesRequest struct {
-	PortfolioID       int64
+	PortfolioID     int64
 	VenueID         int64
+	Exchange        domain.Exchange
+	Environment     domain.Environment
+	Market          domain.Market
 	Symbol          string
 	ExchangeOrderID string
 	Credential      ParsedCredential
@@ -243,8 +282,11 @@ type FillDelta struct {
 }
 
 type CancelOrderRequest struct {
-	PortfolioID       int64
+	PortfolioID     int64
 	VenueID         int64
+	Exchange        domain.Exchange
+	Environment     domain.Environment
+	Market          domain.Market
 	Symbol          string
 	ClientOrderID   string
 	ExchangeOrderID string
@@ -260,9 +302,12 @@ type CancelOrderResult struct {
 }
 
 type UserDataStreamRequest struct {
-	PortfolioID  int64
-	VenueID    int64
-	Credential ParsedCredential
+	PortfolioID int64
+	VenueID     int64
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	Credential  ParsedCredential
 }
 
 type UserDataOrderEvent struct {

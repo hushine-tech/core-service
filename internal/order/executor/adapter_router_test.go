@@ -7,8 +7,8 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 type stubAdapterFactory struct {
@@ -105,7 +105,7 @@ func (g recoveryMetaGetterStub) Get(context.Context, int64, int32, int32) (portf
 func TestAdapterRouter_ForwardsAdvancedOrderContractFields(t *testing.T) {
 	adapterExec := &recordingAdapterOrderExecutor{}
 	registry := exchangeadapter.NewRegistry()
-	registry.Register(exchangeadapter.Route{
+	registry.Register(exchangeadapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentBacktest,
 		Market:      domain.MarketPerpetualFutures,
@@ -115,7 +115,7 @@ func TestAdapterRouter_ForwardsAdvancedOrderContractFields(t *testing.T) {
 	goodTillDate := time.Unix(1893456000, 0).UTC()
 	price := 2499.0
 	_, err := router.Execute(context.Background(), OrderRequest{
-		PortfolioID:    1,
+		PortfolioID:  1,
 		Symbol:       "ETHUSDT",
 		Side:         "BUY",
 		OrderType:    "LIMIT",
@@ -127,7 +127,7 @@ func TestAdapterRouter_ForwardsAdvancedOrderContractFields(t *testing.T) {
 		Price:        &price,
 		MarkPrice:    2500,
 	}, portfoliometa.Meta{
-		PortfolioID:      1,
+		PortfolioID:    1,
 		VenueID:        10,
 		UserID:         77,
 		Environment:    int32(domain.EnvironmentBacktest),
@@ -152,13 +152,13 @@ func TestAdapterRouter_ForwardsAdvancedOrderContractFields(t *testing.T) {
 func TestAdapterRecoveryClientCancelOrderUsesAdapterCapability(t *testing.T) {
 	canceller := &recordingAdapterCanceller{}
 	registry := exchangeadapter.NewRegistry()
-	registry.Register(exchangeadapter.Route{
+	registry.Register(exchangeadapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentBacktest,
 		Market:      domain.MarketPerpetualFutures,
 	}, stubAdapterFactory{orderCanceller: canceller})
 	client := NewAdapterRecoveryClient(registry, recoveryMetaGetterStub{meta: portfoliometa.Meta{
-		PortfolioID:   1,
+		PortfolioID: 1,
 		VenueID:     10,
 		UserID:      77,
 		Environment: int32(domain.EnvironmentBacktest),
@@ -167,7 +167,7 @@ func TestAdapterRecoveryClientCancelOrderUsesAdapterCapability(t *testing.T) {
 	}})
 
 	result, err := client.CancelOrder(context.Background(), lifecycle.OpenOrder{
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		Exchange:        int32(domain.ExchangeBinance),
 		Market:          int32(domain.MarketPerpetualFutures),
@@ -188,7 +188,7 @@ func TestAdapterRecoveryClientCancelOrderUsesAdapterCapability(t *testing.T) {
 
 func TestAdapterRouter_ResolveMarksInconsistentRecoveredTradesFillPending(t *testing.T) {
 	registry := exchangeadapter.NewRegistry()
-	registry.Register(exchangeadapter.Route{
+	registry.Register(exchangeadapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentBacktest,
 		Market:      domain.MarketSpot,
@@ -212,12 +212,12 @@ func TestAdapterRouter_ResolveMarksInconsistentRecoveredTradesFillPending(t *tes
 	router := NewAdapterRouter(registry)
 
 	result, err := router.Resolve(context.Background(), RecoveryRequest{
-		PortfolioID:       1,
+		PortfolioID:     1,
 		Symbol:          "ETHUSDT",
 		ClientOrderID:   "spot-client-1",
 		ExchangeOrderID: "spot-order-1",
 	}, portfoliometa.Meta{
-		PortfolioID:   1,
+		PortfolioID: 1,
 		VenueID:     10,
 		UserID:      77,
 		Environment: int32(domain.EnvironmentBacktest),

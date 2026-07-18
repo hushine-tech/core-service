@@ -10,7 +10,7 @@ func (s *Server) registerSpotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v3/order", s.handleSpotOrder)
 	mux.HandleFunc("/api/v3/myTrades", s.handleSpotMyTrades)
 	mux.HandleFunc("/api/v3/userDataStream", s.handleSpotUserDataStream)
-	mux.HandleFunc("/api/v3/portfolio", s.handleSpotPortfolio)
+	mux.HandleFunc("/api/v3/account", s.handleSpotAccount)
 	mux.HandleFunc("/api/v3/ticker/price", s.handleSpotTickerPrice)
 }
 
@@ -92,7 +92,7 @@ func (s *Server) handleSpotUserDataStream(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (s *Server) handleSpotPortfolio(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleSpotAccount(w http.ResponseWriter, r *http.Request) {
 	params, err := s.requestParams(r)
 	if err != nil {
 		writeBinanceError(w, http.StatusBadRequest, -1100, "Illegal characters found in parameter.")
@@ -106,10 +106,22 @@ func (s *Server) handleSpotPortfolio(w http.ResponseWriter, r *http.Request) {
 		unsupportedMethod(w, r.Method)
 		return
 	}
+	s.mu.Lock()
+	fixture := s.config.SpotAccount
+	s.mu.Unlock()
+	balances := make([]map[string]string, 0, len(fixture.Balances))
+	for _, balance := range fixture.Balances {
+		balances = append(balances, map[string]string{
+			"asset":  balance.Asset,
+			"free":   balance.Free,
+			"locked": balance.Locked,
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"balances": []map[string]any{
-			{"asset": "USDT", "free": "0", "locked": "0"},
-		},
+		"canTrade":    fixture.CanTrade,
+		"accountType": fixture.AccountType,
+		"permissions": append([]string(nil), fixture.Permissions...),
+		"balances":    balances,
 	})
 }
 

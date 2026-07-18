@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -10,21 +11,314 @@ import (
 )
 
 type testFactory struct {
+	credentialValidator     CredentialValidator
+	portfolioSnapshotReader PortfolioSnapshotReader
+	symbolRulesReader       SymbolRulesReader
+	futuresLeverageManager  FuturesLeverageManager
 	orderExecutor           OrderExecutor
 	orderCapabilityProvider OrderCapabilityProvider
+	orderStateReader        OrderStateReader
+	orderCanceller          OrderCanceller
 	userDataStream          UserDataStream
 }
 
 func (f testFactory) CredentialValidator() (CredentialValidator, error) {
-	return nil, CapabilityUnsupported("credential_validator")
+	if f.credentialValidator == nil {
+		return nil, CapabilityUnsupported("credential_validator")
+	}
+	return f.credentialValidator, nil
 }
 
 func (f testFactory) PortfolioSnapshotReader() (PortfolioSnapshotReader, error) {
-	return nil, CapabilityUnsupported("portfolio_snapshot_reader")
+	if f.portfolioSnapshotReader == nil {
+		return nil, CapabilityUnsupported("portfolio_snapshot_reader")
+	}
+	return f.portfolioSnapshotReader, nil
+}
+
+type routeRecordingSnapshotReader struct {
+	calls []PortfolioSnapshotRequest
+}
+
+func (r *routeRecordingSnapshotReader) ReadPortfolioSnapshot(_ context.Context, req PortfolioSnapshotRequest) (PortfolioSnapshot, error) {
+	r.calls = append(r.calls, req)
+	return PortfolioSnapshot{
+		VenueID:     req.VenueID,
+		Exchange:    req.Exchange,
+		Environment: req.Environment,
+		Market:      req.Market,
+		Balances: []BalanceEntry{{
+			Asset: req.Credential.Metadata["api_key"],
+		}},
+	}, nil
+}
+
+func TestRegistryBindsPortfolioReaderToVenueRouteBeforeCallingImplementation(t *testing.T) {
+	registry := NewRegistry()
+	implementation := ImplementationRoute{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketSpot,
+	}
+	upstream := &routeRecordingSnapshotReader{}
+	registry.Register(implementation, testFactory{portfolioSnapshotReader: upstream})
+
+	routeA := implementation.Bind(101)
+	routeB := implementation.Bind(202)
+	readerA, err := registry.PortfolioSnapshotReader(routeA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerB, err := registry.PortfolioSnapshotReader(routeB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	credentialA := ParsedCredential{Exchange: routeA.Exchange, Environment: routeA.Environment, Metadata: map[string]string{"api_key": "venue-a"}}
+	credentialB := ParsedCredential{Exchange: routeB.Exchange, Environment: routeB.Environment, Metadata: map[string]string{"api_key": "venue-b"}}
+	snapshotA, err := readerA.ReadPortfolioSnapshot(context.Background(), PortfolioSnapshotRequest{
+		VenueID: 101, Exchange: routeA.Exchange, Environment: routeA.Environment, Market: routeA.Market, Credential: credentialA,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotB, err := readerB.ReadPortfolioSnapshot(context.Background(), PortfolioSnapshotRequest{
+		VenueID: 202, Exchange: routeB.Exchange, Environment: routeB.Environment, Market: routeB.Market, Credential: credentialB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshotA.Balances[0].Asset != "venue-a" || snapshotB.Balances[0].Asset != "venue-b" {
+		t.Fatalf("snapshots crossed venue credentials: A=%#v B=%#v", snapshotA, snapshotB)
+	}
+
+	_, err = readerA.ReadPortfolioSnapshot(context.Background(), PortfolioSnapshotRequest{
+		VenueID: 202, Exchange: routeA.Exchange, Environment: routeA.Environment, Market: routeA.Market, Credential: credentialB,
+	})
+	if !errors.Is(err, ErrRouteMismatch) {
+		t.Fatalf("mismatched request error = %v, want route mismatch", err)
+	}
+	if len(upstream.calls) != 2 {
+		t.Fatalf("mismatched request reached implementation: calls=%d", len(upstream.calls))
+	}
 }
 
 func (f testFactory) SymbolRulesReader() (SymbolRulesReader, error) {
-	return nil, CapabilityUnsupported("symbol_rules_reader")
+	if f.symbolRulesReader == nil {
+		return nil, CapabilityUnsupported("symbol_rules_reader")
+	}
+	return f.symbolRulesReader, nil
+}
+
+type routeRecordingOrderExecutor struct {
+	calls int
+}
+
+func (e *routeRecordingOrderExecutor) PlaceOrder(context.Context, OrderRequest) (OrderResult, error) {
+	e.calls++
+	return OrderResult{}, nil
+}
+
+type routeRecordingSymbolRulesReader struct {
+	calls int
+}
+
+func (r *routeRecordingSymbolRulesReader) ReadSymbolRules(context.Context, SymbolRulesRequest) (SymbolRules, error) {
+	r.calls++
+	return SymbolRules{}, nil
+}
+
+func TestRegistryRejectsMismatchedOrderAndRulesRoutesBeforeImplementation(t *testing.T) {
+	implementation := ImplementationRoute{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketSpot,
+	}
+	executor := &routeRecordingOrderExecutor{}
+	rules := &routeRecordingSymbolRulesReader{}
+	registry := NewRegistry()
+	registry.Register(implementation, testFactory{orderExecutor: executor, symbolRulesReader: rules})
+	bound := implementation.Bind(101)
+
+	boundExecutor, err := registry.OrderExecutor(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = boundExecutor.PlaceOrder(context.Background(), OrderRequest{
+		VenueID: 202, Exchange: bound.Exchange, Environment: bound.Environment, Market: bound.Market,
+	})
+	if !errors.Is(err, ErrRouteMismatch) || executor.calls != 0 {
+		t.Fatalf("order mismatch error=%v calls=%d", err, executor.calls)
+	}
+
+	boundRules, err := registry.SymbolRulesReader(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = boundRules.ReadSymbolRules(context.Background(), SymbolRulesRequest{
+		VenueID: 101, Exchange: bound.Exchange, Environment: bound.Environment, Market: domain.MarketPerpetualFutures,
+	})
+	if !errors.Is(err, ErrRouteMismatch) || rules.calls != 0 {
+		t.Fatalf("rules mismatch error=%v calls=%d", err, rules.calls)
+	}
+}
+
+type routeCapabilityRecorder struct {
+	calls int
+}
+
+type fixedCredentialValidator struct {
+	calls  int
+	parsed ParsedCredential
+}
+
+func (v *fixedCredentialValidator) ValidateCredential(context.Context, json.RawMessage) (ParsedCredential, error) {
+	v.calls++
+	return v.parsed, nil
+}
+
+type fixedOrderCapabilityProvider struct {
+	calls      int
+	capability OrderCapability
+}
+
+func (p *fixedOrderCapabilityProvider) OrderCapability(context.Context, ParsedCredential) (OrderCapability, error) {
+	p.calls++
+	return p.capability, nil
+}
+
+func (r *routeCapabilityRecorder) QueryOrder(context.Context, QueryOrderRequest) (OrderState, error) {
+	r.calls++
+	return OrderState{}, nil
+}
+
+func (r *routeCapabilityRecorder) QueryTrades(context.Context, QueryTradesRequest) ([]FillDelta, error) {
+	r.calls++
+	return nil, nil
+}
+
+func (r *routeCapabilityRecorder) CancelOrder(context.Context, CancelOrderRequest) (CancelOrderResult, error) {
+	r.calls++
+	return CancelOrderResult{}, nil
+}
+
+func (r *routeCapabilityRecorder) Listen(context.Context, UserDataStreamRequest, func(context.Context, UserDataOrderEvent) error) error {
+	r.calls++
+	return nil
+}
+
+func (r *routeCapabilityRecorder) GetFuturesLeverage(context.Context, FuturesLeverageRequest) (FuturesLeverageState, error) {
+	r.calls++
+	return FuturesLeverageState{}, nil
+}
+
+func (r *routeCapabilityRecorder) SetFuturesLeverage(context.Context, FuturesLeverageRequest) (FuturesLeverageState, error) {
+	r.calls++
+	return FuturesLeverageState{}, nil
+}
+
+func TestRegistryRejectsMismatchedStateCancelStreamAndLeverageBeforeImplementation(t *testing.T) {
+	implementation := ImplementationRoute{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketPerpetualFutures,
+	}
+	recorder := &routeCapabilityRecorder{}
+	registry := NewRegistry()
+	registry.Register(implementation, testFactory{
+		futuresLeverageManager: recorder,
+		orderStateReader:       recorder,
+		orderCanceller:         recorder,
+		userDataStream:         recorder,
+	})
+	bound := implementation.Bind(101)
+	mismatch := implementation.Bind(202)
+
+	stateReader, err := registry.OrderStateReader(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = stateReader.QueryOrder(context.Background(), QueryOrderRequest{
+		VenueID: mismatch.VenueID, Exchange: mismatch.Exchange, Environment: mismatch.Environment, Market: mismatch.Market,
+	})
+	if !errors.Is(err, ErrRouteMismatch) {
+		t.Fatalf("state error = %v", err)
+	}
+
+	canceller, err := registry.OrderCanceller(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = canceller.CancelOrder(context.Background(), CancelOrderRequest{
+		VenueID: mismatch.VenueID, Exchange: mismatch.Exchange, Environment: mismatch.Environment, Market: mismatch.Market,
+	})
+	if !errors.Is(err, ErrRouteMismatch) {
+		t.Fatalf("cancel error = %v", err)
+	}
+
+	stream, err := registry.UserDataStream(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = stream.Listen(context.Background(), UserDataStreamRequest{
+		VenueID: mismatch.VenueID, Exchange: mismatch.Exchange, Environment: mismatch.Environment, Market: mismatch.Market,
+	}, nil)
+	if !errors.Is(err, ErrRouteMismatch) {
+		t.Fatalf("stream error = %v", err)
+	}
+
+	leverage, err := registry.FuturesLeverageManager(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = leverage.GetFuturesLeverage(context.Background(), FuturesLeverageRequest{
+		VenueID: mismatch.VenueID, Exchange: mismatch.Exchange, Environment: mismatch.Environment, Market: mismatch.Market,
+	})
+	if !errors.Is(err, ErrRouteMismatch) {
+		t.Fatalf("leverage error = %v", err)
+	}
+	if recorder.calls != 0 {
+		t.Fatalf("mismatched calls reached implementation: %d", recorder.calls)
+	}
+}
+
+func TestRegistryBindsCredentialAndOrderCapabilityToResolvedRoute(t *testing.T) {
+	implementation := ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+	}
+	validator := &fixedCredentialValidator{parsed: ParsedCredential{}}
+	provider := &fixedOrderCapabilityProvider{capability: OrderCapability{Market: domain.MarketSpot}}
+	registry := NewRegistry()
+	registry.Register(implementation, testFactory{credentialValidator: validator, orderCapabilityProvider: provider})
+	bound := implementation.Bind(101)
+
+	boundValidator, err := registry.CredentialValidator(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := boundValidator.ValidateCredential(context.Background(), json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Exchange != bound.Exchange || parsed.Environment != bound.Environment {
+		t.Fatalf("parsed credential route = exchange:%v environment:%v", parsed.Exchange, parsed.Environment)
+	}
+
+	boundProvider, err := registry.OrderCapabilityProvider(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = boundProvider.OrderCapability(context.Background(), ParsedCredential{Exchange: domain.ExchangeOKX, Environment: bound.Environment})
+	if !errors.Is(err, ErrRouteMismatch) || provider.calls != 0 {
+		t.Fatalf("credential mismatch error=%v provider calls=%d", err, provider.calls)
+	}
+	capability, err := boundProvider.OrderCapability(context.Background(), parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capability.Market != bound.Market || provider.calls != 1 {
+		t.Fatalf("capability=%+v provider calls=%d", capability, provider.calls)
+	}
 }
 
 func (f testFactory) OrderExecutor() (OrderExecutor, error) {
@@ -42,11 +336,24 @@ func (f testFactory) OrderCapabilityProvider() (OrderCapabilityProvider, error) 
 }
 
 func (f testFactory) OrderStateReader() (OrderStateReader, error) {
-	return nil, CapabilityUnsupported("order_state_reader")
+	if f.orderStateReader == nil {
+		return nil, CapabilityUnsupported("order_state_reader")
+	}
+	return f.orderStateReader, nil
 }
 
 func (f testFactory) OrderCanceller() (OrderCanceller, error) {
-	return nil, CapabilityUnsupported("order_canceller")
+	if f.orderCanceller == nil {
+		return nil, CapabilityUnsupported("order_canceller")
+	}
+	return f.orderCanceller, nil
+}
+
+func (f testFactory) FuturesLeverageManager() (FuturesLeverageManager, error) {
+	if f.futuresLeverageManager == nil {
+		return nil, CapabilityUnsupported("futures_leverage_manager")
+	}
+	return f.futuresLeverageManager, nil
 }
 
 func (f testFactory) UserDataStream() (UserDataStream, error) {
@@ -81,7 +388,7 @@ func TestRegistryReturnsCapabilityForRegisteredRoute(t *testing.T) {
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
 	}
-	registry.Register(route, testFactory{orderExecutor: testOrderExecutor{}})
+	registry.Register(route.Implementation(), testFactory{orderExecutor: testOrderExecutor{}})
 
 	executor, err := registry.OrderExecutor(route)
 	if err != nil {
@@ -99,7 +406,7 @@ func TestRegistryReturnsOrderCapabilityProviderForRegisteredRoute(t *testing.T) 
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
 	}
-	registry.Register(route, testFactory{orderCapabilityProvider: testOrderCapabilityProvider{}})
+	registry.Register(route.Implementation(), testFactory{orderCapabilityProvider: testOrderCapabilityProvider{}})
 
 	provider, err := registry.OrderCapabilityProvider(route)
 	if err != nil {
@@ -121,7 +428,7 @@ func TestRegistryReturnsUserDataStreamForRegisteredRoute(t *testing.T) {
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
 	}
-	registry.Register(route, testFactory{userDataStream: testUserDataStream{}})
+	registry.Register(route.Implementation(), testFactory{userDataStream: testUserDataStream{}})
 
 	stream, err := registry.UserDataStream(route)
 	if err != nil {
@@ -177,7 +484,7 @@ func TestRegistryRejectsUnsupportedUserDataStream(t *testing.T) {
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
 	}
-	registry.Register(route, testFactory{})
+	registry.Register(route.Implementation(), testFactory{})
 
 	_, err := registry.UserDataStream(route)
 	if !errors.Is(err, ErrCapabilityUnsupported) {
@@ -192,7 +499,7 @@ func TestRegistryRejectsUnsupportedCapability(t *testing.T) {
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
 	}
-	registry.Register(route, testFactory{})
+	registry.Register(route.Implementation(), testFactory{})
 
 	_, err := registry.OrderExecutor(route)
 	if !errors.Is(err, ErrCapabilityUnsupported) {
@@ -207,7 +514,7 @@ func TestRegistryRejectsUnsupportedOrderCapabilityProvider(t *testing.T) {
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
 	}
-	registry.Register(route, testFactory{})
+	registry.Register(route.Implementation(), testFactory{})
 
 	_, err := registry.OrderCapabilityProvider(route)
 	if !errors.Is(err, ErrCapabilityUnsupported) {

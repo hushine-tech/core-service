@@ -14,9 +14,9 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 const (
@@ -47,9 +47,11 @@ func (e orderExecutor) PlaceOrder(ctx context.Context, req adapter.OrderRequest)
 	}
 	result, err := e.exec.Execute(ctx, toLegacyOrderRequest(req), toPortfolioMeta(req))
 	if err != nil {
-		return adapter.OrderResult{}, err
+		return adapter.OrderResult{}, binanceTransportError(http.MethodPost, "/fapi/v1/order", req.Credential, err)
 	}
-	return fromLegacyOrderResult(result), nil
+	out := fromLegacyOrderResult(result)
+	out.ErrorMessage = sanitizeBinanceText(out.ErrorMessage, req.Credential)
+	return out, nil
 }
 
 type simulatedOrderExecutor struct {
@@ -131,7 +133,7 @@ func placeSimulatedLimitOrder(req adapter.OrderRequest, orderType string) (adapt
 	timeInForce := firstNonEmpty(req.TimeInForce, "GTC")
 	now := time.Now().UTC()
 	match := lifecycle.MatchBacktestLimitGTC(lifecycle.BacktestLimitOrder{
-		PortfolioID:       req.PortfolioID,
+		PortfolioID:     req.PortfolioID,
 		VenueID:         req.VenueID,
 		Environment:     int32(req.Environment),
 		Exchange:        int32(req.Exchange),
@@ -377,7 +379,7 @@ func (e orderExecutor) placeSpotOrder(ctx context.Context, req adapter.OrderRequ
 		return adapter.OrderResult{}, err
 	}
 	if statusCode != http.StatusOK {
-		return failedAdapterOrder(req, fmt.Sprintf("HTTP %d: %s", statusCode, string(body))), nil
+		return failedAdapterOrder(req, binanceStatusError(http.MethodPost, "/api/v3/order", statusCode, body, req.Credential).Error()), nil
 	}
 
 	var raw spotOrderResponse
@@ -385,7 +387,7 @@ func (e orderExecutor) placeSpotOrder(ctx context.Context, req adapter.OrderRequ
 		return adapter.OrderResult{}, fmt.Errorf("decode binance spot order response: %w", err)
 	}
 	if raw.Code != 0 {
-		return failedAdapterOrder(req, fmt.Sprintf("binance error %d: %s", raw.Code, raw.Msg)), nil
+		return failedAdapterOrder(req, binanceStatusError(http.MethodPost, "/api/v3/order", http.StatusOK, body, req.Credential).Error()), nil
 	}
 	return spotOrderResultFromResponse(req, raw), nil
 }
@@ -408,7 +410,7 @@ func (e orderExecutor) signedRequest(ctx context.Context, method, path string, p
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, binanceTransportError(method, path, credential, err)
 	}
 	httpReq.Header.Set("X-MBX-APIKEY", apiKey)
 	httpReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -419,12 +421,12 @@ func (e orderExecutor) signedRequest(ctx context.Context, method, path string, p
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, binanceTransportError(method, path, credential, err)
 	}
 	defer resp.Body.Close()
 	payload, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, binanceTransportError(method, path, credential, err)
 	}
 	return payload, resp.StatusCode, nil
 }
@@ -625,7 +627,7 @@ func normalizeOrderSide(side string) (string, error) {
 
 func toLegacyOrderRequest(req adapter.OrderRequest) orderexecutor.OrderRequest {
 	return orderexecutor.OrderRequest{
-		PortfolioID:     req.PortfolioID,
+		PortfolioID:   req.PortfolioID,
 		Exchange:      int32(req.Exchange),
 		Market:        int32(req.Market),
 		Symbol:        req.Symbol,
@@ -645,7 +647,7 @@ func toLegacyOrderRequest(req adapter.OrderRequest) orderexecutor.OrderRequest {
 
 func toPortfolioMeta(req adapter.OrderRequest) portfoliometa.Meta {
 	return portfoliometa.Meta{
-		PortfolioID:      req.PortfolioID,
+		PortfolioID:    req.PortfolioID,
 		VenueID:        req.VenueID,
 		UserID:         req.UserID,
 		Environment:    int32(req.Environment),

@@ -24,7 +24,7 @@ type portfolioSnapshotReader struct {
 
 func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
 	portfolio := domain.Portfolio{
-		PortfolioID:   req.PortfolioID,
+		PortfolioID: req.PortfolioID,
 		UserID:      req.UserID,
 		Environment: r.route.Environment,
 		APIKey:      req.Credential.Metadata["api_key"],
@@ -50,7 +50,7 @@ func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req 
 	}
 	return adapter.PortfolioSnapshot{
 		UserID:           req.UserID,
-		PortfolioID:        req.PortfolioID,
+		PortfolioID:      req.PortfolioID,
 		VenueID:          req.VenueID,
 		Exchange:         r.route.Exchange,
 		Environment:      r.route.Environment,
@@ -66,14 +66,19 @@ func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req 
 	}, nil
 }
 
-type backtestPortfolioSnapshotReader struct{}
+type backtestPortfolioSnapshotReader struct {
+	route adapter.Route
+}
 
-func (backtestPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
+func (r backtestPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
 	return adapter.PortfolioSnapshot{
-		UserID:    req.UserID,
+		UserID:      req.UserID,
 		PortfolioID: req.PortfolioID,
-		VenueID:   req.VenueID,
-		UpdatedAt: time.Now().UTC(),
+		VenueID:     req.VenueID,
+		Exchange:    r.route.Exchange,
+		Environment: r.route.Environment,
+		Market:      r.route.Market,
+		UpdatedAt:   time.Now().UTC(),
 	}, nil
 }
 

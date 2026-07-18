@@ -936,6 +936,12 @@ func (s *PortfolioGRPCService) GetVenueOnlineInfo(ctx context.Context, req *port
 			Wallet: toProtoPortfolioWalletState(info),
 		}, nil
 	}
+	if venue.Exchange == domain.ExchangeBinance && venue.Market == domain.MarketSpot {
+		if venue.Environment != domain.EnvironmentDemo {
+			return nil, status.Errorf(codes.FailedPrecondition, "Binance Spot online wallet is not enabled for environment=%d", venue.Environment)
+		}
+		return s.getBinanceSpotVenueOnlineInfo(ctx, venue)
+	}
 	if venue.Exchange != domain.ExchangeBinance || venue.Market != domain.MarketPerpetualFutures {
 		return nil, status.Errorf(codes.FailedPrecondition, "venue wallet fetch unsupported for exchange=%d market=%d", venue.Exchange, venue.Market)
 	}
@@ -977,6 +983,70 @@ func (s *PortfolioGRPCService) GetVenueOnlineInfo(ctx context.Context, req *port
 		Venue:  toProtoVenue(venue),
 		Wallet: toProtoPortfolioWalletState(info),
 	}, nil
+}
+
+func (s *PortfolioGRPCService) getBinanceSpotVenueOnlineInfo(ctx context.Context, venue domain.Venue) (*portfoliov1.GetVenueOnlineInfoResponse, error) {
+	if s.registry == nil {
+		return nil, status.Error(codes.FailedPrecondition, "exchange capability registry is not configured")
+	}
+	route := adapter.Route{
+		VenueID:     venue.VenueID,
+		Exchange:    venue.Exchange,
+		Environment: venue.Environment,
+		Market:      venue.Market,
+	}
+	validator, err := s.registry.CredentialValidator(route)
+	if err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "Spot credential validator: %v", err)
+	}
+	reader, err := s.registry.PortfolioSnapshotReader(route)
+	if err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "Spot account reader: %v", err)
+	}
+	parsed, err := s.parsedCredentialForVenue(ctx, venue, validator)
+	if err != nil {
+		return nil, err
+	}
+	portfolioID := int64(0)
+	if venue.PortfolioID != nil {
+		portfolioID = *venue.PortfolioID
+	}
+	snapshot, err := reader.ReadPortfolioSnapshot(ctx, adapter.PortfolioSnapshotRequest{
+		UserID:      venue.UserID,
+		PortfolioID: portfolioID,
+		VenueID:     venue.VenueID,
+		Exchange:    venue.Exchange,
+		Environment: venue.Environment,
+		Market:      venue.Market,
+		Credential:  parsed,
+	})
+	if err != nil {
+		return nil, mapBinanceSpotAccountError(err)
+	}
+	portfolio := domain.Portfolio{
+		PortfolioID: portfolioID,
+		UserID:      venue.UserID,
+		Environment: venue.Environment,
+	}
+	info := onlineInfoFromPortfolioSnapshot(snapshot, portfolio)
+	info.Futures = domain.FuturesWallet{}
+	return &portfoliov1.GetVenueOnlineInfoResponse{
+		Venue:  toProtoVenue(venue),
+		Wallet: toProtoPortfolioWalletState(info),
+	}, nil
+}
+
+func mapBinanceSpotAccountError(err error) error {
+	var typed adapter.Error
+	if errors.As(err, &typed) {
+		switch typed.Code {
+		case adapter.CodeSpotAccountSignature, adapter.CodeSpotAccountPermission, adapter.CodeSpotAccountTradingDisabled:
+			return status.Errorf(codes.FailedPrecondition, "Binance Spot credential or trading permission is invalid: %v", typed)
+		case adapter.CodeSpotAccountNetwork, adapter.CodeSpotAccountSchema:
+			return status.Errorf(codes.Unavailable, "read Binance Spot account: %v", typed)
+		}
+	}
+	return status.Errorf(codes.Unavailable, "read Binance Spot account: %v", err)
 }
 
 func (s *PortfolioGRPCService) BindVenue(ctx context.Context, req *portfoliov1.BindVenueRequest) (*portfoliov1.BindVenueResponse, error) {
@@ -1082,6 +1152,7 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 	}
 
 	resolved := make([]*portfoliov1.VenueEntry, 0, len(req.GetRequiredRoutes()))
+	resolvedVenueIDs := make(map[adapter.ImplementationRoute]int64, len(req.GetRequiredRoutes()))
 	for _, required := range req.GetRequiredRoutes() {
 		exchangeValue, err := validateExchange(required.GetExchange())
 		if err != nil {
@@ -1134,6 +1205,7 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			MarginMode:   int32(meta.MarginMode),
 			PositionMode: int32(meta.PositionMode),
 		})
+		resolvedVenueIDs[adapter.ImplementationRoute{Exchange: meta.Exchange, Environment: meta.Environment, Market: meta.Market}] = meta.VenueID
 	}
 	leverageChecked := make(map[string]struct{})
 	for _, sym := range req.GetRequiredSymbols() {
@@ -1165,11 +1237,28 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			})
 			continue
 		}
-		route := adapter.Route{
+		implementation := adapter.ImplementationRoute{
 			Exchange:    exchangeValue,
 			Environment: environmentFromPortfolio(portfolio),
 			Market:      market,
 		}
+		venueID := resolvedVenueIDs[implementation]
+		if venueID == 0 {
+			meta, resolveErr := s.repo.ResolveVenueRouteMeta(ctx, req.GetPortfolioId(), exchangeValue, market)
+			if resolveErr != nil || meta.Environment != implementation.Environment {
+				issues = append(issues, &portfoliov1.PreflightIssue{
+					Code:     "symbol_rules_missing",
+					Message:  "active venue route is unavailable for symbol rules",
+					Exchange: int32(exchangeValue),
+					Market:   int32(market),
+					Symbol:   symbol,
+				})
+				continue
+			}
+			venueID = meta.VenueID
+			resolvedVenueIDs[implementation] = venueID
+		}
+		route := implementation.Bind(venueID)
 		reader, err := s.registry.SymbolRulesReader(route)
 		if err != nil || reader == nil {
 			issues = append(issues, &portfoliov1.PreflightIssue{
@@ -1181,7 +1270,13 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			})
 			continue
 		}
-		rules, err := reader.ReadSymbolRules(ctx, adapter.SymbolRulesRequest{Symbols: []string{symbol}})
+		rules, err := reader.ReadSymbolRules(ctx, adapter.SymbolRulesRequest{
+			VenueID:     venueID,
+			Exchange:    exchangeValue,
+			Environment: environmentFromPortfolio(portfolio),
+			Market:      market,
+			Symbols:     []string{symbol},
+		})
 		if err != nil || !symbolRulesContain(rules, symbol) {
 			issues = append(issues, &portfoliov1.PreflightIssue{
 				Code:     "symbol_rules_missing",
@@ -1273,7 +1368,7 @@ func (s *PortfolioGRPCService) ensurePreflightFuturesLeverage(
 			Symbol:   symbol,
 		}
 	}
-	route := adapter.Route{Exchange: exchangeValue, Environment: meta.Environment, Market: market}
+	route := adapter.Route{VenueID: meta.VenueID, Exchange: exchangeValue, Environment: meta.Environment, Market: market}
 	validator, err := s.registry.CredentialValidator(route)
 	if err != nil || validator == nil {
 		return leverageIssue("LEVERAGE_QUERY_FAILED", exchangeValue, market, symbol, "Failed to prepare credential validation before leverage check: %v", err)
@@ -1304,6 +1399,9 @@ func (s *PortfolioGRPCService) ensurePreflightFuturesLeverage(
 		UserID:      portfolio.UserID,
 		PortfolioID: portfolio.PortfolioID,
 		VenueID:     meta.VenueID,
+		Exchange:    route.Exchange,
+		Environment: route.Environment,
+		Market:      route.Market,
 		Symbol:      symbol,
 		Leverage:    leverage,
 		Credential:  parsed,
@@ -1712,11 +1810,11 @@ func aggregateVenueWalletSnapshots(portfolio domain.Portfolio, venues []domain.V
 	return *merged
 }
 
-func requiredSnapshotSymbolsByRoute(portfolio domain.Portfolio, required []*portfoliov1.RequiredSymbol) (map[adapter.Route][]string, error) {
+func requiredSnapshotSymbolsByRoute(portfolio domain.Portfolio, required []*portfoliov1.RequiredSymbol) (map[adapter.ImplementationRoute][]string, error) {
 	if len(required) == 0 {
 		return nil, nil
 	}
-	out := make(map[adapter.Route][]string)
+	out := make(map[adapter.ImplementationRoute][]string)
 	seen := make(map[string]struct{})
 	for _, sym := range required {
 		exchangeValue, err := validateExchange(sym.GetExchange())
@@ -1731,7 +1829,7 @@ func requiredSnapshotSymbolsByRoute(portfolio domain.Portfolio, required []*port
 		if symbol == "" {
 			return nil, status.Error(codes.InvalidArgument, "required symbol is empty")
 		}
-		route := adapter.Route{
+		route := adapter.ImplementationRoute{
 			Exchange:    exchangeValue,
 			Environment: environmentFromPortfolio(portfolio),
 			Market:      market,
@@ -1746,7 +1844,7 @@ func requiredSnapshotSymbolsByRoute(portfolio domain.Portfolio, required []*port
 	return out, nil
 }
 
-func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfolio domain.Portfolio, requiredSymbols map[adapter.Route][]string) (adapter.PortfolioSnapshot, error) {
+func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfolio domain.Portfolio, requiredSymbols map[adapter.ImplementationRoute][]string) (adapter.PortfolioSnapshot, error) {
 	if environmentFromPortfolio(portfolio) == domain.EnvironmentBacktest {
 		venues, err := s.repo.ListActivePortfolioVenues(ctx, portfolio.UserID, portfolio.PortfolioID)
 		if err != nil {
@@ -1810,7 +1908,7 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 		UpdatedAt:   time.Now().UTC(),
 	}
 	for _, venue := range venues {
-		route := adapter.Route{Exchange: venue.Exchange, Environment: venue.Environment, Market: venue.Market}
+		route := adapter.Route{VenueID: venue.VenueID, Exchange: venue.Exchange, Environment: venue.Environment, Market: venue.Market}
 		validator, err := s.registry.CredentialValidator(route)
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, status.Errorf(codes.FailedPrecondition, "credential validator: %v", err)
@@ -1827,8 +1925,11 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 			UserID:      portfolio.UserID,
 			PortfolioID: portfolio.PortfolioID,
 			VenueID:     venue.VenueID,
+			Exchange:    venue.Exchange,
+			Environment: venue.Environment,
+			Market:      venue.Market,
 			Credential:  parsed,
-			Symbols:     requiredSymbols[route],
+			Symbols:     requiredSymbols[route.Implementation()],
 		})
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, status.Errorf(codes.Unavailable, "read venue portfolio snapshot: %v", err)

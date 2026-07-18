@@ -34,7 +34,7 @@ type UserDataStreamManager struct {
 }
 
 type userDataStreamKey struct {
-	portfolioID   int64
+	portfolioID int64
 	venueID     int64
 	exchange    int32
 	environment int32
@@ -102,9 +102,12 @@ func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecyc
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
 	return stream, exchangeadapter.UserDataStreamRequest{
-		PortfolioID:  order.PortfolioID,
-		VenueID:    firstPositiveInt64(meta.VenueID, order.VenueID),
-		Credential: credential,
+		PortfolioID: order.PortfolioID,
+		VenueID:     firstPositiveInt64(meta.VenueID, order.VenueID),
+		Exchange:    route.Exchange,
+		Environment: route.Environment,
+		Market:      route.Market,
+		Credential:  credential,
 	}, nil
 }
 
@@ -154,7 +157,7 @@ func (m *UserDataStreamManager) clearActive(key userDataStreamKey) {
 
 func userDataStreamKeyFromOrder(order lifecycle.OpenOrder) userDataStreamKey {
 	return userDataStreamKey{
-		portfolioID:   order.PortfolioID,
+		portfolioID: order.PortfolioID,
 		venueID:     order.VenueID,
 		exchange:    order.Exchange,
 		environment: order.Environment,

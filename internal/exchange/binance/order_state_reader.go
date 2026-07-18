@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 type orderStateReader struct {
@@ -23,12 +23,12 @@ type orderStateReader struct {
 
 func (r orderStateReader) QueryOrder(ctx context.Context, req adapter.QueryOrderRequest) (adapter.OrderState, error) {
 	result, err := r.exec.Resolve(ctx, orderexecutor.RecoveryRequest{
-		PortfolioID:       req.PortfolioID,
+		PortfolioID:     req.PortfolioID,
 		Symbol:          req.Symbol,
 		ClientOrderID:   req.ClientOrderID,
 		ExchangeOrderID: req.ExchangeOrderID,
 	}, portfoliometa.Meta{
-		PortfolioID:      req.PortfolioID,
+		PortfolioID:    req.PortfolioID,
 		VenueID:        req.VenueID,
 		APIKey:         req.Credential.Metadata["api_key"],
 		APISecret:      req.Credential.Metadata["api_secret"],
@@ -51,11 +51,11 @@ func (r orderStateReader) QueryOrder(ctx context.Context, req adapter.QueryOrder
 
 func (r orderStateReader) QueryTrades(ctx context.Context, req adapter.QueryTradesRequest) ([]adapter.FillDelta, error) {
 	result, err := r.exec.Resolve(ctx, orderexecutor.RecoveryRequest{
-		PortfolioID:       req.PortfolioID,
+		PortfolioID:     req.PortfolioID,
 		Symbol:          req.Symbol,
 		ExchangeOrderID: req.ExchangeOrderID,
 	}, portfoliometa.Meta{
-		PortfolioID:      req.PortfolioID,
+		PortfolioID:    req.PortfolioID,
 		VenueID:        req.VenueID,
 		APIKey:         req.Credential.Metadata["api_key"],
 		APISecret:      req.Credential.Metadata["api_secret"],
@@ -109,7 +109,7 @@ func (r spotOrderStateReader) QueryOrder(ctx context.Context, req adapter.QueryO
 		if isSpotOrderNotFound(body) {
 			return adapter.OrderState{}, orderexecutor.ErrOrderNotFound
 		}
-		return adapter.OrderState{}, fmt.Errorf("HTTP %d: %s", statusCode, string(body))
+		return adapter.OrderState{}, binanceStatusError(http.MethodGet, "/api/v3/order", statusCode, body, req.Credential)
 	}
 
 	var raw spotOrderResponse
@@ -120,7 +120,7 @@ func (r spotOrderStateReader) QueryOrder(ctx context.Context, req adapter.QueryO
 		if isSpotOrderNotFound(body) {
 			return adapter.OrderState{}, orderexecutor.ErrOrderNotFound
 		}
-		return adapter.OrderState{}, fmt.Errorf("binance error %d: %s", raw.Code, raw.Msg)
+		return adapter.OrderState{}, binanceStatusError(http.MethodGet, "/api/v3/order", http.StatusOK, body, req.Credential)
 	}
 	return spotOrderStateFromResponse(raw, symbol)
 }
@@ -144,7 +144,7 @@ func (r spotOrderStateReader) QueryTrades(ctx context.Context, req adapter.Query
 		return nil, err
 	}
 	if statusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d: %s", statusCode, string(body))
+		return nil, binanceStatusError(http.MethodGet, "/api/v3/myTrades", statusCode, body, req.Credential)
 	}
 	var trades []spotTradeResponse
 	if err := json.Unmarshal(body, &trades); err != nil {

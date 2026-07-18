@@ -16,14 +16,14 @@ func registerExchangeFactories(registry *exchangeadapter.Registry, logger log.Lo
 		for _, market := range []domain.Market{domain.MarketPerpetualFutures, domain.MarketSpot} {
 			route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: env, Market: market}
 			if env == domain.EnvironmentBacktest {
-				registry.Register(route, exchangebinance.NewBacktestFactory(route))
+				registry.Register(route.Implementation(), exchangebinance.NewBacktestFactory(route))
 			} else {
-				registry.Register(route, exchangebinance.NewFactory(route, logger))
+				registry.Register(route.Implementation(), exchangebinance.NewFactory(route, logger))
 			}
 		}
 	}
 	for _, env := range []domain.Environment{domain.EnvironmentDemo, domain.EnvironmentLive} {
 		route := exchangeadapter.Route{Exchange: domain.ExchangeOKX, Environment: env, Market: domain.MarketPerpetualFutures}
-		registry.Register(route, exchangeokx.NewFactory(route))
+		registry.Register(route.Implementation(), exchangeokx.NewFactory(route))
 	}
 }

@@ -3,7 +3,6 @@ package exchange
 import (
 	"context"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -141,20 +140,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 				]
 			}`,
 		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body: `{
-				"balances":[
-					{"asset":"USDT","free":"200","locked":"10"},
-					{"asset":"BTC","free":"0.01","locked":"0.002"}
-				]
-			}`,
-		},
-		"/api/v3/ticker/price": {
-			status: http.StatusOK,
-			body:   `{"symbol":"BTCUSDT","price":"30000"}`,
-		},
 	})
 	defer server.Close()
 
@@ -164,7 +149,7 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
 
-	if got, want := info.TotalValue, 1720.5; got != want {
+	if got, want := info.TotalValue, 1150.5; got != want {
 		t.Fatalf("TotalValue = %v, want %v", got, want)
 	}
 	if got, want := info.Futures.TotalMarginBalance, 1150.5; got != want {
@@ -199,11 +184,8 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 	if pos.BreakEvenPrice != 30010 {
 		t.Fatalf("BreakEvenPrice = %v, want 30010", pos.BreakEvenPrice)
 	}
-	if info.Spot.Free != 200 || info.Spot.Locked != 10 {
-		t.Fatalf("Spot USDT balances = (%v,%v), want (200,10)", info.Spot.Free, info.Spot.Locked)
-	}
-	if len(info.Spot.Assets) != 1 || info.Spot.Assets[0].Symbol != "BTC" {
-		t.Fatalf("spot assets = %+v, want BTC position preserved", info.Spot.Assets)
+	if info.Spot.Free != 0 || info.Spot.Locked != 0 || len(info.Spot.Assets) != 0 {
+		t.Fatalf("legacy futures snapshot must not aggregate Spot: %+v", info.Spot)
 	}
 
 	for _, path := range []string{
@@ -214,17 +196,19 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 		"/fapi/v1/symbolConfig",
 		"/fapi/v1/leverageBracket",
 		"/fapi/v1/exchangeInfo",
-		"/api/v3/portfolio",
-		"/api/v3/ticker/price",
 	} {
 		if hits.count(path) != 1 {
 			t.Fatalf("expected %s to be hit once, got %d", path, hits.count(path))
 		}
 	}
+	if hits.count("/api/v3/portfolio") != 0 || hits.count("/api/v3/account") != 0 {
+		t.Fatalf("legacy futures snapshot called Spot account endpoints: portfolio=%d account=%d",
+			hits.count("/api/v3/portfolio"), hits.count("/api/v3/account"))
+	}
 }
 
-func TestBinanceAdapter_FetchOnlinePortfolioInfo_CountsStablecoinSpotAssets(t *testing.T) {
-	server, _ := newBinanceTestServer(t, map[string]routeResponse{
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_LegacyPathDoesNotAggregateSpotAssets(t *testing.T) {
+	server, hits := newBinanceTestServer(t, map[string]routeResponse{
 		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
@@ -269,20 +253,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_CountsStablecoinSpotAssets(t *t
 		"/fapi/v1/exchangeInfo": {
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
-		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body: `{
-				"balances":[
-					{"asset":"USDT","free":"5000","locked":"0"},
-					{"asset":"USDC","free":"5000","locked":"0"}
-				]
-			}`,
-		},
-		"/api/v3/ticker/price": {
-			status: http.StatusOK,
-			body:   `{"symbol":"USDCUSDT","price":"0.99958"}`,
 		},
 	})
 	defer server.Close()
@@ -293,25 +263,19 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_CountsStablecoinSpotAssets(t *t
 		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
 
-	if math.Abs(info.TotalValue-10497.9) > 1e-9 {
-		t.Fatalf("TotalValue = %v, want 10497.9", info.TotalValue)
+	if info.TotalValue != 500 {
+		t.Fatalf("TotalValue = %v, want futures-only 500", info.TotalValue)
 	}
-	if len(info.Spot.Assets) != 1 || info.Spot.Assets[0].Symbol != "USDC" {
-		t.Fatalf("spot assets = %+v, want preserved USDC asset", info.Spot.Assets)
+	if info.Spot.Free != 0 || info.Spot.Locked != 0 || len(info.Spot.Assets) != 0 {
+		t.Fatalf("legacy path returned Spot assets: %+v", info.Spot)
 	}
-	if info.Spot.Assets[0].Price == nil || math.Abs(*info.Spot.Assets[0].Price-0.99958) > 1e-12 {
-		t.Fatalf("USDC price = %v, want 0.99958", info.Spot.Assets[0].Price)
+	if hits.count("/api/v3/portfolio") != 0 {
+		t.Fatalf("retired Spot endpoint was called %d times", hits.count("/api/v3/portfolio"))
 	}
 }
 
-func TestBinanceAdapter_FetchOnlinePortfolioInfo_UnpricedSpotAssetsDoNotBlockFetch(t *testing.T) {
-	// Regression for canonical-wallet-display-boundary review #2:
-	// a dust / delisted spot asset whose USDT price cannot be resolved MUST
-	// NOT fail the whole exchange snapshot call; that would block
-	// futures-only strategy startup for any portfolio carrying such an asset.
-	// The asset is preserved with Price=nil; canonical spot runtime falls
-	// back to free+locked at that point.
-	server, _ := newBinanceTestServer(t, map[string]routeResponse{
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_LegacyPathDoesNotPriceSpotAssets(t *testing.T) {
+	server, hits := newBinanceTestServer(t, map[string]routeResponse{
 		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
@@ -357,20 +321,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_UnpricedSpotAssetsDoNotBlockFet
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body: `{
-				"balances":[
-					{"asset":"USDT","free":"5000","locked":"0"},
-					{"asset":"USDC","free":"5000","locked":"0"}
-				]
-			}`,
-		},
-		"/api/v3/ticker/price": {
-			status: http.StatusNotFound,
-			body:   `{"code":-1121,"msg":"Invalid symbol."}`,
-		},
 	})
 	defer server.Close()
 
@@ -380,21 +330,15 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_UnpricedSpotAssetsDoNotBlockFet
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Spot wallet still populated; the unpriced asset is preserved as a
-	// first-class canonical entry so the runtime can still see the cash leg.
-	if len(info.Spot.Assets) != 1 {
-		t.Fatalf("expected 1 spot asset, got %+v", info.Spot.Assets)
+	if len(info.Spot.Assets) != 0 {
+		t.Fatalf("legacy futures path returned Spot assets: %+v", info.Spot.Assets)
 	}
-	asset := info.Spot.Assets[0]
-	if asset.Symbol != "USDC" {
-		t.Fatalf("expected USDC asset, got %s", asset.Symbol)
-	}
-	if asset.Price != nil {
-		t.Fatalf("expected Price==nil for unpriced asset, got %v", *asset.Price)
-	}
-	// Futures leg must still be fully populated — it did not depend on spot.
 	if info.Futures.WalletBalance != 500 {
 		t.Fatalf("futures wallet balance = %v, want 500", info.Futures.WalletBalance)
+	}
+	if hits.count("/api/v3/portfolio") != 0 || hits.count("/api/v3/ticker/price") != 0 {
+		t.Fatalf("legacy path called Spot endpoints: portfolio=%d ticker=%d",
+			hits.count("/api/v3/portfolio"), hits.count("/api/v3/ticker/price"))
 	}
 }
 
@@ -407,8 +351,8 @@ func containsAll(s string, parts []string) bool {
 	return true
 }
 
-func TestBinanceAdapter_FetchOnlinePortfolioInfo_SpotFailureDoesNotBlockFuturesPhaseA(t *testing.T) {
-	server, _ := newBinanceTestServer(t, map[string]routeResponse{
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_LegacyPathNeverCallsSpotAccount(t *testing.T) {
+	server, hits := newBinanceTestServer(t, map[string]routeResponse{
 		"/fapi/v3/portfolio": {
 			status: http.StatusOK,
 			signed: true,
@@ -454,11 +398,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_SpotFailureDoesNotBlockFuturesP
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/portfolio": {
-			status: http.StatusForbidden,
-			signed: true,
-			body:   `{"code":-2015,"msg":"Invalid API-key, IP, or permissions for action."}`,
-		},
 	})
 	defer server.Close()
 
@@ -472,7 +411,11 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_SpotFailureDoesNotBlockFuturesP
 		t.Fatalf("TotalValue = %v, want 925", info.TotalValue)
 	}
 	if info.Spot.Free != 0 || info.Spot.Locked != 0 || len(info.Spot.Assets) != 0 {
-		t.Fatalf("spot wallet should stay empty on non-blocking failure, got %+v", info.Spot)
+		t.Fatalf("legacy futures path returned Spot wallet: %+v", info.Spot)
+	}
+	if hits.count("/api/v3/portfolio") != 0 || hits.count("/api/v3/account") != 0 {
+		t.Fatalf("legacy futures path called Spot account endpoints: portfolio=%d account=%d",
+			hits.count("/api/v3/portfolio"), hits.count("/api/v3/account"))
 	}
 }
 
@@ -541,11 +484,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_RepeatedReadsRemainStable(t *te
 			status: http.StatusOK,
 			body:   `{"symbols":[{"symbol":"BTCUSDT","pricePrecision":2,"quantityPrecision":3,"filters":[{"filterType":"PRICE_FILTER","tickSize":"0.10"},{"filterType":"LOT_SIZE","stepSize":"0.001"}]}]}`,
 		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body:   `{"balances":[{"asset":"USDT","free":"50","locked":"0"}]}`,
-		},
 	})
 	defer server.Close()
 
@@ -613,11 +551,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_OmitsRiskMetadataWhenNoOpenPosi
 			status: http.StatusOK,
 			signed: true,
 			body:   `[]`,
-		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body:   `{"balances":[]}`,
 		},
 	})
 	defer server.Close()
@@ -693,11 +626,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfoForSymbolsFetchesMetadataWhenFla
 					{"filterType":"MIN_NOTIONAL","notional":"20"}
 				]}
 			]}`,
-		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body:   `{"balances":[]}`,
 		},
 	})
 	defer server.Close()
@@ -903,11 +831,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MultiAssetsKeepsCanonicalPrimar
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body:   `{"balances":[]}`,
-		},
 	})
 	defer server.Close()
 
@@ -997,11 +920,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_SingleAssetStillPublishesUSDDis
 			status: http.StatusOK,
 			body:   `{"symbols":[]}`,
 		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body:   `{"balances":[]}`,
-		},
 		// USDC's live spot rate against USDT — typical real-world deviation.
 		// canonical-wallet-display-boundary review #5: display-USD aggregation
 		// must NOT hardcode stablecoins to exactly 1.0 — it should use the
@@ -1083,11 +1001,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_FallsBackToFuturesAccountWhenPo
 			signed: true,
 			body:   `[]`,
 		},
-		"/api/v3/portfolio": {
-			status: http.StatusOK,
-			signed: true,
-			body:   `{"balances":[]}`,
-		},
 	})
 	defer server.Close()
 
@@ -1136,7 +1049,7 @@ func TestBinanceAdapter_signedGet_AppendsSignatureLast(t *testing.T) {
 
 func testExchangePortfolio() domain.Portfolio {
 	return domain.Portfolio{
-		PortfolioID:   42,
+		PortfolioID: 42,
 		Environment: domain.EnvironmentDemo,
 		APIKey:      "acct-key",
 		APISecret:   "acct-secret",

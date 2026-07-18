@@ -27,6 +27,7 @@ type Server struct {
 	ordersByCID     map[string]string
 	listenKeys      map[string]map[*wsClient]struct{}
 	lastRequests    map[string]RequestRecord
+	requestCounts   map[string]int
 	futuresLeverage map[string]int
 }
 
@@ -70,6 +71,7 @@ func NewWithConfig(cfg Config) *Server {
 		ordersByCID:     make(map[string]string),
 		listenKeys:      make(map[string]map[*wsClient]struct{}),
 		lastRequests:    make(map[string]RequestRecord),
+		requestCounts:   make(map[string]int),
 		futuresLeverage: make(map[string]int),
 	}
 }
@@ -102,6 +104,7 @@ func (s *Server) Reset(context.Context) error {
 	s.ordersByCID = make(map[string]string)
 	s.listenKeys = make(map[string]map[*wsClient]struct{})
 	s.lastRequests = make(map[string]RequestRecord)
+	s.requestCounts = make(map[string]int)
 	s.futuresLeverage = make(map[string]int)
 	return nil
 }
@@ -133,6 +136,12 @@ func (s *Server) LastRequest(path string) (RequestRecord, bool) {
 	defer s.mu.Unlock()
 	record, ok := s.lastRequests[path]
 	return record.clone(), ok
+}
+
+func (s *Server) Count(method, path string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requestCounts[method+" "+path]
 }
 
 func (r RequestRecord) clone() RequestRecord {
@@ -274,6 +283,7 @@ func (s *Server) recordRequest(r *http.Request, params url.Values) {
 		Path:   r.URL.Path,
 		Params: cloneValues(params),
 	}
+	s.requestCounts[r.Method+" "+r.URL.Path]++
 }
 
 func (s *Server) requireAPIKey(w http.ResponseWriter, r *http.Request) bool {

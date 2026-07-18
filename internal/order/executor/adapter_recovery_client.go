@@ -4,8 +4,8 @@ import (
 	"context"
 
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 type RecoveryMetaGetter interface {
@@ -34,8 +34,11 @@ func (c *AdapterRecoveryClient) QueryOrder(ctx context.Context, order lifecycle.
 		return lifecycle.OrderState{}, err
 	}
 	state, err := reader.QueryOrder(ctx, exchangeadapter.QueryOrderRequest{
-		PortfolioID:       order.PortfolioID,
+		PortfolioID:     order.PortfolioID,
 		VenueID:         meta.VenueID,
+		Exchange:        route.Exchange,
+		Environment:     route.Environment,
+		Market:          route.Market,
 		Symbol:          order.Symbol,
 		ClientOrderID:   order.ClientOrderID,
 		ExchangeOrderID: order.ExchangeOrderID,
@@ -67,8 +70,11 @@ func (c *AdapterRecoveryClient) QueryTrades(ctx context.Context, order lifecycle
 		return nil, err
 	}
 	trades, err := reader.QueryTrades(ctx, exchangeadapter.QueryTradesRequest{
-		PortfolioID:       order.PortfolioID,
+		PortfolioID:     order.PortfolioID,
 		VenueID:         meta.VenueID,
+		Exchange:        route.Exchange,
+		Environment:     route.Environment,
+		Market:          route.Market,
 		Symbol:          order.Symbol,
 		ExchangeOrderID: order.ExchangeOrderID,
 		Credential:      credential,
@@ -103,8 +109,11 @@ func (c *AdapterRecoveryClient) CancelOrder(ctx context.Context, order lifecycle
 		return lifecycle.CancelResult{}, err
 	}
 	result, err := canceller.CancelOrder(ctx, exchangeadapter.CancelOrderRequest{
-		PortfolioID:       order.PortfolioID,
+		PortfolioID:     order.PortfolioID,
 		VenueID:         meta.VenueID,
+		Exchange:        route.Exchange,
+		Environment:     route.Environment,
+		Market:          route.Market,
 		Symbol:          order.Symbol,
 		ClientOrderID:   order.ClientOrderID,
 		ExchangeOrderID: order.ExchangeOrderID,

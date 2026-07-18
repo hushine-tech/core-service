@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -75,10 +74,8 @@ func NewBinanceTestnetAdapter(logger elog.Logger) *BinanceAdapter {
 // /fapi/v3/positionRisk. Supporting metadata is fetched best-effort from
 // /fapi/v1/symbolConfig, /fapi/v1/leverageBracket and /fapi/v1/exchangeInfo.
 //
-// Spot remains best-effort in Phase A so futures testnet parity is not blocked
-// by a separate spot environment or permission mismatch. When spot balances are
-// returned successfully, however, non-USDT assets must resolve to a real price;
-// unresolved pricing is treated as an error to avoid misleading valuations.
+// This legacy aggregate adapter is Futures-only. Spot account state is read by
+// the venue-bound Binance capability through the official /api/v3/account API.
 func (a *BinanceAdapter) FetchOnlinePortfolioInfo(ctx context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
 	return a.FetchOnlinePortfolioInfoForSymbols(ctx, portfolio, nil)
 }
@@ -125,40 +122,23 @@ func (a *BinanceAdapter) FetchOnlinePortfolioInfoForSymbols(ctx context.Context,
 	}
 	futures.Positions = positions
 
-	spot, err := a.fetchSpotPortfolio(ctx, portfolio)
-	if err != nil {
-		// Spot portfolio fetch failed entirely (network / auth / decoding).
-		// Degrade to an empty spot wallet — a futures-only strategy MUST
-		// still be able to start; the runtime already handles an empty
-		// spot leg. Note: per-asset pricing failures are handled inside
-		// fetchSpotPortfolio and do NOT bubble up here any more (see
-		// canonical-wallet-display-boundary review #2: a single unpriced
-		// dust asset must not block wallet fetch).
-		logger.Warn(ctx, "system", fmt.Sprintf(
-			"binance spot portfolio fetch skipped for portfolio=%d env=%s: %v",
-			portfolio.PortfolioID, a.env, err,
-		))
-		spot = domain.SpotWallet{}
-	}
-
 	// Canonical total_value uses the primary-margin-asset futures leg. When the
 	// exchange portfolio runs in multi-assets mode, Binance also publishes a
 	// separate USD aggregate; we keep that in display-only fields instead of
 	// changing strategy/runtime wallet semantics.
-	spotValue := spotEstimatedValue(spot)
-	totalValue := futures.MarginBalance + spotValue
+	totalValue := futures.MarginBalance
 	if futures.MarginBalance == 0 {
-		totalValue = futures.TotalMarginBalance + spotValue
+		totalValue = futures.TotalMarginBalance
 	}
 	if futures.MarginBalance == 0 && futures.TotalMarginBalance == 0 {
 		// fallback when neither margin balance field was populated
-		totalValue = futures.WalletBalance + spotValue
+		totalValue = futures.WalletBalance
 	}
 
 	return domain.OnlinePortfolioInfo{
-		PortfolioID:        portfolio.PortfolioID,
+		PortfolioID:      portfolio.PortfolioID,
 		Futures:          futures,
-		Spot:             spot,
+		Spot:             domain.SpotWallet{},
 		TotalValue:       totalValue,
 		WalletBalance:    futures.WalletBalance,
 		AvailableBalance: futures.AvailableBalance,
@@ -169,16 +149,16 @@ func (a *BinanceAdapter) FetchOnlinePortfolioInfoForSymbols(ctx context.Context,
 // --- Binance Futures v3 /fapi/v3/portfolio ---
 
 type binanceFuturesPortfolioV3 struct {
-	TotalWalletBalance          string                       `json:"totalWalletBalance"`
-	TotalUnrealizedProfit       string                       `json:"totalUnrealizedProfit"`
-	TotalMarginBalance          string                       `json:"totalMarginBalance"`
-	TotalPositionInitialMargin  string                       `json:"totalPositionInitialMargin"`
-	TotalOpenOrderInitialMargin string                       `json:"totalOpenOrderInitialMargin"`
-	TotalMaintMargin            string                       `json:"totalMaintMargin"`
-	TotalCrossWalletBalance     string                       `json:"totalCrossWalletBalance"`
-	TotalCrossUnPnl             string                       `json:"totalCrossUnPnl"`
-	AvailableBalance            string                       `json:"availableBalance"`
-	Assets                      []binanceFuturesAssetV3      `json:"assets"`
+	TotalWalletBalance          string                         `json:"totalWalletBalance"`
+	TotalUnrealizedProfit       string                         `json:"totalUnrealizedProfit"`
+	TotalMarginBalance          string                         `json:"totalMarginBalance"`
+	TotalPositionInitialMargin  string                         `json:"totalPositionInitialMargin"`
+	TotalOpenOrderInitialMargin string                         `json:"totalOpenOrderInitialMargin"`
+	TotalMaintMargin            string                         `json:"totalMaintMargin"`
+	TotalCrossWalletBalance     string                         `json:"totalCrossWalletBalance"`
+	TotalCrossUnPnl             string                         `json:"totalCrossUnPnl"`
+	AvailableBalance            string                         `json:"availableBalance"`
+	Assets                      []binanceFuturesAssetV3        `json:"assets"`
 	Positions                   []binanceFuturesPortfolioPosV3 `json:"positions"`
 }
 
@@ -739,109 +719,11 @@ func metadataToDomainRiskMetadata(metadata map[string]phaseASymbolMetadata) []do
 	return out
 }
 
-// --- Binance Spot API ---
-
-type binanceSpotPortfolio struct {
-	Balances []binanceBalance `json:"balances"`
-}
-
-type binanceBalance struct {
-	Asset  string `json:"asset"`
-	Free   string `json:"free"`
-	Locked string `json:"locked"`
-}
-
-func (a *BinanceAdapter) fetchSpotPortfolio(ctx context.Context, portfolio domain.Portfolio) (domain.SpotWallet, error) {
-	resp, err := a.signedGet(ctx, portfolio, a.spotBase+"/api/v3/portfolio", nil)
-	if err != nil {
-		return domain.SpotWallet{}, err
-	}
-
-	var raw binanceSpotPortfolio
-	if err := json.Unmarshal(resp, &raw); err != nil {
-		return domain.SpotWallet{}, fmt.Errorf("decode spot portfolio: %w", err)
-	}
-
-	wallet := domain.SpotWallet{}
-	for _, b := range raw.Balances {
-		free := parseFloat(b.Free)
-		locked := parseFloat(b.Locked)
-		if free == 0 && locked == 0 {
-			continue
-		}
-		if b.Asset == "USDT" {
-			wallet.Free += free
-			wallet.Locked += locked
-			continue
-		}
-		wallet.Assets = append(wallet.Assets, domain.SpotAsset{
-			Symbol: b.Asset,
-			Qty:    free,
-			Locked: locked,
-		})
-	}
-	a.enrichSpotAssetPrices(ctx, &wallet)
-	return wallet, nil
-}
+// --- Binance Spot display price helper ---
 
 type binanceTickerPrice struct {
 	Symbol string `json:"symbol"`
 	Price  string `json:"price"`
-}
-
-// enrichSpotAssetPrices resolves a USD price for each non-USDT spot asset.
-//
-// Per canonical-wallet-display-boundary: a single unpriced dust asset MUST
-// NOT block wallet retrieval. The canonical spot runtime handles
-// `Price == nil` by falling back to the cash (free+locked) leg, and
-// futures-only strategies don't depend on spot assets at all. So we:
-//
-//  1. try to price every asset
-//  2. log per-asset pricing failures as warnings
-//  3. leave `Assets[i].Price = nil` for the ones we couldn't price
-//  4. never return an error from this step
-//
-// Wallet ingress is intentionally more permissive than wallet ingestion used
-// to be; the price resolution is a best-effort enrichment, not a gate.
-func (a *BinanceAdapter) enrichSpotAssetPrices(ctx context.Context, wallet *domain.SpotWallet) {
-	if wallet == nil {
-		return
-	}
-	for i := range wallet.Assets {
-		if wallet.Assets[i].Price != nil {
-			continue
-		}
-		price, err := a.lookupSpotAssetPrice(ctx, wallet.Assets[i].Symbol)
-		if err != nil {
-			logger.Warn(ctx, "system", fmt.Sprintf(
-				"binance spot asset %s left unpriced (env=%s): %v",
-				wallet.Assets[i].Symbol, a.env, err,
-			))
-			continue
-		}
-		wallet.Assets[i].Price = floatPtr(price)
-	}
-}
-
-func (a *BinanceAdapter) lookupSpotAssetPrice(ctx context.Context, asset string) (float64, error) {
-	if asset == "" || asset == "USDT" {
-		return 0, fmt.Errorf("unsupported asset %q", asset)
-	}
-	var lastErr error
-	if price, err := a.fetchPublicSpotTickerPrice(ctx, asset+"USDT"); err == nil && price > 0 {
-		return price, nil
-	} else if err != nil {
-		lastErr = err
-	}
-	if price, err := a.fetchPublicSpotTickerPrice(ctx, "USDT"+asset); err == nil && price > 0 {
-		return 1 / price, nil
-	} else if err != nil {
-		lastErr = errors.Join(lastErr, err)
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no usable ticker for asset %s", asset)
-	}
-	return 0, lastErr
 }
 
 func (a *BinanceAdapter) fetchPublicSpotTickerPrice(ctx context.Context, symbol string) (float64, error) {
@@ -1063,21 +945,6 @@ func roughlyEqual(a, b float64) bool {
 	diff := math.Abs(a - b)
 	scale := math.Max(1, math.Max(math.Abs(a), math.Abs(b)))
 	return diff <= scale*1e-9
-}
-
-func spotEstimatedValue(w domain.SpotWallet) float64 {
-	total := w.Free + w.Locked
-	for _, a := range w.Assets {
-		if a.Price != nil {
-			total += (a.Qty + a.Locked) * (*a.Price)
-		}
-	}
-	return total
-}
-
-func floatPtr(v float64) *float64 {
-	x := v
-	return &x
 }
 
 // futuresDisplayUSDRate resolves the USD-denominated conversion rate for

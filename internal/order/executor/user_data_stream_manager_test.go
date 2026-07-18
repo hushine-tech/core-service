@@ -10,8 +10,8 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 type streamManagerStore struct {
@@ -153,12 +153,12 @@ func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
 		Environment: domain.EnvironmentDemo,
 		Market:      domain.MarketPerpetualFutures,
 	}
-	registry.Register(route, streamManagerFactory{stream: stream})
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
 	store := &streamManagerStore{
 		savedCh: make(chan lifecycle.Event, 1),
 		openOrders: []lifecycle.OpenOrder{{
 			SessionID:       "sess-1",
-			PortfolioID:       10,
+			PortfolioID:     10,
 			VenueID:         20,
 			Environment:     int32(domain.EnvironmentDemo),
 			Exchange:        int32(domain.ExchangeBinance),
@@ -174,7 +174,7 @@ func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
 		}},
 	}
 	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
-		PortfolioID:      10,
+		PortfolioID:    10,
 		VenueID:        20,
 		UserID:         30,
 		Environment:    int32(domain.EnvironmentDemo),
@@ -232,7 +232,7 @@ func TestUserDataStreamManagerDeduplicatesActiveVenueStream(t *testing.T) {
 	stream := newCaptureUserDataStream()
 	registry := exchangeadapter.NewRegistry()
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
-	registry.Register(route, streamManagerFactory{stream: stream})
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
 		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
 		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1002", ClientOrderID: "cid-2", Symbol: "ETHUSDT", Side: "BUY"},
@@ -269,7 +269,7 @@ func TestUserDataStreamManagerDeduplicatesActiveVenueStream(t *testing.T) {
 func TestUserDataStreamManagerSkipsUnsupportedStreamCapability(t *testing.T) {
 	registry := exchangeadapter.NewRegistry()
 	route := exchangeadapter.Route{Exchange: domain.ExchangeOKX, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
-	registry.Register(route, streamManagerFactory{})
+	registry.Register(route.Implementation(), streamManagerFactory{})
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
 		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeOKX), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
 	}}

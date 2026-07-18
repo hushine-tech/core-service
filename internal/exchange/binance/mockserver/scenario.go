@@ -24,6 +24,7 @@ type Config struct {
 	Scene3Delay      time.Duration
 	Scene9Delay      time.Duration
 	PartialFillRatio float64
+	SpotAccount      SpotAccountFixture
 }
 
 func normalizeConfig(cfg Config) Config {
@@ -35,6 +36,13 @@ func normalizeConfig(cfg Config) Config {
 	}
 	if cfg.PartialFillRatio <= 0 || cfg.PartialFillRatio >= 1 {
 		cfg.PartialFillRatio = 0.2
+	}
+	if cfg.SpotAccount.AccountType == "" {
+		cfg.SpotAccount.CanTrade = true
+		cfg.SpotAccount.AccountType = "SPOT"
+	}
+	if cfg.SpotAccount.Permissions == nil {
+		cfg.SpotAccount.Permissions = []string{"SPOT"}
 	}
 	return cfg
 }

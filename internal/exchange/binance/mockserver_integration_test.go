@@ -130,7 +130,7 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-				PortfolioID:    1,
+				PortfolioID:  1,
 				VenueID:      2,
 				Exchange:     domain.ExchangeBinance,
 				Environment:  domain.EnvironmentDemo,
@@ -207,7 +207,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	}
 	price := 2000.0
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		PortfolioID:     1,
+		PortfolioID:   1,
 		VenueID:       2,
 		Exchange:      domain.ExchangeBinance,
 		Environment:   domain.EnvironmentDemo,
@@ -243,7 +243,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	go func() {
 		errs <- stream.Listen(ctx, adapter.UserDataStreamRequest{
 			PortfolioID: 1,
-			VenueID:   2,
+			VenueID:     2,
 			Credential: adapter.ParsedCredential{Metadata: map[string]string{
 				"api_key":    "key",
 				"api_secret": "secret",
@@ -306,10 +306,10 @@ func TestBinanceFactoryPortfolioSnapshotReaderUsesMockServer(t *testing.T) {
 	}
 
 	snapshot, err := reader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
-		UserID:    42,
+		UserID:      42,
 		PortfolioID: 7,
-		VenueID:   3,
-		Symbols:   []string{"ETHUSDT"},
+		VenueID:     3,
+		Symbols:     []string{"ETHUSDT"},
 		Credential: adapter.ParsedCredential{Metadata: map[string]string{
 			"api_key":    "key",
 			"api_secret": "secret",
@@ -327,6 +327,41 @@ func TestBinanceFactoryPortfolioSnapshotReaderUsesMockServer(t *testing.T) {
 	meta := snapshot.OnlineInfo.Futures.RiskMetadata[0]
 	if meta.Symbol != "ETHUSDT" || meta.ConfiguredLeverage != 1 || meta.TickSize != 0.01 || meta.StepSize != 0.001 {
 		t.Fatalf("metadata = %+v, want ETHUSDT leverage/tick/step from mockserver", meta)
+	}
+}
+
+func TestBinanceSpotFactoryReadsOfficialMockAccountOnly(t *testing.T) {
+	mock := mockserver.NewWithConfig(mockserver.Config{SpotAccount: mockserver.SpotAccountFixture{
+		CanTrade: true, AccountType: "SPOT", Permissions: []string{"SPOT"},
+		Balances: []mockserver.SpotBalanceFixture{
+			{Asset: "USDT", Free: "100.01000000", Locked: "0.00000000"},
+			{Asset: "BTC", Free: "0.25000000", Locked: "0.01000000"},
+		},
+	}})
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	route := adapter.Route{
+		VenueID: 3, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+	}
+	factory := NewFactoryWithEndpoints(route, logger.Instance(), Endpoints{RESTBaseURL: server.URL})
+	reader, err := factory.PortfolioSnapshotReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := reader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
+		UserID: 42, PortfolioID: 7, VenueID: 3,
+		Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+		Credential: adapter.ParsedCredential{Metadata: map[string]string{"api_key": "key", "api_secret": "secret"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mock.Count("GET", "/api/v3/account") != 1 || mock.Count("GET", "/api/v3/portfolio") != 0 {
+		t.Fatalf("account=%d retired=%d", mock.Count("GET", "/api/v3/account"), mock.Count("GET", "/api/v3/portfolio"))
+	}
+	if len(snapshot.Balances) != 2 || snapshot.Balances[1].Asset != "BTC" || snapshot.Balances[1].AvailableDecimal != "0.25000000" {
+		t.Fatalf("Spot snapshot = %+v", snapshot.Balances)
 	}
 }
 

@@ -71,7 +71,7 @@ func (c orderCanceller) cancelRemote(ctx context.Context, req adapter.CancelOrde
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodDelete, strings.TrimRight(c.baseURL, "/")+c.orderPath()+"?"+params.Encode(), nil)
 	if err != nil {
-		return adapter.CancelOrderResult{}, err
+		return adapter.CancelOrderResult{}, binanceTransportError(http.MethodDelete, c.orderPath(), req.Credential, err)
 	}
 	httpReq.Header.Set("X-MBX-APIKEY", apiKey)
 
@@ -81,15 +81,15 @@ func (c orderCanceller) cancelRemote(ctx context.Context, req adapter.CancelOrde
 	}
 	resp, err := httpClient.Do(httpReq)
 	if err != nil {
-		return adapter.CancelOrderResult{}, err
+		return adapter.CancelOrderResult{}, binanceTransportError(http.MethodDelete, c.orderPath(), req.Credential, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return adapter.CancelOrderResult{}, err
+		return adapter.CancelOrderResult{}, binanceTransportError(http.MethodDelete, c.orderPath(), req.Credential, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return adapter.CancelOrderResult{}, fmt.Errorf("binance cancel HTTP %d: %s", resp.StatusCode, string(body))
+		return adapter.CancelOrderResult{}, binanceStatusError(http.MethodDelete, c.orderPath(), resp.StatusCode, body, req.Credential)
 	}
 
 	var raw cancelOrderResponse
@@ -97,7 +97,7 @@ func (c orderCanceller) cancelRemote(ctx context.Context, req adapter.CancelOrde
 		return adapter.CancelOrderResult{}, fmt.Errorf("decode binance cancel response: %w", err)
 	}
 	if raw.Code != 0 {
-		return adapter.CancelOrderResult{}, fmt.Errorf("binance cancel error %d: %s", raw.Code, raw.Msg)
+		return adapter.CancelOrderResult{}, binanceStatusError(http.MethodDelete, c.orderPath(), http.StatusOK, body, req.Credential)
 	}
 
 	return adapter.CancelOrderResult{

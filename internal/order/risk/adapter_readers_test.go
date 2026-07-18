@@ -63,7 +63,7 @@ func TestAdapterSymbolRulesReaderMapsExchangeRules(t *testing.T) {
 		Market:      domain.MarketPerpetualFutures,
 	}
 	reader := &riskTestSymbolRulesReader{}
-	registry.Register(route, riskTestFactory{symbolRules: reader})
+	registry.Register(route.Implementation(), riskTestFactory{symbolRules: reader})
 
 	rules, err := NewAdapterSymbolRulesReader(registry).ReadSymbolRules(context.Background(), SnapshotRequest{
 		RouteKey: RouteKey{

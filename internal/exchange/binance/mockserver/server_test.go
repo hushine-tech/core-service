@@ -82,6 +82,60 @@ func TestMockServerFuturesOrderPartialThenTradesComplete(t *testing.T) {
 	}
 }
 
+func TestMockServerSpotAccountUsesOfficialEndpointAndExactDecimals(t *testing.T) {
+	mock := NewWithConfig(Config{SpotAccount: SpotAccountFixture{
+		CanTrade:    true,
+		AccountType: "SPOT",
+		Permissions: []string{"SPOT"},
+		Balances: []SpotBalanceFixture{
+			{Asset: "USDT", Free: "100.01000000", Locked: "0.00000000"},
+			{Asset: "BTC", Free: "0.25000000", Locked: "0.01000000"},
+		},
+	}})
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/api/v3/account?timestamp=1700000000000&signature=sig", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-MBX-APIKEY", "key")
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		CanTrade bool `json:"canTrade"`
+		Balances []struct {
+			Asset  string `json:"asset"`
+			Free   string `json:"free"`
+			Locked string `json:"locked"`
+		} `json:"balances"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || !payload.CanTrade || len(payload.Balances) != 2 {
+		t.Fatalf("status=%d payload=%+v", resp.StatusCode, payload)
+	}
+	if payload.Balances[1].Asset != "BTC" || payload.Balances[1].Free != "0.25000000" || payload.Balances[1].Locked != "0.01000000" {
+		t.Fatalf("BTC balance lost exact shape: %+v", payload.Balances[1])
+	}
+	if mock.Count(http.MethodGet, "/api/v3/account") != 1 {
+		t.Fatalf("account request count = %d, want 1", mock.Count(http.MethodGet, "/api/v3/account"))
+	}
+
+	retired, err := server.Client().Get(server.URL + "/api/v3/portfolio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer retired.Body.Close()
+	if retired.StatusCode != http.StatusNotFound {
+		t.Fatalf("retired /api/v3/portfolio status = %d, want 404", retired.StatusCode)
+	}
+}
+
 func TestMockServerResetClearsOrders(t *testing.T) {
 	mock := New()
 	mock.EnqueueScenario(BinanceScenario{Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", Side: "BUY", OrderType: "MARKET", OrigQty: 1})

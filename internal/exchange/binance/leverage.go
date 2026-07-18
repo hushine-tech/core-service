@@ -45,7 +45,7 @@ func (m futuresLeverageManager) GetFuturesLeverage(ctx context.Context, req adap
 		return adapter.FuturesLeverageState{}, err
 	}
 	if statusCode != http.StatusOK {
-		return adapter.FuturesLeverageState{}, fmt.Errorf("binance symbolConfig HTTP %d: %s", statusCode, string(body))
+		return adapter.FuturesLeverageState{}, binanceStatusError(http.MethodGet, "/fapi/v1/symbolConfig", statusCode, body, req.Credential)
 	}
 	var raw []symbolConfigLeverageResponse
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -54,7 +54,7 @@ func (m futuresLeverageManager) GetFuturesLeverage(ctx context.Context, req adap
 	for _, item := range raw {
 		if strings.EqualFold(item.Symbol, symbol) {
 			if item.Code != 0 {
-				return adapter.FuturesLeverageState{}, fmt.Errorf("binance symbolConfig error %d: %s", item.Code, item.Msg)
+				return adapter.FuturesLeverageState{}, binanceStatusError(http.MethodGet, "/fapi/v1/symbolConfig", http.StatusOK, body, req.Credential)
 			}
 			return adapter.FuturesLeverageState{
 				Symbol:     strings.ToUpper(item.Symbol),
@@ -82,14 +82,14 @@ func (m futuresLeverageManager) SetFuturesLeverage(ctx context.Context, req adap
 		return adapter.FuturesLeverageState{}, err
 	}
 	if statusCode != http.StatusOK {
-		return adapter.FuturesLeverageState{}, fmt.Errorf("binance leverage HTTP %d: %s", statusCode, string(body))
+		return adapter.FuturesLeverageState{}, binanceStatusError(http.MethodPost, "/fapi/v1/leverage", statusCode, body, req.Credential)
 	}
 	var raw setLeverageResponse
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return adapter.FuturesLeverageState{}, fmt.Errorf("decode binance leverage response: %w", err)
 	}
 	if raw.Code != 0 {
-		return adapter.FuturesLeverageState{}, fmt.Errorf("binance leverage error %d: %s", raw.Code, raw.Msg)
+		return adapter.FuturesLeverageState{}, binanceStatusError(http.MethodPost, "/fapi/v1/leverage", http.StatusOK, body, req.Credential)
 	}
 	if strings.TrimSpace(raw.Symbol) == "" {
 		raw.Symbol = symbol
@@ -119,7 +119,7 @@ func (m futuresLeverageManager) signedRequest(ctx context.Context, method, path 
 
 	httpReq, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(m.baseURL, "/")+path+"?"+rawQuery, nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, binanceTransportError(method, path, credential, err)
 	}
 	httpReq.Header.Set("X-MBX-APIKEY", apiKey)
 
@@ -129,12 +129,12 @@ func (m futuresLeverageManager) signedRequest(ctx context.Context, method, path 
 	}
 	resp, err := httpClient.Do(httpReq)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, binanceTransportError(method, path, credential, err)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, binanceTransportError(method, path, credential, err)
 	}
 	return body, resp.StatusCode, nil
 }

@@ -42,18 +42,35 @@ func (f *Factory) CredentialValidator() (adapter.CredentialValidator, error) {
 }
 
 func (f *Factory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, error) {
-	if err := f.requirePerpetualFutures("portfolio_snapshot_reader"); err != nil {
-		return nil, err
-	}
 	switch f.route.Environment {
 	case domain.EnvironmentBacktest:
-		return backtestPortfolioSnapshotReader{}, nil
+		return backtestPortfolioSnapshotReader{route: f.route}, nil
 	case domain.EnvironmentDemo:
+		if f.route.Market == domain.MarketSpot {
+			return spotAccountReader{
+				route:      f.route,
+				baseURL:    f.spotBaseURL(),
+				httpClient: &http.Client{Timeout: 10 * time.Second},
+			}, nil
+		}
+		if err := f.requirePerpetualFutures("portfolio_snapshot_reader"); err != nil {
+			return nil, err
+		}
 		return portfolioSnapshotReader{
 			route:  f.route,
 			client: legacyexchange.NewBinanceAdapter(legacyexchange.EnvDemo, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_demo"),
 		}, nil
 	case domain.EnvironmentLive:
+		if f.route.Market == domain.MarketSpot {
+			return spotAccountReader{
+				route:      f.route,
+				baseURL:    f.spotBaseURL(),
+				httpClient: &http.Client{Timeout: 10 * time.Second},
+			}, nil
+		}
+		if err := f.requirePerpetualFutures("portfolio_snapshot_reader"); err != nil {
+			return nil, err
+		}
 		return portfolioSnapshotReader{
 			route:  f.route,
 			client: legacyexchange.NewBinanceAdapter(legacyexchange.EnvLive, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_futures"),

@@ -15,6 +15,7 @@ func TestRegisterExchangeFactoriesIncludesBinanceSpotOrderRoutes(t *testing.T) {
 
 	for _, env := range []domain.Environment{domain.EnvironmentBacktest, domain.EnvironmentDemo, domain.EnvironmentLive} {
 		route := exchangeadapter.Route{
+			VenueID:     101,
 			Exchange:    domain.ExchangeBinance,
 			Environment: env,
 			Market:      domain.MarketSpot,
@@ -25,6 +26,14 @@ func TestRegisterExchangeFactoriesIncludesBinanceSpotOrderRoutes(t *testing.T) {
 		}
 		if executor == nil {
 			t.Fatalf("OrderExecutor(%+v) = nil", route)
+		}
+
+		reader, err := registry.PortfolioSnapshotReader(route)
+		if err != nil {
+			t.Fatalf("PortfolioSnapshotReader(%+v) error = %v", route, err)
+		}
+		if reader == nil {
+			t.Fatalf("PortfolioSnapshotReader(%+v) = nil", route)
 		}
 
 		provider, err := registry.OrderCapabilityProvider(route)

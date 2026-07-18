@@ -71,6 +71,13 @@ func TestBinanceSpotFactoryProvidesOrderExecutorAndCapabilityProvider(t *testing
 		Market:      domain.MarketSpot,
 	}, nil)
 
+	reader, err := factory.PortfolioSnapshotReader()
+	if err != nil {
+		t.Fatalf("PortfolioSnapshotReader() error = %v", err)
+	}
+	if _, ok := reader.(spotAccountReader); !ok {
+		t.Fatalf("PortfolioSnapshotReader() = %T, want official spotAccountReader", reader)
+	}
 	assertCapability(t, factory.OrderExecutor)
 	assertCapability(t, factory.OrderStateReader)
 	assertCapability(t, factory.OrderCanceller)
@@ -240,7 +247,7 @@ func TestBinanceBacktestLimitOrderRemainsOpenWhenMarkDoesNotTouch(t *testing.T) 
 
 	price := 19.885
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		PortfolioID:     38,
+		PortfolioID:   38,
 		VenueID:       1,
 		Exchange:      domain.ExchangeBinance,
 		Environment:   domain.EnvironmentBacktest,

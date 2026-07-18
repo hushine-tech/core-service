@@ -52,8 +52,11 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta p
 	}
 
 	query := exchangeadapter.QueryOrderRequest{
-		PortfolioID:       req.PortfolioID,
+		PortfolioID:     req.PortfolioID,
 		VenueID:         meta.VenueID,
+		Exchange:        route.Exchange,
+		Environment:     route.Environment,
+		Market:          route.Market,
 		Symbol:          req.Symbol,
 		ClientOrderID:   req.ClientOrderID,
 		ExchangeOrderID: req.ExchangeOrderID,
@@ -64,8 +67,11 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta p
 		return OrderResult{}, err
 	}
 	trades, err := reader.QueryTrades(ctx, exchangeadapter.QueryTradesRequest{
-		PortfolioID:       req.PortfolioID,
+		PortfolioID:     req.PortfolioID,
 		VenueID:         meta.VenueID,
+		Exchange:        route.Exchange,
+		Environment:     route.Environment,
+		Market:          route.Market,
 		Symbol:          firstNonEmpty(req.Symbol, state.Symbol),
 		ExchangeOrderID: firstNonEmpty(req.ExchangeOrderID, state.ExchangeOrderID),
 		Credential:      credential,
@@ -142,6 +148,7 @@ func credentialPayload(meta portfoliometa.Meta) (json.RawMessage, map[string]str
 
 func routeFromMeta(meta portfoliometa.Meta) exchangeadapter.Route {
 	return exchangeadapter.Route{
+		VenueID:     meta.VenueID,
 		Exchange:    domain.Exchange(meta.Exchange),
 		Environment: domain.Environment(meta.Environment),
 		Market:      domain.Market(meta.Market),
@@ -151,7 +158,7 @@ func routeFromMeta(meta portfoliometa.Meta) exchangeadapter.Route {
 func toAdapterOrderRequest(req OrderRequest, meta portfoliometa.Meta, credential exchangeadapter.ParsedCredential) exchangeadapter.OrderRequest {
 	return exchangeadapter.OrderRequest{
 		UserID:         meta.UserID,
-		PortfolioID:      req.PortfolioID,
+		PortfolioID:    req.PortfolioID,
 		VenueID:        meta.VenueID,
 		Exchange:       domain.Exchange(meta.Exchange),
 		Environment:    domain.Environment(meta.Environment),

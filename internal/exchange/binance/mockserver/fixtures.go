@@ -4,6 +4,21 @@ import (
 	"encoding/json"
 )
 
+// SpotAccountFixture mirrors the signed Binance GET /api/v3/account response.
+// Decimal balance strings are retained verbatim so tests can catch precision loss.
+type SpotAccountFixture struct {
+	CanTrade    bool
+	AccountType string
+	Permissions []string
+	Balances    []SpotBalanceFixture
+}
+
+type SpotBalanceFixture struct {
+	Asset  string
+	Free   string
+	Locked string
+}
+
 func FuturesOrderTradeUpdate(event BinanceOrderEvent) []byte {
 	payload := map[string]any{
 		"e": "ORDER_TRADE_UPDATE",

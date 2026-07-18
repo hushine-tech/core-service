@@ -196,7 +196,7 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 		},
 	}}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
+	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
 	repo := &stubRepo{
 		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
 		venues: []domain.Venue{{
@@ -314,7 +314,7 @@ func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) 
 		},
 	}}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
+	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
 	repo := &stubRepo{
 		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
 		venues: []domain.Venue{{
@@ -634,6 +634,128 @@ func TestGetVenueOnlineInfoBacktestReturnsPersistedVenueWalletState(t *testing.T
 	}
 }
 
+func TestGetVenueOnlineInfoSpotUsesBoundOfficialAccountReader(t *testing.T) {
+	portfolioID := int64(15)
+	venueID := int64(188)
+	mgr := testPortfolioCredentialManager(t)
+	encrypted, err := mgr.Encrypt(`{"api_secret":"spot-secret"}`)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	reader := &snapshotReader{resp: adapter.PortfolioSnapshot{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketSpot,
+		Balances: []adapter.BalanceEntry{
+			{Asset: "USDT", AvailableDecimal: "100.01000000", LockedDecimal: "0.00000000", WalletDecimal: "100.01000000"},
+			{Asset: "BTC", AvailableDecimal: "0.25000000", LockedDecimal: "0.01000000", WalletDecimal: "0.26000000"},
+		},
+		OnlineInfo: &domain.OnlinePortfolioInfo{
+			PortfolioID: portfolioID,
+			Environment: domain.EnvironmentDemo,
+			Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
+				{Asset: "USDT", Free: 100.01, FreeDecimal: "100.01000000", LockedDecimal: "0.00000000"},
+				{Asset: "BTC", Free: 0.25, Locked: 0.01, FreeDecimal: "0.25000000", LockedDecimal: "0.01000000"},
+			}},
+			TotalValue:       100.01,
+			WalletBalance:    100.01,
+			AvailableBalance: 100.01,
+		},
+	}}
+	registry := adapter.NewRegistry()
+	registry.Register(adapter.ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+	}, snapshotFactory{reader: reader})
+	legacy := &failingOnlineInfoFetcher{err: errors.New("legacy aggregate route must not be called")}
+	router := exchange.NewAdapterRouter(map[exchange.ExchangeTarget]exchange.OnlineInfoFetcher{
+		{Provider: exchange.ProviderBinance, Environment: exchange.EnvDemo}: legacy,
+	}, nil)
+	repo := &stubRepo{venues: []domain.Venue{{
+		VenueID: venueID, UserID: serviceTestUserID, PortfolioID: &portfolioID,
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+		Status: domain.VenueStatusActive, APIKey: "spot-key", CredentialInfo: encrypted,
+	}}}
+	svc := NewPortfolioGRPCService(repo, router, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
+
+	resp, err := svc.GetVenueOnlineInfo(context.Background(), &portfoliov1.GetVenueOnlineInfoRequest{
+		UserId: serviceTestUserID, VenueId: venueID,
+	})
+	if err != nil {
+		t.Fatalf("GetVenueOnlineInfo() error = %v", err)
+	}
+	if legacy.calls != 0 {
+		t.Fatalf("legacy aggregate reader calls = %d, want 0", legacy.calls)
+	}
+	if reader.calls != 1 || reader.req.VenueID != venueID || reader.req.Exchange != domain.ExchangeBinance || reader.req.Environment != domain.EnvironmentDemo || reader.req.Market != domain.MarketSpot {
+		t.Fatalf("bound reader request = %+v calls=%d", reader.req, reader.calls)
+	}
+	if reader.req.Credential.Metadata["api_key"] != "spot-key" || reader.req.Credential.Metadata["api_secret"] != "spot-secret" {
+		t.Fatalf("reader credential metadata was not request-scoped: %+v", reader.req.Credential.Metadata)
+	}
+	assets := resp.GetWallet().GetSpot().GetAssets()
+	if len(assets) != 2 || assets[0].GetAsset() != "USDT" || assets[1].GetAsset() != "BTC" || assets[1].GetFreeDecimal() != "0.25000000" {
+		t.Fatalf("canonical Spot wallet = %+v", assets)
+	}
+	for _, asset := range assets {
+		if asset.GetAsset() == "BTCUSDT" || asset.GetSymbol() == "BTCUSDT" {
+			t.Fatalf("trading symbol leaked into wallet asset: %+v", asset)
+		}
+	}
+}
+
+func TestGetVenueOnlineInfoSpotRejectsInvalidCredentialBeforeReader(t *testing.T) {
+	venueID := int64(189)
+	mgr := testPortfolioCredentialManager(t)
+	encrypted, err := mgr.Encrypt(`{}`)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	reader := &snapshotReader{}
+	registry := adapter.NewRegistry()
+	registry.Register(adapter.ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+	}, snapshotFactory{reader: reader})
+	repo := &stubRepo{venues: []domain.Venue{{
+		VenueID: venueID, UserID: serviceTestUserID,
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+		Status: domain.VenueStatusActive, APIKey: "spot-key", CredentialInfo: encrypted,
+	}}}
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
+
+	_, err = svc.GetVenueOnlineInfo(context.Background(), &portfoliov1.GetVenueOnlineInfoRequest{
+		UserId: serviceTestUserID, VenueId: venueID,
+	})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("status = %v, want FailedPrecondition; err=%v", status.Code(err), err)
+	}
+	if reader.calls != 0 {
+		t.Fatalf("invalid credential reached account reader: %d calls", reader.calls)
+	}
+}
+
+func TestGetVenueOnlineInfoRejectsWrongOwnerAndInactiveVenue(t *testing.T) {
+	venueID := int64(190)
+	repo := &stubRepo{venues: []domain.Venue{{
+		VenueID: venueID, UserID: serviceTestUserID,
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+		Status: domain.VenueStatusDisabled,
+	}}}
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	_, err := svc.GetVenueOnlineInfo(context.Background(), &portfoliov1.GetVenueOnlineInfoRequest{
+		UserId: serviceTestUserID + 1, VenueId: venueID,
+	})
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("wrong owner status = %v, want NotFound", status.Code(err))
+	}
+	_, err = svc.GetVenueOnlineInfo(context.Background(), &portfoliov1.GetVenueOnlineInfoRequest{
+		UserId: serviceTestUserID, VenueId: venueID,
+	})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("inactive status = %v, want FailedPrecondition", status.Code(err))
+	}
+}
+
 func TestGetVenueOnlineInfoCredentialErrorReturnsFailedPrecondition(t *testing.T) {
 	venueID := int64(89)
 	mgr := testPortfolioCredentialManager(t)
@@ -703,7 +825,7 @@ func TestUpdatePortfolioSnapshotReadsVenueThroughRegistry(t *testing.T) {
 		Balances:         []adapter.BalanceEntry{{Asset: "USDT", WalletBalance: 1100, AvailableBalance: 1000}},
 	}}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
+	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
 	repo := &stubRepo{
 		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
 		venues: []domain.Venue{{
@@ -778,7 +900,7 @@ func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 		},
 	}}
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
+	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
 	baseRepo := newSessionStubRepo()
 	baseRepo.portfolio = domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo}
 	baseRepo.venues = []domain.Venue{{

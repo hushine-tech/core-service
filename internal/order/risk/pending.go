@@ -19,6 +19,7 @@ func NewAdapterCapabilityReader(registry *adapter.Registry) AdapterCapabilityRea
 
 func (r AdapterCapabilityReader) ReadOrderCapability(ctx context.Context, route RouteKey) (adapter.OrderCapability, error) {
 	provider, err := r.registry.OrderCapabilityProvider(adapter.Route{
+		VenueID:     route.VenueID,
 		Exchange:    domain.Exchange(route.Exchange),
 		Environment: domain.Environment(route.Environment),
 		Market:      domain.Market(route.Market),
@@ -39,6 +40,7 @@ func NewAdapterSymbolRulesReader(registry *adapter.Registry) AdapterSymbolRulesR
 
 func (r AdapterSymbolRulesReader) ReadSymbolRules(ctx context.Context, req SnapshotRequest) ([]FuturesRiskMetadata, error) {
 	reader, err := r.registry.SymbolRulesReader(adapter.Route{
+		VenueID:     req.VenueID,
 		Exchange:    domain.Exchange(req.Exchange),
 		Environment: domain.Environment(req.Environment),
 		Market:      domain.Market(req.Market),
@@ -47,7 +49,13 @@ func (r AdapterSymbolRulesReader) ReadSymbolRules(ctx context.Context, req Snaps
 		return nil, err
 	}
 	symbol := strings.ToUpper(strings.TrimSpace(req.Symbol))
-	rules, err := reader.ReadSymbolRules(ctx, adapter.SymbolRulesRequest{Symbols: []string{symbol}})
+	rules, err := reader.ReadSymbolRules(ctx, adapter.SymbolRulesRequest{
+		VenueID:     req.VenueID,
+		Exchange:    domain.Exchange(req.Exchange),
+		Environment: domain.Environment(req.Environment),
+		Market:      domain.Market(req.Market),
+		Symbols:     []string{symbol},
+	})
 	if err != nil {
 		return nil, err
 	}

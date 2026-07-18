@@ -69,7 +69,7 @@ func (r *testPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context, r
 	}
 	return adapter.PortfolioSnapshot{
 		UserID:           req.UserID,
-		PortfolioID:        req.PortfolioID,
+		PortfolioID:      req.PortfolioID,
 		VenueID:          req.VenueID,
 		Exchange:         domain.ExchangeBinance,
 		Environment:      info.Environment,
@@ -84,6 +84,6 @@ func (r *testPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context, r
 
 func newBinancePerpSnapshotRegistry(reader adapter.PortfolioSnapshotReader, env domain.Environment) *adapter.Registry {
 	registry := adapter.NewRegistry()
-	registry.Register(adapter.Route{Exchange: domain.ExchangeBinance, Environment: env, Market: domain.MarketPerpetualFutures}, testPortfolioSnapshotFactory{reader: reader})
+	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: env, Market: domain.MarketPerpetualFutures}, testPortfolioSnapshotFactory{reader: reader})
 	return registry
 }

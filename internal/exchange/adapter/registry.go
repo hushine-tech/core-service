@@ -1,18 +1,23 @@
 package adapter
 
+import (
+	"context"
+	"encoding/json"
+)
+
 type Registry struct {
-	factories map[Route]Factory
+	factories map[ImplementationRoute]Factory
 }
 
 func NewRegistry() *Registry {
 	return &Registry{
-		factories: make(map[Route]Factory),
+		factories: make(map[ImplementationRoute]Factory),
 	}
 }
 
-func (r *Registry) Register(route Route, factory Factory) {
+func (r *Registry) Register(route ImplementationRoute, factory Factory) {
 	if r.factories == nil {
-		r.factories = make(map[Route]Factory)
+		r.factories = make(map[ImplementationRoute]Factory)
 	}
 	r.factories[route] = factory
 }
@@ -21,7 +26,7 @@ func (r *Registry) factory(route Route) (Factory, error) {
 	if r == nil || r.factories == nil {
 		return nil, RouteUnsupported(route)
 	}
-	factory := r.factories[route]
+	factory := r.factories[route.Implementation()]
 	if factory == nil {
 		return nil, RouteUnsupported(route)
 	}
@@ -33,7 +38,32 @@ func (r *Registry) CredentialValidator(route Route) (CredentialValidator, error)
 	if err != nil {
 		return nil, err
 	}
-	return factory.CredentialValidator()
+	validator, err := factory.CredentialValidator()
+	if err != nil {
+		return nil, err
+	}
+	return boundCredentialValidator{route: route, validator: validator}, nil
+}
+
+type boundCredentialValidator struct {
+	route     Route
+	validator CredentialValidator
+}
+
+func (v boundCredentialValidator) ValidateCredential(ctx context.Context, raw json.RawMessage) (ParsedCredential, error) {
+	parsed, err := v.validator.ValidateCredential(ctx, raw)
+	if err != nil {
+		return ParsedCredential{}, err
+	}
+	if parsed.Exchange != 0 && parsed.Exchange != v.route.Exchange {
+		return ParsedCredential{}, RouteMismatch(v.route, "parsed credential exchange does not match bound route")
+	}
+	if parsed.Environment != 0 && parsed.Environment != v.route.Environment {
+		return ParsedCredential{}, RouteMismatch(v.route, "parsed credential environment does not match bound route")
+	}
+	parsed.Exchange = v.route.Exchange
+	parsed.Environment = v.route.Environment
+	return parsed, nil
 }
 
 func (r *Registry) PortfolioSnapshotReader(route Route) (PortfolioSnapshotReader, error) {
@@ -41,7 +71,35 @@ func (r *Registry) PortfolioSnapshotReader(route Route) (PortfolioSnapshotReader
 	if err != nil {
 		return nil, err
 	}
-	return factory.PortfolioSnapshotReader()
+	reader, err := factory.PortfolioSnapshotReader()
+	if err != nil {
+		return nil, err
+	}
+	return boundPortfolioSnapshotReader{route: route, reader: reader}, nil
+}
+
+type boundPortfolioSnapshotReader struct {
+	route  Route
+	reader PortfolioSnapshotReader
+}
+
+func (r boundPortfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req PortfolioSnapshotRequest) (PortfolioSnapshot, error) {
+	requestRoute := Route{
+		VenueID:     req.VenueID,
+		Exchange:    req.Exchange,
+		Environment: req.Environment,
+		Market:      req.Market,
+	}
+	if requestRoute != r.route {
+		return PortfolioSnapshot{}, RouteMismatch(requestRoute, "portfolio snapshot request does not match bound route")
+	}
+	if req.Credential.Exchange != 0 && req.Credential.Exchange != r.route.Exchange {
+		return PortfolioSnapshot{}, RouteMismatch(requestRoute, "credential exchange does not match bound route")
+	}
+	if req.Credential.Environment != 0 && req.Credential.Environment != r.route.Environment {
+		return PortfolioSnapshot{}, RouteMismatch(requestRoute, "credential environment does not match bound route")
+	}
+	return r.reader.ReadPortfolioSnapshot(ctx, req)
 }
 
 func (r *Registry) SymbolRulesReader(route Route) (SymbolRulesReader, error) {
@@ -49,7 +107,24 @@ func (r *Registry) SymbolRulesReader(route Route) (SymbolRulesReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return factory.SymbolRulesReader()
+	reader, err := factory.SymbolRulesReader()
+	if err != nil {
+		return nil, err
+	}
+	return boundSymbolRulesReader{route: route, reader: reader}, nil
+}
+
+type boundSymbolRulesReader struct {
+	route  Route
+	reader SymbolRulesReader
+}
+
+func (r boundSymbolRulesReader) ReadSymbolRules(ctx context.Context, req SymbolRulesRequest) (SymbolRules, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
+		return SymbolRules{}, err
+	}
+	return r.reader.ReadSymbolRules(ctx, req)
 }
 
 func (r *Registry) FuturesLeverageManager(route Route) (FuturesLeverageManager, error) {
@@ -61,7 +136,32 @@ func (r *Registry) FuturesLeverageManager(route Route) (FuturesLeverageManager, 
 	if !ok {
 		return nil, CapabilityUnsupported("futures_leverage_manager")
 	}
-	return leverageFactory.FuturesLeverageManager()
+	manager, err := leverageFactory.FuturesLeverageManager()
+	if err != nil {
+		return nil, err
+	}
+	return boundFuturesLeverageManager{route: route, manager: manager}, nil
+}
+
+type boundFuturesLeverageManager struct {
+	route   Route
+	manager FuturesLeverageManager
+}
+
+func (m boundFuturesLeverageManager) GetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(m.route, requestRoute, req.Credential); err != nil {
+		return FuturesLeverageState{}, err
+	}
+	return m.manager.GetFuturesLeverage(ctx, req)
+}
+
+func (m boundFuturesLeverageManager) SetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(m.route, requestRoute, req.Credential); err != nil {
+		return FuturesLeverageState{}, err
+	}
+	return m.manager.SetFuturesLeverage(ctx, req)
 }
 
 func (r *Registry) OrderExecutor(route Route) (OrderExecutor, error) {
@@ -69,7 +169,37 @@ func (r *Registry) OrderExecutor(route Route) (OrderExecutor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return factory.OrderExecutor()
+	executor, err := factory.OrderExecutor()
+	if err != nil {
+		return nil, err
+	}
+	return boundOrderExecutor{route: route, executor: executor}, nil
+}
+
+type boundOrderExecutor struct {
+	route    Route
+	executor OrderExecutor
+}
+
+func (r boundOrderExecutor) PlaceOrder(ctx context.Context, req OrderRequest) (OrderResult, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
+		return OrderResult{}, err
+	}
+	return r.executor.PlaceOrder(ctx, req)
+}
+
+func validateBoundRoute(bound, request Route, credential ParsedCredential) error {
+	if request != bound {
+		return RouteMismatch(request, "request does not match bound route")
+	}
+	if credential.Exchange != 0 && credential.Exchange != bound.Exchange {
+		return RouteMismatch(request, "credential exchange does not match bound route")
+	}
+	if credential.Environment != 0 && credential.Environment != bound.Environment {
+		return RouteMismatch(request, "credential environment does not match bound route")
+	}
+	return nil
 }
 
 func (r *Registry) OrderCapabilityProvider(route Route) (OrderCapabilityProvider, error) {
@@ -77,7 +207,31 @@ func (r *Registry) OrderCapabilityProvider(route Route) (OrderCapabilityProvider
 	if err != nil {
 		return nil, err
 	}
-	return factory.OrderCapabilityProvider()
+	provider, err := factory.OrderCapabilityProvider()
+	if err != nil {
+		return nil, err
+	}
+	return boundOrderCapabilityProvider{route: route, provider: provider}, nil
+}
+
+type boundOrderCapabilityProvider struct {
+	route    Route
+	provider OrderCapabilityProvider
+}
+
+func (p boundOrderCapabilityProvider) OrderCapability(ctx context.Context, credential ParsedCredential) (OrderCapability, error) {
+	if err := validateBoundRoute(p.route, p.route, credential); err != nil {
+		return OrderCapability{}, err
+	}
+	capability, err := p.provider.OrderCapability(ctx, credential)
+	if err != nil {
+		return OrderCapability{}, err
+	}
+	if capability.Market != 0 && capability.Market != p.route.Market {
+		return OrderCapability{}, RouteMismatch(p.route, "order capability market does not match bound route")
+	}
+	capability.Market = p.route.Market
+	return capability, nil
 }
 
 func (r *Registry) OrderStateReader(route Route) (OrderStateReader, error) {
@@ -85,7 +239,32 @@ func (r *Registry) OrderStateReader(route Route) (OrderStateReader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return factory.OrderStateReader()
+	reader, err := factory.OrderStateReader()
+	if err != nil {
+		return nil, err
+	}
+	return boundOrderStateReader{route: route, reader: reader}, nil
+}
+
+type boundOrderStateReader struct {
+	route  Route
+	reader OrderStateReader
+}
+
+func (r boundOrderStateReader) QueryOrder(ctx context.Context, req QueryOrderRequest) (OrderState, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
+		return OrderState{}, err
+	}
+	return r.reader.QueryOrder(ctx, req)
+}
+
+func (r boundOrderStateReader) QueryTrades(ctx context.Context, req QueryTradesRequest) ([]FillDelta, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
+		return nil, err
+	}
+	return r.reader.QueryTrades(ctx, req)
 }
 
 func (r *Registry) OrderCanceller(route Route) (OrderCanceller, error) {
@@ -93,7 +272,24 @@ func (r *Registry) OrderCanceller(route Route) (OrderCanceller, error) {
 	if err != nil {
 		return nil, err
 	}
-	return factory.OrderCanceller()
+	canceller, err := factory.OrderCanceller()
+	if err != nil {
+		return nil, err
+	}
+	return boundOrderCanceller{route: route, canceller: canceller}, nil
+}
+
+type boundOrderCanceller struct {
+	route     Route
+	canceller OrderCanceller
+}
+
+func (c boundOrderCanceller) CancelOrder(ctx context.Context, req CancelOrderRequest) (CancelOrderResult, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(c.route, requestRoute, req.Credential); err != nil {
+		return CancelOrderResult{}, err
+	}
+	return c.canceller.CancelOrder(ctx, req)
 }
 
 func (r *Registry) UserDataStream(route Route) (UserDataStream, error) {
@@ -105,5 +301,22 @@ func (r *Registry) UserDataStream(route Route) (UserDataStream, error) {
 	if !ok {
 		return nil, CapabilityUnsupported("user_data_stream")
 	}
-	return streamFactory.UserDataStream()
+	stream, err := streamFactory.UserDataStream()
+	if err != nil {
+		return nil, err
+	}
+	return boundUserDataStream{route: route, stream: stream}, nil
+}
+
+type boundUserDataStream struct {
+	route  Route
+	stream UserDataStream
+}
+
+func (s boundUserDataStream) Listen(ctx context.Context, req UserDataStreamRequest, handle func(context.Context, UserDataOrderEvent) error) error {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(s.route, requestRoute, req.Credential); err != nil {
+		return err
+	}
+	return s.stream.Listen(ctx, req, handle)
 }

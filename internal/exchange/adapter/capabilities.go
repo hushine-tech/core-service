@@ -162,6 +162,51 @@ type SymbolRule struct {
 	TickSize    float64
 }
 
+// SpotSymbolRule retains the exact Binance exchangeInfo contract. Numeric
+// limits remain decimal strings until the Spot risk layer applies them.
+type SpotSymbolRule struct {
+	Symbol              string
+	Status              string
+	BaseAsset           string
+	QuoteAsset          string
+	BaseAssetPrecision  int32
+	QuoteAssetPrecision int32
+	SpotTradingAllowed  bool
+	PermissionSets      [][]string
+	OrderTypes          []string
+	Filters             []SymbolFilter
+}
+
+type AssetFilter struct {
+	FilterType string
+	Asset      string
+	Limit      string
+}
+
+type AccountFilterSnapshot struct {
+	ExchangeFilters []SymbolFilter
+	SymbolFilters   []SymbolFilter
+	AssetFilters    []AssetFilter
+}
+
+type SpotSymbolRulesSnapshotRequest struct {
+	VenueID     int64
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	Credential  ParsedCredential
+	Symbols     []string
+	Endpoint    string
+}
+
+type SpotSymbolRulesSnapshot struct {
+	RulesBySymbol  map[string]SpotSymbolRule
+	AccountFilters AccountFilterSnapshot
+	ReadAt         time.Time
+	Endpoint       string
+	Environment    domain.Environment
+}
+
 type FuturesLeverageRequest struct {
 	UserID      int64
 	PortfolioID int64
@@ -345,6 +390,10 @@ type SymbolRulesReader interface {
 	ReadSymbolRules(ctx context.Context, req SymbolRulesRequest) (SymbolRules, error)
 }
 
+type SpotSymbolRulesSnapshotReader interface {
+	ReadSpotSymbolRulesSnapshot(ctx context.Context, req SpotSymbolRulesSnapshotRequest) (SpotSymbolRulesSnapshot, error)
+}
+
 type FuturesLeverageManager interface {
 	GetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error)
 	SetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error)
@@ -377,4 +426,8 @@ type UserDataStreamFactory interface {
 
 type FuturesLeverageManagerFactory interface {
 	FuturesLeverageManager() (FuturesLeverageManager, error)
+}
+
+type SpotSymbolRulesSnapshotReaderFactory interface {
+	SpotSymbolRulesSnapshotReader() (SpotSymbolRulesSnapshotReader, error)
 }

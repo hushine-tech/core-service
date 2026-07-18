@@ -18,9 +18,11 @@ const (
 
 type spotExInfo struct {
 	Symbols []struct {
-		Symbol     string `json:"symbol"`
-		Status     string `json:"status"`
-		QuoteAsset string `json:"quoteAsset"`
+		Symbol             string `json:"symbol"`
+		Status             string `json:"status"`
+		BaseAsset          string `json:"baseAsset"`
+		QuoteAsset         string `json:"quoteAsset"`
+		SpotTradingAllowed bool   `json:"isSpotTradingAllowed"`
 	} `json:"symbols"`
 }
 
@@ -29,31 +31,42 @@ type futExInfo struct {
 		Symbol       string `json:"symbol"`
 		Status       string `json:"status"`
 		ContractType string `json:"contractType"`
+		BaseAsset    string `json:"baseAsset"`
 		QuoteAsset   string `json:"quoteAsset"`
 	} `json:"symbols"`
 }
 
-func fetchSpotSymbolsHTTP(ctx context.Context, client *httpclient.Client) ([]string, error) {
+func fetchSpotEntriesHTTP(ctx context.Context, client *httpclient.Client) ([]Entry, error) {
 	body, err := httpGet(ctx, client, spotExchangeInfoURL)
 	if err != nil {
 		return nil, err
 	}
+	return parseSpotCatalogEntries(body)
+}
+
+func parseSpotCatalogEntries(body []byte) ([]Entry, error) {
 	var info spotExInfo
 	if err := json.Unmarshal(body, &info); err != nil {
 		return nil, fmt.Errorf("decode spot exchangeInfo: %w", err)
 	}
-	var out []string
+	var out []Entry
 	for _, s := range info.Symbols {
-		if s.Status != "TRADING" || s.QuoteAsset != "USDT" {
+		if s.Status != "TRADING" || s.QuoteAsset != "USDT" || !s.SpotTradingAllowed {
 			continue
 		}
-		out = append(out, s.Symbol)
+		out = append(out, Entry{
+			Symbol:             s.Symbol,
+			BaseAsset:          s.BaseAsset,
+			QuoteAsset:         s.QuoteAsset,
+			Status:             s.Status,
+			SpotTradingAllowed: s.SpotTradingAllowed,
+		})
 	}
-	sort.Strings(out)
-	return dedupSorted(out), nil
+	sort.Slice(out, func(i, j int) bool { return out[i].Symbol < out[j].Symbol })
+	return dedupSortedEntries(out), nil
 }
 
-func fetchFuturesSymbolsHTTP(ctx context.Context, client *httpclient.Client) ([]string, error) {
+func fetchFuturesEntriesHTTP(ctx context.Context, client *httpclient.Client) ([]Entry, error) {
 	body, err := httpGet(ctx, client, futExchangeInfoURL)
 	if err != nil {
 		return nil, err
@@ -62,15 +75,20 @@ func fetchFuturesSymbolsHTTP(ctx context.Context, client *httpclient.Client) ([]
 	if err := json.Unmarshal(body, &info); err != nil {
 		return nil, fmt.Errorf("decode futures exchangeInfo: %w", err)
 	}
-	var out []string
+	var out []Entry
 	for _, s := range info.Symbols {
 		if s.Status != "TRADING" || s.QuoteAsset != "USDT" || s.ContractType != "PERPETUAL" {
 			continue
 		}
-		out = append(out, s.Symbol)
+		out = append(out, Entry{
+			Symbol:     s.Symbol,
+			BaseAsset:  s.BaseAsset,
+			QuoteAsset: s.QuoteAsset,
+			Status:     s.Status,
+		})
 	}
-	sort.Strings(out)
-	return dedupSorted(out), nil
+	sort.Slice(out, func(i, j int) bool { return out[i].Symbol < out[j].Symbol })
+	return dedupSortedEntries(out), nil
 }
 
 func httpGet(ctx context.Context, client *httpclient.Client, url string) ([]byte, error) {
@@ -89,13 +107,13 @@ func httpGet(ctx context.Context, client *httpclient.Client, url string) ([]byte
 	return io.ReadAll(resp.Body)
 }
 
-func dedupSorted(in []string) []string {
+func dedupSortedEntries(in []Entry) []Entry {
 	if len(in) == 0 {
 		return in
 	}
 	out := in[:1]
 	for i := 1; i < len(in); i++ {
-		if in[i] != out[len(out)-1] {
+		if in[i].Symbol != out[len(out)-1].Symbol {
 			out = append(out, in[i])
 		}
 	}

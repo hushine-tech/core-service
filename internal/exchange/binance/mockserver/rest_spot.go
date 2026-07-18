@@ -1,17 +1,73 @@
 package mockserver
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 )
 
 func (s *Server) registerSpotRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/api/v3/exchangeInfo", s.handleSpotExchangeInfo)
 	mux.HandleFunc("/api/v3/order", s.handleSpotOrder)
 	mux.HandleFunc("/api/v3/myTrades", s.handleSpotMyTrades)
 	mux.HandleFunc("/api/v3/userDataStream", s.handleSpotUserDataStream)
 	mux.HandleFunc("/api/v3/account", s.handleSpotAccount)
 	mux.HandleFunc("/api/v3/ticker/price", s.handleSpotTickerPrice)
+}
+
+func (s *Server) handleSpotExchangeInfo(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		unsupportedMethod(w, r.Method)
+		return
+	}
+	params := r.URL.Query()
+	s.recordRequest(r, params)
+
+	wanted := make(map[string]struct{})
+	if raw := strings.TrimSpace(params.Get("symbols")); raw != "" {
+		var symbols []string
+		if err := json.Unmarshal([]byte(raw), &symbols); err != nil || len(symbols) == 0 {
+			writeBinanceError(w, http.StatusBadRequest, -1100, "Illegal characters found in parameter 'symbols'.")
+			return
+		}
+		for _, symbol := range symbols {
+			symbol = strings.ToUpper(strings.TrimSpace(symbol))
+			if symbol == "" {
+				writeBinanceError(w, http.StatusBadRequest, -1100, "Illegal characters found in parameter 'symbols'.")
+				return
+			}
+			wanted[symbol] = struct{}{}
+		}
+	} else if symbol := strings.ToUpper(strings.TrimSpace(params.Get("symbol"))); symbol != "" {
+		wanted[symbol] = struct{}{}
+	}
+
+	s.mu.Lock()
+	fixtures := append([]SpotSymbolFixture(nil), s.config.SpotSymbols...)
+	s.mu.Unlock()
+	symbols := make([]SpotSymbolFixture, 0, len(fixtures))
+	for _, fixture := range fixtures {
+		if len(wanted) > 0 {
+			if _, ok := wanted[strings.ToUpper(fixture.Symbol)]; !ok {
+				continue
+			}
+		}
+		if fixture.Permissions == nil {
+			fixture.Permissions = []string{}
+		}
+		symbols = append(symbols, fixture)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"timezone":        "UTC",
+		"serverTime":      time.Now().UnixMilli(),
+		"exchangeFilters": []any{},
+		"symbolFilters":   []any{},
+		"assetFilters":    []any{},
+		"symbols":         symbols,
+	})
 }
 
 func (s *Server) handleSpotOrder(w http.ResponseWriter, r *http.Request) {

@@ -19,6 +19,52 @@ type SpotBalanceFixture struct {
 	Locked string
 }
 
+// SpotSymbolFixture mirrors the public Binance GET /api/v3/exchangeInfo
+// symbol object. Exact decimal strings are deliberately not converted to
+// floats so risk tests observe the same contract as Binance clients.
+type SpotSymbolFixture struct {
+	Symbol              string                    `json:"symbol"`
+	Status              string                    `json:"status"`
+	BaseAsset           string                    `json:"baseAsset"`
+	BaseAssetPrecision  int32                     `json:"baseAssetPrecision"`
+	QuoteAsset          string                    `json:"quoteAsset"`
+	QuoteAssetPrecision int32                     `json:"quoteAssetPrecision"`
+	OrderTypes          []string                  `json:"orderTypes"`
+	SpotTradingAllowed  bool                      `json:"isSpotTradingAllowed"`
+	Permissions         []string                  `json:"permissions"`
+	PermissionSets      [][]string                `json:"permissionSets"`
+	Filters             []SpotSymbolFilterFixture `json:"filters"`
+}
+
+type SpotSymbolFilterFixture struct {
+	FilterType          string `json:"filterType"`
+	MinPrice            string `json:"minPrice,omitempty"`
+	MaxPrice            string `json:"maxPrice,omitempty"`
+	TickSize            string `json:"tickSize,omitempty"`
+	MinQty              string `json:"minQty,omitempty"`
+	MaxQty              string `json:"maxQty,omitempty"`
+	StepSize            string `json:"stepSize,omitempty"`
+	MinNotional         string `json:"minNotional,omitempty"`
+	MaxNotional         string `json:"maxNotional,omitempty"`
+	MultiplierUp        string `json:"multiplierUp,omitempty"`
+	MultiplierDown      string `json:"multiplierDown,omitempty"`
+	BidMultiplierUp     string `json:"bidMultiplierUp,omitempty"`
+	BidMultiplierDown   string `json:"bidMultiplierDown,omitempty"`
+	AskMultiplierUp     string `json:"askMultiplierUp,omitempty"`
+	AskMultiplierDown   string `json:"askMultiplierDown,omitempty"`
+	ApplyToMarket       bool   `json:"applyToMarket,omitempty"`
+	ApplyMinToMarket    bool   `json:"applyMinToMarket,omitempty"`
+	ApplyMaxToMarket    bool   `json:"applyMaxToMarket,omitempty"`
+	AvgPriceMins        int32  `json:"avgPriceMins,omitempty"`
+	Limit               int64  `json:"limit,omitempty"`
+	MaxPosition         string `json:"maxPosition,omitempty"`
+	MaxNumOrders        int64  `json:"maxNumOrders,omitempty"`
+	MaxNumAlgoOrders    int64  `json:"maxNumAlgoOrders,omitempty"`
+	MaxNumIcebergOrders int64  `json:"maxNumIcebergOrders,omitempty"`
+	MaxNumOrderAmends   int64  `json:"maxNumOrderAmends,omitempty"`
+	MaxNumOrderLists    int64  `json:"maxNumOrderLists,omitempty"`
+}
+
 func FuturesOrderTradeUpdate(event BinanceOrderEvent) []byte {
 	payload := map[string]any{
 		"e": "ORDER_TRADE_UPDATE",

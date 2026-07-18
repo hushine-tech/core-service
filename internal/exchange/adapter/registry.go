@@ -114,6 +114,42 @@ func (r *Registry) SymbolRulesReader(route Route) (SymbolRulesReader, error) {
 	return boundSymbolRulesReader{route: route, reader: reader}, nil
 }
 
+func (r *Registry) SpotSymbolRulesSnapshotReader(route Route) (SpotSymbolRulesSnapshotReader, error) {
+	factory, err := r.factory(route)
+	if err != nil {
+		return nil, err
+	}
+	spotFactory, ok := factory.(SpotSymbolRulesSnapshotReaderFactory)
+	if !ok {
+		return nil, CapabilityUnsupported("spot_symbol_rules_snapshot_reader")
+	}
+	reader, err := spotFactory.SpotSymbolRulesSnapshotReader()
+	if err != nil {
+		return nil, err
+	}
+	return boundSpotSymbolRulesSnapshotReader{route: route, reader: reader}, nil
+}
+
+type boundSpotSymbolRulesSnapshotReader struct {
+	route  Route
+	reader SpotSymbolRulesSnapshotReader
+}
+
+func (r boundSpotSymbolRulesSnapshotReader) ReadSpotSymbolRulesSnapshot(ctx context.Context, req SpotSymbolRulesSnapshotRequest) (SpotSymbolRulesSnapshot, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
+		return SpotSymbolRulesSnapshot{}, err
+	}
+	snapshot, err := r.reader.ReadSpotSymbolRulesSnapshot(ctx, req)
+	if err != nil {
+		return SpotSymbolRulesSnapshot{}, err
+	}
+	if snapshot.Environment != r.route.Environment {
+		return SpotSymbolRulesSnapshot{}, RouteMismatch(requestRoute, "Spot metadata environment does not match bound route")
+	}
+	return snapshot, nil
+}
+
 type boundSymbolRulesReader struct {
 	route  Route
 	reader SymbolRulesReader

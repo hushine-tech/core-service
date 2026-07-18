@@ -14,6 +14,7 @@ type testFactory struct {
 	credentialValidator     CredentialValidator
 	portfolioSnapshotReader PortfolioSnapshotReader
 	symbolRulesReader       SymbolRulesReader
+	spotRulesSnapshotReader SpotSymbolRulesSnapshotReader
 	futuresLeverageManager  FuturesLeverageManager
 	orderExecutor           OrderExecutor
 	orderCapabilityProvider OrderCapabilityProvider
@@ -108,6 +109,70 @@ func (f testFactory) SymbolRulesReader() (SymbolRulesReader, error) {
 		return nil, CapabilityUnsupported("symbol_rules_reader")
 	}
 	return f.symbolRulesReader, nil
+}
+
+func (f testFactory) SpotSymbolRulesSnapshotReader() (SpotSymbolRulesSnapshotReader, error) {
+	if f.spotRulesSnapshotReader == nil {
+		return nil, CapabilityUnsupported("spot_symbol_rules_snapshot_reader")
+	}
+	return f.spotRulesSnapshotReader, nil
+}
+
+type routeRecordingSpotRulesReader struct {
+	calls            int
+	forceEnvironment bool
+	environment      domain.Environment
+}
+
+func (r *routeRecordingSpotRulesReader) ReadSpotSymbolRulesSnapshot(_ context.Context, req SpotSymbolRulesSnapshotRequest) (SpotSymbolRulesSnapshot, error) {
+	r.calls++
+	environment := req.Environment
+	if r.forceEnvironment {
+		environment = r.environment
+	}
+	return SpotSymbolRulesSnapshot{Environment: environment}, nil
+}
+
+func TestRegistryBindsSpotMetadataSnapshotReaderToVenueRoute(t *testing.T) {
+	implementation := ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	upstream := &routeRecordingSpotRulesReader{}
+	registry := NewRegistry()
+	registry.Register(implementation, testFactory{spotRulesSnapshotReader: upstream})
+	bound := implementation.Bind(101)
+	reader, err := registry.SpotSymbolRulesSnapshotReader(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = reader.ReadSpotSymbolRulesSnapshot(context.Background(), SpotSymbolRulesSnapshotRequest{
+		VenueID: 202, Exchange: bound.Exchange, Environment: bound.Environment, Market: bound.Market, Symbols: []string{"BTCUSDT"},
+	})
+	if !errors.Is(err, ErrRouteMismatch) || upstream.calls != 0 {
+		t.Fatalf("route mismatch err=%v calls=%d", err, upstream.calls)
+	}
+	_, err = reader.ReadSpotSymbolRulesSnapshot(context.Background(), SpotSymbolRulesSnapshotRequest{
+		VenueID: 101, Exchange: bound.Exchange, Environment: bound.Environment, Market: bound.Market, Symbols: []string{"BTCUSDT"},
+	})
+	if err != nil || upstream.calls != 1 {
+		t.Fatalf("bound call err=%v calls=%d", err, upstream.calls)
+	}
+}
+
+func TestRegistryRejectsSpotMetadataSnapshotFromDifferentEnvironment(t *testing.T) {
+	implementation := ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	upstream := &routeRecordingSpotRulesReader{forceEnvironment: true, environment: domain.EnvironmentBacktest}
+	registry := NewRegistry()
+	registry.Register(implementation, testFactory{spotRulesSnapshotReader: upstream})
+	bound := implementation.Bind(101)
+	reader, err := registry.SpotSymbolRulesSnapshotReader(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = reader.ReadSpotSymbolRulesSnapshot(context.Background(), SpotSymbolRulesSnapshotRequest{
+		VenueID: 101, Exchange: bound.Exchange, Environment: bound.Environment, Market: bound.Market, Symbols: []string{"BTCUSDT"},
+	})
+	if !errors.Is(err, ErrRouteMismatch) {
+		t.Fatalf("snapshot environment mismatch err = %v", err)
+	}
 }
 
 type routeRecordingOrderExecutor struct {

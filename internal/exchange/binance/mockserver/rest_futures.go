@@ -125,6 +125,7 @@ func (s *Server) handleFuturesExchangeInfo(w http.ResponseWriter, r *http.Reques
 		unsupportedMethod(w, r.Method)
 		return
 	}
+	s.recordRequest(r, r.URL.Query())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"symbols": []map[string]any{
 			mockExchangeInfoSymbol("ETHUSDT"),

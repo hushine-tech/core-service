@@ -365,6 +365,66 @@ func TestBinanceSpotFactoryReadsOfficialMockAccountOnly(t *testing.T) {
 	}
 }
 
+func TestSpotExchangeInfoFactoryUsesOfficialEndpointAndSharedCache(t *testing.T) {
+	mock := mockserver.New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+	route := adapter.Route{
+		VenueID: 3, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+	}
+	factory := NewFactoryWithEndpoints(route, logger.Instance(), Endpoints{RESTBaseURL: server.URL})
+	reader, err := factory.SpotSymbolRulesSnapshotReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		snapshot, readErr := reader.ReadSpotSymbolRulesSnapshot(context.Background(), adapter.SpotSymbolRulesSnapshotRequest{
+			VenueID: route.VenueID, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+			Symbols: []string{"BTCUSDT", "ETHUSDT"},
+		})
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if len(snapshot.RulesBySymbol) != 2 || snapshot.RulesBySymbol["BTCUSDT"].BaseAsset != "BTC" {
+			t.Fatalf("snapshot = %#v", snapshot)
+		}
+	}
+	if mock.Count("GET", "/api/v3/exchangeInfo") != 1 || mock.Count("GET", "/fapi/v1/exchangeInfo") != 0 {
+		t.Fatalf("Spot exchangeInfo calls api=%d fapi=%d", mock.Count("GET", "/api/v3/exchangeInfo"), mock.Count("GET", "/fapi/v1/exchangeInfo"))
+	}
+}
+
+func TestFuturesExchangeInfoAndRiskControl(t *testing.T) {
+	mock := mockserver.New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+	route := adapter.Route{
+		VenueID: 4, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+	}
+	factory := NewFactoryWithEndpoints(route, logger.Instance(), Endpoints{RESTBaseURL: server.URL})
+	reader, err := factory.SymbolRulesReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := reader.ReadSymbolRules(context.Background(), adapter.SymbolRulesRequest{
+		VenueID: route.VenueID, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+		Symbols: []string{"BTCUSDT"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules.Symbols) != 1 {
+		t.Fatalf("rules = %#v", rules.Symbols)
+	}
+	rule := rules.Symbols[0]
+	if rule.Symbol != "BTCUSDT" || rule.MinQty != 0.001 || rule.StepSize != 0.001 || rule.MinNotional != 5 || rule.TickSize != 0.01 {
+		t.Fatalf("Futures rule = %#v", rule)
+	}
+	if mock.Count("GET", "/fapi/v1/exchangeInfo") != 1 || mock.Count("GET", "/api/v3/exchangeInfo") != 0 {
+		t.Fatalf("Futures exchangeInfo calls fapi=%d api=%d", mock.Count("GET", "/fapi/v1/exchangeInfo"), mock.Count("GET", "/api/v3/exchangeInfo"))
+	}
+}
+
 func waitForSubscribers(t *testing.T, mock *mockserver.Server, want int) {
 	t.Helper()
 	deadline := time.Now().Add(time.Second)

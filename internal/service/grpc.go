@@ -658,11 +658,23 @@ func (s *PortfolioGRPCService) ListSymbols(ctx context.Context, req *portfoliov1
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
-	syms, stale, err := s.symbols.List(ctx, market, req.GetQuery(), int(req.GetLimit()))
+	entries, stale, err := s.symbols.ListEntries(ctx, market, req.GetQuery(), int(req.GetLimit()))
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "symbol list: %v", err)
 	}
-	return &portfoliov1.ListSymbolsResponse{Symbols: syms, Stale: stale}, nil
+	syms := make([]string, 0, len(entries))
+	protoEntries := make([]*portfoliov1.SymbolCatalogEntry, 0, len(entries))
+	for _, entry := range entries {
+		syms = append(syms, entry.Symbol)
+		protoEntries = append(protoEntries, &portfoliov1.SymbolCatalogEntry{
+			Symbol:             entry.Symbol,
+			BaseAsset:          entry.BaseAsset,
+			QuoteAsset:         entry.QuoteAsset,
+			Status:             entry.Status,
+			SpotTradingAllowed: entry.SpotTradingAllowed,
+		})
+	}
+	return &portfoliov1.ListSymbolsResponse{Symbols: syms, Stale: stale, Entries: protoEntries}, nil
 }
 
 // CreatePortfolio persists a new portfolio and returns the auto-assigned BIGINT ID.

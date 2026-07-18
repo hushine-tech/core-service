@@ -13,9 +13,10 @@ import (
 )
 
 type Factory struct {
-	route     adapter.Route
-	logger    log.Logger
-	endpoints Endpoints
+	route        adapter.Route
+	logger       log.Logger
+	endpoints    Endpoints
+	spotMetadata adapter.SpotSymbolRulesSnapshotReader
 }
 
 func NewFactory(route adapter.Route, logger log.Logger) *Factory {
@@ -30,7 +31,11 @@ func NewFactoryWithEndpoints(route adapter.Route, logger log.Logger, endpoints E
 	if endpoints.WSBaseURL == "" {
 		endpoints.WSBaseURL = defaults.WSBaseURL
 	}
-	return &Factory{route: route, logger: logger, endpoints: endpoints}
+	factory := &Factory{route: route, logger: logger, endpoints: endpoints}
+	if route.Market == domain.MarketSpot && route.Environment != domain.EnvironmentBacktest {
+		factory.spotMetadata = newSpotMetadataReader(endpoints.RESTBaseURL, route.Environment, &http.Client{Timeout: 10 * time.Second}, time.Now)
+	}
+	return factory
 }
 
 func NewBacktestFactory(route adapter.Route) *Factory {
@@ -88,6 +93,19 @@ func (f *Factory) SymbolRulesReader() (adapter.SymbolRulesReader, error) {
 		return backtestSymbolRulesReader{}, nil
 	}
 	return symbolRulesReader{baseURL: f.futuresBaseURL()}, nil
+}
+
+func (f *Factory) SpotSymbolRulesSnapshotReader() (adapter.SpotSymbolRulesSnapshotReader, error) {
+	if f.route.Market != domain.MarketSpot {
+		return nil, adapter.CapabilityUnsupported("spot_symbol_rules_snapshot_reader")
+	}
+	if f.route.Environment == domain.EnvironmentBacktest {
+		return backtestSpotMetadataReader{route: f.route}, nil
+	}
+	if f.spotMetadata == nil {
+		return nil, adapter.CapabilityUnsupported("spot_symbol_rules_snapshot_reader")
+	}
+	return f.spotMetadata, nil
 }
 
 func (f *Factory) FuturesLeverageManager() (adapter.FuturesLeverageManager, error) {

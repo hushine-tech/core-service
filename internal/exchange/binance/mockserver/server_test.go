@@ -209,6 +209,106 @@ func TestMockServerFuturesExchangeInfoSupportsRiskGateSymbolRules(t *testing.T) 
 	}
 }
 
+func TestMockServerSpotExchangeInfoUsesOfficialShapeAndRequestedSymbols(t *testing.T) {
+	mock := New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	resp, err := server.Client().Get(server.URL + `/api/v3/exchangeInfo?symbols=%5B%22BTCUSDT%22%5D`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+
+	var payload struct {
+		ExchangeFilters []any `json:"exchangeFilters"`
+		Symbols         []struct {
+			Symbol             string     `json:"symbol"`
+			BaseAsset          string     `json:"baseAsset"`
+			QuoteAsset         string     `json:"quoteAsset"`
+			Status             string     `json:"status"`
+			SpotTradingAllowed bool       `json:"isSpotTradingAllowed"`
+			Permissions        []string   `json:"permissions"`
+			PermissionSets     [][]string `json:"permissionSets"`
+			Filters            []struct {
+				FilterType string `json:"filterType"`
+				StepSize   string `json:"stepSize"`
+			} `json:"filters"`
+		} `json:"symbols"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Symbols) != 1 {
+		t.Fatalf("symbols = %#v, want only requested symbol", payload.Symbols)
+	}
+	symbol := payload.Symbols[0]
+	if symbol.Symbol != "BTCUSDT" || symbol.BaseAsset != "BTC" || symbol.QuoteAsset != "USDT" || symbol.Status != "TRADING" || !symbol.SpotTradingAllowed {
+		t.Fatalf("symbol identity = %#v", symbol)
+	}
+	if len(symbol.Permissions) != 0 || len(symbol.PermissionSets) == 0 || len(symbol.PermissionSets[0]) == 0 || symbol.PermissionSets[0][0] != "SPOT" {
+		t.Fatalf("permissions = %#v legacy=%#v", symbol.PermissionSets, symbol.Permissions)
+	}
+	hasLotSize := false
+	for _, filter := range symbol.Filters {
+		if filter.FilterType == "LOT_SIZE" && filter.StepSize == "0.00001000" {
+			hasLotSize = true
+		}
+	}
+	if !hasLotSize {
+		t.Fatalf("LOT_SIZE missing from %#v", symbol.Filters)
+	}
+	if mock.Count(http.MethodGet, "/api/v3/exchangeInfo") != 1 {
+		t.Fatalf("request count = %d, want 1", mock.Count(http.MethodGet, "/api/v3/exchangeInfo"))
+	}
+}
+
+func TestMockServerSpotExchangeInfoPreservesExactConfigurableFilters(t *testing.T) {
+	mock := NewWithConfig(Config{SpotSymbols: []SpotSymbolFixture{{
+		Symbol: "BTCUSDT", Status: "TRADING", BaseAsset: "BTC", BaseAssetPrecision: 8,
+		QuoteAsset: "USDT", QuoteAssetPrecision: 8, OrderTypes: []string{"MARKET", "LIMIT"},
+		SpotTradingAllowed: true, Permissions: []string{}, PermissionSets: [][]string{{"SPOT", "MARGIN"}},
+		Filters: []SpotSymbolFilterFixture{{
+			FilterType: "PERCENT_PRICE_BY_SIDE", BidMultiplierUp: "1.20000000", BidMultiplierDown: "0.20000000",
+			AskMultiplierUp: "5.00000000", AskMultiplierDown: "0.80000000", AvgPriceMins: 5,
+		}, {
+			FilterType: "ICEBERG_PARTS", Limit: 10,
+		}},
+	}}})
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	resp, err := server.Client().Get(server.URL + `/api/v3/exchangeInfo?symbols=%5B%22BTCUSDT%22%5D`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		Symbols []struct {
+			Filters []struct {
+				FilterType        string `json:"filterType"`
+				BidMultiplierUp   string `json:"bidMultiplierUp"`
+				AskMultiplierDown string `json:"askMultiplierDown"`
+				Limit             int64  `json:"limit"`
+			} `json:"filters"`
+		} `json:"symbols"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Symbols) != 1 || len(payload.Symbols[0].Filters) != 2 {
+		t.Fatalf("payload = %#v", payload)
+	}
+	percent := payload.Symbols[0].Filters[0]
+	iceberg := payload.Symbols[0].Filters[1]
+	if percent.BidMultiplierUp != "1.20000000" || percent.AskMultiplierDown != "0.80000000" || iceberg.Limit != 10 {
+		t.Fatalf("filters = %#v", payload.Symbols[0].Filters)
+	}
+}
+
 func TestMockServerFuturesLeveragePreflightEndpoints(t *testing.T) {
 	mock := New()
 	server := mock.StartHTTP(t)

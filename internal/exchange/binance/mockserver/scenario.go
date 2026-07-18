@@ -25,6 +25,7 @@ type Config struct {
 	Scene9Delay      time.Duration
 	PartialFillRatio float64
 	SpotAccount      SpotAccountFixture
+	SpotSymbols      []SpotSymbolFixture
 }
 
 func normalizeConfig(cfg Config) Config {
@@ -44,7 +45,41 @@ func normalizeConfig(cfg Config) Config {
 	if cfg.SpotAccount.Permissions == nil {
 		cfg.SpotAccount.Permissions = []string{"SPOT"}
 	}
+	if cfg.SpotSymbols == nil {
+		cfg.SpotSymbols = defaultSpotSymbolFixtures()
+	}
 	return cfg
+}
+
+func defaultSpotSymbolFixtures() []SpotSymbolFixture {
+	return []SpotSymbolFixture{
+		defaultSpotSymbolFixture("BTCUSDT", "BTC"),
+		defaultSpotSymbolFixture("ETHUSDT", "ETH"),
+		defaultSpotSymbolFixture("ZECUSDT", "ZEC"),
+	}
+}
+
+func defaultSpotSymbolFixture(symbol, baseAsset string) SpotSymbolFixture {
+	return SpotSymbolFixture{
+		Symbol:              symbol,
+		Status:              "TRADING",
+		BaseAsset:           baseAsset,
+		BaseAssetPrecision:  8,
+		QuoteAsset:          "USDT",
+		QuoteAssetPrecision: 8,
+		OrderTypes:          []string{"LIMIT", "MARKET"},
+		SpotTradingAllowed:  true,
+		Permissions:         []string{},
+		PermissionSets:      [][]string{{"SPOT"}},
+		Filters: []SpotSymbolFilterFixture{
+			{FilterType: "PRICE_FILTER", MinPrice: "0.01000000", MaxPrice: "1000000.00000000", TickSize: "0.01000000"},
+			{FilterType: "LOT_SIZE", MinQty: "0.00001000", MaxQty: "9000.00000000", StepSize: "0.00001000"},
+			{FilterType: "MARKET_LOT_SIZE", MinQty: "0.00000000", MaxQty: "1000.00000000", StepSize: "0.00000000"},
+			{FilterType: "NOTIONAL", MinNotional: "5.00000000", MaxNotional: "9000000.00000000", ApplyMinToMarket: true, AvgPriceMins: 5},
+			{FilterType: "MAX_POSITION", MaxPosition: "100.00000000"},
+			{FilterType: "MAX_NUM_ORDERS", MaxNumOrders: 200},
+		},
+	}
 }
 
 func sceneName(scene SceneMode) string {

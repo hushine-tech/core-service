@@ -81,7 +81,10 @@ func (r spotAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapte
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, fmt.Sprintf("asset %s has invalid locked balance", assetCode))
 		}
-		if freeRat.Sign() == 0 && lockedRat.Sign() == 0 {
+		// Keep USDT as the canonical quote-asset anchor even when the account is
+		// empty. Dropping every zero balance makes a valid, fully-closed account
+		// indistinguishable from a malformed response to reconciliation.
+		if freeRat.Sign() == 0 && lockedRat.Sign() == 0 && assetCode != "USDT" {
 			continue
 		}
 		walletRat := new(big.Rat).Add(freeRat, lockedRat)

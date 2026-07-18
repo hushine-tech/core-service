@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -80,6 +81,7 @@ type spotTradeResponse struct {
 	OrderID         int64  `json:"orderId"`
 	Price           string `json:"price"`
 	Qty             string `json:"qty"`
+	QuoteQty        string `json:"quoteQty"`
 	Commission      string `json:"commission"`
 	CommissionAsset string `json:"commissionAsset"`
 	Time            int64  `json:"time"`
@@ -152,34 +154,54 @@ func (r spotOrderStateReader) QueryTrades(ctx context.Context, req adapter.Query
 	}
 	out := make([]adapter.FillDelta, 0, len(trades))
 	for _, trade := range trades {
-		if trade.ID <= 0 {
+		if trade.ID < 0 {
 			return nil, fmt.Errorf("invalid spot trade id")
 		}
-		qty, err := parseStrictPositiveFloat(trade.Qty, "spot trade qty")
+		qtyDecimal, qty, qtyRat, err := parseExactBinanceDecimal(trade.Qty, "spot trade qty", true)
 		if err != nil {
 			return nil, err
 		}
-		price, err := parseStrictPositiveFloat(trade.Price, "spot trade price")
+		priceDecimal, price, priceRat, err := parseExactBinanceDecimal(trade.Price, "spot trade price", true)
 		if err != nil {
 			return nil, err
 		}
-		fee, err := parseStrictNonNegativeFloat(trade.Commission, "spot trade commission")
+		feeDecimal, fee, _, err := parseExactBinanceDecimal(trade.Commission, "spot trade commission", false)
 		if err != nil {
 			return nil, err
+		}
+		derivedQuoteRat := new(big.Rat).Mul(qtyRat, priceRat)
+		quoteQtyDecimal, quoteQty, err := exactDecimalFromRat(derivedQuoteRat, "spot trade quote_qty")
+		if err != nil {
+			return nil, err
+		}
+		if trade.QuoteQty != "" {
+			var quoteQtyRat *big.Rat
+			quoteQtyDecimal, quoteQty, quoteQtyRat, err = parseExactBinanceDecimal(trade.QuoteQty, "spot trade quote_qty", false)
+			if err != nil {
+				return nil, err
+			}
+			if quoteQtyRat.Cmp(derivedQuoteRat) != 0 {
+				return nil, fmt.Errorf("inconsistent spot trade quote_qty: quote_qty=%s derived=%s", quoteQtyDecimal, exactDecimalText(derivedQuoteRat))
+			}
 		}
 		tradeTime := time.Now().UTC()
 		if trade.Time > 0 {
 			tradeTime = time.UnixMilli(trade.Time).UTC()
 		}
 		out = append(out, adapter.FillDelta{
-			ExchangeTradeID: strconv.FormatInt(trade.ID, 10),
-			ExchangeOrderID: orderID,
-			Symbol:          symbol,
-			Qty:             qty,
-			FillPrice:       price,
-			Fee:             fee,
-			FeeAsset:        trade.CommissionAsset,
-			TradeTime:       tradeTime,
+			ExchangeTradeID:  strconv.FormatInt(trade.ID, 10),
+			ExchangeOrderID:  orderID,
+			Symbol:           symbol,
+			Qty:              qty,
+			QtyDecimal:       qtyDecimal,
+			FillPrice:        price,
+			FillPriceDecimal: priceDecimal,
+			Fee:              fee,
+			FeeDecimal:       feeDecimal,
+			QuoteQty:         quoteQty,
+			QuoteQtyDecimal:  quoteQtyDecimal,
+			FeeAsset:         strings.ToUpper(strings.TrimSpace(trade.CommissionAsset)),
+			TradeTime:        tradeTime,
 		})
 	}
 	return out, nil
@@ -191,19 +213,35 @@ func (r spotOrderStateReader) signedRequest(ctx context.Context, method, path st
 }
 
 func spotOrderStateFromResponse(raw spotOrderResponse, fallbackSymbol string) (adapter.OrderState, error) {
-	origQty, err := parseStrictPositiveFloat(raw.OrigQty, "spot order orig_qty")
+	origQtyDecimal, origQty, origQtyRat, err := parseExactBinanceDecimal(raw.OrigQty, "spot order orig_qty", true)
 	if err != nil {
 		return adapter.OrderState{}, err
 	}
-	executedQty, err := parseStrictNonNegativeFloat(raw.ExecutedQty, "spot order executed_qty")
+	executedQtyDecimal, executedQty, executedQtyRat, err := parseExactBinanceDecimal(raw.ExecutedQty, "spot order executed_qty", false)
 	if err != nil {
 		return adapter.OrderState{}, err
 	}
-	remainingQty := origQty - executedQty
-	if remainingQty < 0 {
-		remainingQty = 0
+	remainingQtyDecimal, remainingQty, err := exactDecimalSubtract(origQtyRat, executedQtyRat, "spot order remaining_qty")
+	if err != nil {
+		return adapter.OrderState{}, err
 	}
-	avgPrice := spotAveragePrice(raw, executedQty, 0, 0)
+	priceDecimal, price, priceRat, err := parseExactBinanceDecimal(spotDecimalSource(raw.Price, "0", 0), "spot order price", false)
+	if err != nil {
+		return adapter.OrderState{}, err
+	}
+	var priceDecimalPointer *string
+	if priceRat.Sign() > 0 {
+		priceDecimalPointer = stringPointer(priceDecimal)
+	}
+	cumulativeQuoteQtyDecimal, _, cumulativeQuoteQtyRat, err := parseExactBinanceDecimal(
+		spotDecimalSource(raw.CummulativeQuoteQty, "0", 0),
+		"spot order cumulative_quote_qty",
+		false,
+	)
+	if err != nil {
+		return adapter.OrderState{}, err
+	}
+	avgPriceDecimal, avgPrice := spotAveragePriceExact(adapter.OrderRequest{}, priceRat, cumulativeQuoteQtyRat, executedQtyRat, nil, nil)
 	exchangeOrderID := ""
 	if raw.OrderID != 0 {
 		exchangeOrderID = strconv.FormatInt(raw.OrderID, 10)
@@ -215,15 +253,22 @@ func spotOrderStateFromResponse(raw spotOrderResponse, fallbackSymbol string) (a
 		updatedAt = time.UnixMilli(raw.Time).UTC()
 	}
 	return adapter.OrderState{
-		ExchangeOrderID: exchangeOrderID,
-		ClientOrderID:   raw.ClientOrderID,
-		Symbol:          firstNonEmpty(raw.Symbol, fallbackSymbol),
-		Status:          strings.ToUpper(firstNonEmpty(raw.Status, "NEW")),
-		OrigQty:         origQty,
-		ExecutedQty:     executedQty,
-		RemainingQty:    remainingQty,
-		AvgPrice:        avgPrice,
-		UpdatedAt:       updatedAt,
+		ExchangeOrderID:           exchangeOrderID,
+		ClientOrderID:             raw.ClientOrderID,
+		Symbol:                    firstNonEmpty(raw.Symbol, fallbackSymbol),
+		Status:                    strings.ToUpper(firstNonEmpty(raw.Status, "NEW")),
+		OrigQty:                   origQty,
+		OrigQtyDecimal:            origQtyDecimal,
+		ExecutedQty:               executedQty,
+		ExecutedQtyDecimal:        executedQtyDecimal,
+		RemainingQty:              remainingQty,
+		RemainingQtyDecimal:       remainingQtyDecimal,
+		AvgPrice:                  avgPrice,
+		AvgPriceDecimal:           avgPriceDecimal,
+		Price:                     price,
+		PriceDecimal:              priceDecimalPointer,
+		CumulativeQuoteQtyDecimal: cumulativeQuoteQtyDecimal,
+		UpdatedAt:                 updatedAt,
 	}, nil
 }
 

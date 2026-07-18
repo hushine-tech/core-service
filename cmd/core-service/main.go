@@ -217,9 +217,17 @@ func main() {
 		SessionConfigReader: orderrisk.NewStrategySessionConfigReader(repo),
 	}))
 	orderRecoveryClient := orderexecutor.NewAdapterRecoveryClient(exchangeRegistry, orderMetaGetter)
+	spotReconnectRepairer := &spotReconnectCoordinatorAdapter{}
 	orderUserDataStreamManager := orderexecutor.NewUserDataStreamManager(exchangeRegistry, orderMetaGetter, orderRepository, orderexecutor.UserDataStreamManagerConfig{
-		BatchSize: 50,
+		BatchSize: 50, SpotReconnectRepairer: spotReconnectRepairer, SpotOrderEventRepairer: spotReconnectRepairer,
 	})
+	spotRepairCoordinator := reconciliation.NewSpotCoordinator(
+		spotLifecycleRepairAdapter{manager: orderUserDataStreamManager},
+		spotAuthoritativeAccountAdapter{client: orderRecoveryClient},
+		repo,
+		reconciliation.NewThresholds(cfg.Exchange.Reconciliation.Thresholds),
+	)
+	spotReconnectRepairer.coordinator = spotRepairCoordinator
 	backgroundWG.Add(1)
 	go func() {
 		defer backgroundWG.Done()
@@ -227,10 +235,11 @@ func main() {
 	}()
 	logger.Info(ctx, "system", "order user data stream manager enabled: batch=50 interval=15s")
 	orderRecoveryScanner := orderlifecycle.NewScanner(orderRepository, orderRecoveryClient, orderlifecycle.ScannerConfig{
-		BatchSize:        50,
-		InitialBackoff:   5 * time.Second,
-		MaxBackoff:       60 * time.Second,
-		RecoveryDeadline: 14 * 24 * time.Hour,
+		BatchSize:            50,
+		InitialBackoff:       5 * time.Second,
+		MaxBackoff:           60 * time.Second,
+		RecoveryDeadline:     14 * 24 * time.Hour,
+		OnAuthoritativeState: newSpotAcceptedTimeoutObserver(orderMetaGetter, spotRepairCoordinator),
 	})
 	backgroundWG.Add(1)
 	go func() {
@@ -266,7 +275,7 @@ func main() {
 	grpcSrv := grpc.NewServer(
 		grpc.UnaryInterceptor(grpcmw.UnaryServerInterceptor(logger.Instance())),
 	)
-	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry), service.WithProductCapabilityPolicy(productCapabilityPolicy)))
+	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry), service.WithProductCapabilityPolicy(productCapabilityPolicy), service.WithSpotRepairCoordinator(spotRepairCoordinator)))
 	orderv1.RegisterOrderServiceServer(grpcSrv, orderService)
 
 	lis, err := net.Listen("tcp", grpcAddr)

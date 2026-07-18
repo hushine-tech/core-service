@@ -94,3 +94,80 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 		t.Fatalf("trade values = %+v, want parsed spot trade values", trades[0])
 	}
 }
+
+func TestBinanceSpotOrderStateReaderPreservesExactRecoveryFacts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/order":
+			_, _ = w.Write([]byte(`{
+				"symbol":"ETHUSDT","orderId":2002,"clientOrderId":"spot-exact-recovery",
+				"price":"0.00000001","origQty":"9007199254740993.00000000",
+				"executedQty":"9007199254740993.00000000",
+				"cummulativeQuoteQty":"90071992.547409930000000000",
+				"status":"FILLED","type":"LIMIT","side":"BUY","updateTime":1710000000000
+			}`))
+		case "/api/v3/myTrades":
+			_, _ = w.Write([]byte(`[{
+				"id":3002,"orderId":2002,"price":"0.00000001",
+				"qty":"9007199254740993.00000000","quoteQty":"90071992.547409930000000000",
+				"commission":"0.00000001","commissionAsset":"BNB","time":1710000001000
+			}]`))
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
+	state, err := reader.QueryOrder(context.Background(), adapter.QueryOrderRequest{
+		Symbol: "ETHUSDT", ClientOrderID: "spot-exact-recovery", Credential: testParsedCredential(),
+	})
+	if err != nil {
+		t.Fatalf("QueryOrder: %v", err)
+	}
+	if state.OrigQtyDecimal != "9007199254740993.00000000" ||
+		state.ExecutedQtyDecimal != "9007199254740993.00000000" ||
+		state.RemainingQtyDecimal != "0" || state.AvgPriceDecimal != "0.00000001" ||
+		state.PriceDecimal == nil || *state.PriceDecimal != "0.00000001" ||
+		state.CumulativeQuoteQtyDecimal != "90071992.547409930000000000" {
+		t.Fatalf("exact state = %#v", state)
+	}
+
+	trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+		Symbol: "ETHUSDT", ExchangeOrderID: "2002", Credential: testParsedCredential(),
+	})
+	if err != nil {
+		t.Fatalf("QueryTrades: %v", err)
+	}
+	if len(trades) != 1 || trades[0].QtyDecimal != "9007199254740993.00000000" ||
+		trades[0].FillPriceDecimal != "0.00000001" || trades[0].FeeDecimal != "0.00000001" ||
+		trades[0].QuoteQtyDecimal != "90071992.547409930000000000" || trades[0].FeeAsset != "BNB" {
+		t.Fatalf("exact trades = %#v", trades)
+	}
+}
+
+func TestBinanceSpotOrderStateReaderAcceptsTradeIDZero(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/api/v3/myTrades" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`[{
+			"id":0,"orderId":2001,"price":"2500.00","qty":"0.2","quoteQty":"500.00",
+			"commission":"0.25","commissionAsset":"USDT","time":1710000001000
+		}]`))
+	}))
+	defer srv.Close()
+
+	reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
+	trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+		Symbol: "ETHUSDT", ExchangeOrderID: "2001", Credential: testParsedCredential(),
+	})
+	if err != nil {
+		t.Fatalf("QueryTrades: %v", err)
+	}
+	if len(trades) != 1 || trades[0].ExchangeTradeID != "0" {
+		t.Fatalf("trades = %+v, want Binance's valid first trade ID 0", trades)
+	}
+}

@@ -596,21 +596,21 @@ func TestResolveOpenOrderByExchangeRef(t *testing.T) {
 		t.Fatalf("FinalizeOrderAttempt: %v", err)
 	}
 
-	byExchange, err := repo.ResolveOpenOrderByExchangeRef(ctx, venueID, exchangeOrderID, "")
+	byExchange, err := repo.ResolveOpenOrderByExchangeRef(ctx, venueID, 1, 2, "ETHUSDT", exchangeOrderID, "")
 	if err != nil {
 		t.Fatalf("ResolveOpenOrderByExchangeRef by exchange id: %v", err)
 	}
 	if byExchange.OrderID != orderID || byExchange.ClientOrderID != clientOrderID || byExchange.PositionSide != 1 {
 		t.Fatalf("unexpected exchange lookup result: %+v", byExchange)
 	}
-	byClient, err := repo.ResolveOpenOrderByExchangeRef(ctx, venueID, "", clientOrderID)
+	byClient, err := repo.ResolveOpenOrderByExchangeRef(ctx, venueID, 1, 2, "ETHUSDT", "", clientOrderID)
 	if err != nil {
 		t.Fatalf("ResolveOpenOrderByExchangeRef by client id: %v", err)
 	}
 	if byClient.OrderID != orderID || byClient.ExchangeOrderID != exchangeOrderID {
 		t.Fatalf("unexpected client lookup result: %+v", byClient)
 	}
-	_, err = repo.ResolveOpenOrderByExchangeRef(ctx, venueID, "missing", "")
+	_, err = repo.ResolveOpenOrderByExchangeRef(ctx, venueID, 1, 2, "ETHUSDT", "missing", "")
 	if !errors.Is(err, lifecycle.ErrOpenOrderNotFound) {
 		t.Fatalf("missing lookup err = %v, want ErrOpenOrderNotFound", err)
 	}

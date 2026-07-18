@@ -7,6 +7,9 @@ package reconciliation
 
 import (
 	"math"
+	"math/big"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/config"
@@ -84,6 +87,8 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 	res.addSoft("futures.total_maint_margin",
 		exchange.Futures.TotalMaintMargin, local.Futures.TotalMaintMargin,
 		t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
+
+	res.compareSpotAssets(local.Spot, exchange.Spot)
 
 	// ── Position-level ─────────────────────────────────────────────────
 	// Align positions by symbol+side; a missing position on one side is
@@ -211,6 +216,91 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 	}
 
 	return res
+}
+
+func (r *CompareResult) compareSpotAssets(local, exchange domain.SpotWallet) {
+	localByAsset := indexSpotAssets(local.Assets)
+	exchangeByAsset := indexSpotAssets(exchange.Assets)
+	keys := make(map[string]struct{}, len(localByAsset)+len(exchangeByAsset))
+	for asset := range localByAsset {
+		keys[asset] = struct{}{}
+	}
+	for asset := range exchangeByAsset {
+		keys[asset] = struct{}{}
+	}
+	assets := make([]string, 0, len(keys))
+	for asset := range keys {
+		assets = append(assets, asset)
+	}
+	sort.Strings(assets)
+	for _, asset := range assets {
+		localAsset := localByAsset[asset]
+		exchangeAsset := exchangeByAsset[asset]
+		prefix := "spot.assets[" + asset + "]"
+		r.addHardExact(prefix+".free", exchangeAsset.FreeDecimal, exchangeAsset.Free, localAsset.FreeDecimal, localAsset.Free)
+		r.addHardExact(prefix+".locked", exchangeAsset.LockedDecimal, exchangeAsset.Locked, localAsset.LockedDecimal, localAsset.Locked)
+		if exchangeAsset.Price != nil || localAsset.Price != nil {
+			exchangePrice := 0.0
+			localPrice := 0.0
+			if exchangeAsset.Price != nil {
+				exchangePrice = *exchangeAsset.Price
+			}
+			if localAsset.Price != nil {
+				localPrice = *localAsset.Price
+			}
+			r.addAdvisory(prefix+".price", exchangePrice, localPrice, map[string]any{"rule": "valuation_only"})
+		}
+	}
+}
+
+func indexSpotAssets(assets []domain.SpotAsset) map[string]domain.SpotAsset {
+	out := make(map[string]domain.SpotAsset, len(assets))
+	for _, item := range assets {
+		asset := strings.ToUpper(strings.TrimSpace(item.Asset))
+		if asset == "" {
+			asset = strings.ToUpper(strings.TrimSpace(item.Symbol))
+		}
+		if asset == "" {
+			continue
+		}
+		out[asset] = item
+	}
+	return out
+}
+
+func (r *CompareResult) addHardExact(field, exchangeExact string, exchangeDisplay float64, localExact string, localDisplay float64) {
+	exchangeValue, exchangeOK := spotDecimalRat(exchangeExact, exchangeDisplay)
+	localValue, localOK := spotDecimalRat(localExact, localDisplay)
+	passed := exchangeOK && localOK && exchangeValue.Cmp(localValue) == 0
+	if !passed {
+		r.HardPass = false
+	}
+	diffAbs := 0.0
+	if exchangeOK && localOK {
+		delta := new(big.Rat).Sub(exchangeValue, localValue)
+		if delta.Sign() < 0 {
+			delta.Neg(delta)
+		}
+		diffAbs, _ = delta.Float64()
+	}
+	r.FieldDiffs = append(r.FieldDiffs, domain.FieldDiff{
+		Field: field, Severity: domain.FieldDiffHard,
+		Exchange: exchangeDisplay, Local: localDisplay,
+		DiffAbs: diffAbs, DiffRatio: 0,
+		Threshold: map[string]any{"rule": "exact_decimal_match"}, Passed: passed,
+	})
+}
+
+func spotDecimalRat(exact string, display float64) (*big.Rat, bool) {
+	exact = strings.TrimSpace(exact)
+	if exact == "" {
+		exact = strconv.FormatFloat(display, 'f', -1, 64)
+	}
+	value, ok := new(big.Rat).SetString(exact)
+	if !ok || value.Sign() < 0 {
+		return nil, false
+	}
+	return value, true
 }
 
 // ── field tier helpers ────────────────────────────────────────────────────

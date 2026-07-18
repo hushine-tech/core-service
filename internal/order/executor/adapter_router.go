@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -190,29 +191,41 @@ func fromAdapterOrderResult(result exchangeadapter.OrderResult) OrderResult {
 	fills := make([]FillResult, 0, len(result.Fills))
 	for _, fill := range result.Fills {
 		fills = append(fills, FillResult{
-			ExchangeTradeID: fill.ExchangeTradeID,
-			Qty:             fill.Qty,
-			FillPrice:       fill.FillPrice,
-			Fee:             fill.Fee,
-			FeeMissing:      fill.FeeMissing,
+			ExchangeTradeID:  fill.ExchangeTradeID,
+			Qty:              fill.Qty,
+			QtyDecimal:       fill.QtyDecimal,
+			FillPrice:        fill.FillPrice,
+			FillPriceDecimal: fill.FillPriceDecimal,
+			Fee:              fill.Fee,
+			FeeDecimal:       fill.FeeDecimal,
+			QuoteQty:         fill.QuoteQty,
+			QuoteQtyDecimal:  fill.QuoteQtyDecimal,
+			FeeAsset:         fill.FeeAsset,
+			FeeMissing:       fill.FeeMissing,
 		})
 	}
 	return OrderResult{
-		ExchangeOrderID: result.ExchangeOrderID,
-		ClientOrderID:   result.ClientOrderID,
-		Symbol:          result.Symbol,
-		Side:            result.Side,
-		OrderType:       result.OrderType,
-		TimeInForce:     result.TimeInForce,
-		Status:          result.Status,
-		OrigQty:         result.OrigQty,
-		ExecutedQty:     result.ExecutedQty,
-		RemainingQty:    result.RemainingQty,
-		AvgPrice:        result.AvgPrice,
-		Price:           result.Price,
-		Fills:           fills,
-		ErrorMessage:    result.ErrorMessage,
-		FillPending:     result.FillPending,
+		ExchangeOrderID:           result.ExchangeOrderID,
+		ClientOrderID:             result.ClientOrderID,
+		Symbol:                    result.Symbol,
+		Side:                      result.Side,
+		OrderType:                 result.OrderType,
+		TimeInForce:               result.TimeInForce,
+		Status:                    result.Status,
+		OrigQty:                   result.OrigQty,
+		OrigQtyDecimal:            result.OrigQtyDecimal,
+		ExecutedQty:               result.ExecutedQty,
+		ExecutedQtyDecimal:        result.ExecutedQtyDecimal,
+		RemainingQty:              result.RemainingQty,
+		RemainingQtyDecimal:       result.RemainingQtyDecimal,
+		AvgPrice:                  result.AvgPrice,
+		AvgPriceDecimal:           result.AvgPriceDecimal,
+		Price:                     result.Price,
+		PriceDecimal:              cloneStringPointer(result.PriceDecimal),
+		CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
+		Fills:                     fills,
+		ErrorMessage:              result.ErrorMessage,
+		FillPending:               result.FillPending,
 	}
 }
 
@@ -220,27 +233,69 @@ func fromAdapterOrderState(state exchangeadapter.OrderState, trades []exchangead
 	fills := make([]FillResult, 0, len(trades))
 	for _, fill := range trades {
 		fills = append(fills, FillResult{
-			ExchangeTradeID: fill.ExchangeTradeID,
-			Qty:             fill.Qty,
-			FillPrice:       fill.FillPrice,
-			Fee:             fill.Fee,
-			FeeMissing:      fill.FeeMissing,
+			ExchangeTradeID:  fill.ExchangeTradeID,
+			Qty:              fill.Qty,
+			QtyDecimal:       fill.QtyDecimal,
+			FillPrice:        fill.FillPrice,
+			FillPriceDecimal: fill.FillPriceDecimal,
+			Fee:              fill.Fee,
+			FeeDecimal:       fill.FeeDecimal,
+			QuoteQty:         fill.QuoteQty,
+			QuoteQtyDecimal:  fill.QuoteQtyDecimal,
+			FeeAsset:         fill.FeeAsset,
+			FeeMissing:       fill.FeeMissing,
 		})
 	}
 	return OrderResult{
-		ExchangeOrderID: state.ExchangeOrderID,
-		ClientOrderID:   state.ClientOrderID,
-		Symbol:          state.Symbol,
-		Status:          state.Status,
-		OrigQty:         state.OrigQty,
-		ExecutedQty:     state.ExecutedQty,
-		RemainingQty:    state.RemainingQty,
-		AvgPrice:        state.AvgPrice,
-		Fills:           fills,
+		ExchangeOrderID:           state.ExchangeOrderID,
+		ClientOrderID:             state.ClientOrderID,
+		Symbol:                    state.Symbol,
+		Status:                    state.Status,
+		OrigQty:                   state.OrigQty,
+		OrigQtyDecimal:            state.OrigQtyDecimal,
+		ExecutedQty:               state.ExecutedQty,
+		ExecutedQtyDecimal:        state.ExecutedQtyDecimal,
+		RemainingQty:              state.RemainingQty,
+		RemainingQtyDecimal:       state.RemainingQtyDecimal,
+		AvgPrice:                  state.AvgPrice,
+		AvgPriceDecimal:           state.AvgPriceDecimal,
+		Price:                     state.Price,
+		PriceDecimal:              cloneStringPointer(state.PriceDecimal),
+		CumulativeQuoteQtyDecimal: state.CumulativeQuoteQtyDecimal,
+		Fills:                     fills,
 	}
 }
 
+func cloneStringPointer(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
+
 func recoveredFillPendingMessage(state exchangeadapter.OrderState, trades []exchangeadapter.FillDelta) string {
+	if strings.TrimSpace(state.ExecutedQtyDecimal) != "" {
+		executed, ok := new(big.Rat).SetString(strings.TrimSpace(state.ExecutedQtyDecimal))
+		if !ok || executed.Sign() < 0 {
+			return "order trades inconsistent: invalid exact executed quantity"
+		}
+		if executed.Sign() == 0 {
+			return ""
+		}
+		total := new(big.Rat)
+		for _, fill := range trades {
+			qty, ok := new(big.Rat).SetString(strings.TrimSpace(fill.QtyDecimal))
+			if !ok {
+				return "order trades pending: exact trade quantity missing"
+			}
+			total.Add(total, new(big.Rat).Abs(qty))
+		}
+		if total.Cmp(executed) != 0 {
+			return fmt.Sprintf("order trades inconsistent: executed_qty=%s trade_qty=%s", executed.RatString(), total.RatString())
+		}
+		return ""
+	}
 	if state.ExecutedQty <= 0 {
 		return ""
 	}

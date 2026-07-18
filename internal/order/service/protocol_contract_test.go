@@ -20,6 +20,20 @@ func TestSpotOrderExactDecimalDescriptorFieldNumbers(t *testing.T) {
 		"requested_qty": 9, "requested_price": 10, "mark_price": 11,
 		"requested_qty_decimal": 28, "requested_price_decimal": 29, "mark_price_decimal": 30,
 	})
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("ExchangeOrderEntry"), map[string]protoreflect.FieldNumber{
+		"orig_qty_decimal": 32, "executed_qty_decimal": 33, "remaining_qty_decimal": 34,
+		"avg_price_decimal": 35, "price_decimal": 36, "cumulative_quote_qty_decimal": 37,
+	})
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("OrderFillEntry"), map[string]protoreflect.FieldNumber{
+		"fee_asset": 22, "qty_decimal": 23, "fill_price_decimal": 24, "fee_decimal": 25, "quote_qty_decimal": 26,
+	})
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("FillDeltaEntry"), map[string]protoreflect.FieldNumber{
+		"qty_decimal": 10, "fill_price_decimal": 11, "fee_decimal": 12, "quote_qty_decimal": 13,
+	})
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("OrderStateEntry"), map[string]protoreflect.FieldNumber{
+		"orig_qty_decimal": 10, "executed_qty_decimal": 11, "remaining_qty_decimal": 12,
+		"avg_price_decimal": 13, "price_decimal": 14, "cumulative_quote_qty_decimal": 15,
+	})
 }
 
 func TestOrderErrorDetailDescriptorFieldNumbers(t *testing.T) {

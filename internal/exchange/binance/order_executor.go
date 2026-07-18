@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,10 +20,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
-const (
-	binanceGTDMinLead  = 600 * time.Second
-	spotFillQtyEpsilon = 1e-12
-)
+const binanceGTDMinLead = 600 * time.Second
 
 type orderExecutor struct {
 	route      adapter.Route
@@ -448,129 +446,186 @@ func (e orderExecutor) signedRequest(ctx context.Context, method, path string, p
 }
 
 func spotOrderResultFromResponse(req adapter.OrderRequest, raw spotOrderResponse) adapter.OrderResult {
-	origQty := parseFloatOrDefault(raw.OrigQty, math.Abs(req.Qty))
-	executedQty, executedQtyErr := parseStrictNonNegativeFloat(raw.ExecutedQty, "spot executed_qty")
-	if executedQtyErr != nil {
-		executedQty = 0
+	origQtyDecimal, origQty, origQtyRat, origQtyErr := parseExactBinanceDecimal(
+		spotDecimalSource(raw.OrigQty, req.QtyDecimal, math.Abs(req.Qty)),
+		"spot orig_qty",
+		true,
+	)
+	executedQtyDecimal, executedQty, executedQtyRat, executedQtyErr := parseExactBinanceDecimal(
+		spotDecimalSource(raw.ExecutedQty, "0", 0),
+		"spot executed_qty",
+		false,
+	)
+	remainingQtyDecimal := ""
+	remainingQty := 0.0
+	remainingQtyErr := origQtyErr
+	if remainingQtyErr == nil {
+		remainingQtyErr = executedQtyErr
 	}
-	remainingQty := origQty - executedQty
-	if remainingQty < 0 {
-		remainingQty = 0
+	if remainingQtyErr == nil {
+		remainingQtyDecimal, remainingQty, remainingQtyErr = exactDecimalSubtract(origQtyRat, executedQtyRat, "spot remaining_qty")
 	}
-	price := parseFloatOrDefault(raw.Price, orderPrice(req.Price))
-	avgPrice := spotAveragePrice(raw, executedQty, price, req.MarkPrice)
+
+	priceSource := spotDecimalSource(raw.Price, stringPointerValue(req.PriceDecimal), orderPrice(req.Price))
+	priceDecimal, price, priceRat, priceErr := parseExactBinanceDecimal(priceSource, "spot price", false)
+	var priceDecimalPointer *string
+	if priceErr == nil && priceRat.Sign() > 0 {
+		priceDecimalPointer = stringPointer(priceDecimal)
+	}
+
+	quoteQtyDecimal := ""
+	var quoteQtyRat *big.Rat
+	var quoteQtyErr error
+	if strings.TrimSpace(raw.CummulativeQuoteQty) != "" {
+		quoteQtyDecimal, _, quoteQtyRat, quoteQtyErr = parseExactBinanceDecimal(
+			raw.CummulativeQuoteQty,
+			"spot cumulative_quote_qty",
+			false,
+		)
+	} else {
+		quoteQtyRat = new(big.Rat)
+	}
 	exchangeOrderID := ""
 	if raw.OrderID != 0 {
 		exchangeOrderID = strconv.FormatInt(raw.OrderID, 10)
 	}
-	fills, fillPending, fillErrMessage := spotFillResult(raw, exchangeOrderID, executedQty)
-	if executedQtyErr != nil && spotOrderLooksExecuted(raw) {
+	fills, fillQtyRat, fillQuoteRat, fillPending, fillErrMessage := spotFillResult(raw, exchangeOrderID, executedQtyRat, executedQtyErr)
+	if validationErr := firstError(origQtyErr, executedQtyErr, remainingQtyErr, priceErr, quoteQtyErr); validationErr != nil {
 		fills = nil
 		fillPending = true
-		fillErrMessage = executedQtyErr.Error()
+		fillErrMessage = validationErr.Error()
 	}
+	if !fillPending && executedQtyRat != nil && executedQtyRat.Sign() > 0 && quoteQtyRat != nil && quoteQtyRat.Sign() > 0 && fillQuoteRat != nil && fillQuoteRat.Cmp(quoteQtyRat) != 0 {
+		fills = nil
+		fillPending = true
+		fillErrMessage = fmt.Sprintf("inconsistent spot fill quote: cumulative_quote_qty=%s fill_quote_qty=%s", quoteQtyDecimal, exactDecimalText(fillQuoteRat))
+	}
+	avgPriceDecimal, avgPrice := spotAveragePriceExact(req, priceRat, quoteQtyRat, executedQtyRat, fillQuoteRat, fillQtyRat)
 	return adapter.OrderResult{
-		ExchangeOrderID: exchangeOrderID,
-		ClientOrderID:   firstNonEmpty(raw.ClientOrderID, req.ClientOrderID),
-		Symbol:          firstNonEmpty(raw.Symbol, req.Symbol),
-		Side:            firstNonEmpty(raw.Side, req.Side),
-		OrderType:       strings.ToUpper(firstNonEmpty(raw.Type, req.OrderType)),
-		TimeInForce:     strings.ToUpper(firstNonEmpty(raw.TimeInForce, req.TimeInForce)),
-		Status:          strings.ToUpper(firstNonEmpty(raw.Status, "NEW")),
-		OrigQty:         origQty,
-		ExecutedQty:     executedQty,
-		RemainingQty:    remainingQty,
-		AvgPrice:        avgPrice,
-		Price:           price,
-		Fills:           fills,
-		ErrorMessage:    fillErrMessage,
-		FillPending:     fillPending,
+		ExchangeOrderID:           exchangeOrderID,
+		ClientOrderID:             firstNonEmpty(raw.ClientOrderID, req.ClientOrderID),
+		Symbol:                    firstNonEmpty(raw.Symbol, req.Symbol),
+		Side:                      firstNonEmpty(raw.Side, req.Side),
+		OrderType:                 strings.ToUpper(firstNonEmpty(raw.Type, req.OrderType)),
+		TimeInForce:               strings.ToUpper(firstNonEmpty(raw.TimeInForce, req.TimeInForce)),
+		Status:                    strings.ToUpper(firstNonEmpty(raw.Status, "NEW")),
+		OrigQty:                   origQty,
+		OrigQtyDecimal:            origQtyDecimal,
+		ExecutedQty:               executedQty,
+		ExecutedQtyDecimal:        executedQtyDecimal,
+		RemainingQty:              remainingQty,
+		RemainingQtyDecimal:       remainingQtyDecimal,
+		AvgPrice:                  avgPrice,
+		AvgPriceDecimal:           avgPriceDecimal,
+		Price:                     price,
+		PriceDecimal:              priceDecimalPointer,
+		CumulativeQuoteQtyDecimal: quoteQtyDecimal,
+		Fills:                     fills,
+		ErrorMessage:              fillErrMessage,
+		FillPending:               fillPending,
 	}
 }
 
-func spotOrderLooksExecuted(raw spotOrderResponse) bool {
-	status := strings.ToUpper(strings.TrimSpace(raw.Status))
-	return status == "FILLED" || status == "PARTIALLY_FILLED" || len(raw.Fills) > 0
+func spotAveragePriceExact(req adapter.OrderRequest, price, cumulativeQuote, executedQty, fillQuote, fillQty *big.Rat) (string, float64) {
+	if cumulativeQuote != nil && cumulativeQuote.Sign() > 0 && executedQty != nil && executedQty.Sign() > 0 {
+		if exact, display, err := exactDecimalQuotient(cumulativeQuote, executedQty, "spot avg_price"); err == nil {
+			return exact, display
+		}
+	}
+	if fillQuote != nil && fillQuote.Sign() > 0 && fillQty != nil && fillQty.Sign() > 0 {
+		if exact, display, err := exactDecimalQuotient(fillQuote, fillQty, "spot avg_price"); err == nil {
+			return exact, display
+		}
+	}
+	if price != nil && price.Sign() > 0 {
+		if exact, display, err := exactDecimalFromRat(price, "spot avg_price"); err == nil {
+			return exact, display
+		}
+	}
+	markSource := spotDecimalSource(req.MarkPriceDecimal, "", req.MarkPrice)
+	if markSource != "" {
+		if exact, display, mark, err := parseExactBinanceDecimal(markSource, "spot mark_price", false); err == nil && mark.Sign() > 0 {
+			return exact, display
+		}
+	}
+	return "0", 0
 }
 
-func spotAveragePrice(raw spotOrderResponse, executedQty, fallbackPrice, markPrice float64) float64 {
-	quoteQty := parseFloatOrDefault(raw.CummulativeQuoteQty, 0)
-	if executedQty > 0 && quoteQty > 0 {
-		return quoteQty / executedQty
+func spotFillResult(raw spotOrderResponse, exchangeOrderID string, executedQty *big.Rat, executedQtyErr error) ([]adapter.FillDelta, *big.Rat, *big.Rat, bool, string) {
+	if executedQtyErr != nil {
+		return nil, nil, nil, true, executedQtyErr.Error()
 	}
-	totalQty := 0.0
-	totalQuote := 0.0
-	for _, fill := range raw.Fills {
-		qty := parseFloatOrDefault(fill.Qty, 0)
-		price := parseFloatOrDefault(fill.Price, 0)
-		totalQty += qty
-		totalQuote += qty * price
-	}
-	if totalQty > 0 {
-		return totalQuote / totalQty
-	}
-	if fallbackPrice > 0 {
-		return fallbackPrice
-	}
-	return markPrice
-}
-
-func spotFillResult(raw spotOrderResponse, exchangeOrderID string, executedQty float64) ([]adapter.FillDelta, bool, string) {
-	if executedQty <= 0 {
-		return nil, false, ""
+	if executedQty == nil || executedQty.Sign() <= 0 {
+		return nil, new(big.Rat), new(big.Rat), false, ""
 	}
 	if len(raw.Fills) == 0 {
-		return nil, true, "missing spot fills for executed order"
+		return nil, nil, nil, true, "missing spot fills for executed order"
 	}
-	fills, err := spotFills(raw, exchangeOrderID)
+	fills, fillQty, fillQuote, err := spotFills(raw, exchangeOrderID)
 	if err != nil {
-		return nil, true, err.Error()
+		return nil, nil, nil, true, err.Error()
 	}
-	fillQty := 0.0
-	for _, fill := range fills {
-		fillQty += math.Abs(fill.Qty)
+	switch fillQty.Cmp(executedQty) {
+	case -1:
+		return nil, fillQty, fillQuote, true, fmt.Sprintf("incomplete spot fills: executed_qty=%s fill_qty=%s", exactDecimalText(executedQty), exactDecimalText(fillQty))
+	case 1:
+		return nil, fillQty, fillQuote, true, fmt.Sprintf("excessive spot fills: executed_qty=%s fill_qty=%s", exactDecimalText(executedQty), exactDecimalText(fillQty))
 	}
-	if fillQty+spotFillQtyEpsilon < executedQty {
-		return nil, true, fmt.Sprintf("incomplete spot fills: executed_qty=%g fill_qty=%g", executedQty, fillQty)
-	}
-	if fillQty > executedQty+spotFillQtyEpsilon {
-		return nil, true, fmt.Sprintf("excessive spot fills: executed_qty=%g fill_qty=%g", executedQty, fillQty)
-	}
-	return fills, false, ""
+	return fills, fillQty, fillQuote, false, ""
 }
 
-func spotFills(raw spotOrderResponse, exchangeOrderID string) ([]adapter.FillDelta, error) {
+func spotFills(raw spotOrderResponse, exchangeOrderID string) ([]adapter.FillDelta, *big.Rat, *big.Rat, error) {
 	out := make([]adapter.FillDelta, 0, len(raw.Fills))
+	totalQty := new(big.Rat)
+	totalQuote := new(big.Rat)
 	now := time.Now().UTC()
 	for _, fill := range raw.Fills {
 		tradeID, err := parseSpotTradeID(fill.TradeID)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
-		qty, err := parseStrictPositiveFloat(fill.Qty, "spot fill qty")
+		qtyDecimal, qty, qtyRat, err := parseExactBinanceDecimal(fill.Qty, "spot fill qty", true)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
-		price, err := parseStrictPositiveFloat(fill.Price, "spot fill price")
+		priceDecimal, price, priceRat, err := parseExactBinanceDecimal(fill.Price, "spot fill price", true)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
-		fee, err := parseStrictNonNegativeFloat(fill.Commission, "spot fill commission")
+		feeDecimal, fee, _, err := parseExactBinanceDecimal(fill.Commission, "spot fill commission", false)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
+		}
+		quoteQtyRat := new(big.Rat).Mul(qtyRat, priceRat)
+		quoteQtyDecimal, quoteQty, err := exactDecimalFromRat(quoteQtyRat, "spot fill quote_qty")
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		_, _, totalQty, err = exactDecimalAdd(totalQty, qtyRat, "spot fill total_qty")
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		_, _, totalQuote, err = exactDecimalAdd(totalQuote, quoteQtyRat, "spot fill total_quote_qty")
+		if err != nil {
+			return nil, nil, nil, err
 		}
 		out = append(out, adapter.FillDelta{
-			ExchangeTradeID: strconv.FormatInt(tradeID, 10),
-			ExchangeOrderID: exchangeOrderID,
-			Symbol:          raw.Symbol,
-			Qty:             qty,
-			FillPrice:       price,
-			Fee:             fee,
-			FeeAsset:        fill.CommissionAsset,
-			TradeTime:       now,
+			ExchangeTradeID:  strconv.FormatInt(tradeID, 10),
+			ExchangeOrderID:  exchangeOrderID,
+			Symbol:           raw.Symbol,
+			Qty:              qty,
+			QtyDecimal:       qtyDecimal,
+			FillPrice:        price,
+			FillPriceDecimal: priceDecimal,
+			Fee:              fee,
+			FeeDecimal:       feeDecimal,
+			QuoteQty:         quoteQty,
+			QuoteQtyDecimal:  quoteQtyDecimal,
+			FeeAsset:         strings.ToUpper(strings.TrimSpace(fill.CommissionAsset)),
+			TradeTime:        now,
 		})
 	}
-	return out, nil
+	return out, totalQty, totalQuote, nil
 }
 
 func parseSpotTradeID(raw json.RawMessage) (int64, error) {
@@ -579,7 +634,7 @@ func parseSpotTradeID(raw json.RawMessage) (int64, error) {
 	}
 	var numeric int64
 	if err := json.Unmarshal(raw, &numeric); err == nil {
-		if numeric > 0 {
+		if numeric >= 0 {
 			return numeric, nil
 		}
 		return 0, fmt.Errorf("invalid spot fill trade_id")
@@ -587,7 +642,7 @@ func parseSpotTradeID(raw json.RawMessage) (int64, error) {
 	var text string
 	if err := json.Unmarshal(raw, &text); err == nil {
 		parsed, parseErr := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
-		if parseErr == nil && parsed > 0 {
+		if parseErr == nil && parsed >= 0 {
 			return parsed, nil
 		}
 	}
@@ -600,22 +655,6 @@ func parseFloatOrDefault(raw string, fallback float64) float64 {
 		return fallback
 	}
 	return value
-}
-
-func parseStrictPositiveFloat(raw string, field string) (float64, error) {
-	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err != nil || value <= 0 {
-		return 0, fmt.Errorf("invalid %s", field)
-	}
-	return value, nil
-}
-
-func parseStrictNonNegativeFloat(raw string, field string) (float64, error) {
-	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	if err != nil || value < 0 {
-		return 0, fmt.Errorf("invalid %s", field)
-	}
-	return value, nil
 }
 
 func (e orderExecutor) supportsGTD(market domain.Market) bool {
@@ -684,30 +723,43 @@ func fromLegacyOrderResult(result orderexecutor.OrderResult) adapter.OrderResult
 	fills := make([]adapter.FillDelta, 0, len(result.Fills))
 	for _, fill := range result.Fills {
 		fills = append(fills, adapter.FillDelta{
-			ExchangeTradeID: fill.ExchangeTradeID,
-			Symbol:          result.Symbol,
-			Qty:             fill.Qty,
-			FillPrice:       fill.FillPrice,
-			Fee:             fill.Fee,
-			FeeMissing:      fill.FeeMissing,
+			ExchangeTradeID:  fill.ExchangeTradeID,
+			ExchangeOrderID:  result.ExchangeOrderID,
+			Symbol:           result.Symbol,
+			Qty:              fill.Qty,
+			QtyDecimal:       fill.QtyDecimal,
+			FillPrice:        fill.FillPrice,
+			FillPriceDecimal: fill.FillPriceDecimal,
+			Fee:              fill.Fee,
+			FeeDecimal:       fill.FeeDecimal,
+			QuoteQty:         fill.QuoteQty,
+			QuoteQtyDecimal:  fill.QuoteQtyDecimal,
+			FeeAsset:         fill.FeeAsset,
+			FeeMissing:       fill.FeeMissing,
 		})
 	}
 	return adapter.OrderResult{
-		ExchangeOrderID: result.ExchangeOrderID,
-		ClientOrderID:   result.ClientOrderID,
-		Symbol:          result.Symbol,
-		Side:            result.Side,
-		OrderType:       result.OrderType,
-		TimeInForce:     result.TimeInForce,
-		Status:          result.Status,
-		OrigQty:         result.OrigQty,
-		ExecutedQty:     result.ExecutedQty,
-		RemainingQty:    result.RemainingQty,
-		AvgPrice:        result.AvgPrice,
-		Price:           result.Price,
-		Fills:           fills,
-		ErrorMessage:    result.ErrorMessage,
-		FillPending:     result.FillPending,
+		ExchangeOrderID:           result.ExchangeOrderID,
+		ClientOrderID:             result.ClientOrderID,
+		Symbol:                    result.Symbol,
+		Side:                      result.Side,
+		OrderType:                 result.OrderType,
+		TimeInForce:               result.TimeInForce,
+		Status:                    result.Status,
+		OrigQty:                   result.OrigQty,
+		OrigQtyDecimal:            result.OrigQtyDecimal,
+		ExecutedQty:               result.ExecutedQty,
+		ExecutedQtyDecimal:        result.ExecutedQtyDecimal,
+		RemainingQty:              result.RemainingQty,
+		RemainingQtyDecimal:       result.RemainingQtyDecimal,
+		AvgPrice:                  result.AvgPrice,
+		AvgPriceDecimal:           result.AvgPriceDecimal,
+		Price:                     result.Price,
+		PriceDecimal:              result.PriceDecimal,
+		CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
+		Fills:                     fills,
+		ErrorMessage:              result.ErrorMessage,
+		FillPending:               result.FillPending,
 	}
 }
 

@@ -67,6 +67,48 @@ func lifecycleTestEvent(sessionID string, seq int) lifecycle.Event {
 	}
 }
 
+func seedLifecycleLinkedOrder(t *testing.T, repo *TimescaleRepository, ctx context.Context, event lifecycle.Event) {
+	t.Helper()
+	price := "3000"
+	intent := OrderIntent{
+		IntentID: event.IntentID, Time: event.OccurredAt.Add(-3 * time.Second),
+		PortfolioID: event.PortfolioID, VenueID: event.VenueID, UserID: event.PortfolioID + 1000,
+		SessionID: event.SessionID, Environment: event.Environment, Exchange: event.Exchange, Market: event.Market,
+		PositionSide: event.PositionSide, OrderType: 2, Symbol: event.OrderState.Symbol, Side: event.Side,
+		RequestedQty: 0.3, RequestedQtyDecimal: "0.3", RequestedPrice: 3000, RequestedPriceDecimal: &price,
+		Status: "REQUESTED",
+	}
+	if err := repo.UpsertOrderIntent(ctx, intent); err != nil {
+		t.Fatalf("seed lifecycle intent: %v", err)
+	}
+	attempt := OrderAttempt{
+		AttemptID: event.AttemptID, IntentID: event.IntentID, Time: event.OccurredAt.Add(-2 * time.Second),
+		PortfolioID: intent.PortfolioID, VenueID: intent.VenueID, UserID: intent.UserID,
+		SessionID: intent.SessionID, Environment: intent.Environment, Exchange: intent.Exchange, Market: intent.Market,
+		PositionSide: intent.PositionSide, OrderType: intent.OrderType, Symbol: intent.Symbol, Side: intent.Side,
+		RequestedQty: 0.3, RequestedQtyDecimal: "0.3", RequestedPrice: 3000, RequestedPriceDecimal: &price,
+		MarkPrice: 3000, MarkPriceDecimal: "3000", Status: "PENDING", ClientOrderID: "client-" + event.AttemptID,
+	}
+	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
+		t.Fatalf("seed lifecycle attempt: %v", err)
+	}
+	attempt.Status = "ACCEPTED"
+	attempt.OrderID = event.OrderID
+	attempt.ExchangeOrderID = event.ExchangeOrderID
+	order := &Order{
+		OrderID: event.OrderID, ExchangeOrderID: event.ExchangeOrderID, ClientOrderID: attempt.ClientOrderID,
+		AttemptID: event.AttemptID, IntentID: event.IntentID, Time: event.OccurredAt.Add(-time.Second),
+		PortfolioID: intent.PortfolioID, VenueID: intent.VenueID, UserID: intent.UserID,
+		SessionID: intent.SessionID, Environment: intent.Environment, Exchange: intent.Exchange, Market: intent.Market,
+		PositionSide: intent.PositionSide, Symbol: intent.Symbol, Side: intent.Side,
+		OrigQty: 0.3, ExecutedQty: 0, RemainingQty: 0.3, AvgPrice: 0, Price: 3000, PriceDecimal: &price,
+		Status: "NEW", RecoveryStatus: "OPEN",
+	}
+	if err := repo.FinalizeOrderAttempt(ctx, attempt, order, nil); err != nil {
+		t.Fatalf("seed lifecycle order: %v", err)
+	}
+}
+
 func lifecycleTestStateEvent(sessionID string, seq int) lifecycle.Event {
 	now := time.Now().UTC().Truncate(time.Microsecond).Add(time.Duration(seq) * time.Millisecond)
 	return lifecycle.Event{
@@ -101,8 +143,9 @@ func lifecycleTestStateEvent(sessionID string, seq int) lifecycle.Event {
 func TestSaveLifecycleEventPersistsFillDelta(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 	sessionID := fmt.Sprintf("life-persist-%d", time.Now().UnixNano())
-
-	saved, err := repo.SaveLifecycleEvent(ctx, lifecycleTestEvent(sessionID, 1))
+	event := lifecycleTestEvent(sessionID, 1)
+	seedLifecycleLinkedOrder(t, repo, ctx, event)
+	saved, err := repo.SaveLifecycleEvent(ctx, event)
 	if err != nil {
 		t.Fatalf("SaveLifecycleEvent: %v", err)
 	}
@@ -133,12 +176,14 @@ func TestSaveLifecycleEventDeduplicatesExchangeTrade(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 	sessionID := fmt.Sprintf("life-dedupe-%d", time.Now().UnixNano())
 	event := lifecycleTestEvent(sessionID, 1)
+	seedLifecycleLinkedOrder(t, repo, ctx, event)
 
 	first, err := repo.SaveLifecycleEvent(ctx, event)
 	if err != nil {
 		t.Fatalf("first SaveLifecycleEvent: %v", err)
 	}
 	event.OrderStatus = "PARTIALLY_FILLED"
+	event.FillDelta.Fee = 9.99
 	event.FillDelta.FeeMissing = true
 	second, err := repo.SaveLifecycleEvent(ctx, event)
 	if err != nil {
@@ -155,8 +200,8 @@ func TestSaveLifecycleEventDeduplicatesExchangeTrade(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events len = %d, want 1", len(events))
 	}
-	if !events[0].FillDelta.FeeMissing || events[0].OrderStatus != "PARTIALLY_FILLED" {
-		t.Fatalf("duplicate event did not update lifecycle payload: %+v", events[0])
+	if events[0].FillDelta.FeeMissing || events[0].FillDelta.Fee == 9.99 || events[0].OrderStatus != "FILLED" {
+		t.Fatalf("duplicate trade mutated the original lifecycle payload: %+v", events[0])
 	}
 }
 
@@ -322,8 +367,54 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryOrderFillsPaginated after duplicate: %v", err)
 	}
-	if total != 1 || len(fills) != 1 || fills[0].Fee != 0.42 {
-		t.Fatalf("duplicate lifecycle fill should update one order_fill, total=%d fills=%+v", total, fills)
+	if total != 1 || len(fills) != 1 || fills[0].Fee != 0.3612 {
+		t.Fatalf("duplicate lifecycle fill should be a no-op, total=%d fills=%+v", total, fills)
+	}
+}
+
+func TestSaveLifecycleEventEnrichesMissingFeeOnce(t *testing.T) {
+	repo, ctx := lifecycleTestRepo(t)
+	sessionID := fmt.Sprintf("life-fee-enrich-%d", time.Now().UnixNano())
+	event := lifecycleTestEvent(sessionID, 1)
+	event.FillDelta.Fee = 0
+	event.FillDelta.FeeDecimal = "0"
+	event.FillDelta.FeeAsset = ""
+	event.FillDelta.FeeMissing = true
+	seedLifecycleLinkedOrder(t, repo, ctx, event)
+	first, err := repo.SaveLifecycleEvent(ctx, event)
+	if err != nil {
+		t.Fatalf("save missing-fee lifecycle event: %v", err)
+	}
+
+	event.FillDelta.Fee = 0.12
+	event.FillDelta.FeeDecimal = "0.12"
+	event.FillDelta.FeeAsset = "USDT"
+	event.FillDelta.FeeMissing = false
+	second, err := repo.SaveLifecycleEvent(ctx, event)
+	if err != nil {
+		t.Fatalf("enrich missing fee: %v", err)
+	}
+	if second.EventID != first.EventID {
+		t.Fatalf("fee enrichment created a second lifecycle event: first=%d second=%d", first.EventID, second.EventID)
+	}
+
+	userID := event.PortfolioID + 1000
+	fills, total, err := repo.QueryOrderFillsPaginated(ctx, userID, event.PortfolioID, 0, sessionID, event.IntentID, event.AttemptID, event.OrderID, 10, 0)
+	if err != nil {
+		t.Fatalf("query enriched fill: %v", err)
+	}
+	if total != 1 || len(fills) != 1 || fills[0].FeeDecimal != "0.12" || fills[0].FeeAsset != "USDT" || fills[0].Status != "FILLED" {
+		t.Fatalf("enriched fill total=%d fills=%+v", total, fills)
+	}
+
+	event.FillDelta.Fee = 9.99
+	event.FillDelta.FeeDecimal = "9.99"
+	if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
+		t.Fatalf("replay completed fee: %v", err)
+	}
+	fills, _, err = repo.QueryOrderFillsPaginated(ctx, userID, event.PortfolioID, 0, sessionID, event.IntentID, event.AttemptID, event.OrderID, 10, 0)
+	if err != nil || len(fills) != 1 || fills[0].FeeDecimal != "0.12" {
+		t.Fatalf("completed fee was mutated by replay: fills=%+v err=%v", fills, err)
 	}
 }
 
@@ -331,6 +422,7 @@ func TestSaveLifecycleEventDeduplicatesOrderStateWithoutTradeID(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 	sessionID := fmt.Sprintf("life-state-dedupe-%d", time.Now().UnixNano())
 	event := lifecycleTestStateEvent(sessionID, 1)
+	seedLifecycleLinkedOrder(t, repo, ctx, event)
 
 	first, err := repo.SaveLifecycleEvent(ctx, event)
 	if err != nil {
@@ -353,8 +445,8 @@ func TestSaveLifecycleEventDeduplicatesOrderStateWithoutTradeID(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events len = %d, want 1", len(events))
 	}
-	if events[0].EventSource != lifecycle.EventSourceRESTRecovery || events[0].OrderState.RemainingQty != 0.15 {
-		t.Fatalf("duplicate state event did not update lifecycle payload: %+v", events[0])
+	if events[0].EventSource != lifecycle.EventSourceWebsocket || events[0].OrderState.RemainingQty != 0.2 {
+		t.Fatalf("duplicate state event mutated the original lifecycle payload: %+v", events[0])
 	}
 }
 
@@ -362,11 +454,15 @@ func TestListLifecycleEventsAfterCursor(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 	sessionID := fmt.Sprintf("life-cursor-%d", time.Now().UnixNano())
 
-	first, err := repo.SaveLifecycleEvent(ctx, lifecycleTestEvent(sessionID, 1))
+	firstEvent := lifecycleTestEvent(sessionID, 1)
+	secondEvent := lifecycleTestEvent(sessionID, 2)
+	seedLifecycleLinkedOrder(t, repo, ctx, firstEvent)
+	seedLifecycleLinkedOrder(t, repo, ctx, secondEvent)
+	first, err := repo.SaveLifecycleEvent(ctx, firstEvent)
 	if err != nil {
 		t.Fatalf("first SaveLifecycleEvent: %v", err)
 	}
-	second, err := repo.SaveLifecycleEvent(ctx, lifecycleTestEvent(sessionID, 2))
+	second, err := repo.SaveLifecycleEvent(ctx, secondEvent)
 	if err != nil {
 		t.Fatalf("second SaveLifecycleEvent: %v", err)
 	}

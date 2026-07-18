@@ -137,6 +137,50 @@ func TestBinanceSpotOrderUsesExactDecimalParameters(t *testing.T) {
 	}
 }
 
+func TestBinanceSpotMalformedNewResponseRequiresRecovery(t *testing.T) {
+	result := spotOrderResultFromResponse(adapter.OrderRequest{
+		Market: domain.MarketSpot, Symbol: "BTCUSDT", Side: "BUY", QtyDecimal: "1.00000000",
+	}, spotOrderResponse{
+		OrderID: 1012, Symbol: "BTCUSDT", OrigQty: "not-a-decimal", ExecutedQty: "0", Status: "NEW",
+	})
+	if !result.FillPending || result.ExchangeOrderID != "1012" || !strings.Contains(result.ErrorMessage, "orig_qty") {
+		t.Fatalf("malformed accepted response must stay recoverable: %+v", result)
+	}
+}
+
+func TestBinanceSpotFullResponsePreservesExactFillFacts(t *testing.T) {
+	result := placeSpotOrderWithResponse(t, `{
+		"symbol":"ETHUSDT",
+		"orderId":1011,
+		"clientOrderId":"spot-exact-full",
+		"price":"0.00000001",
+		"origQty":"9007199254740993.00000000",
+		"executedQty":"9007199254740993.00000000",
+		"cummulativeQuoteQty":"90071992.547409930000000000",
+		"status":"FILLED",
+		"type":"LIMIT",
+		"side":"BUY",
+		"fills":[{"price":"0.00000001","qty":"9007199254740993.00000000","commission":"0.00000001","commissionAsset":"BNB","tradeId":9011}]
+	}`)
+
+	if result.OrigQtyDecimal != "9007199254740993.00000000" ||
+		result.ExecutedQtyDecimal != "9007199254740993.00000000" ||
+		result.RemainingQtyDecimal != "0" ||
+		result.AvgPriceDecimal != "0.00000001" ||
+		result.PriceDecimal == nil || *result.PriceDecimal != "0.00000001" ||
+		result.CumulativeQuoteQtyDecimal != "90071992.547409930000000000" {
+		t.Fatalf("exact order result = %#v", result)
+	}
+	if len(result.Fills) != 1 {
+		t.Fatalf("fills = %#v", result.Fills)
+	}
+	fill := result.Fills[0]
+	if fill.QtyDecimal != "9007199254740993.00000000" || fill.FillPriceDecimal != "0.00000001" ||
+		fill.FeeDecimal != "0.00000001" || fill.QuoteQtyDecimal != "90071992.54740993" || fill.FeeAsset != "BNB" {
+		t.Fatalf("exact fill = %#v", fill)
+	}
+}
+
 func TestBinanceSpotGTDRejectedBeforeHTTP(t *testing.T) {
 	hit := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -272,6 +316,29 @@ func TestBinanceSpotExecutedOrderParsesStringTradeID(t *testing.T) {
 	}
 	if len(result.Fills) != 1 || result.Fills[0].ExchangeTradeID != "9010" {
 		t.Fatalf("fills = %+v, want string trade id parsed", result.Fills)
+	}
+}
+
+func TestBinanceSpotExecutedOrderAcceptsTradeIDZero(t *testing.T) {
+	result := placeSpotOrderWithResponse(t, `{
+		"symbol":"ETHUSDT",
+		"orderId":1011,
+		"clientOrderId":"spot-trade-zero",
+		"price":"2500.00",
+		"origQty":"0.2",
+		"executedQty":"0.2",
+		"cummulativeQuoteQty":"500.00",
+		"status":"FILLED",
+		"type":"LIMIT",
+		"side":"BUY",
+		"fills":[{"price":"2500.00","qty":"0.2","commission":"0.25","commissionAsset":"USDT","tradeId":0}]
+	}`)
+
+	if result.FillPending {
+		t.Fatalf("FillPending = true: %s", result.ErrorMessage)
+	}
+	if len(result.Fills) != 1 || result.Fills[0].ExchangeTradeID != "0" {
+		t.Fatalf("fills = %+v, want Binance's valid first trade ID 0", result.Fills)
 	}
 }
 

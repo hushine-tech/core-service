@@ -486,12 +486,14 @@ func TestBinanceSymbolRulesParseExchangeInfoFilters(t *testing.T) {
 }
 
 func TestLegacyOrderResultPreservesRecoverabilityFlags(t *testing.T) {
+	price := "100.00000000"
 	result := fromLegacyOrderResult(orderexecutor.OrderResult{
-		Symbol:      "ETHUSDT",
-		Status:      "FILLED",
-		FillPending: true,
+		Symbol: "ETHUSDT", Status: "FILLED", FillPending: true,
+		OrigQtyDecimal: "1.00000000", ExecutedQtyDecimal: "1.00000000", RemainingQtyDecimal: "0.00000000",
+		AvgPriceDecimal: "100.00000000", PriceDecimal: &price, CumulativeQuoteQtyDecimal: "100.00000000",
 		Fills: []orderexecutor.FillResult{
-			{ExchangeTradeID: "t1", Qty: 1, FillPrice: 100, FeeMissing: true},
+			{ExchangeTradeID: "t1", Qty: 1, QtyDecimal: "1.00000000", FillPrice: 100, FillPriceDecimal: "100.00000000",
+				QuoteQty: 100, QuoteQtyDecimal: "100.00000000", Fee: 0.001, FeeDecimal: "0.00100000", FeeAsset: "BNB", FeeMissing: true},
 		},
 	})
 
@@ -500,6 +502,11 @@ func TestLegacyOrderResultPreservesRecoverabilityFlags(t *testing.T) {
 	}
 	if len(result.Fills) != 1 || !result.Fills[0].FeeMissing {
 		t.Fatalf("fills = %+v, want FeeMissing preserved", result.Fills)
+	}
+	if result.OrigQtyDecimal != "1.00000000" || result.CumulativeQuoteQtyDecimal != "100.00000000" ||
+		result.PriceDecimal == nil || *result.PriceDecimal != price || result.Fills[0].QtyDecimal != "1.00000000" ||
+		result.Fills[0].QuoteQtyDecimal != "100.00000000" || result.Fills[0].FeeDecimal != "0.00100000" || result.Fills[0].FeeAsset != "BNB" {
+		t.Fatalf("exact legacy result was dropped: %+v", result)
 	}
 }
 

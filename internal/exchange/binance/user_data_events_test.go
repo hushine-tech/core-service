@@ -57,6 +57,52 @@ func TestParseSpotUserDataOrderEventTrade(t *testing.T) {
 	}
 }
 
+func TestParseSpotUserDataOrderEventPreservesTradeIDZero(t *testing.T) {
+	event, err := ParseSpotUserDataOrderEvent([]byte(`{
+		"e":"executionReport","E":1710000000123,"s":"ETHUSDT","c":"spot-trade-zero",
+		"S":"BUY","o":"MARKET","f":"GTC","x":"TRADE","X":"FILLED",
+		"i":987654321,"t":0,"q":"0.1","l":"0.1","L":"3000","Y":"300",
+		"z":"0.1","Z":"300","n":"0.03","N":"USDT"
+	}`))
+	if err != nil {
+		t.Fatalf("ParseSpotUserDataOrderEvent: %v", err)
+	}
+	if event.ExchangeTradeID != "0" {
+		t.Fatalf("exchange trade ID = %q, want Binance's valid first trade ID 0", event.ExchangeTradeID)
+	}
+}
+
+func TestParseSpotUserDataOrderEventPreservesExactExecutionFacts(t *testing.T) {
+	event, err := ParseSpotUserDataOrderEvent([]byte(`{
+		"e":"executionReport","E":1710000000123,"s":"ETHUSDT","c":"spot-exact-ws",
+		"S":"BUY","o":"LIMIT","f":"GTC","x":"TRADE","X":"PARTIALLY_FILLED",
+		"i":987654322,"t":12346,
+		"q":"9007199254740994.00000000","l":"9007199254740993.00000000",
+		"L":"0.00000001","Y":"90071992.547409930000000000",
+		"z":"9007199254740993.00000000","Z":"90071992.547409930000000000",
+		"n":"0.00000001","N":"BNB"
+	}`))
+	if err != nil {
+		t.Fatalf("ParseSpotUserDataOrderEvent: %v", err)
+	}
+	if event.OrigQtyDecimal != "9007199254740994.00000000" ||
+		event.LastFilledQtyDecimal != "9007199254740993.00000000" ||
+		event.LastFilledPriceDecimal != "0.00000001" ||
+		event.LastQuoteQtyDecimal != "90071992.547409930000000000" ||
+		event.AccumulatedFilledQtyDecimal != "9007199254740993.00000000" ||
+		event.CumulativeQuoteQtyDecimal != "90071992.547409930000000000" ||
+		event.RemainingQtyDecimal != "1" || event.FeeDecimal != "0.00000001" || event.FeeAsset != "BNB" {
+		t.Fatalf("exact event = %#v", event)
+	}
+	mapped := toAdapterUserDataOrderEvent(event)
+	if mapped.OrigQtyDecimal != event.OrigQtyDecimal ||
+		mapped.LastQuoteQtyDecimal != event.LastQuoteQtyDecimal ||
+		mapped.CumulativeQuoteQtyDecimal != event.CumulativeQuoteQtyDecimal ||
+		mapped.FeeDecimal != event.FeeDecimal {
+		t.Fatalf("mapped event = %#v", mapped)
+	}
+}
+
 func TestParseFuturesUserDataOrderEventTrade(t *testing.T) {
 	event, err := ParseFuturesUserDataOrderEvent([]byte(`{
 		"e": "ORDER_TRADE_UPDATE",

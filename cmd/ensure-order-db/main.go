@@ -21,6 +21,12 @@ import (
 	"github.com/hushine-tech/core-service/internal/config"
 )
 
+type migrationTransaction interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Commit() error
+	Rollback() error
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "ensure-order-db: %v\n", err)
@@ -133,17 +139,40 @@ func applyMigrations(db *sql.DB, migDir string) error {
 		if sqlText == "" {
 			continue
 		}
-		if _, err := db.Exec(sqlText); err != nil {
-			return fmt.Errorf("exec %s: %w", base, err)
-		}
-		if _, err := db.Exec(
-			`INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING`,
-			base,
-		); err != nil {
-			return fmt.Errorf("record migration %s: %w", base, err)
+		if err := applyMigrationAtomically(func() (migrationTransaction, error) {
+			return db.Begin()
+		}, base, sqlText); err != nil {
+			return err
 		}
 		fmt.Println("applied:", base)
 	}
+	return nil
+}
+
+func applyMigrationAtomically(begin func() (migrationTransaction, error), filename, sqlText string) (err error) {
+	tx, err := begin()
+	if err != nil {
+		return fmt.Errorf("begin migration %s: %w", filename, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	if _, err = tx.Exec(sqlText); err != nil {
+		return fmt.Errorf("exec %s: %w", filename, err)
+	}
+	if _, err = tx.Exec(
+		`INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING`,
+		filename,
+	); err != nil {
+		return fmt.Errorf("record migration %s: %w", filename, err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %s: %w", filename, err)
+	}
+	committed = true
 	return nil
 }
 

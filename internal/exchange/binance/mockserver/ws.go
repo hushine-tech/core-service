@@ -14,17 +14,18 @@ type wsClient struct {
 
 func (s *Server) registerWSRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/ws/", s.handleWebSocket)
+	mux.HandleFunc("/ws-api/v3", s.handleSpotWebSocketAPI)
 }
 
 func (s *Server) EmitFuturesOrderEvent(event BinanceOrderEvent) {
-	s.broadcast(FuturesOrderTradeUpdate(event))
+	s.broadcastFutures(FuturesOrderTradeUpdate(event))
 }
 
 func (s *Server) EmitSpotOrderEvent(event BinanceOrderEvent) {
-	s.broadcast(SpotExecutionReport(event))
+	s.broadcastSpot(SpotExecutionReport(event))
 }
 
-func (s *Server) broadcast(payload []byte) {
+func (s *Server) broadcastFutures(payload []byte) {
 	s.mu.Lock()
 	clients := make([]*wsClient, 0)
 	for _, byClient := range s.listenKeys {

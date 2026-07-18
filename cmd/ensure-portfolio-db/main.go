@@ -3,7 +3,7 @@
 // Usage:
 //
 //	go run ./cmd/ensure-portfolio-db
-//	PGHOST=192.168.88.10 PGUSER=postgres PGPASSWORD=postgres go run ./cmd/ensure-portfolio-db
+//	PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=postgres go run ./cmd/ensure-portfolio-db
 package main
 
 import (
@@ -17,6 +17,12 @@ import (
 	_ "github.com/lib/pq"
 )
 
+type migrationTransaction interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Commit() error
+	Rollback() error
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "ensure-portfolio-db: %v\n", err)
@@ -26,7 +32,7 @@ func main() {
 }
 
 func run() error {
-	host := getenv("PGHOST", "192.168.88.10")
+	host := getenv("PGHOST", "127.0.0.1")
 	port := getenv("PGPORT", "5432")
 	user := getenv("PGUSER", "postgres")
 	pass := getenv("PGPASSWORD", "postgres")
@@ -110,17 +116,40 @@ func run() error {
 		if sqlText == "" {
 			continue
 		}
-		if _, err := acc.Exec(sqlText); err != nil {
-			return fmt.Errorf("exec %s: %w", base, err)
-		}
-		if _, err := acc.Exec(
-			`INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING`,
-			base,
-		); err != nil {
-			return fmt.Errorf("record migration %s: %w", base, err)
+		if err := applyMigrationAtomically(func() (migrationTransaction, error) {
+			return acc.Begin()
+		}, base, sqlText); err != nil {
+			return err
 		}
 		fmt.Println("applied:", base)
 	}
+	return nil
+}
+
+func applyMigrationAtomically(begin func() (migrationTransaction, error), filename, sqlText string) (err error) {
+	tx, err := begin()
+	if err != nil {
+		return fmt.Errorf("begin migration %s: %w", filename, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	if _, err = tx.Exec(sqlText); err != nil {
+		return fmt.Errorf("exec %s: %w", filename, err)
+	}
+	if _, err = tx.Exec(
+		`INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO NOTHING`,
+		filename,
+	); err != nil {
+		return fmt.Errorf("record migration %s: %w", filename, err)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration %s: %w", filename, err)
+	}
+	committed = true
 	return nil
 }
 

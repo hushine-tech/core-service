@@ -18,6 +18,7 @@ type streamManagerStore struct {
 	openOrders []lifecycle.OpenOrder
 	saved      []lifecycle.Event
 	savedCh    chan lifecycle.Event
+	routeCalls int
 	mu         sync.Mutex
 }
 
@@ -25,9 +26,27 @@ func (s *streamManagerStore) ListOpenOrders(context.Context, int) ([]lifecycle.O
 	return append([]lifecycle.OpenOrder(nil), s.openOrders...), nil
 }
 
-func (s *streamManagerStore) ResolveOpenOrderByExchangeRef(_ context.Context, venueID int64, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error) {
+func (s *streamManagerStore) ListOpenOrdersForRoute(_ context.Context, portfolioID, venueID int64, exchange, environment, market int32) ([]lifecycle.OpenOrder, error) {
+	s.mu.Lock()
+	s.routeCalls++
+	s.mu.Unlock()
+	orders := make([]lifecycle.OpenOrder, 0, len(s.openOrders))
 	for _, order := range s.openOrders {
-		if order.VenueID != venueID {
+		if order.PortfolioID == portfolioID && order.VenueID == venueID && order.Exchange == exchange &&
+			order.Environment == environment && order.Market == market {
+			orders = append(orders, order)
+		}
+	}
+	return orders, nil
+}
+
+func (s *streamManagerStore) MarkRecoveryResolved(context.Context, string, lifecycle.OrderState, time.Time) error {
+	return nil
+}
+
+func (s *streamManagerStore) ResolveOpenOrderByExchangeRef(_ context.Context, venueID int64, exchange, market int32, symbol, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error) {
+	for _, order := range s.openOrders {
+		if order.VenueID != venueID || order.Exchange != exchange || order.Market != market || order.Symbol != symbol {
 			continue
 		}
 		if exchangeOrderID != "" && order.ExchangeOrderID == exchangeOrderID {
@@ -63,11 +82,42 @@ func (g streamManagerMetaGetter) Get(context.Context, int64, int32, int32) (port
 	return g.meta, g.err
 }
 
+type venueScopedStreamManagerMetaGetter struct {
+	current portfoliometa.Meta
+	scoped  portfoliometa.Meta
+}
+
+func (g venueScopedStreamManagerMetaGetter) Get(context.Context, int64, int32, int32) (portfoliometa.Meta, error) {
+	return g.current, nil
+}
+
+func (g venueScopedStreamManagerMetaGetter) GetForVenue(context.Context, int64, int64, int32, int32, int32) (portfoliometa.Meta, error) {
+	return g.scoped, nil
+}
+
 type captureUserDataStream struct {
 	started  chan exchangeadapter.UserDataStreamRequest
 	handlers chan func(context.Context, exchangeadapter.UserDataOrderEvent) error
 	mu       sync.Mutex
 	calls    int
+}
+
+type captureSpotReconnectRepairer struct {
+	req SpotReconnectRepairRequest
+}
+
+func (r *captureSpotReconnectRepairer) ReconcileSpotReconnect(_ context.Context, req SpotReconnectRepairRequest) error {
+	r.req = req
+	return nil
+}
+
+type captureSpotOrderEventRepairer struct {
+	req SpotOrderEventRepairRequest
+}
+
+func (r *captureSpotOrderEventRepairer) ReconcileSpotOrderEvent(_ context.Context, req SpotOrderEventRepairRequest) error {
+	r.req = req
+	return nil
 }
 
 func newCaptureUserDataStream() *captureUserDataStream {
@@ -94,7 +144,9 @@ func (s *captureUserDataStream) Calls() int {
 }
 
 type streamManagerFactory struct {
-	stream *captureUserDataStream
+	stream         *captureUserDataStream
+	stateReader    exchangeadapter.OrderStateReader
+	snapshotReader exchangeadapter.PortfolioSnapshotReader
 }
 
 func (f streamManagerFactory) CredentialValidator() (exchangeadapter.CredentialValidator, error) {
@@ -102,6 +154,9 @@ func (f streamManagerFactory) CredentialValidator() (exchangeadapter.CredentialV
 }
 
 func (f streamManagerFactory) PortfolioSnapshotReader() (exchangeadapter.PortfolioSnapshotReader, error) {
+	if f.snapshotReader != nil {
+		return f.snapshotReader, nil
+	}
 	return nil, exchangeadapter.CapabilityUnsupported("portfolio_snapshot_reader")
 }
 
@@ -118,6 +173,9 @@ func (f streamManagerFactory) OrderCapabilityProvider() (exchangeadapter.OrderCa
 }
 
 func (f streamManagerFactory) OrderStateReader() (exchangeadapter.OrderStateReader, error) {
+	if f.stateReader != nil {
+		return f.stateReader, nil
+	}
 	return nil, exchangeadapter.CapabilityUnsupported("order_state_reader")
 }
 
@@ -143,6 +201,179 @@ func (streamManagerCredentialValidator) ValidateCredential(_ context.Context, ra
 		return exchangeadapter.ParsedCredential{}, errors.New("missing credential")
 	}
 	return exchangeadapter.ParsedCredential{Raw: raw, Metadata: payload}, nil
+}
+
+type reconnectStateReader struct{}
+
+func (reconnectStateReader) QueryOrder(context.Context, exchangeadapter.QueryOrderRequest) (exchangeadapter.OrderState, error) {
+	price := "50000.00000000"
+	return exchangeadapter.OrderState{
+		ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT", Status: "FILLED",
+		OrigQty: 1, OrigQtyDecimal: "1.00000000", ExecutedQty: 1, ExecutedQtyDecimal: "1.00000000",
+		RemainingQty: 0, RemainingQtyDecimal: "0.00000000", AvgPrice: 50000, AvgPriceDecimal: "50000.00000000",
+		Price: 50000, PriceDecimal: &price, CumulativeQuoteQtyDecimal: "50000.00000000",
+		UpdatedAt: time.UnixMilli(1700000000000).UTC(),
+	}, nil
+}
+
+func (reconnectStateReader) QueryTrades(context.Context, exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
+	return []exchangeadapter.FillDelta{{
+		ExchangeTradeID: "9001", ExchangeOrderID: "1001", Symbol: "BTCUSDT",
+		Qty: 1, QtyDecimal: "1.00000000", FillPrice: 50000, FillPriceDecimal: "50000.00000000",
+		QuoteQty: 50000, QuoteQtyDecimal: "50000.00000000", Fee: 0.00001, FeeDecimal: "0.00001000", FeeAsset: "BNB",
+		TradeTime: time.UnixMilli(1700000000000).UTC(),
+	}}, nil
+}
+
+func TestUserDataStreamManagerProvidesRouteRecoveryBeforeSpotReady(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reconnectStateReader{}})
+	order := lifecycle.OpenOrder{
+		SessionID: "sess-spot", PortfolioID: 10, VenueID: 20,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
+		ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
+	}
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 20, UserID: 30,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret", CredentialJSON: `{"api_secret":"secret"}`,
+	}}, store, UserDataStreamManagerConfig{})
+
+	_, req, err := manager.resolveStream(context.Background(), order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Recover == nil {
+		t.Fatal("Spot stream request is missing reconnect recovery")
+	}
+	if err := req.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.saved) != 2 || store.saved[0].EventSource != lifecycle.EventSourceRESTRecovery ||
+		store.saved[0].ExchangeTradeID != "9001" || store.saved[1].EventType != "terminal" {
+		t.Fatalf("recovery lifecycle = %+v", store.saved)
+	}
+}
+
+func TestUserDataStreamManagerRejectsCredentialsFromAnotherVenue(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reconnectStateReader{}})
+	order := lifecycle.OpenOrder{
+		SessionID: "historical-session", PortfolioID: 10, VenueID: 20,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
+	}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 21, UserID: 30,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "new-venue-key", APISecret: "new-venue-secret", CredentialJSON: `{"api_secret":"new-venue-secret"}`,
+	}}, &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}}, UserDataStreamManagerConfig{})
+
+	if _, _, err := manager.resolveStream(context.Background(), order); err == nil {
+		t.Fatal("historical Venue stream accepted credentials from the current Venue")
+	}
+}
+
+func TestUserDataStreamManagerUsesVenueScopedCredentialsForHistoricalOrder(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reconnectStateReader{}})
+	order := lifecycle.OpenOrder{
+		SessionID: "historical-session", PortfolioID: 10, VenueID: 20,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
+	}
+	manager := NewUserDataStreamManager(registry, venueScopedStreamManagerMetaGetter{
+		current: portfoliometa.Meta{
+			PortfolioID: 10, VenueID: 21, UserID: 30,
+			Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+			APIKey: "new-venue-key", APISecret: "new-venue-secret", CredentialJSON: `{"api_secret":"new-venue-secret"}`,
+		},
+		scoped: portfoliometa.Meta{
+			PortfolioID: 10, VenueID: 20, UserID: 30,
+			Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+			APIKey: "historical-key", APISecret: "historical-secret", CredentialJSON: `{"api_secret":"historical-secret"}`,
+		},
+	}, &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}}, UserDataStreamManagerConfig{})
+
+	_, req, err := manager.resolveStream(context.Background(), order)
+	if err != nil {
+		t.Fatalf("resolve historical Venue stream: %v", err)
+	}
+	if req.VenueID != 20 || req.Credential.Metadata["api_key"] != "historical-key" {
+		t.Fatalf("stream request = %+v, want credentials scoped to Venue 20", req)
+	}
+}
+
+func TestUserDataStreamManagerRoutesReconnectThroughSpotCoordinator(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	repairer := &captureSpotReconnectRepairer{}
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reconnectStateReader{}})
+	order := lifecycle.OpenOrder{
+		SessionID: "sess-spot", PortfolioID: 10, VenueID: 20,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
+	}
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 20, UserID: 30,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret", CredentialJSON: `{"api_secret":"secret"}`,
+	}}, store, UserDataStreamManagerConfig{SpotReconnectRepairer: repairer})
+
+	_, req, err := manager.resolveStream(context.Background(), order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := req.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if repairer.req.PortfolioID != 10 || repairer.req.VenueID != 20 || repairer.req.UserID != 30 ||
+		repairer.req.SessionID != "sess-spot" || repairer.req.Market != domain.MarketSpot || repairer.req.RunID == "" {
+		t.Fatalf("coordinator reconnect request = %+v", repairer.req)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.saved) != 0 {
+		t.Fatalf("manager bypassed coordinator and repaired lifecycle directly: %+v", store.saved)
+	}
+}
+
+func TestRecoverSpotRouteQueriesEveryOpenOrderForExactRoute(t *testing.T) {
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	registry.Register(route.Implementation(), streamManagerFactory{stateReader: reconnectStateReader{}})
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
+		{SessionID: "sess-spot", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT"},
+		{SessionID: "other", PortfolioID: 11, VenueID: 21, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-2", AttemptID: "attempt-2", OrderID: "order-2", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT"},
+	}}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 20, UserID: 30,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret", CredentialJSON: `{"api_secret":"secret"}`,
+	}}, store, UserDataStreamManagerConfig{})
+
+	identities, err := manager.RecoverSpotRoute(context.Background(), 10, 20, route.Exchange, route.Environment, route.Market)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.routeCalls != 1 {
+		t.Fatalf("route-qualified open-order queries = %d, want 1", store.routeCalls)
+	}
+	if len(identities) != 1 || identities[0].ExchangeTradeID != "9001" {
+		t.Fatalf("repaired identities = %+v, want one route-qualified trade", identities)
+	}
 }
 
 func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
@@ -225,6 +456,52 @@ func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for lifecycle event")
+	}
+}
+
+func TestUserDataStreamManagerRepairsAuthoritativeSpotWalletAfterFill(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	repairer := &captureSpotOrderEventRepairer{}
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	store := &streamManagerStore{
+		savedCh: make(chan lifecycle.Event, 1),
+		openOrders: []lifecycle.OpenOrder{{
+			SessionID: "spot-session", PortfolioID: 10, VenueID: 20,
+			Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+			Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
+			ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
+		}},
+	}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 20, UserID: 30,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret", CredentialJSON: `{"api_secret":"secret"}`,
+	}}, store, UserDataStreamManagerConfig{BatchSize: 50, SpotOrderEventRepairer: repairer})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("SyncOnce started=%d err=%v", started, err)
+	}
+	<-stream.started
+	handle := <-stream.handlers
+	if err := handle(ctx, exchangeadapter.UserDataOrderEvent{
+		EventTime: time.UnixMilli(1700000000000).UTC(), Symbol: "BTCUSDT", ClientOrderID: "cid-1",
+		ExchangeOrderID: "1001", ExchangeTradeID: "0", Side: "BUY", OrderStatus: "FILLED", ExecutionType: "TRADE",
+		LastFilledQty: 0.01, LastFilledQtyDecimal: "0.01000000", LastFilledPrice: 50000,
+		LastFilledPriceDecimal: "50000.00000000", LastQuoteQty: 500, LastQuoteQtyDecimal: "500.00000000",
+		AccumulatedFilledQty: 0.01, AccumulatedFilledQtyDecimal: "0.01000000", CumulativeQuoteQtyDecimal: "500.00000000",
+		OrigQty: 0.01, OrigQtyDecimal: "0.01000000", RemainingQtyDecimal: "0.00000000", Fee: 0.001,
+		FeeDecimal: "0.00100000", FeeAsset: "BNB",
+	}); err != nil {
+		t.Fatalf("handle Spot fill: %v", err)
+	}
+	if repairer.req.RunID == "" || repairer.req.PortfolioID != 10 || repairer.req.VenueID != 20 || repairer.req.UserID != 30 ||
+		repairer.req.SessionID != "spot-session" || repairer.req.Exchange != route.Exchange ||
+		repairer.req.Environment != route.Environment || repairer.req.Market != route.Market {
+		t.Fatalf("Spot order-event repair request = %+v", repairer.req)
 	}
 }
 

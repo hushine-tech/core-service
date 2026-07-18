@@ -260,6 +260,21 @@ func (r *TimescaleRepository) CreateOrderAttempt(ctx context.Context, attempt Or
 }
 
 func (r *TimescaleRepository) FinalizeOrderAttempt(ctx context.Context, attempt OrderAttempt, order *Order, fills []OrderFill) error {
+	var orderDecimalValues []any
+	var err error
+	if order != nil {
+		orderDecimalValues, err = orderDecimalBinds(*order)
+		if err != nil {
+			return fmt.Errorf("order exact decimals: %w", err)
+		}
+	}
+	fillDecimalValues := make([][]any, len(fills))
+	for index, fill := range fills {
+		fillDecimalValues[index], err = orderFillDecimalBinds(fill)
+		if err != nil {
+			return fmt.Errorf("fill %d exact decimals: %w", index, err)
+		}
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin finalize attempt: %w", err)
@@ -298,18 +313,20 @@ func (r *TimescaleRepository) FinalizeOrderAttempt(ctx context.Context, attempt 
 				INSERT INTO orders (
 					order_id, exchange_order_id, attempt_id, intent_id, time, updated_at,
 					client_order_id, orig_qty, executed_qty, remaining_qty, avg_price, price,
+					cumulative_quote_qty,
 					post_only, good_till_date, reduce_only, status, error_message,
 					recovery_status, recovery_started_at, next_check_at, recovery_deadline_at,
 					last_recovery_error, force_closed_at
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
 				ON CONFLICT (order_id) DO UPDATE SET
 					updated_at = EXCLUDED.updated_at,
 					exchange_order_id = EXCLUDED.exchange_order_id,
 					client_order_id = EXCLUDED.client_order_id,
 					executed_qty = EXCLUDED.executed_qty,
 					remaining_qty = EXCLUDED.remaining_qty,
-					avg_price = EXCLUDED.avg_price,
-					price = EXCLUDED.price,
+						avg_price = EXCLUDED.avg_price,
+						price = EXCLUDED.price,
+						cumulative_quote_qty = EXCLUDED.cumulative_quote_qty,
 					post_only = EXCLUDED.post_only,
 					good_till_date = EXCLUDED.good_till_date,
 					reduce_only = EXCLUDED.reduce_only,
@@ -323,8 +340,8 @@ func (r *TimescaleRepository) FinalizeOrderAttempt(ctx context.Context, attempt 
 					force_closed_at = EXCLUDED.force_closed_at`,
 			order.OrderID, nullableString(order.ExchangeOrderID), order.AttemptID, order.IntentID,
 			order.Time, order.Time, nullableString(order.ClientOrderID),
-			order.OrigQty, order.ExecutedQty, order.RemainingQty, order.AvgPrice,
-			nullableFloat64(order.Price), order.PostOnly, nullableTimePtr(order.GoodTillDate), order.ReduceOnly,
+			orderDecimalValues[0], orderDecimalValues[1], orderDecimalValues[2], orderDecimalValues[3],
+			orderDecimalValues[4], orderDecimalValues[5], order.PostOnly, nullableTimePtr(order.GoodTillDate), order.ReduceOnly,
 			orderStatusCode(order.Status), order.ErrorMessage,
 			order.RecoveryStatus, nullableTimePtr(order.RecoveryStartedAt), nullableTimePtr(order.NextCheckAt),
 			nullableTimePtr(order.RecoveryDeadlineAt), order.LastRecoveryError, nullableTimePtr(order.ForceClosedAt),
@@ -333,15 +350,40 @@ func (r *TimescaleRepository) FinalizeOrderAttempt(ctx context.Context, attempt 
 		}
 	}
 
-	for _, fill := range fills {
+	for index, fill := range fills {
+		tradeID := strings.TrimSpace(fill.ExchangeTradeID)
+		exchangeOrderID := strings.TrimSpace(fill.ExchangeOrderID)
+		if tradeID == "" || strings.HasPrefix(tradeID, "-") {
+			return fmt.Errorf("fill exchange_trade_id must be non-empty and non-negative")
+		}
+		if exchangeOrderID == "" {
+			return fmt.Errorf("fill exchange_order_id is required")
+		}
+		identityResult, identityErr := tx.ExecContext(ctx, `
+			INSERT INTO order_fill_identities (
+				venue_id, exchange, market, symbol, exchange_order_id, exchange_trade_id,
+				fill_id, order_id, first_seen_at, last_seen_at
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)
+			ON CONFLICT (venue_id, exchange, market, symbol, exchange_order_id, exchange_trade_id)
+			DO NOTHING`,
+			fill.VenueID, fill.Exchange, fill.Market, strings.ToUpper(strings.TrimSpace(fill.Symbol)),
+			exchangeOrderID, tradeID, fill.FillID, fill.OrderID, fill.Time,
+		)
+		if identityErr != nil {
+			return fmt.Errorf("insert order_fill_identities: %w", identityErr)
+		}
+		if affected, rowsErr := identityResult.RowsAffected(); rowsErr == nil && affected == 0 {
+			continue
+		}
 		if _, err = tx.ExecContext(ctx, `
-			INSERT INTO order_fills (
-				time, fill_id, exchange_trade_id, order_id, exchange_order_id, attempt_id, intent_id,
-				qty, fill_price, fee, status
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+				INSERT INTO order_fills (
+					time, fill_id, exchange_trade_id, order_id, exchange_order_id, attempt_id, intent_id,
+					qty, fill_price, fee, fee_asset, quote_qty, quote_qty_unresolved, status
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false,$13)`,
 			fill.Time, fill.FillID, nullableString(fill.ExchangeTradeID), fill.OrderID,
 			nullableString(fill.ExchangeOrderID), fill.AttemptID, fill.IntentID,
-			fill.Qty, fill.FillPrice, fill.Fee, fillStatusCode(fill.Status),
+			fillDecimalValues[index][0], fillDecimalValues[index][1], fillDecimalValues[index][2],
+			fill.FeeAsset, fillDecimalValues[index][3], fillStatusCode(fill.Status),
 		); err != nil {
 			return fmt.Errorf("insert order_fills: %w", err)
 		}
@@ -476,12 +518,13 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, port
 
 func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID string) (Order, error) {
 	query := `
-		SELECT o.time, o.order_id, COALESCE(o.exchange_order_id, ''), COALESCE(o.client_order_id, ''),
-		       o.attempt_id, o.intent_id, i.portfolio_id, i.venue_id, i.user_id,
-		       i.symbol, i.side, o.orig_qty, o.executed_qty, o.remaining_qty, o.avg_price,
-		       o.status, o.error_message, COALESCE(i.strategy_id, 0), i.environment,
-		       i.exchange, i.market, i.position_side, COALESCE(i.session_id, ''), COALESCE(o.price, 0),
-		       o.post_only, o.good_till_date, o.reduce_only, o.recovery_status, o.recovery_started_at,
+			SELECT o.time, o.order_id, COALESCE(o.exchange_order_id, ''), COALESCE(o.client_order_id, ''),
+			       o.attempt_id, o.intent_id, i.portfolio_id, i.venue_id, i.user_id,
+			       i.symbol, i.side, o.orig_qty::text, o.executed_qty::text, o.remaining_qty::text, o.avg_price::text,
+			       o.status, o.error_message, COALESCE(i.strategy_id, 0), i.environment,
+			       i.exchange, i.market, i.position_side, COALESCE(i.session_id, ''), o.price::text,
+			       o.cumulative_quote_qty::text,
+			       o.post_only, o.good_till_date, o.reduce_only, o.recovery_status, o.recovery_started_at,
 		       o.next_check_at, o.recovery_deadline_at, o.last_recovery_error, o.force_closed_at
 		FROM orders o
 		JOIN order_intents i ON i.intent_id = o.intent_id
@@ -490,10 +533,12 @@ func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID 
 	var item Order
 	var sideCode, statusCode, env, exchange, market, positionSide int16
 	var goodTillDate, recoveryStartedAt, nextCheckAt, recoveryDeadlineAt, forceClosedAt sql.NullTime
+	var origQtyDecimal, executedQtyDecimal, remainingQtyDecimal, avgPriceDecimal string
+	var priceDecimal, cumulativeQuoteQtyDecimal sql.NullString
 	err := r.db.QueryRowContext(ctx, query, attemptID).Scan(
 		&item.Time, &item.OrderID, &item.ExchangeOrderID, &item.ClientOrderID, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID,
-		&item.Symbol, &sideCode, &item.OrigQty, &item.ExecutedQty, &item.RemainingQty, &item.AvgPrice, &statusCode, &item.ErrorMessage,
-		&item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID, &item.Price,
+		&item.Symbol, &sideCode, &origQtyDecimal, &executedQtyDecimal, &remainingQtyDecimal, &avgPriceDecimal, &statusCode, &item.ErrorMessage,
+		&item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID, &priceDecimal, &cumulativeQuoteQtyDecimal,
 		&item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RecoveryStatus, &recoveryStartedAt,
 		&nextCheckAt, &recoveryDeadlineAt, &item.LastRecoveryError, &forceClosedAt,
 	)
@@ -502,6 +547,9 @@ func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID 
 	}
 	if err != nil {
 		return Order{}, fmt.Errorf("find order by attempt: %w", err)
+	}
+	if err := assignOrderDecimals(&item, origQtyDecimal, executedQtyDecimal, remainingQtyDecimal, avgPriceDecimal, priceDecimal, cumulativeQuoteQtyDecimal); err != nil {
+		return Order{}, fmt.Errorf("find order exact decimals: %w", err)
 	}
 	item.Side = orderSideText(sideCode)
 	item.Status = orderStatusText(statusCode)
@@ -519,9 +567,11 @@ func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID 
 
 func (r *TimescaleRepository) ListOrderFillsByAttempt(ctx context.Context, attemptID string) ([]OrderFill, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT f.time, f.fill_id, COALESCE(f.exchange_trade_id, ''), f.order_id, COALESCE(f.exchange_order_id, ''),
-		       f.attempt_id, f.intent_id, i.portfolio_id, i.venue_id, i.user_id, i.symbol, i.side,
-		       f.qty, f.fill_price, f.fee, f.status, COALESCE(i.strategy_id, 0),
+			SELECT f.time, f.fill_id, COALESCE(f.exchange_trade_id, ''), f.order_id, COALESCE(f.exchange_order_id, ''),
+			       f.attempt_id, f.intent_id, i.portfolio_id, i.venue_id, i.user_id, i.symbol, i.side,
+			       f.qty::text, f.fill_price::text, f.fee::text,
+			       COALESCE(f.quote_qty::text, (f.qty * f.fill_price)::text), f.fee_asset,
+			       f.status, COALESCE(i.strategy_id, 0),
 		       i.environment, i.exchange, i.market, i.position_side, COALESCE(i.session_id, '')
 		FROM order_fills f
 		JOIN order_intents i ON i.intent_id = f.intent_id
@@ -535,12 +585,17 @@ func (r *TimescaleRepository) ListOrderFillsByAttempt(ctx context.Context, attem
 	for rows.Next() {
 		var item OrderFill
 		var sideCode, statusCode, env, exchange, market, positionSide int16
+		var qtyDecimal, fillPriceDecimal, feeDecimal, quoteQtyDecimal string
 		if err := rows.Scan(
 			&item.Time, &item.FillID, &item.ExchangeTradeID, &item.OrderID, &item.ExchangeOrderID, &item.AttemptID,
-			&item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode, &item.Qty, &item.FillPrice,
-			&item.Fee, &statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
+			&item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
+			&qtyDecimal, &fillPriceDecimal, &feeDecimal, &quoteQtyDecimal, &item.FeeAsset,
+			&statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
 		); err != nil {
 			return nil, err
+		}
+		if err := assignFillDecimals(&item, qtyDecimal, fillPriceDecimal, feeDecimal, quoteQtyDecimal); err != nil {
+			return nil, fmt.Errorf("scan order fill exact decimals: %w", err)
 		}
 		item.Side = orderSideText(sideCode)
 		item.Status = fillStatusText(statusCode)
@@ -743,11 +798,11 @@ func (r *TimescaleRepository) QueryOrdersPaginated(ctx context.Context, userID, 
 		return nil, 0, fmt.Errorf("count orders: %w", err)
 	}
 	query := `
-		SELECT o.time, o.order_id, COALESCE(o.exchange_order_id, ''), COALESCE(o.client_order_id, ''),
-		       o.attempt_id, o.intent_id, i.portfolio_id, i.venue_id, i.user_id,
-		       i.symbol, i.side, o.orig_qty, o.executed_qty, o.remaining_qty, o.avg_price,
-		       o.status, o.error_message, COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market,
-		       i.position_side, COALESCE(i.session_id, ''), COALESCE(o.price, 0),
+			SELECT o.time, o.order_id, COALESCE(o.exchange_order_id, ''), COALESCE(o.client_order_id, ''),
+			       o.attempt_id, o.intent_id, i.portfolio_id, i.venue_id, i.user_id,
+			       i.symbol, i.side, o.orig_qty::text, o.executed_qty::text, o.remaining_qty::text, o.avg_price::text,
+			       o.status, o.error_message, COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market,
+			       i.position_side, COALESCE(i.session_id, ''), o.price::text, o.cumulative_quote_qty::text,
 		       o.post_only, o.good_till_date, o.reduce_only, o.recovery_status, o.recovery_started_at,
 		       o.next_check_at, o.recovery_deadline_at, o.last_recovery_error, o.force_closed_at
 		FROM orders o
@@ -764,14 +819,20 @@ func (r *TimescaleRepository) QueryOrdersPaginated(ctx context.Context, userID, 
 		var item Order
 		var sideCode, statusCode, env, exchange, market, positionSide int16
 		var goodTillDate, recoveryStartedAt, nextCheckAt, recoveryDeadlineAt, forceClosedAt sql.NullTime
+		var origQtyDecimal, executedQtyDecimal, remainingQtyDecimal, avgPriceDecimal string
+		var priceDecimal, cumulativeQuoteQtyDecimal sql.NullString
 		if err := rows.Scan(
 			&item.Time, &item.OrderID, &item.ExchangeOrderID, &item.ClientOrderID, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID,
-			&item.Symbol, &sideCode, &item.OrigQty, &item.ExecutedQty, &item.RemainingQty, &item.AvgPrice,
-			&statusCode, &item.ErrorMessage, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID, &item.Price,
+			&item.Symbol, &sideCode, &origQtyDecimal, &executedQtyDecimal, &remainingQtyDecimal, &avgPriceDecimal,
+			&statusCode, &item.ErrorMessage, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
+			&priceDecimal, &cumulativeQuoteQtyDecimal,
 			&item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RecoveryStatus, &recoveryStartedAt,
 			&nextCheckAt, &recoveryDeadlineAt, &item.LastRecoveryError, &forceClosedAt,
 		); err != nil {
 			return nil, 0, err
+		}
+		if err := assignOrderDecimals(&item, origQtyDecimal, executedQtyDecimal, remainingQtyDecimal, avgPriceDecimal, priceDecimal, cumulativeQuoteQtyDecimal); err != nil {
+			return nil, 0, fmt.Errorf("scan order exact decimals: %w", err)
 		}
 		item.Side = orderSideText(sideCode)
 		item.Status = orderStatusText(statusCode)
@@ -804,9 +865,10 @@ func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, user
 		return nil, 0, fmt.Errorf("count order_fills: %w", err)
 	}
 	query := `
-		SELECT f.time, f.fill_id, COALESCE(f.exchange_trade_id, ''), f.order_id, COALESCE(f.exchange_order_id, ''),
-		       f.attempt_id, f.intent_id, i.portfolio_id, i.venue_id, i.user_id,
-		       i.symbol, i.side, f.qty, f.fill_price, f.fee, f.status,
+			SELECT f.time, f.fill_id, COALESCE(f.exchange_trade_id, ''), f.order_id, COALESCE(f.exchange_order_id, ''),
+			       f.attempt_id, f.intent_id, i.portfolio_id, i.venue_id, i.user_id,
+			       i.symbol, i.side, f.qty::text, f.fill_price::text, f.fee::text,
+			       COALESCE(f.quote_qty::text, (f.qty * f.fill_price)::text), f.fee_asset, f.status,
 		       COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market, i.position_side,
 		       COALESCE(i.session_id, '')
 		FROM order_fills f
@@ -822,12 +884,17 @@ func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, user
 	for rows.Next() {
 		var item OrderFill
 		var sideCode, statusCode, env, exchange, market, positionSide int16
+		var qtyDecimal, fillPriceDecimal, feeDecimal, quoteQtyDecimal string
 		if err := rows.Scan(
 			&item.Time, &item.FillID, &item.ExchangeTradeID, &item.OrderID, &item.ExchangeOrderID, &item.AttemptID,
-			&item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode, &item.Qty, &item.FillPrice,
-			&item.Fee, &statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
+			&item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
+			&qtyDecimal, &fillPriceDecimal, &feeDecimal, &quoteQtyDecimal, &item.FeeAsset,
+			&statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
 		); err != nil {
 			return nil, 0, err
+		}
+		if err := assignFillDecimals(&item, qtyDecimal, fillPriceDecimal, feeDecimal, quoteQtyDecimal); err != nil {
+			return nil, 0, fmt.Errorf("scan order fill exact decimals: %w", err)
 		}
 		item.Side = orderSideText(sideCode)
 		item.Status = fillStatusText(statusCode)
@@ -844,14 +911,71 @@ func (r *TimescaleRepository) ListOpenOrders(ctx context.Context, limit int) ([]
 	return r.listOpenOrders(ctx, limit, false)
 }
 
+func (r *TimescaleRepository) ListOpenOrdersForRoute(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) ([]lifecycle.OpenOrder, error) {
+	if portfolioID <= 0 || venueID <= 0 || exchange <= 0 || market <= 0 {
+		return nil, fmt.Errorf("route-qualified open-order lookup requires portfolio, venue, exchange, and market")
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.intent_id,
+		       i.environment, i.exchange, i.market, i.position_side,
+		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
+		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
+		       i.symbol, i.side,
+		       COALESCE(NULLIF(o.recovery_status, ''), CASE
+		           WHEN o.status = $1 THEN 'OPEN'
+		           WHEN o.status = $2 THEN 'PARTIALLY_FILLED'
+		           ELSE ''
+		       END) AS recovery_status,
+		       o.recovery_started_at, o.next_check_at, o.recovery_deadline_at,
+		       COALESCE(o.last_recovery_error, '')
+		FROM orders o
+		JOIN order_intents i ON i.intent_id = o.intent_id
+		JOIN order_attempts a ON a.attempt_id = o.attempt_id
+		WHERE COALESCE(NULLIF(o.recovery_status, ''), CASE
+		           WHEN o.status = $1 THEN 'OPEN'
+		           WHEN o.status = $2 THEN 'PARTIALLY_FILLED'
+		           ELSE ''
+		      END) IN ('OPEN', 'PARTIALLY_FILLED', 'FILL_PENDING', 'FEE_MISSING', 'RECOVERING')
+		  AND i.portfolio_id = $3
+		  AND i.venue_id = $4
+		  AND i.exchange = $5
+		  AND i.environment = $6
+		  AND i.market = $7
+		  AND (
+		      COALESCE(o.exchange_order_id, '') <> ''
+		      OR COALESCE(o.client_order_id, '') <> ''
+		      OR COALESCE(a.client_order_id, '') <> ''
+		  )
+		ORDER BY o.updated_at ASC, o.time ASC, o.order_id ASC`,
+		orderStatusNew, orderStatusPartiallyFilled, portfolioID, venueID, exchange, environment, market,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list open orders for route: %w", err)
+	}
+	defer rows.Close()
+	orders := make([]lifecycle.OpenOrder, 0)
+	for rows.Next() {
+		item, scanErr := scanOpenOrder(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan open order for route: %w", scanErr)
+		}
+		orders = append(orders, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list open orders for route rows: %w", err)
+	}
+	return orders, nil
+}
+
 func (r *TimescaleRepository) ListDueOpenOrders(ctx context.Context, limit int) ([]lifecycle.OpenOrder, error) {
 	return r.listOpenOrders(ctx, limit, true)
 }
 
-func (r *TimescaleRepository) ResolveOpenOrderByExchangeRef(ctx context.Context, venueID int64, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error) {
+func (r *TimescaleRepository) ResolveOpenOrderByExchangeRef(ctx context.Context, venueID int64, exchange, market int32, symbol, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error) {
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
 	exchangeOrderID = strings.TrimSpace(exchangeOrderID)
 	clientOrderID = strings.TrimSpace(clientOrderID)
-	if venueID <= 0 || (exchangeOrderID == "" && clientOrderID == "") {
+	if venueID <= 0 || exchange <= 0 || market <= 0 || symbol == "" || (exchangeOrderID == "" && clientOrderID == "") {
 		return lifecycle.OpenOrder{}, lifecycle.ErrOpenOrderNotFound
 	}
 	row := r.db.QueryRowContext(ctx, `
@@ -875,14 +999,17 @@ func (r *TimescaleRepository) ResolveOpenOrderByExchangeRef(ctx context.Context,
 		           WHEN o.status = $2 THEN 'PARTIALLY_FILLED'
 		           ELSE ''
 		       END) IN ('OPEN', 'PARTIALLY_FILLED', 'FILL_PENDING', 'FEE_MISSING', 'RECOVERING')
-		  AND i.venue_id = $3
-		  AND (
-		      ($4 <> '' AND COALESCE(o.exchange_order_id, '') = $4)
-		      OR ($5 <> '' AND COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), '') = $5)
+			  AND i.venue_id = $3
+			  AND i.exchange = $4
+			  AND i.market = $5
+			  AND UPPER(i.symbol) = $6
+			  AND (
+			      ($7 <> '' AND COALESCE(o.exchange_order_id, '') = $7)
+			      OR ($8 <> '' AND COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), '') = $8)
 		  )
 		ORDER BY o.updated_at ASC, o.time ASC, o.order_id ASC
 		LIMIT 1`,
-		orderStatusNew, orderStatusPartiallyFilled, venueID, exchangeOrderID, clientOrderID,
+		orderStatusNew, orderStatusPartiallyFilled, venueID, exchange, market, symbol, exchangeOrderID, clientOrderID,
 	)
 	item, err := scanOpenOrder(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1029,9 +1156,9 @@ func (r *TimescaleRepository) MarkRecoveryResolved(ctx context.Context, orderID 
 	if orderID == "" {
 		return fmt.Errorf("order_id is required")
 	}
-	status := strings.ToUpper(strings.TrimSpace(state.Status))
-	if status == "" && state.OrigQty > 0 && state.RemainingQty <= 0 {
-		status = "FILLED"
+	status, err := recoveryResolvedStatus(state)
+	if err != nil {
+		return err
 	}
 	if status == "" {
 		return fmt.Errorf("order status is required")
@@ -1042,8 +1169,18 @@ func (r *TimescaleRepository) MarkRecoveryResolved(ctx context.Context, orderID 
 	if resolvedAt.IsZero() {
 		resolvedAt = time.Now().UTC()
 	}
-	hasQtyState := state.OrigQty > 0
-	hasAvgPrice := state.AvgPrice > 0
+	decimalValues, err := recoveryOrderStateDecimalBinds(state)
+	if err != nil {
+		return fmt.Errorf("bind exact recovery state: %w", err)
+	}
+	origRat, err := lifecycleDecimalRat(state.OrigQtyDecimal, state.OrigQty, "recovery orig_qty")
+	if err != nil {
+		return err
+	}
+	hasQtyState := origRat.Sign() > 0
+	hasAvgPrice := strings.TrimSpace(state.AvgPriceDecimal) != "" || state.AvgPrice > 0
+	hasPrice := decimalValues[4] != nil
+	hasCumulativeQuote := decimalValues[5] != nil
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE orders
 		SET updated_at = $2,
@@ -1054,7 +1191,9 @@ func (r *TimescaleRepository) MarkRecoveryResolved(ctx context.Context, orderID 
 		    executed_qty = CASE WHEN $6 THEN $8 ELSE executed_qty END,
 		    remaining_qty = CASE WHEN $6 THEN $9 ELSE remaining_qty END,
 		    avg_price = CASE WHEN $10 THEN $11 ELSE avg_price END,
-		    recovery_status = $12,
+		    price = CASE WHEN $12 THEN $13 ELSE price END,
+		    cumulative_quote_qty = CASE WHEN $14 THEN $15 ELSE cumulative_quote_qty END,
+		    recovery_status = $16,
 		    next_check_at = NULL,
 		    last_recovery_error = ''
 		WHERE order_id = $1`,
@@ -1064,11 +1203,15 @@ func (r *TimescaleRepository) MarkRecoveryResolved(ctx context.Context, orderID 
 		strings.TrimSpace(state.ExchangeOrderID),
 		strings.TrimSpace(state.ClientOrderID),
 		hasQtyState,
-		state.OrigQty,
-		state.ExecutedQty,
-		state.RemainingQty,
+		decimalValues[0],
+		decimalValues[1],
+		decimalValues[2],
 		hasAvgPrice,
-		state.AvgPrice,
+		decimalValues[3],
+		hasPrice,
+		decimalValues[4],
+		hasCumulativeQuote,
+		decimalValues[5],
 		status,
 	)
 	if err != nil {
@@ -1089,6 +1232,9 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		event.OrderState.ExchangeOrderID,
 	))
 	event.ExchangeTradeID = strings.TrimSpace(firstNonEmptyString(event.ExchangeTradeID, event.FillDelta.ExchangeTradeID))
+	event.FillDelta.Symbol = strings.ToUpper(strings.TrimSpace(firstNonEmptyString(event.FillDelta.Symbol, event.OrderState.Symbol)))
+	event.OrderState.Symbol = strings.ToUpper(strings.TrimSpace(firstNonEmptyString(event.OrderState.Symbol, event.FillDelta.Symbol)))
+	symbol := strings.ToUpper(strings.TrimSpace(firstNonEmptyString(event.FillDelta.Symbol, event.OrderState.Symbol)))
 	if event.EventType == "" {
 		return lifecycle.Event{}, fmt.Errorf("event_type is required")
 	}
@@ -1108,52 +1254,42 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 	}
 	eventIdentity := lifecycle.EventIdentityKey(event)
 
-	query := `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return lifecycle.Event{}, fmt.Errorf("begin lifecycle event: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stateApplied, stateRepeated, err := applyLifecycleOrderStateTx(ctx, tx, event)
+	if err != nil {
+		return lifecycle.Event{}, err
+	}
+	fillInserted, err := insertLifecycleOrderFillTx(ctx, tx, event)
+	if err != nil {
+		return lifecycle.Event{}, err
+	}
+	if !stateApplied && (stateRepeated || strings.TrimSpace(event.OrderState.Status) != "") && !fillInserted {
+		if existing, found, findErr := findLifecycleEventIdentityTx(ctx, tx, event, symbol, eventIdentity); findErr != nil {
+			return lifecycle.Event{}, findErr
+		} else if found {
+			event.EventID = existing.EventID
+			event.CreatedAt = existing.CreatedAt
+		}
+		if err := tx.Commit(); err != nil {
+			return lifecycle.Event{}, fmt.Errorf("commit duplicate lifecycle event: %w", err)
+		}
+		return event, nil
+	}
+
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO order_lifecycle_events (
 			session_id, portfolio_id, venue_id, environment, exchange, market, position_side, side,
-			intent_id, attempt_id, order_id,
+			intent_id, attempt_id, order_id, symbol,
 			exchange_order_id, exchange_trade_id, event_type, event_source, order_status,
 			fill_delta_json, order_state_json, occurred_at, event_identity
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17::jsonb,$18::jsonb,$19,$20)
-	`
-	conflictUpdate := `
-		DO UPDATE SET
-			session_id = COALESCE(EXCLUDED.session_id, order_lifecycle_events.session_id),
-			portfolio_id = EXCLUDED.portfolio_id,
-			environment = EXCLUDED.environment,
-			exchange = EXCLUDED.exchange,
-			market = EXCLUDED.market,
-			position_side = EXCLUDED.position_side,
-			side = EXCLUDED.side,
-			intent_id = COALESCE(EXCLUDED.intent_id, order_lifecycle_events.intent_id),
-			attempt_id = COALESCE(EXCLUDED.attempt_id, order_lifecycle_events.attempt_id),
-			order_id = COALESCE(EXCLUDED.order_id, order_lifecycle_events.order_id),
-			exchange_order_id = COALESCE(EXCLUDED.exchange_order_id, order_lifecycle_events.exchange_order_id),
-			exchange_trade_id = COALESCE(EXCLUDED.exchange_trade_id, order_lifecycle_events.exchange_trade_id),
-			event_type = EXCLUDED.event_type,
-			event_source = EXCLUDED.event_source,
-			order_status = EXCLUDED.order_status,
-			fill_delta_json = EXCLUDED.fill_delta_json,
-			order_state_json = EXCLUDED.order_state_json,
-			occurred_at = EXCLUDED.occurred_at,
-			event_identity = COALESCE(EXCLUDED.event_identity, order_lifecycle_events.event_identity)
-	`
-	switch {
-	case event.ExchangeOrderID != "" && event.ExchangeTradeID != "":
-		query += `
-		ON CONFLICT (venue_id, exchange_order_id, exchange_trade_id)
-			WHERE exchange_order_id IS NOT NULL AND exchange_trade_id IS NOT NULL
-		` + conflictUpdate
-	case eventIdentity != "":
-		query += `
-		ON CONFLICT (venue_id, event_identity)
-			WHERE event_identity IS NOT NULL
-		` + conflictUpdate
-	}
-	query += `
-		RETURNING event_id, created_at`
-
-	err = r.db.QueryRowContext(ctx, query,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18::jsonb,$19::jsonb,$20,$21)
+		ON CONFLICT DO NOTHING
+		RETURNING event_id, created_at`,
 		nullableString(event.SessionID),
 		event.PortfolioID,
 		event.VenueID,
@@ -1165,6 +1301,7 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		nullableString(event.IntentID),
 		nullableString(event.AttemptID),
 		nullableString(event.OrderID),
+		symbol,
 		nullableString(event.ExchangeOrderID),
 		nullableString(event.ExchangeTradeID),
 		event.EventType,
@@ -1175,22 +1312,152 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		event.OccurredAt,
 		nullableString(eventIdentity),
 	).Scan(&event.EventID, &event.CreatedAt)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+		if existing, found, findErr := findLifecycleEventIdentityTx(ctx, tx, event, symbol, eventIdentity); findErr != nil {
+			return lifecycle.Event{}, findErr
+		} else if found {
+			event.EventID = existing.EventID
+			event.CreatedAt = existing.CreatedAt
+		}
+	} else if err != nil {
 		return lifecycle.Event{}, fmt.Errorf("save lifecycle event: %w", err)
 	}
-	if err := r.backfillOrderFillFromLifecycleEvent(ctx, event); err != nil {
-		return lifecycle.Event{}, err
+	if err := tx.Commit(); err != nil {
+		return lifecycle.Event{}, fmt.Errorf("commit lifecycle event: %w", err)
 	}
 	return event, nil
 }
 
-func (r *TimescaleRepository) backfillOrderFillFromLifecycleEvent(ctx context.Context, event lifecycle.Event) error {
-	if !shouldBackfillOrderFill(event) {
-		return nil
+func findLifecycleEventIdentityTx(ctx context.Context, tx *sql.Tx, event lifecycle.Event, symbol, eventIdentity string) (lifecycle.Event, bool, error) {
+	if strings.TrimSpace(eventIdentity) == "" {
+		return lifecycle.Event{}, false, nil
+	}
+	var existing lifecycle.Event
+	err := tx.QueryRowContext(ctx, `
+		SELECT event_id, created_at
+		FROM order_lifecycle_events
+		WHERE venue_id=$1 AND exchange=$2 AND market=$3 AND symbol=$4 AND event_identity=$5
+		ORDER BY event_id ASC
+		LIMIT 1`,
+		event.VenueID, event.Exchange, event.Market, symbol, eventIdentity,
+	).Scan(&existing.EventID, &existing.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return lifecycle.Event{}, false, nil
+	}
+	if err != nil {
+		return lifecycle.Event{}, false, fmt.Errorf("find duplicate lifecycle event: %w", err)
+	}
+	return existing, true, nil
+}
+
+func applyLifecycleOrderStateTx(ctx context.Context, tx *sql.Tx, event lifecycle.Event) (bool, bool, error) {
+	if strings.TrimSpace(event.OrderID) == "" || strings.TrimSpace(event.OrderState.Status) == "" {
+		return false, false, nil
+	}
+	var currentStatusCode int16
+	var currentExecuted string
+	var currentQuote sql.NullString
+	err := tx.QueryRowContext(ctx, `
+		SELECT status, executed_qty::text, cumulative_quote_qty::text
+		FROM orders
+		WHERE order_id = $1
+		FOR UPDATE`, event.OrderID).Scan(&currentStatusCode, &currentExecuted, &currentQuote)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("lock lifecycle order state: %w", err)
+	}
+	apply, repeat, err := evaluateOrderStateTransition(orderStatusText(currentStatusCode), currentExecuted, currentQuote.String, event.OrderState)
+	if err != nil || !apply {
+		return false, repeat, err
+	}
+	orig, err := exactOrLegacyDecimal(event.OrderState.OrigQtyDecimal, event.OrderState.OrigQty, "lifecycle orig_qty")
+	if err != nil {
+		return false, false, err
+	}
+	executed, err := exactOrLegacyDecimal(event.OrderState.ExecutedQtyDecimal, event.OrderState.ExecutedQty, "lifecycle executed_qty")
+	if err != nil {
+		return false, false, err
+	}
+	remaining, err := exactOrLegacyDecimal(event.OrderState.RemainingQtyDecimal, event.OrderState.RemainingQty, "lifecycle remaining_qty")
+	if err != nil {
+		return false, false, err
+	}
+	average, err := exactOrLegacyDecimal(event.OrderState.AvgPriceDecimal, event.OrderState.AvgPrice, "lifecycle avg_price")
+	if err != nil {
+		return false, false, err
+	}
+	hasOrig := event.OrderState.OrigQtyDecimal != "" && event.OrderState.OrigQty > 0
+	if !hasOrig {
+		if value, parseErr := lifecycleDecimalRat(event.OrderState.OrigQtyDecimal, event.OrderState.OrigQty, "lifecycle orig_qty"); parseErr == nil {
+			hasOrig = value.Sign() > 0
+		}
+	}
+	hasAverage := event.OrderState.AvgPriceDecimal != "" || event.OrderState.AvgPrice > 0
+	hasPrice := event.OrderState.PriceDecimal != nil
+	var price any
+	if hasPrice {
+		price, err = validatedExactDecimal(*event.OrderState.PriceDecimal, "lifecycle price")
+		if err != nil {
+			return false, false, err
+		}
+	}
+	hasQuote := event.OrderState.CumulativeQuoteQtyDecimal != ""
+	var quote any
+	if hasQuote {
+		quote, err = validatedExactDecimal(event.OrderState.CumulativeQuoteQtyDecimal, "lifecycle cumulative_quote_qty")
+		if err != nil {
+			return false, false, err
+		}
+	}
+	terminal := isTerminalOrderState(event.OrderState.Status)
+	_, err = tx.ExecContext(ctx, `
+		UPDATE orders
+		SET status = $2,
+		    updated_at = GREATEST(updated_at, $3),
+		    exchange_order_id = COALESCE(NULLIF($4, ''), exchange_order_id),
+		    client_order_id = COALESCE(NULLIF($5, ''), client_order_id),
+		    orig_qty = CASE WHEN $6 THEN $7 ELSE orig_qty END,
+		    executed_qty = $8,
+		    remaining_qty = CASE WHEN $6 THEN $9 ELSE remaining_qty END,
+		    avg_price = CASE WHEN $10 THEN $11 ELSE avg_price END,
+		    price = CASE WHEN $12 THEN $13 ELSE price END,
+		    cumulative_quote_qty = CASE WHEN $14 THEN $15 ELSE cumulative_quote_qty END,
+		    recovery_status = $16,
+		    next_check_at = CASE WHEN $17 THEN NULL ELSE next_check_at END,
+		    last_recovery_error = CASE WHEN $17 THEN '' ELSE last_recovery_error END
+		WHERE order_id = $1`,
+		event.OrderID, orderStatusCode(event.OrderState.Status), event.OccurredAt.UTC(),
+		event.ExchangeOrderID, event.OrderState.ClientOrderID,
+		hasOrig, orig, executed, remaining, hasAverage, average,
+		hasPrice, price, hasQuote, quote, normalizedOrderStateStatus(event.OrderState.Status), terminal,
+	)
+	if err != nil {
+		return false, false, fmt.Errorf("advance lifecycle order state: %w", err)
+	}
+	return true, false, nil
+}
+
+func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle.Event) (bool, error) {
+	if !isLifecycleFillCandidate(event) {
+		return false, nil
+	}
+	qty, err := lifecycleDecimalRat(event.FillDelta.QtyDecimal, event.FillDelta.Qty, "lifecycle fill qty")
+	if err != nil {
+		return false, err
+	}
+	if qty.Sign() <= 0 {
+		return false, nil
 	}
 	orderID := strings.TrimSpace(event.OrderID)
 	tradeID := strings.TrimSpace(firstNonEmptyString(event.ExchangeTradeID, event.FillDelta.ExchangeTradeID))
 	exchangeOrderID := strings.TrimSpace(firstNonEmptyString(event.ExchangeOrderID, event.FillDelta.ExchangeOrderID, event.OrderState.ExchangeOrderID))
+	symbol := strings.ToUpper(strings.TrimSpace(firstNonEmptyString(event.FillDelta.Symbol, event.OrderState.Symbol)))
+	if orderID == "" || tradeID == "" || strings.HasPrefix(tradeID, "-") || exchangeOrderID == "" || symbol == "" {
+		return false, fmt.Errorf("real lifecycle fill requires route-qualified order and trade identity")
+	}
 	fillTime := event.FillDelta.TradeTime
 	if fillTime.IsZero() {
 		fillTime = event.OccurredAt
@@ -1203,62 +1470,100 @@ func (r *TimescaleRepository) backfillOrderFillFromLifecycleEvent(ctx context.Co
 		status = "FEE_MISSING"
 	}
 
-	res, err := r.db.ExecContext(ctx, `
-		UPDATE order_fills
-		SET exchange_order_id = COALESCE(NULLIF($3, ''), exchange_order_id),
-		    qty = $4,
-		    fill_price = $5,
-		    fee = $6,
-		    fee_asset = $7,
-		    status = $8
-		WHERE order_id = $1 AND exchange_trade_id = $2`,
-		orderID,
-		tradeID,
-		exchangeOrderID,
-		event.FillDelta.Qty,
-		event.FillDelta.FillPrice,
-		event.FillDelta.Fee,
-		event.FillDelta.FeeAsset,
-		fillStatusCode(status),
+	decimalValues, err := orderFillDecimalBinds(OrderFill{
+		Qty: event.FillDelta.Qty, QtyDecimal: event.FillDelta.QtyDecimal,
+		FillPrice: event.FillDelta.FillPrice, FillPriceDecimal: event.FillDelta.FillPriceDecimal,
+		Fee: event.FillDelta.Fee, FeeDecimal: event.FillDelta.FeeDecimal,
+		QuoteQty: event.FillDelta.QuoteQty, QuoteQtyDecimal: event.FillDelta.QuoteQtyDecimal,
+	})
+	if err != nil {
+		return false, err
+	}
+	fillID := fmt.Sprintf("lifecycle-%s-%s", orderID, tradeID)
+	identityResult, err := tx.ExecContext(ctx, `
+		INSERT INTO order_fill_identities (
+			venue_id, exchange, market, symbol, exchange_order_id, exchange_trade_id,
+			fill_id, order_id, first_seen_at, last_seen_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)
+		ON CONFLICT (venue_id, exchange, market, symbol, exchange_order_id, exchange_trade_id)
+		DO NOTHING`,
+		event.VenueID, event.Exchange, event.Market, symbol, exchangeOrderID, tradeID,
+		fillID, orderID, fillTime.UTC(),
 	)
 	if err != nil {
-		return fmt.Errorf("update lifecycle order fill: %w", err)
+		return false, fmt.Errorf("insert lifecycle fill identity: %w", err)
 	}
-	if rows, err := res.RowsAffected(); err == nil && rows > 0 {
-		return nil
-	}
-
-	fillID := fmt.Sprintf("lifecycle-%s-%s", orderID, tradeID)
-	if _, err := r.db.ExecContext(ctx, `
-		INSERT INTO order_fills (
-			time, fill_id, exchange_trade_id, order_id, exchange_order_id, attempt_id, intent_id,
-			qty, fill_price, fee, fee_asset, status
+	if affected, rowsErr := identityResult.RowsAffected(); rowsErr == nil && affected == 0 {
+		if _, updateErr := tx.ExecContext(ctx, `
+			UPDATE order_fill_identities
+			SET last_seen_at = GREATEST(last_seen_at, $7)
+			WHERE venue_id=$1 AND exchange=$2 AND market=$3 AND symbol=$4
+			  AND exchange_order_id=$5 AND exchange_trade_id=$6`,
+			event.VenueID, event.Exchange, event.Market, symbol, exchangeOrderID, tradeID, fillTime.UTC(),
+		); updateErr != nil {
+			return false, fmt.Errorf("touch lifecycle fill identity: %w", updateErr)
+		}
+		if event.FillDelta.FeeMissing {
+			return false, nil
+		}
+		enriched, enrichErr := tx.ExecContext(ctx, `
+			UPDATE order_fills AS fill
+			SET fee=$7, fee_asset=$8, quote_qty=$9, quote_qty_unresolved=false, status=$10
+			FROM order_fill_identities AS identity
+			WHERE identity.venue_id=$1 AND identity.exchange=$2 AND identity.market=$3 AND identity.symbol=$4
+			  AND identity.exchange_order_id=$5 AND identity.exchange_trade_id=$6
+			  AND fill.fill_id=identity.fill_id AND fill.order_id=identity.order_id
+			  AND fill.status=$11`,
+			event.VenueID, event.Exchange, event.Market, symbol, exchangeOrderID, tradeID,
+			decimalValues[2], event.FillDelta.FeeAsset, decimalValues[3], fillStatusCode("FILLED"), fillStatusCode("FEE_MISSING"),
 		)
-		SELECT $1, $2, $3, o.order_id, COALESCE(NULLIF($4, ''), o.exchange_order_id), o.attempt_id, o.intent_id,
-		       $5, $6, $7, $8, $9
-		FROM orders o
-		WHERE o.order_id = $10
-		  AND NOT EXISTS (
-		      SELECT 1 FROM order_fills f
-		      WHERE f.order_id = o.order_id AND f.exchange_trade_id = $3
-		  )`,
+		if enrichErr != nil {
+			return false, fmt.Errorf("enrich missing lifecycle fill fee: %w", enrichErr)
+		}
+		if enrichedRows, rowsErr := enriched.RowsAffected(); rowsErr == nil {
+			return enrichedRows == 1, nil
+		}
+		return false, nil
+	}
+	fillResult, err := tx.ExecContext(ctx, `
+			INSERT INTO order_fills (
+				time, fill_id, exchange_trade_id, order_id, exchange_order_id, attempt_id, intent_id,
+				qty, fill_price, fee, fee_asset, quote_qty, quote_qty_unresolved, status
+			)
+			SELECT $1, $2, $3, o.order_id, COALESCE(NULLIF($4, ''), o.exchange_order_id), o.attempt_id, o.intent_id,
+			       $5, $6, $7, $8, $9, false, $10
+			FROM orders o
+			WHERE o.order_id = $11`,
 		fillTime.UTC(),
 		fillID,
 		tradeID,
 		exchangeOrderID,
-		event.FillDelta.Qty,
-		event.FillDelta.FillPrice,
-		event.FillDelta.Fee,
+		decimalValues[0],
+		decimalValues[1],
+		decimalValues[2],
 		event.FillDelta.FeeAsset,
+		decimalValues[3],
 		fillStatusCode(status),
 		orderID,
-	); err != nil {
-		return fmt.Errorf("insert lifecycle order fill: %w", err)
+	)
+	if err != nil {
+		return false, fmt.Errorf("insert lifecycle order fill: %w", err)
 	}
-	return nil
+	if err := requireLifecycleFillRow(fillResult); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func shouldBackfillOrderFill(event lifecycle.Event) bool {
+	if !isLifecycleFillCandidate(event) {
+		return false
+	}
+	qty, err := lifecycleDecimalRat(event.FillDelta.QtyDecimal, event.FillDelta.Qty, "lifecycle fill qty")
+	return err == nil && qty.Sign() > 0
+}
+
+func isLifecycleFillCandidate(event lifecycle.Event) bool {
 	if !strings.EqualFold(strings.TrimSpace(event.EventType), "fill") {
 		return false
 	}
@@ -1271,7 +1576,18 @@ func shouldBackfillOrderFill(event lifecycle.Event) bool {
 	if strings.TrimSpace(firstNonEmptyString(event.ExchangeTradeID, event.FillDelta.ExchangeTradeID)) == "" {
 		return false
 	}
-	return event.FillDelta.Qty > 0
+	return true
+}
+
+func requireLifecycleFillRow(result sql.Result) error {
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("inspect lifecycle order fill insert: %w", err)
+	}
+	if affected != 1 {
+		return fmt.Errorf("insert lifecycle order fill: linked order is missing")
+	}
+	return nil
 }
 
 func (r *TimescaleRepository) ListLifecycleEvents(ctx context.Context, sessionID string, afterEventID int64, limit int) ([]lifecycle.Event, error) {

@@ -13,7 +13,6 @@ func (s *Server) registerSpotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v3/exchangeInfo", s.handleSpotExchangeInfo)
 	mux.HandleFunc("/api/v3/order", s.handleSpotOrder)
 	mux.HandleFunc("/api/v3/myTrades", s.handleSpotMyTrades)
-	mux.HandleFunc("/api/v3/userDataStream", s.handleSpotUserDataStream)
 	mux.HandleFunc("/api/v3/account", s.handleSpotAccount)
 	mux.HandleFunc("/api/v3/ticker/price", s.handleSpotTickerPrice)
 	mux.HandleFunc("/api/v3/myFilters", s.handleSpotMyFilters)
@@ -220,22 +219,6 @@ func (s *Server) handleSpotMyTrades(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, spotTradeResponses(order))
-}
-
-func (s *Server) handleSpotUserDataStream(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAPIKey(w, r) {
-		return
-	}
-	switch r.Method {
-	case http.MethodPost:
-		writeJSON(w, http.StatusOK, map[string]string{"listenKey": s.createListenKey()})
-	case http.MethodPut:
-		w.WriteHeader(http.StatusOK)
-	case http.MethodDelete:
-		w.WriteHeader(http.StatusOK)
-	default:
-		unsupportedMethod(w, r.Method)
-	}
 }
 
 func (s *Server) handleSpotAccount(w http.ResponseWriter, r *http.Request) {

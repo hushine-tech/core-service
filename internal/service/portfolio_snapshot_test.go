@@ -110,6 +110,16 @@ type reconciliationCaptureRepo struct {
 	runs []domain.ReconciliationRun
 }
 
+type spotRepairCoordinatorCapture struct {
+	reqs []reconciliation.SpotRepairRequest
+	err  error
+}
+
+func (c *spotRepairCoordinatorCapture) Reconcile(_ context.Context, req reconciliation.SpotRepairRequest) (reconciliation.SpotRepairResult, error) {
+	c.reqs = append(c.reqs, req)
+	return reconciliation.SpotRepairResult{RunID: req.RunID, RepairSource: req.RepairSource, RepairStatus: reconciliation.SpotRepairStatusSucceeded}, c.err
+}
+
 func (r *reconciliationCaptureRepo) SaveReconciliationRun(_ context.Context, run domain.ReconciliationRun) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -995,6 +1005,65 @@ func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 	if venueDiff.LocalSnapshot.WalletBalance != 900 || venueDiff.ExchangeSnapshot.WalletBalance != 1200 {
 		t.Fatalf("venue local/exchange wallet_balance = %v/%v, want 900/1200",
 			venueDiff.LocalSnapshot.WalletBalance, venueDiff.ExchangeSnapshot.WalletBalance)
+	}
+}
+
+func TestUpdatePortfolioWalletStatePeriodicSpotUsesRepairCoordinator(t *testing.T) {
+	portfolioID := int64(16)
+	venueID := int64(89)
+	sessionID := "sess-demo-spot-periodic"
+	mgr := testPortfolioCredentialManager(t)
+	encrypted, err := mgr.Encrypt(`{"api_secret":"spot-secret"}`)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	reader := &snapshotReader{resp: adapter.PortfolioSnapshot{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+		OnlineInfo: &domain.OnlinePortfolioInfo{
+			PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
+			Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
+				{Asset: "USDT", Free: 500, FreeDecimal: "500.00000000", LockedDecimal: "0.00000000"},
+				{Asset: "BTC", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0.00000000"},
+			}},
+		},
+	}}
+	registry := adapter.NewRegistry()
+	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}, snapshotFactory{reader: reader})
+	repo := newSessionStubRepo()
+	repo.portfolio = domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo}
+	repo.venues = []domain.Venue{{
+		VenueID: venueID, UserID: serviceTestUserID, PortfolioID: &portfolioID,
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+		Status: domain.VenueStatusActive, APIKey: "spot-key", CredentialInfo: encrypted,
+	}}
+	repo.sessions[sessionID] = domain.StrategySession{
+		SessionID: sessionID, PortfolioID: portfolioID, UserID: serviceTestUserID, StrategyID: 44, Status: "running",
+	}
+	coordinator := &spotRepairCoordinatorCapture{}
+	svc := NewPortfolioGRPCService(
+		repo, nil, nil, nil,
+		WithCredentialManager(mgr), WithExchangeRegistry(registry), WithSpotRepairCoordinator(coordinator),
+	)
+
+	_, err = svc.UpdatePortfolioWalletState(context.Background(), &portfoliov1.UpdatePortfolioWalletStateRequest{
+		PortfolioId: portfolioID, UserId: serviceTestUserID, StrategyId: 44, SessionId: sessionID,
+		SnapshotReason: int32(domain.SnapshotReasonPeriodicSample),
+		Spot: &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{
+			{Asset: "USDT", Free: 499, FreeDecimal: "499.00000000", LockedDecimal: "0.00000000"},
+			{Asset: "BTC", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0.00000000"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("UpdatePortfolioWalletState: %v", err)
+	}
+	if len(coordinator.reqs) != 1 {
+		t.Fatalf("Spot repair calls = %d, want 1", len(coordinator.reqs))
+	}
+	req := coordinator.reqs[0]
+	if req.RunID == "" || req.PortfolioID != portfolioID || req.VenueID != venueID || req.UserID != serviceTestUserID ||
+		req.SessionID != sessionID || req.StrategyID != 44 || req.RepairSource != reconciliation.SpotRepairSourcePeriodic ||
+		req.Exchange != domain.ExchangeBinance || req.Environment != domain.EnvironmentDemo || req.Market != domain.MarketSpot {
+		t.Fatalf("periodic Spot repair request = %+v", req)
 	}
 }
 

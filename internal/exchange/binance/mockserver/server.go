@@ -17,18 +17,19 @@ import (
 )
 
 type Server struct {
-	mu              sync.Mutex
-	config          Config
-	activeScene     SceneMode
-	nextOrderID     int64
-	nextListenSeq   int64
-	scenarios       []BinanceScenario
-	orders          map[string]*mockOrder
-	ordersByCID     map[string]string
-	listenKeys      map[string]map[*wsClient]struct{}
-	lastRequests    map[string]RequestRecord
-	requestCounts   map[string]int
-	futuresLeverage map[string]int
+	mu               sync.Mutex
+	config           Config
+	activeScene      SceneMode
+	nextOrderID      int64
+	nextListenSeq    int64
+	scenarios        []BinanceScenario
+	orders           map[string]*mockOrder
+	ordersByCID      map[string]string
+	listenKeys       map[string]map[*wsClient]struct{}
+	spotWSAPIClients map[*spotWSAPIClient]struct{}
+	lastRequests     map[string]RequestRecord
+	requestCounts    map[string]int
+	futuresLeverage  map[string]int
 }
 
 type mockOrder struct {
@@ -63,16 +64,17 @@ func New() *Server {
 
 func NewWithConfig(cfg Config) *Server {
 	return &Server{
-		config:          normalizeConfig(cfg),
-		activeScene:     SceneNormalFill,
-		nextOrderID:     1001,
-		nextListenSeq:   1,
-		orders:          make(map[string]*mockOrder),
-		ordersByCID:     make(map[string]string),
-		listenKeys:      make(map[string]map[*wsClient]struct{}),
-		lastRequests:    make(map[string]RequestRecord),
-		requestCounts:   make(map[string]int),
-		futuresLeverage: make(map[string]int),
+		config:           normalizeConfig(cfg),
+		activeScene:      SceneNormalFill,
+		nextOrderID:      1001,
+		nextListenSeq:    1,
+		orders:           make(map[string]*mockOrder),
+		ordersByCID:      make(map[string]string),
+		listenKeys:       make(map[string]map[*wsClient]struct{}),
+		spotWSAPIClients: make(map[*spotWSAPIClient]struct{}),
+		lastRequests:     make(map[string]RequestRecord),
+		requestCounts:    make(map[string]int),
+		futuresLeverage:  make(map[string]int),
 	}
 }
 
@@ -103,6 +105,7 @@ func (s *Server) Reset(context.Context) error {
 	s.orders = make(map[string]*mockOrder)
 	s.ordersByCID = make(map[string]string)
 	s.listenKeys = make(map[string]map[*wsClient]struct{})
+	s.spotWSAPIClients = make(map[*spotWSAPIClient]struct{})
 	s.lastRequests = make(map[string]RequestRecord)
 	s.requestCounts = make(map[string]int)
 	s.futuresLeverage = make(map[string]int)
@@ -122,6 +125,7 @@ func (s *Server) SubscriberCount() int {
 	for _, clients := range s.listenKeys {
 		total += len(clients)
 	}
+	total += len(s.spotWSAPIClients)
 	return total
 }
 
@@ -709,9 +713,13 @@ func orderEventFromFill(order *mockOrder, fill BinanceFill, executionType, statu
 		TimeInForce:          order.TimeInForce,
 		ExecutionType:        executionType,
 		OrderStatus:          status,
+		OrigQty:              order.OrigQty,
+		Price:                order.Price,
 		LastFilledQty:        fill.Qty,
 		LastFilledPrice:      fill.Price,
+		LastQuoteQty:         fill.Qty * fill.Price,
 		AccumulatedFilledQty: order.ExecutedQty,
+		CumulativeQuoteQty:   order.ExecutedQty * order.AvgPrice,
 		Fee:                  fill.Fee,
 		FeeAsset:             fill.FeeAsset,
 		ReduceOnly:           order.ReduceOnly,

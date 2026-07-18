@@ -290,22 +290,28 @@ type OrderCapability struct {
 }
 
 type OrderResult struct {
-	ExchangeOrderID string
-	ClientOrderID   string
-	Symbol          string
-	Side            string
-	PositionSide    string
-	OrderType       string
-	TimeInForce     string
-	Status          string
-	OrigQty         float64
-	ExecutedQty     float64
-	RemainingQty    float64
-	AvgPrice        float64
-	Price           float64
-	Fills           []FillDelta
-	ErrorMessage    string
-	FillPending     bool
+	ExchangeOrderID           string
+	ClientOrderID             string
+	Symbol                    string
+	Side                      string
+	PositionSide              string
+	OrderType                 string
+	TimeInForce               string
+	Status                    string
+	OrigQty                   float64
+	OrigQtyDecimal            string
+	ExecutedQty               float64
+	ExecutedQtyDecimal        string
+	RemainingQty              float64
+	RemainingQtyDecimal       string
+	AvgPrice                  float64
+	AvgPriceDecimal           string
+	Price                     float64
+	PriceDecimal              *string
+	CumulativeQuoteQtyDecimal string
+	Fills                     []FillDelta
+	ErrorMessage              string
+	FillPending               bool
 }
 
 type QueryOrderRequest struct {
@@ -332,27 +338,39 @@ type QueryTradesRequest struct {
 }
 
 type OrderState struct {
-	ExchangeOrderID string
-	ClientOrderID   string
-	Symbol          string
-	Status          string
-	OrigQty         float64
-	ExecutedQty     float64
-	RemainingQty    float64
-	AvgPrice        float64
-	UpdatedAt       time.Time
+	ExchangeOrderID           string
+	ClientOrderID             string
+	Symbol                    string
+	Status                    string
+	OrigQty                   float64
+	OrigQtyDecimal            string
+	ExecutedQty               float64
+	ExecutedQtyDecimal        string
+	RemainingQty              float64
+	RemainingQtyDecimal       string
+	AvgPrice                  float64
+	AvgPriceDecimal           string
+	Price                     float64
+	PriceDecimal              *string
+	CumulativeQuoteQtyDecimal string
+	UpdatedAt                 time.Time
 }
 
 type FillDelta struct {
-	ExchangeTradeID string
-	ExchangeOrderID string
-	Symbol          string
-	Qty             float64
-	FillPrice       float64
-	Fee             float64
-	FeeAsset        string
-	FeeMissing      bool
-	TradeTime       time.Time
+	ExchangeTradeID  string
+	ExchangeOrderID  string
+	Symbol           string
+	Qty              float64
+	QtyDecimal       string
+	FillPrice        float64
+	FillPriceDecimal string
+	Fee              float64
+	FeeDecimal       string
+	QuoteQty         float64
+	QuoteQtyDecimal  string
+	FeeAsset         string
+	FeeMissing       bool
+	TradeTime        time.Time
 }
 
 type CancelOrderRequest struct {
@@ -376,35 +394,54 @@ type CancelOrderResult struct {
 }
 
 type UserDataStreamRequest struct {
+	UserID      int64
 	PortfolioID int64
 	VenueID     int64
 	Exchange    domain.Exchange
 	Environment domain.Environment
 	Market      domain.Market
 	Credential  ParsedCredential
+	// Recover runs after a newly established stream is subscribed and buffering,
+	// but before buffered events are delivered. It closes the disconnect/recovery
+	// race without moving exchange credentials into a consumer.
+	Recover func(context.Context) error
+	// Ready is called after recovery and buffered-event drain complete.
+	Ready func()
 }
 
 type UserDataOrderEvent struct {
-	EventSource          string
-	EventTime            time.Time
-	Symbol               string
-	ClientOrderID        string
-	ExchangeOrderID      string
-	ExchangeTradeID      string
-	Side                 string
-	PositionSide         string
-	OrderType            string
-	TimeInForce          string
-	OrderStatus          string
-	ExecutionType        string
-	LastFilledQty        float64
-	LastFilledPrice      float64
-	AccumulatedFilledQty float64
-	Fee                  float64
-	FeeAsset             string
-	ReduceOnly           bool
-	Liquidation          bool
-	LiquidationReason    string
+	EventSource                 string
+	EventTime                   time.Time
+	Symbol                      string
+	ClientOrderID               string
+	ExchangeOrderID             string
+	ExchangeTradeID             string
+	Side                        string
+	PositionSide                string
+	OrderType                   string
+	TimeInForce                 string
+	OrderStatus                 string
+	ExecutionType               string
+	LastFilledQty               float64
+	LastFilledQtyDecimal        string
+	LastFilledPrice             float64
+	LastFilledPriceDecimal      string
+	LastQuoteQty                float64
+	LastQuoteQtyDecimal         string
+	AccumulatedFilledQty        float64
+	AccumulatedFilledQtyDecimal string
+	CumulativeQuoteQty          float64
+	CumulativeQuoteQtyDecimal   string
+	OrigQty                     float64
+	OrigQtyDecimal              string
+	RemainingQty                float64
+	RemainingQtyDecimal         string
+	Fee                         float64
+	FeeDecimal                  string
+	FeeAsset                    string
+	ReduceOnly                  bool
+	Liquidation                 bool
+	LiquidationReason           string
 }
 
 type CredentialValidator interface {

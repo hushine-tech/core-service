@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/catalog"
@@ -57,6 +58,11 @@ type PortfolioGRPCService struct {
 	creds      *credential.Manager
 	registry   *adapter.Registry
 	spotPolicy *capability.Policy
+	spotRepair spotRepairCoordinator
+}
+
+type spotRepairCoordinator interface {
+	Reconcile(ctx context.Context, req reconciliation.SpotRepairRequest) (reconciliation.SpotRepairResult, error)
 }
 
 type PortfolioServiceOption func(*PortfolioGRPCService)
@@ -78,6 +84,12 @@ func WithProductCapabilityPolicy(policy *capability.Policy) PortfolioServiceOpti
 		if policy != nil {
 			s.spotPolicy = policy
 		}
+	}
+}
+
+func WithSpotRepairCoordinator(coordinator spotRepairCoordinator) PortfolioServiceOption {
+	return func(s *PortfolioGRPCService) {
+		s.spotRepair = coordinator
 	}
 }
 
@@ -1844,6 +1856,11 @@ func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, r
 			return nil, status.Errorf(codes.Unavailable, "save snapshot: %v", err)
 		}
 		if portfolioEnv != domain.EnvironmentBacktest {
+			if reason == domain.SnapshotReasonPeriodicSample && hasSpot {
+				if err := s.repairPeriodicSpotWallets(ctx, portfolio, localVenues, req.GetSessionId(), req.GetStrategyId(), updatedAt); err != nil {
+					return nil, err
+				}
+			}
 			s.reconciler.LaunchAsync(reconciliation.Task{
 				Portfolio:      portfolio,
 				Local:          localInfo,
@@ -1858,6 +1875,34 @@ func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, r
 		}
 	}
 	return &portfoliov1.UpdatePortfolioWalletStateResponse{Wallet: toProtoPortfolioWalletState(portfolioInfo)}, nil
+}
+
+func (s *PortfolioGRPCService) repairPeriodicSpotWallets(
+	ctx context.Context,
+	portfolio domain.Portfolio,
+	localVenues []domain.VenueWalletSnapshot,
+	sessionID string,
+	strategyID int64,
+	triggeredAt time.Time,
+) error {
+	if s.spotRepair == nil {
+		return status.Error(codes.FailedPrecondition, "Spot repair coordinator is unavailable")
+	}
+	for _, venue := range localVenues {
+		if venue.Market != domain.MarketSpot {
+			continue
+		}
+		_, err := s.spotRepair.Reconcile(ctx, reconciliation.SpotRepairRequest{
+			RunID: uuid.NewString(), PortfolioID: portfolio.PortfolioID, VenueID: venue.VenueID, UserID: portfolio.UserID,
+			SessionID: strings.TrimSpace(sessionID), StrategyID: strategyID,
+			Exchange: venue.Exchange, Environment: venue.Environment, Market: venue.Market,
+			RepairSource: reconciliation.SpotRepairSourcePeriodic, TriggeredAt: triggeredAt,
+		})
+		if err != nil {
+			return status.Errorf(codes.Unavailable, "periodic Spot repair failed: %v", err)
+		}
+	}
+	return nil
 }
 
 func onlineInfoFromWalletStateRequest(req *portfoliov1.UpdatePortfolioWalletStateRequest, portfolio domain.Portfolio, updatedAt time.Time, hasFutures bool, hasSpot bool) domain.OnlinePortfolioInfo {

@@ -234,9 +234,10 @@ func (s *stubRepo) ListDueOpenOrders(_ context.Context, _ int) ([]lifecycle.Open
 	return nil, nil
 }
 
-func (s *stubRepo) ResolveOpenOrderByExchangeRef(_ context.Context, _ int64, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error) {
+func (s *stubRepo) ResolveOpenOrderByExchangeRef(_ context.Context, venueID int64, exchange, market int32, symbol, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error) {
 	for _, order := range s.orders {
-		if (exchangeOrderID != "" && order.ExchangeOrderID == exchangeOrderID) || (clientOrderID != "" && order.ClientOrderID == clientOrderID) {
+		if order.VenueID == venueID && order.Exchange == exchange && order.Market == market && order.Symbol == symbol &&
+			((exchangeOrderID != "" && order.ExchangeOrderID == exchangeOrderID) || (clientOrderID != "" && order.ClientOrderID == clientOrderID)) {
 			return lifecycle.OpenOrder{
 				SessionID:       order.SessionID,
 				PortfolioID:     order.PortfolioID,

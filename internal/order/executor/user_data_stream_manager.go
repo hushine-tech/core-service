@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/logger"
@@ -15,10 +18,46 @@ import (
 type UserDataStreamStore interface {
 	lifecycle.UserDataIngestStore
 	ListOpenOrders(ctx context.Context, limit int) ([]lifecycle.OpenOrder, error)
+	ListOpenOrdersForRoute(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) ([]lifecycle.OpenOrder, error)
+	MarkRecoveryResolved(ctx context.Context, orderID string, state lifecycle.OrderState, resolvedAt time.Time) error
 }
 
 type UserDataStreamManagerConfig struct {
-	BatchSize int
+	BatchSize              int
+	SpotReconnectRepairer  SpotReconnectRepairer
+	SpotOrderEventRepairer SpotOrderEventRepairer
+}
+
+type SpotReconnectRepairRequest struct {
+	RunID       string
+	PortfolioID int64
+	VenueID     int64
+	UserID      int64
+	SessionID   string
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	TriggeredAt time.Time
+}
+
+type SpotReconnectRepairer interface {
+	ReconcileSpotReconnect(ctx context.Context, req SpotReconnectRepairRequest) error
+}
+
+type SpotOrderEventRepairRequest struct {
+	RunID       string
+	PortfolioID int64
+	VenueID     int64
+	UserID      int64
+	SessionID   string
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	TriggeredAt time.Time
+}
+
+type SpotOrderEventRepairer interface {
+	ReconcileSpotOrderEvent(ctx context.Context, req SpotOrderEventRepairRequest) error
 }
 
 type UserDataStreamManager struct {
@@ -27,6 +66,7 @@ type UserDataStreamManager struct {
 	store      UserDataStreamStore
 	ingestor   *lifecycle.UserDataIngestor
 	router     *AdapterRouter
+	recovery   *AdapterRecoveryClient
 	cfg        UserDataStreamManagerConfig
 
 	mu     sync.Mutex
@@ -51,6 +91,7 @@ func NewUserDataStreamManager(registry *exchangeadapter.Registry, metaGetter Rec
 		store:      store,
 		ingestor:   lifecycle.NewUserDataIngestor(store),
 		router:     NewAdapterRouter(registry),
+		recovery:   NewAdapterRecoveryClient(registry, metaGetter),
 		cfg:        cfg,
 		active:     make(map[userDataStreamKey]context.CancelFunc),
 	}
@@ -88,7 +129,15 @@ func (m *UserDataStreamManager) SyncOnce(ctx context.Context) (int, error) {
 }
 
 func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecycle.OpenOrder) (exchangeadapter.UserDataStream, exchangeadapter.UserDataStreamRequest, error) {
-	meta, err := m.metaGetter.Get(ctx, order.PortfolioID, order.Exchange, order.Market)
+	meta, err := resolveRecoveryMeta(
+		ctx,
+		m.metaGetter,
+		order.PortfolioID,
+		order.VenueID,
+		order.Exchange,
+		order.Environment,
+		order.Market,
+	)
 	if err != nil {
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
@@ -101,24 +150,179 @@ func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecyc
 	if err != nil {
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
-	return stream, exchangeadapter.UserDataStreamRequest{
+	req := exchangeadapter.UserDataStreamRequest{
+		UserID:      meta.UserID,
 		PortfolioID: order.PortfolioID,
-		VenueID:     firstPositiveInt64(meta.VenueID, order.VenueID),
+		VenueID:     order.VenueID,
 		Exchange:    route.Exchange,
 		Environment: route.Environment,
 		Market:      route.Market,
 		Credential:  credential,
-	}, nil
+	}
+	if route.Market == domain.MarketSpot {
+		if m.cfg.SpotReconnectRepairer != nil {
+			req.Recover = func(recoveryCtx context.Context) error {
+				return m.cfg.SpotReconnectRepairer.ReconcileSpotReconnect(recoveryCtx, SpotReconnectRepairRequest{
+					RunID: uuid.NewString(), PortfolioID: order.PortfolioID, VenueID: req.VenueID, UserID: meta.UserID,
+					SessionID: order.SessionID, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+					TriggeredAt: time.Now().UTC(),
+				})
+			}
+		} else {
+			req.Recover = func(recoveryCtx context.Context) error {
+				_, err := m.recoverSpotRouteRequest(recoveryCtx, req)
+				return err
+			}
+		}
+	}
+	return stream, req, nil
+}
+
+func (m *UserDataStreamManager) RecoverSpotRoute(ctx context.Context, portfolioID, venueID int64, exchange domain.Exchange, environment domain.Environment, market domain.Market) ([]domain.SpotRepairIdentity, error) {
+	return m.recoverSpotRouteRequest(ctx, exchangeadapter.UserDataStreamRequest{
+		PortfolioID: portfolioID, VenueID: venueID, Exchange: exchange, Environment: environment, Market: market,
+	})
+}
+
+func (m *UserDataStreamManager) recoverSpotRouteRequest(ctx context.Context, req exchangeadapter.UserDataStreamRequest) ([]domain.SpotRepairIdentity, error) {
+	orders, err := m.store.ListOpenOrdersForRoute(
+		ctx, req.PortfolioID, req.VenueID, int32(req.Exchange), int32(req.Environment), int32(req.Market),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list Spot orders for reconnect recovery: %w", err)
+	}
+	identities := make([]domain.SpotRepairIdentity, 0)
+	for _, order := range orders {
+		repaired, err := m.recoverSpotOrder(ctx, order)
+		if err != nil {
+			return nil, fmt.Errorf("recover Spot order %s: %w", order.OrderID, err)
+		}
+		identities = append(identities, repaired...)
+	}
+	return identities, nil
+}
+
+func (m *UserDataStreamManager) recoverSpotOrder(ctx context.Context, order lifecycle.OpenOrder) ([]domain.SpotRepairIdentity, error) {
+	state, err := m.recovery.QueryOrder(ctx, order)
+	if err != nil {
+		return nil, err
+	}
+	state.ExchangeOrderID = firstNonEmptyString(state.ExchangeOrderID, order.ExchangeOrderID)
+	state.ClientOrderID = firstNonEmptyString(state.ClientOrderID, order.ClientOrderID)
+	state.Symbol = firstNonEmptyString(state.Symbol, order.Symbol)
+	state.Status = strings.ToUpper(strings.TrimSpace(state.Status))
+	if state.UpdatedAt.IsZero() {
+		state.UpdatedAt = time.Now().UTC()
+	}
+	tradeOrder := order
+	tradeOrder.ExchangeOrderID = state.ExchangeOrderID
+	tradeOrder.ClientOrderID = state.ClientOrderID
+	tradeOrder.Symbol = state.Symbol
+	trades, err := m.recovery.QueryTrades(ctx, tradeOrder)
+	if err != nil {
+		return nil, err
+	}
+	identities := make([]domain.SpotRepairIdentity, 0, len(trades)+1)
+	for _, fill := range trades {
+		if fill.TradeTime.IsZero() {
+			fill.TradeTime = state.UpdatedAt
+		}
+		event := reconnectLifecycleEvent(order, state, "fill", fill.TradeTime)
+		event.ExchangeTradeID = fill.ExchangeTradeID
+		event.FillDelta = fill
+		if err := lifecycle.ValidateEventRouteFacts(event); err != nil {
+			return nil, err
+		}
+		if _, err := m.store.SaveLifecycleEvent(ctx, event); err != nil {
+			return nil, err
+		}
+		identities = append(identities, domain.SpotRepairIdentity{
+			VenueID: order.VenueID, Exchange: domain.Exchange(order.Exchange), Market: domain.Market(order.Market),
+			Symbol: state.Symbol, ExchangeOrderID: state.ExchangeOrderID, ExchangeTradeID: fill.ExchangeTradeID,
+		})
+	}
+	eventType := "state"
+	if isTerminalReconnectState(state) {
+		eventType = "terminal"
+	}
+	stateEvent := reconnectLifecycleEvent(order, state, eventType, state.UpdatedAt)
+	if err := lifecycle.ValidateEventRouteFacts(stateEvent); err != nil {
+		return nil, err
+	}
+	if _, err := m.store.SaveLifecycleEvent(ctx, stateEvent); err != nil {
+		return nil, err
+	}
+	if len(trades) == 0 {
+		identities = append(identities, domain.SpotRepairIdentity{
+			VenueID: order.VenueID, Exchange: domain.Exchange(order.Exchange), Market: domain.Market(order.Market),
+			Symbol: state.Symbol, ExchangeOrderID: state.ExchangeOrderID,
+		})
+	}
+	if eventType == "terminal" {
+		if err := m.store.MarkRecoveryResolved(ctx, order.OrderID, state, state.UpdatedAt); err != nil {
+			return nil, err
+		}
+	}
+	return identities, nil
+}
+
+func reconnectLifecycleEvent(order lifecycle.OpenOrder, state lifecycle.OrderState, eventType string, occurredAt time.Time) lifecycle.Event {
+	return lifecycle.Event{
+		SessionID: order.SessionID, PortfolioID: order.PortfolioID, VenueID: order.VenueID,
+		Environment: order.Environment, Exchange: order.Exchange, Market: order.Market,
+		PositionSide: order.PositionSide, Side: order.Side,
+		IntentID: order.IntentID, AttemptID: order.AttemptID, OrderID: order.OrderID,
+		ExchangeOrderID: firstNonEmptyString(state.ExchangeOrderID, order.ExchangeOrderID),
+		EventType:       eventType, EventSource: lifecycle.EventSourceRESTRecovery,
+		OrderStatus: state.Status, OrderState: state, OccurredAt: occurredAt,
+	}
+}
+
+func isTerminalReconnectState(state lifecycle.OrderState) bool {
+	switch strings.ToUpper(strings.TrimSpace(state.Status)) {
+	case "FILLED", "CANCELED", "EXPIRED", "REJECTED", "RECOVERY_EXPIRED", "FORCE_CLOSED":
+		return true
+	default:
+		return false
+	}
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStreamKey, stream exchangeadapter.UserDataStream, req exchangeadapter.UserDataStreamRequest) {
 	defer m.clearActive(key)
 	if err := stream.Listen(ctx, req, func(eventCtx context.Context, event exchangeadapter.UserDataOrderEvent) error {
-		err := m.ingestor.Ingest(eventCtx, req.VenueID, event)
+		saved, err := m.ingestor.IngestWithResult(eventCtx, req.VenueID, int32(req.Exchange), int32(req.Market), event)
 		if errors.Is(err, lifecycle.ErrOpenOrderNotFound) {
 			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if req.Market == domain.MarketSpot && m.cfg.SpotOrderEventRepairer != nil && spotLifecycleEventNeedsWalletRepair(saved) {
+			triggeredAt := saved.OccurredAt
+			if triggeredAt.IsZero() {
+				triggeredAt = time.Now().UTC()
+			}
+			if repairErr := m.cfg.SpotOrderEventRepairer.ReconcileSpotOrderEvent(eventCtx, SpotOrderEventRepairRequest{
+				RunID: uuid.NewString(), PortfolioID: saved.PortfolioID, VenueID: saved.VenueID, UserID: req.UserID,
+				SessionID: saved.SessionID, Exchange: domain.Exchange(saved.Exchange), Environment: domain.Environment(saved.Environment),
+				Market: domain.Market(saved.Market), TriggeredAt: triggeredAt,
+			}); repairErr != nil {
+				logger.Error(context.Background(), "system", fmt.Sprintf(
+					"Spot order-event wallet repair failed: portfolio_id=%d venue_id=%d session_id=%s err=%v",
+					saved.PortfolioID, saved.VenueID, saved.SessionID, repairErr,
+				))
+			}
+		}
+		return nil
 	}); err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		logger.Warn(context.Background(), "system", fmt.Sprintf(
 			"order user data stream stopped: portfolio_id=%d venue_id=%d exchange=%d environment=%d market=%d err=%v",
@@ -129,6 +333,15 @@ func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStrea
 			key.market,
 			err,
 		))
+	}
+}
+
+func spotLifecycleEventNeedsWalletRepair(event lifecycle.Event) bool {
+	switch strings.ToLower(strings.TrimSpace(event.EventType)) {
+	case "fill", "terminal", "liquidation":
+		return true
+	default:
+		return false
 	}
 }
 

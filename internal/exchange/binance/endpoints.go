@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	binanceSpotLiveWSBaseURL       = "wss://stream.binance.com:9443"
-	binanceSpotTestnetWSBaseURL    = "wss://testnet.binance.vision"
+	binanceSpotLiveWSBaseURL       = "wss://ws-api.binance.com:443/ws-api/v3"
+	binanceSpotTestnetWSBaseURL    = "wss://ws-api.testnet.binance.vision/ws-api/v3"
 	binanceFuturesLiveWSBaseURL    = "wss://fstream.binance.com"
 	binanceFuturesTestnetWSBaseURL = "wss://stream.binancefuture.com"
 )

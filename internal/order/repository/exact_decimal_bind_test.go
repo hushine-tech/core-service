@@ -1,6 +1,11 @@
 package repository
 
-import "testing"
+import (
+	"database/sql"
+	"testing"
+
+	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+)
 
 func TestOrderRepositoryExactDecimalBind(t *testing.T) {
 	price := "0.00000001"
@@ -34,6 +39,71 @@ func TestOrderRepositoryExactDecimalBind(t *testing.T) {
 	}
 	if nullPrice[1] != nil {
 		t.Fatalf("nullable price bind=%#v, want nil", nullPrice[1])
+	}
+}
+
+func TestRecoveryOrderStateBindsExactDecimals(t *testing.T) {
+	price := "0.00000001"
+	values, err := recoveryOrderStateDecimalBinds(lifecycle.OrderState{
+		OrigQty: 9007199254740992, OrigQtyDecimal: "9007199254740993.00000000",
+		ExecutedQty: 9007199254740992, ExecutedQtyDecimal: "9007199254740993.00000000",
+		RemainingQtyDecimal: "0", AvgPriceDecimal: "0.00000001", PriceDecimal: &price,
+		CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactBindValues(t, values, []any{
+		"9007199254740993.00000000", "9007199254740993.00000000", "0", "0.00000001", "0.00000001", "90071992.547409930000000000",
+	})
+}
+
+func TestOrderRepositoryExecutionFactsBindAsExactStrings(t *testing.T) {
+	price := "0.00000001"
+	orderValues, err := orderDecimalBinds(Order{
+		OrigQtyDecimal: "9007199254740993.00000000", ExecutedQtyDecimal: "9007199254740993.00000000",
+		RemainingQtyDecimal: "0", AvgPriceDecimal: "0.00000001", PriceDecimal: &price,
+		CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactBindValues(t, orderValues, []any{
+		"9007199254740993.00000000", "9007199254740993.00000000", "0", "0.00000001", "0.00000001", "90071992.547409930000000000",
+	})
+	fillValues, err := orderFillDecimalBinds(OrderFill{
+		QtyDecimal: "9007199254740993.00000000", FillPriceDecimal: "0.00000001",
+		FeeDecimal: "0.00000001", QuoteQtyDecimal: "90071992.547409930000000000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactBindValues(t, fillValues, []any{
+		"9007199254740993.00000000", "0.00000001", "0.00000001", "90071992.547409930000000000",
+	})
+}
+
+func TestOrderRepositoryExecutionFactsScanLosslessly(t *testing.T) {
+	order := Order{}
+	if err := assignOrderDecimals(&order,
+		"9007199254740993.00000000", "9007199254740993.00000000", "0", "0.00000001",
+		sql.NullString{String: "0.00000001", Valid: true},
+		sql.NullString{String: "90071992.547409930000000000", Valid: true},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if order.OrigQtyDecimal != "9007199254740993.00000000" || order.PriceDecimal == nil || *order.PriceDecimal != "0.00000001" ||
+		order.CumulativeQuoteQtyDecimal != "90071992.547409930000000000" {
+		t.Fatalf("order = %#v", order)
+	}
+	fill := OrderFill{}
+	if err := assignFillDecimals(&fill,
+		"9007199254740993.00000000", "0.00000001", "0.00000001", "90071992.547409930000000000",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if fill.QtyDecimal != "9007199254740993.00000000" || fill.QuoteQtyDecimal != "90071992.547409930000000000" {
+		t.Fatalf("fill = %#v", fill)
 	}
 }
 

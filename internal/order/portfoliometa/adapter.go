@@ -19,6 +19,10 @@ type PortfolioRepository interface {
 	GetSession(ctx context.Context, sessionID string, userID int64) (portfoliodomain.StrategySession, error)
 }
 
+type venueScopedPortfolioRepository interface {
+	ResolveVenueRouteMetaByVenue(ctx context.Context, portfolioID, venueID int64, exchange portfoliodomain.Exchange, environment portfoliodomain.Environment, market portfoliodomain.Market) (portfoliodomain.VenueRouteMeta, error)
+}
+
 type Adapter struct {
 	repo  PortfolioRepository
 	creds *credential.Manager
@@ -31,12 +35,46 @@ func NewAdapter(repo PortfolioRepository, creds *credential.Manager) *Adapter {
 func (a *Adapter) Get(ctx context.Context, portfolioID int64, exchange int32, market int32) (Meta, error) {
 	meta, err := a.repo.ResolveVenueRouteMeta(ctx, portfolioID, portfoliodomain.Exchange(exchange), portfoliodomain.Market(market))
 	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return Meta{}, status.Error(codes.FailedPrecondition, "no active venue route for portfolio/exchange/market")
-		}
-		return Meta{}, mapRepositoryError(err)
+		return Meta{}, mapRouteMetaError(err, "no active venue route for portfolio/exchange/market")
 	}
+	return a.fromRouteMeta(meta)
+}
 
+// GetForVenue resolves credentials and route facts for the exact Venue that
+// owns a persisted order. Recovery must not silently switch to a newer active
+// Venue on the same Portfolio/exchange/market route.
+func (a *Adapter) GetForVenue(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) (Meta, error) {
+	if portfolioID <= 0 || venueID <= 0 {
+		return Meta{}, status.Error(codes.InvalidArgument, "portfolio_id and venue_id are required")
+	}
+	var (
+		meta portfoliodomain.VenueRouteMeta
+		err  error
+	)
+	if scoped, ok := a.repo.(venueScopedPortfolioRepository); ok {
+		meta, err = scoped.ResolveVenueRouteMetaByVenue(
+			ctx,
+			portfolioID,
+			venueID,
+			portfoliodomain.Exchange(exchange),
+			portfoliodomain.Environment(environment),
+			portfoliodomain.Market(market),
+		)
+	} else {
+		meta, err = a.repo.ResolveVenueRouteMeta(ctx, portfolioID, portfoliodomain.Exchange(exchange), portfoliodomain.Market(market))
+	}
+	if err != nil {
+		return Meta{}, mapRouteMetaError(err, "no matching venue route for persisted order")
+	}
+	if meta.PortfolioID != portfolioID || meta.VenueID != venueID ||
+		int32(meta.Exchange) != exchange || int32(meta.Environment) != environment || int32(meta.Market) != market {
+		return Meta{}, status.Error(codes.FailedPrecondition, "persisted order venue route no longer matches resolved credentials")
+	}
+	return a.fromRouteMeta(meta)
+}
+
+func (a *Adapter) fromRouteMeta(meta portfoliodomain.VenueRouteMeta) (Meta, error) {
+	var err error
 	credentialJSON := ""
 	apiSecret := ""
 	guardedLiveSpot := meta.Environment == portfoliodomain.EnvironmentLive && meta.Market == portfoliodomain.MarketSpot
@@ -72,6 +110,13 @@ func (a *Adapter) Get(ctx context.Context, portfolioID int64, exchange int32, ma
 		DefaultFeeRate: meta.DefaultFeeRate,
 		SlippageBps:    meta.SlippageBps,
 	}, nil
+}
+
+func mapRouteMetaError(err error, notFoundMessage string) error {
+	if errors.Is(err, repository.ErrNotFound) {
+		return status.Error(codes.FailedPrecondition, notFoundMessage)
+	}
+	return mapRepositoryError(err)
 }
 
 func (a *Adapter) ValidateActiveSession(ctx context.Context, meta Meta, strategyID int64, sessionID string) error {

@@ -249,6 +249,12 @@ message ExchangeOrderEntry {
   google.protobuf.Timestamp recovery_deadline_at = 29;
   string last_recovery_error = 30;
   google.protobuf.Timestamp force_closed_at = 31;
+  string orig_qty_decimal = 32;
+  string executed_qty_decimal = 33;
+  string remaining_qty_decimal = 34;
+  string avg_price_decimal = 35;
+  optional string price_decimal = 36;
+  string cumulative_quote_qty_decimal = 37;
 }
 
 message OrderFillEntry {
@@ -273,6 +279,11 @@ message OrderFillEntry {
   int64 venue_id = 19;
   int32 exchange = 20;
   int32 position_side = 21;
+  string fee_asset = 22;
+  string qty_decimal = 23;
+  string fill_price_decimal = 24;
+  string fee_decimal = 25;
+  string quote_qty_decimal = 26;
 }
 
 message ListOrderLifecycleEventsRequest {
@@ -319,6 +330,10 @@ message FillDeltaEntry {
   string fee_asset = 7;
   bool fee_missing = 8;
   google.protobuf.Timestamp trade_time = 9;
+  string qty_decimal = 10;
+  string fill_price_decimal = 11;
+  string fee_decimal = 12;
+  string quote_qty_decimal = 13;
 }
 
 message OrderStateEntry {
@@ -331,4 +346,10 @@ message OrderStateEntry {
   double remaining_qty = 7;
   double avg_price = 8;
   google.protobuf.Timestamp updated_at = 9;
+  string orig_qty_decimal = 10;
+  string executed_qty_decimal = 11;
+  string remaining_qty_decimal = 12;
+  string avg_price_decimal = 13;
+  optional string price_decimal = 14;
+  string cumulative_quote_qty_decimal = 15;
 }

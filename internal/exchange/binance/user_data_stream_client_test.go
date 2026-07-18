@@ -18,13 +18,18 @@ func TestBinanceUserDataStreamClientReceivesFuturesPartialFill(t *testing.T) {
 	upgrader := websocket.Upgrader{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/fapi/v1/listenKey", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			t.Fatalf("listenKey method = %s", r.Method)
-		}
 		if r.Header.Get("X-MBX-APIKEY") == "" {
 			t.Fatal("missing X-MBX-APIKEY")
 		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"listenKey": "listen-1"})
+		switch r.Method {
+		case http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]string{"listenKey": "listen-1"})
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Errorf("unexpected listenKey method = %s", r.Method)
+			http.Error(w, "unsupported", http.StatusMethodNotAllowed)
+		}
 	})
 	mux.HandleFunc("/ws/listen-1", func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)

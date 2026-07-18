@@ -726,6 +726,63 @@ func TestCompare_PostCloseTransient_LargeResidualStillQtyDiff(t *testing.T) {
 	}
 }
 
+func TestCompareSpotUsesExactFreeAndLockedBalances(t *testing.T) {
+	exchange := domain.OnlinePortfolioInfo{Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+		Asset: "BTC", Free: 9007199254740992, FreeDecimal: "9007199254740993.00000000",
+		Locked: 0.1, LockedDecimal: "0.10000000",
+	}}}}
+	local := domain.OnlinePortfolioInfo{Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+		Asset: "BTC", Free: 9007199254740992, FreeDecimal: "9007199254740992.00000000",
+		Locked: 0.2, LockedDecimal: "0.20000000",
+	}}}}
+	result := Compare(local, exchange, testThresholds())
+	if result.HardPass {
+		t.Fatalf("exact Spot free/locked drift must hard-fail: %+v", result.FieldDiffs)
+	}
+	want := map[string]bool{"spot.assets[BTC].free": false, "spot.assets[BTC].locked": false}
+	for _, diff := range result.FieldDiffs {
+		if _, ok := want[diff.Field]; ok {
+			want[diff.Field] = !diff.Passed && diff.Severity == domain.FieldDiffHard
+		}
+	}
+	for field, found := range want {
+		if !found {
+			t.Fatalf("missing failed exact Spot diff %s: %+v", field, result.FieldDiffs)
+		}
+	}
+}
+
+func TestCompareSpotMissingAssetHardFailsButValuationOnlyIsAdvisory(t *testing.T) {
+	exchangePrice := 50000.0
+	localPrice := 51000.0
+	exchange := domain.OnlinePortfolioInfo{Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
+		{Asset: "BTC", Free: 1, FreeDecimal: "1.00000000", LockedDecimal: "0", Price: &exchangePrice},
+		{Asset: "BNB", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0"},
+	}}}
+	local := domain.OnlinePortfolioInfo{Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
+		{Asset: "BTC", Free: 1, FreeDecimal: "1.00000000", LockedDecimal: "0", Price: &localPrice},
+	}}}
+	missing := Compare(local, exchange, testThresholds())
+	if missing.HardPass {
+		t.Fatalf("missing fee asset must hard-fail: %+v", missing.FieldDiffs)
+	}
+
+	local.Spot.Assets = append(local.Spot.Assets, domain.SpotAsset{Asset: "BNB", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0"})
+	valuationOnly := Compare(local, exchange, testThresholds())
+	if !valuationOnly.HardPass || !valuationOnly.SoftPass {
+		t.Fatalf("valuation-only Spot drift must be advisory: %+v", valuationOnly)
+	}
+	found := false
+	for _, diff := range valuationOnly.AdvisoryDiffs {
+		if diff.Field == "spot.assets[BTC].price" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("Spot price advisory missing: %+v", valuationOnly.AdvisoryDiffs)
+	}
+}
+
 func TestCompare_ExchangeStaleZeroRow_LocalAbsent_NoDiff(t *testing.T) {
 	// Preserve prior behavior: Binance commonly keeps qty=0 "stale" rows
 	// in /fapi/v3/positionRisk for positions that have been fully closed.

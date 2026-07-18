@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"math/big"
 	"strings"
 	"time"
 )
@@ -12,7 +13,7 @@ var ErrRecoveryCancellerUnavailable = errors.New("order recovery canceller unava
 
 type OpenOrder struct {
 	SessionID          string
-	PortfolioID          int64
+	PortfolioID        int64
 	VenueID            int64
 	Environment        int32
 	Exchange           int32
@@ -49,10 +50,11 @@ type OrderRecoveryCanceller interface {
 }
 
 type ScannerConfig struct {
-	BatchSize        int
-	InitialBackoff   time.Duration
-	MaxBackoff       time.Duration
-	RecoveryDeadline time.Duration
+	BatchSize            int
+	InitialBackoff       time.Duration
+	MaxBackoff           time.Duration
+	RecoveryDeadline     time.Duration
+	OnAuthoritativeState func(context.Context, OpenOrder, OrderState) error
 }
 
 type Scanner struct {
@@ -146,6 +148,11 @@ func (s *Scanner) ScanOnce(ctx context.Context, now time.Time) (int, error) {
 				return written, err
 			}
 		}
+		if s.cfg.OnAuthoritativeState != nil {
+			if err := s.cfg.OnAuthoritativeState(ctx, tradeOrder, state); err != nil {
+				return written, err
+			}
+		}
 	}
 	return written, nil
 }
@@ -196,7 +203,7 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 	}
 	terminal := Event{
 		SessionID:       order.SessionID,
-		PortfolioID:       order.PortfolioID,
+		PortfolioID:     order.PortfolioID,
 		VenueID:         order.VenueID,
 		Environment:     order.Environment,
 		Exchange:        order.Exchange,
@@ -222,6 +229,11 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 	if err := s.store.MarkRecoveryExpired(ctx, order.OrderID, now, cancelErrorText(cancelErr)); err != nil {
 		return written + 1, err
 	}
+	if s.cfg.OnAuthoritativeState != nil {
+		if err := s.cfg.OnAuthoritativeState(ctx, tradeOrder, state); err != nil {
+			return written + 1, err
+		}
+	}
 	return written + 1, nil
 }
 
@@ -237,13 +249,15 @@ func isTerminalOrderState(state OrderState) bool {
 	case "FILLED", "CANCELED", "EXPIRED", "REJECTED", "RECOVERY_EXPIRED", "FORCE_CLOSED":
 		return true
 	default:
-		return state.OrigQty > 0 && state.RemainingQty <= 0
+		origSign, origOK := lifecycleQuantitySign(state.OrigQtyDecimal, state.OrigQty)
+		remainingSign, remainingOK := lifecycleQuantitySign(state.RemainingQtyDecimal, state.RemainingQty)
+		return origOK && remainingOK && origSign > 0 && remainingSign == 0
 	}
 }
 
 func terminalOrderStatus(state OrderState) string {
 	status := strings.ToUpper(strings.TrimSpace(state.Status))
-	if status == "" && state.OrigQty > 0 && state.RemainingQty <= 0 {
+	if status == "" && isTerminalOrderState(state) {
 		return "FILLED"
 	}
 	return status
@@ -275,7 +289,7 @@ func (s *Scanner) writeFillEvents(ctx context.Context, order OpenOrder, state Or
 		}
 		event := Event{
 			SessionID:       order.SessionID,
-			PortfolioID:       order.PortfolioID,
+			PortfolioID:     order.PortfolioID,
 			VenueID:         order.VenueID,
 			Environment:     order.Environment,
 			Exchange:        order.Exchange,
@@ -311,7 +325,7 @@ func (s *Scanner) writeTerminalEvent(ctx context.Context, order OpenOrder, state
 	}
 	terminal := Event{
 		SessionID:       order.SessionID,
-		PortfolioID:       order.PortfolioID,
+		PortfolioID:     order.PortfolioID,
 		VenueID:         order.VenueID,
 		Environment:     order.Environment,
 		Exchange:        order.Exchange,
@@ -348,13 +362,51 @@ func (s *Scanner) backoffVenue(venueID int64, now time.Time) {
 func hasFillDelta(state OrderState) bool {
 	switch strings.ToUpper(strings.TrimSpace(state.Status)) {
 	case "FILLED", "PARTIALLY_FILLED":
-		return state.ExecutedQty > 0
+		sign, ok := lifecycleQuantitySign(state.ExecutedQtyDecimal, state.ExecutedQty)
+		return ok && sign > 0
 	default:
 		return false
 	}
 }
 
+func lifecycleQuantitySign(exact string, display float64) (int, bool) {
+	exact = strings.TrimSpace(exact)
+	if exact == "" {
+		switch {
+		case display < 0:
+			return -1, false
+		case display > 0:
+			return 1, true
+		default:
+			return 0, true
+		}
+	}
+	value, ok := new(big.Rat).SetString(exact)
+	if !ok || value.Sign() < 0 {
+		return 0, false
+	}
+	return value.Sign(), true
+}
+
 func hasCompleteFillDetails(state OrderState, trades []FillDelta) bool {
+	if strings.TrimSpace(state.ExecutedQtyDecimal) != "" {
+		executed, ok := new(big.Rat).SetString(strings.TrimSpace(state.ExecutedQtyDecimal))
+		if !ok || executed.Sign() < 0 {
+			return false
+		}
+		if executed.Sign() == 0 {
+			return true
+		}
+		total := new(big.Rat)
+		for _, trade := range trades {
+			qty, ok := new(big.Rat).SetString(strings.TrimSpace(trade.QtyDecimal))
+			if !ok {
+				return false
+			}
+			total.Add(total, new(big.Rat).Abs(qty))
+		}
+		return total.Cmp(executed) >= 0
+	}
 	if state.ExecutedQty <= 0 {
 		return true
 	}

@@ -204,7 +204,13 @@ func (f *Factory) UserDataStream() (adapter.UserDataStream, error) {
 	if f.route.Environment == domain.EnvironmentBacktest {
 		return nil, adapter.CapabilityUnsupported("user_data_stream")
 	}
-	return binanceUserDataStreamClient{
+	if f.route.Market == domain.MarketSpot {
+		return spotUserDataWSAPI{
+			endpoints: f.endpoints,
+			dialer:    websocket.DefaultDialer,
+		}, nil
+	}
+	return futuresUserDataListenKeyClient{
 		route:      f.route,
 		endpoints:  f.endpoints,
 		httpClient: &http.Client{Timeout: 10 * time.Second},

@@ -4,11 +4,15 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
 	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/config"
+	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/order/executor"
+	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+	"github.com/hushine-tech/core-service/internal/order/repository"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
 
@@ -55,6 +59,63 @@ func TestSpotOrderUsesExactDecimalEndToEnd(t *testing.T) {
 	}
 	if len(repo.attempts) != 1 || repo.attempts[0].RequestedQtyDecimal != req.GetQtyDecimal() || repo.attempts[0].MarkPriceDecimal != req.GetMarkPriceDecimal() {
 		t.Fatalf("attempt exact decimals=%+v", repo.attempts)
+	}
+}
+
+func TestSpotExactExecutionFactsSurvivePersistenceAndProtoMapping(t *testing.T) {
+	price := "0.00000001"
+	meta := testOrderMeta(environmentDemo)
+	attempt := repository.OrderAttempt{
+		AttemptID: "attempt-exact-result", IntentID: "intent-exact-result", PortfolioID: 1,
+		VenueID: meta.VenueID, UserID: meta.UserID, Environment: environmentDemo,
+		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+		Symbol: "ETHUSDT", Side: "BUY", RequestedQty: 9007199254740992,
+		RequestedQtyDecimal: "9007199254740993.00000000",
+	}
+	result := executor.OrderResult{
+		ExchangeOrderID: "exact-order", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
+		OrigQty: 9007199254740992, OrigQtyDecimal: "9007199254740993.00000000",
+		ExecutedQty: 9007199254740992, ExecutedQtyDecimal: "9007199254740993.00000000",
+		RemainingQtyDecimal: "0", AvgPrice: 0.00000001, AvgPriceDecimal: "0.00000001",
+		Price: 0.00000001, PriceDecimal: &price, CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
+		Fills: []executor.FillResult{{
+			ExchangeTradeID: "exact-trade", Qty: 9007199254740992, QtyDecimal: "9007199254740993.00000000",
+			FillPrice: 0.00000001, FillPriceDecimal: "0.00000001", Fee: 0.00000001,
+			FeeDecimal: "0.00000001", QuoteQty: 90071992.54740992,
+			QuoteQtyDecimal: "90071992.547409930000000000", FeeAsset: "BNB",
+		}},
+	}
+	order, fills := buildPersistedExecution(meta, attempt, 9, "sess-exact", int32(domain.MarketSpot), result, time.Unix(1, 0).UTC())
+	if order.OrigQtyDecimal != result.OrigQtyDecimal || order.ExecutedQtyDecimal != result.ExecutedQtyDecimal ||
+		order.PriceDecimal == nil || *order.PriceDecimal != price || order.CumulativeQuoteQtyDecimal != result.CumulativeQuoteQtyDecimal {
+		t.Fatalf("persisted order = %#v", order)
+	}
+	if len(fills) != 1 || fills[0].QtyDecimal != result.Fills[0].QtyDecimal ||
+		fills[0].FeeDecimal != result.Fills[0].FeeDecimal || fills[0].QuoteQtyDecimal != result.Fills[0].QuoteQtyDecimal || fills[0].FeeAsset != "BNB" {
+		t.Fatalf("persisted fills = %#v", fills)
+	}
+	orderProto := toProtoOrder(*order)
+	fillProto := toProtoFill(fills[0])
+	if orderProto.GetOrigQtyDecimal() != result.OrigQtyDecimal || orderProto.GetPriceDecimal() != price ||
+		orderProto.GetCumulativeQuoteQtyDecimal() != result.CumulativeQuoteQtyDecimal ||
+		fillProto.GetQtyDecimal() != result.Fills[0].QtyDecimal || fillProto.GetFeeAsset() != "BNB" ||
+		fillProto.GetQuoteQtyDecimal() != result.Fills[0].QuoteQtyDecimal {
+		t.Fatalf("proto order=%#v fill=%#v", orderProto, fillProto)
+	}
+	lifecycleProto := toProtoLifecycleEvent(lifecycle.Event{
+		FillDelta: lifecycle.FillDelta{
+			QtyDecimal: result.Fills[0].QtyDecimal, FillPriceDecimal: result.Fills[0].FillPriceDecimal,
+			FeeDecimal: result.Fills[0].FeeDecimal, QuoteQtyDecimal: result.Fills[0].QuoteQtyDecimal,
+		},
+		OrderState: lifecycle.OrderState{
+			OrigQtyDecimal: result.OrigQtyDecimal, ExecutedQtyDecimal: result.ExecutedQtyDecimal,
+			RemainingQtyDecimal: result.RemainingQtyDecimal, AvgPriceDecimal: result.AvgPriceDecimal,
+			PriceDecimal: result.PriceDecimal, CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
+		},
+	})
+	if lifecycleProto.GetFillDelta().GetQuoteQtyDecimal() != result.Fills[0].QuoteQtyDecimal ||
+		lifecycleProto.GetOrderState().GetCumulativeQuoteQtyDecimal() != result.CumulativeQuoteQtyDecimal {
+		t.Fatalf("lifecycle proto = %#v", lifecycleProto)
 	}
 }
 

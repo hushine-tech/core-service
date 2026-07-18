@@ -16,17 +16,21 @@ import (
 const testCredentialKey = "0123456789abcdef0123456789abcdef"
 
 type fakePortfolioRepository struct {
-	route          portfoliodomain.VenueRouteMeta
-	routeErr       error
-	routeCalls     int
-	routePortfolio int64
-	routeExchange  portfoliodomain.Exchange
-	routeMarket    portfoliodomain.Market
-	session        portfoliodomain.StrategySession
-	sessionErr     error
-	sessionCalls   int
-	sessionID      string
-	sessionUserID  int64
+	route           portfoliodomain.VenueRouteMeta
+	routeErr        error
+	routeCalls      int
+	routePortfolio  int64
+	routeExchange   portfoliodomain.Exchange
+	routeMarket     portfoliodomain.Market
+	session         portfoliodomain.StrategySession
+	sessionErr      error
+	sessionCalls    int
+	sessionID       string
+	sessionUserID   int64
+	venueRoute      portfoliodomain.VenueRouteMeta
+	venueRouteErr   error
+	venueRouteCalls int
+	venueRouteID    int64
 }
 
 func (f *fakePortfolioRepository) ResolveVenueRouteMeta(_ context.Context, portfolioID int64, exchange portfoliodomain.Exchange, market portfoliodomain.Market) (portfoliodomain.VenueRouteMeta, error) {
@@ -41,6 +45,21 @@ func (f *fakePortfolioRepository) ResolveVenueRouteMeta(_ context.Context, portf
 	f.route.Exchange = exchange
 	f.route.Market = market
 	return f.route, nil
+}
+
+func (f *fakePortfolioRepository) ResolveVenueRouteMetaByVenue(_ context.Context, portfolioID, venueID int64, exchange portfoliodomain.Exchange, environment portfoliodomain.Environment, market portfoliodomain.Market) (portfoliodomain.VenueRouteMeta, error) {
+	f.venueRouteCalls++
+	f.venueRouteID = venueID
+	if f.venueRouteErr != nil {
+		return portfoliodomain.VenueRouteMeta{}, f.venueRouteErr
+	}
+	meta := f.venueRoute
+	meta.PortfolioID = portfolioID
+	meta.VenueID = venueID
+	meta.Exchange = exchange
+	meta.Environment = environment
+	meta.Market = market
+	return meta, nil
 }
 
 func (f *fakePortfolioRepository) GetSession(_ context.Context, sessionID string, userID int64) (portfoliodomain.StrategySession, error) {
@@ -100,6 +119,22 @@ func TestAdapterGetReturnsBacktestRouteMeta(t *testing.T) {
 	}
 	if meta.DefaultFeeRate != 0.0004 || meta.SlippageBps != 2.5 {
 		t.Fatalf("meta fee/slippage = (%v,%v)", meta.DefaultFeeRate, meta.SlippageBps)
+	}
+}
+
+func TestAdapterGetForVenueUsesExactHistoricalVenue(t *testing.T) {
+	repo := &fakePortfolioRepository{venueRoute: portfoliodomain.VenueRouteMeta{
+		UserID: 42, DefaultFeeRate: 0.001, SlippageBps: 2,
+	}}
+	meta, err := NewAdapter(repo, nil).GetForVenue(
+		context.Background(), 7, 88,
+		int32(portfoliodomain.ExchangeBinance), int32(portfoliodomain.EnvironmentBacktest), int32(portfoliodomain.MarketSpot),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.venueRouteCalls != 1 || repo.venueRouteID != 88 || meta.PortfolioID != 7 || meta.VenueID != 88 || meta.UserID != 42 {
+		t.Fatalf("exact Venue lookup repo=%+v meta=%+v", repo, meta)
 	}
 }
 

@@ -13,8 +13,29 @@ type userDataStore struct {
 	saved []Event
 }
 
-func (s *userDataStore) ResolveOpenOrderByExchangeRef(_ context.Context, venueID int64, exchangeOrderID, clientOrderID string) (OpenOrder, error) {
-	if s.open.VenueID == venueID && (s.open.ExchangeOrderID == exchangeOrderID || s.open.ClientOrderID == clientOrderID) {
+type routeUserDataStore struct {
+	opens []OpenOrder
+	saved []Event
+}
+
+func (s *routeUserDataStore) ResolveOpenOrderByExchangeRef(_ context.Context, venueID int64, exchange, market int32, symbol, exchangeOrderID, clientOrderID string) (OpenOrder, error) {
+	for _, order := range s.opens {
+		if order.VenueID == venueID && order.Exchange == exchange && order.Market == market && order.Symbol == symbol &&
+			(order.ExchangeOrderID == exchangeOrderID || order.ClientOrderID == clientOrderID) {
+			return order, nil
+		}
+	}
+	return OpenOrder{}, ErrOpenOrderNotFound
+}
+
+func (s *routeUserDataStore) SaveLifecycleEvent(_ context.Context, event Event) (Event, error) {
+	s.saved = append(s.saved, event)
+	return event, nil
+}
+
+func (s *userDataStore) ResolveOpenOrderByExchangeRef(_ context.Context, venueID int64, exchange, market int32, symbol, exchangeOrderID, clientOrderID string) (OpenOrder, error) {
+	if s.open.VenueID == venueID && s.open.Exchange == exchange && s.open.Market == market && s.open.Symbol == symbol &&
+		(s.open.ExchangeOrderID == exchangeOrderID || s.open.ClientOrderID == clientOrderID) {
 		return s.open, nil
 	}
 	return OpenOrder{}, ErrOpenOrderNotFound
@@ -29,7 +50,7 @@ func (s *userDataStore) SaveLifecycleEvent(_ context.Context, event Event) (Even
 func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 	store := &userDataStore{open: OpenOrder{
 		SessionID:       "sess-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         2,
 		Environment:     2,
 		Exchange:        1,
@@ -44,7 +65,7 @@ func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 		Symbol:          "ETHUSDT",
 	}}
 	ingestor := NewUserDataIngestor(store)
-	err := ingestor.Ingest(context.Background(), 2, adapter.UserDataOrderEvent{
+	err := ingestor.Ingest(context.Background(), 2, 1, 2, adapter.UserDataOrderEvent{
 		EventSource:          "websocket",
 		EventTime:            time.UnixMilli(1700000000000).UTC(),
 		Symbol:               "ETHUSDT",
@@ -82,7 +103,7 @@ func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 func TestUserDataIngestorWritesLiquidationEvent(t *testing.T) {
 	store := &userDataStore{open: OpenOrder{
 		SessionID:       "sess-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         2,
 		Environment:     2,
 		Exchange:        1,
@@ -97,7 +118,7 @@ func TestUserDataIngestorWritesLiquidationEvent(t *testing.T) {
 		Symbol:          "ETHUSDT",
 	}}
 	ingestor := NewUserDataIngestor(store)
-	err := ingestor.Ingest(context.Background(), 2, adapter.UserDataOrderEvent{
+	err := ingestor.Ingest(context.Background(), 2, 1, 2, adapter.UserDataOrderEvent{
 		EventSource:          "websocket",
 		EventTime:            time.UnixMilli(1700000000000).UTC(),
 		Symbol:               "ETHUSDT",
@@ -131,10 +152,14 @@ func TestUserDataIngestorWritesLiquidationEvent(t *testing.T) {
 	}
 }
 
-func TestUserDataIngestorIgnoresNonTradeNewState(t *testing.T) {
-	store := &userDataStore{open: OpenOrder{VenueID: 2, ExchangeOrderID: "1001", ClientOrderID: "cid-1"}}
+func TestUserDataIngestorPersistsNonTradeNewState(t *testing.T) {
+	store := &userDataStore{open: OpenOrder{
+		SessionID: "sess-new", PortfolioID: 1, VenueID: 2, Environment: 2, Exchange: 1, Market: 1,
+		Side: "BUY", IntentID: "intent-new", AttemptID: "attempt-new", OrderID: "order-new",
+		ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT",
+	}}
 	ingestor := NewUserDataIngestor(store)
-	err := ingestor.Ingest(context.Background(), 2, adapter.UserDataOrderEvent{
+	err := ingestor.Ingest(context.Background(), 2, 1, 1, adapter.UserDataOrderEvent{
 		EventSource:     "websocket",
 		EventTime:       time.Now().UTC(),
 		ExchangeOrderID: "1001",
@@ -147,7 +172,90 @@ func TestUserDataIngestorIgnoresNonTradeNewState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(store.saved) != 0 {
-		t.Fatalf("saved events = %d, want 0", len(store.saved))
+	if len(store.saved) != 1 || store.saved[0].EventType != "state" || store.saved[0].ExchangeTradeID != "" {
+		t.Fatalf("saved events = %#v, want one state-only event", store.saved)
+	}
+}
+
+func TestUserDataIngestorPreservesSpotExactLifecycleFacts(t *testing.T) {
+	store := &userDataStore{open: OpenOrder{
+		SessionID: "sess-exact", PortfolioID: 1, VenueID: 2, Environment: 2, Exchange: 1, Market: 1,
+		Side: "BUY", IntentID: "intent-exact", AttemptID: "attempt-exact", OrderID: "order-exact",
+		ExchangeOrderID: "1002", ClientOrderID: "cid-exact", Symbol: "ETHUSDT",
+	}}
+	ingestor := NewUserDataIngestor(store)
+	err := ingestor.Ingest(context.Background(), 2, 1, 1, adapter.UserDataOrderEvent{
+		EventTime: time.UnixMilli(1700000000000).UTC(), Symbol: "ETHUSDT", ClientOrderID: "cid-exact",
+		ExchangeOrderID: "1002", ExchangeTradeID: "9002", Side: "BUY",
+		OrderStatus: "PARTIALLY_FILLED", ExecutionType: "TRADE",
+		OrigQty: 9007199254740994, OrigQtyDecimal: "9007199254740994.00000000",
+		LastFilledQty: 9007199254740992, LastFilledQtyDecimal: "9007199254740993.00000000",
+		LastFilledPrice: 0.00000001, LastFilledPriceDecimal: "0.00000001",
+		LastQuoteQty: 90071992.54740992, LastQuoteQtyDecimal: "90071992.547409930000000000",
+		AccumulatedFilledQty: 9007199254740992, AccumulatedFilledQtyDecimal: "9007199254740993.00000000",
+		CumulativeQuoteQty: 90071992.54740992, CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
+		RemainingQty: 1, RemainingQtyDecimal: "1", Fee: 0.00000001, FeeDecimal: "0.00000001", FeeAsset: "BNB",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.saved) != 1 {
+		t.Fatalf("saved events = %d, want 1", len(store.saved))
+	}
+	got := store.saved[0]
+	if got.FillDelta.QtyDecimal != "9007199254740993.00000000" ||
+		got.FillDelta.FillPriceDecimal != "0.00000001" ||
+		got.FillDelta.QuoteQtyDecimal != "90071992.547409930000000000" ||
+		got.FillDelta.FeeDecimal != "0.00000001" || got.FillDelta.FeeAsset != "BNB" {
+		t.Fatalf("exact fill = %#v", got.FillDelta)
+	}
+	if got.OrderState.OrigQtyDecimal != "9007199254740994.00000000" ||
+		got.OrderState.ExecutedQtyDecimal != "9007199254740993.00000000" ||
+		got.OrderState.RemainingQtyDecimal != "1" ||
+		got.OrderState.AvgPriceDecimal != "0.00000001" ||
+		got.OrderState.CumulativeQuoteQtyDecimal != "90071992.547409930000000000" {
+		t.Fatalf("exact state = %#v", got.OrderState)
+	}
+}
+
+func TestUserDataIngestorUsesExactQuantityWhenDisplayUnderflows(t *testing.T) {
+	store := &userDataStore{open: OpenOrder{
+		SessionID: "sess-tiny", PortfolioID: 1, VenueID: 2, Environment: 1, Exchange: 1, Market: 1,
+		Side: "BUY", OrderID: "order-tiny", ExchangeOrderID: "1003", ClientOrderID: "cid-tiny", Symbol: "BTCUSDT",
+	}}
+	err := NewUserDataIngestor(store).Ingest(context.Background(), 2, 1, 1, adapter.UserDataOrderEvent{
+		EventTime: time.Now().UTC(), Symbol: "BTCUSDT", ClientOrderID: "cid-tiny",
+		ExchangeOrderID: "1003", ExchangeTradeID: "9003", Side: "BUY",
+		OrderStatus: "PARTIALLY_FILLED", ExecutionType: "TRADE",
+		LastFilledQty: 0, LastFilledQtyDecimal: "0.000000000000000001",
+		LastFilledPrice: 1, LastFilledPriceDecimal: "1.000000000000000000",
+		LastQuoteQtyDecimal: "0.000000000000000001", AccumulatedFilledQtyDecimal: "0.000000000000000001",
+		CumulativeQuoteQtyDecimal: "0.000000000000000001", OrigQtyDecimal: "1.000000000000000000",
+		RemainingQtyDecimal: "0.999999999999999999", FeeDecimal: "0", FeeAsset: "BNB",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.saved) != 1 || store.saved[0].EventType != "fill" || store.saved[0].FillDelta.QtyDecimal != "0.000000000000000001" {
+		t.Fatalf("tiny exact fill was lost: %+v", store.saved)
+	}
+}
+
+func TestUserDataIngestorResolvesSameExchangeOrderIDByFullRoute(t *testing.T) {
+	store := &routeUserDataStore{opens: []OpenOrder{
+		{PortfolioID: 1, VenueID: 2, Environment: 2, Exchange: 1, Market: 1, Side: "BUY", OrderID: "spot-btc", ExchangeOrderID: "777", Symbol: "BTCUSDT"},
+		{PortfolioID: 1, VenueID: 2, Environment: 2, Exchange: 1, Market: 2, Side: "BUY", OrderID: "futures-btc", ExchangeOrderID: "777", Symbol: "BTCUSDT"},
+		{PortfolioID: 1, VenueID: 2, Environment: 2, Exchange: 1, Market: 1, Side: "BUY", OrderID: "spot-eth", ExchangeOrderID: "777", Symbol: "ETHUSDT"},
+	}}
+	ingestor := NewUserDataIngestor(store)
+	err := ingestor.Ingest(context.Background(), 2, 1, 1, adapter.UserDataOrderEvent{
+		EventTime: time.Now().UTC(), Symbol: "ETHUSDT", ExchangeOrderID: "777", Side: "BUY",
+		OrderStatus: "CANCELED", ExecutionType: "CANCELED",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(store.saved) != 1 || store.saved[0].OrderID != "spot-eth" {
+		t.Fatalf("saved = %#v, want spot ETH route", store.saved)
 	}
 }

@@ -99,6 +99,27 @@ func TestSpotSnapshotUsesOfficialAccountEndpointOnly(t *testing.T) {
 	}
 }
 
+func TestSpotSnapshotRetainsZeroUSDTAnchor(t *testing.T) {
+	server := newSpotAccountTestServer(t, http.StatusOK, `{
+		"canTrade":true,"accountType":"SPOT","permissions":["SPOT"],
+		"balances":[
+			{"asset":"USDT","free":"0.00000000","locked":"0.00000000"},
+			{"asset":"BTC","free":"0.00000000","locked":"0.00000000"}
+		]
+	}`)
+	reader := newSpotAccountReaderForTest(t, server.server.URL)
+	snapshot, err := reader.ReadPortfolioSnapshot(context.Background(), spotAccountSnapshotRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.OnlineInfo == nil || len(snapshot.OnlineInfo.Spot.Assets) != 1 || snapshot.OnlineInfo.Spot.Assets[0].Asset != "USDT" {
+		t.Fatalf("zero-balance canonical Spot wallet = %+v, want a USDT anchor and no zero pseudo holdings", snapshot.OnlineInfo)
+	}
+	if snapshot.OnlineInfo.Spot.Assets[0].FreeDecimal != "0.00000000" || snapshot.OnlineInfo.Spot.Assets[0].LockedDecimal != "0.00000000" {
+		t.Fatalf("zero USDT exact balance = %+v", snapshot.OnlineInfo.Spot.Assets[0])
+	}
+}
+
 func TestSpotAccountClassifiesTradingDisabledSignaturePermissionAndSchema(t *testing.T) {
 	tests := []struct {
 		name     string

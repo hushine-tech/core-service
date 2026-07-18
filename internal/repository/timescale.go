@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
+	"github.com/hushine-tech/core-service/internal/reconciliation"
 	"github.com/hushine-tech/golang-lib/middleware/sqlmiddleware"
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
 )
@@ -781,6 +785,40 @@ func (r *TimescaleRepository) ResolveVenueRouteMeta(ctx context.Context, portfol
 		  AND v.exchange = $4
 		  AND v.market = $5
 		LIMIT 1`, portfolioID, int16(domain.PortfolioStatusActive), int16(domain.VenueStatusActive), int16(exchange), int16(market))
+	var meta domain.VenueRouteMeta
+	var env, ex, mk, marginMode, positionMode int16
+	if err := row.Scan(&meta.PortfolioID, &meta.VenueID, &meta.UserID, &env, &ex, &mk, &marginMode, &positionMode, &meta.APIKey, &meta.CredentialInfo, &meta.DefaultFeeRate, &meta.SlippageBps); err != nil {
+		if err == sql.ErrNoRows {
+			return domain.VenueRouteMeta{}, ErrNotFound
+		}
+		return domain.VenueRouteMeta{}, err
+	}
+	meta.Environment = domain.Environment(env)
+	meta.Exchange = domain.Exchange(ex)
+	meta.Market = domain.Market(mk)
+	meta.MarginMode = domain.MarginMode(marginMode)
+	meta.PositionMode = domain.PositionMode(positionMode)
+	return meta, nil
+}
+
+// ResolveVenueRouteMetaByVenue resolves the exact Venue captured by a
+// persisted order. It intentionally does not substitute the Portfolio's
+// current active Venue. An inactive or released Venue remains resolvable for
+// outstanding-order recovery as long as it still belongs to the same user and
+// all immutable route facts match.
+func (r *TimescaleRepository) ResolveVenueRouteMetaByVenue(ctx context.Context, portfolioID, venueID int64, exchange domain.Exchange, environment domain.Environment, market domain.Market) (domain.VenueRouteMeta, error) {
+	row := r.db.QueryRowContext(ctx, `
+		SELECT a.portfolio_id, v.venue_id, a.user_id, v.environment, v.exchange, v.market,
+		       v.margin_mode, v.position_mode, v.api_key, v.credential_info, a.default_fee_rate, a.slippage_bps
+		FROM portfolios a
+		JOIN venues v ON v.user_id = a.user_id
+		WHERE a.portfolio_id = $1
+		  AND a.status = $2
+		  AND v.venue_id = $3
+		  AND v.exchange = $4
+		  AND v.environment = $5
+		  AND v.market = $6
+		LIMIT 1`, portfolioID, int16(domain.PortfolioStatusActive), venueID, int16(exchange), int16(environment), int16(market))
 	var meta domain.VenueRouteMeta
 	var env, ex, mk, marginMode, positionMode int16
 	if err := row.Scan(&meta.PortfolioID, &meta.VenueID, &meta.UserID, &env, &ex, &mk, &marginMode, &positionMode, &meta.APIKey, &meta.CredentialInfo, &meta.DefaultFeeRate, &meta.SlippageBps); err != nil {
@@ -2013,18 +2051,347 @@ func (r *TimescaleRepository) SaveReconciliationRun(ctx context.Context, run dom
 	if env != domain.EnvironmentDemo && env != domain.EnvironmentLive {
 		env = domain.EnvironmentBacktest
 	}
+	repairStatus := strings.TrimSpace(run.RepairStatus)
+	if repairStatus == "" {
+		repairStatus = "compare_only"
+	}
+	repairedIdentitiesJSON, err := json.Marshal(run.RepairedIdentities)
+	if err != nil {
+		return fmt.Errorf("marshal repaired identities: %w", err)
+	}
 
 	_, err = r.sqlExec.ExecContext(ctx, `
 		INSERT INTO reconciliation_runs
 			(time, run_id, portfolio_id, user_id, session_id, strategy_id, environment, snapshot_reason, run_type,
-			 hard_pass, soft_pass, portfolio_diff_json, venue_diffs_json)
+			 hard_pass, soft_pass, portfolio_diff_json, venue_diffs_json, repair_source, repair_status, repaired_identities_json)
 		VALUES
 			($1, $2, $3, $4, $5, $6, $7, $8, $9,
-			 $10, $11, $12, $13)`,
+			 $10, $11, $12, $13, $14, $15, $16)`,
 		runTime.UTC(), runID, run.PortfolioID, run.UserID, sessID, sid,
 		int16(env), int16(run.SnapshotReason), string(run.RunType),
-		run.HardPass, run.SoftPass, portfolioDiffJSON, venueDiffsJSON)
+		run.HardPass, run.SoftPass, portfolioDiffJSON, venueDiffsJSON,
+		strings.TrimSpace(run.RepairSource), repairStatus, repairedIdentitiesJSON)
 	return err
+}
+
+func (r *TimescaleRepository) FindSpotRepair(ctx context.Context, runID string) (reconciliation.SpotRepairResult, bool, error) {
+	return scanSpotRepair(r.db.QueryRowContext(ctx, `
+		SELECT run_id, repair_source, repair_status, hard_pass, soft_pass, repaired_identities_json
+		FROM reconciliation_runs
+		WHERE run_id = $1 AND repair_status IN ('succeeded', 'failed')
+		ORDER BY time DESC
+		LIMIT 1`, strings.TrimSpace(runID)))
+}
+
+func (r *TimescaleRepository) ReadSpotRepairLocalState(ctx context.Context, req reconciliation.SpotRepairRequest) (domain.OnlinePortfolioInfo, error) {
+	venue, err := r.GetVenue(ctx, req.VenueID, req.UserID)
+	if err != nil {
+		return domain.OnlinePortfolioInfo{}, err
+	}
+	if venue.PortfolioID == nil || *venue.PortfolioID != req.PortfolioID || venue.Exchange != req.Exchange ||
+		venue.Environment != req.Environment || venue.Market != req.Market {
+		return domain.OnlinePortfolioInfo{}, ErrPermissionDenied
+	}
+	return r.GetVenueWalletState(ctx, req.VenueID, req.UserID)
+}
+
+func (r *TimescaleRepository) ApplySpotRepair(ctx context.Context, commit reconciliation.SpotRepairCommit) (reconciliation.SpotRepairResult, error) {
+	req := commit.Request
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("begin Spot repair: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, req.RunID); err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("lock Spot repair run: %w", err)
+	}
+	if existing, found, err := findSpotRepairTx(ctx, tx, req.RunID); err != nil {
+		return reconciliation.SpotRepairResult{}, err
+	} else if found {
+		return existing, tx.Commit()
+	}
+
+	var portfolioID sql.NullInt64
+	var userID int64
+	var exchangeCode, environmentCode, marketCode int16
+	if err := tx.QueryRowContext(ctx, `
+		SELECT portfolio_id, user_id, exchange, environment, market
+		FROM venues WHERE venue_id = $1 FOR UPDATE`, req.VenueID,
+	).Scan(&portfolioID, &userID, &exchangeCode, &environmentCode, &marketCode); err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("lock Spot repair Venue: %w", err)
+	}
+	if !portfolioID.Valid || portfolioID.Int64 != req.PortfolioID || userID != req.UserID ||
+		domain.Exchange(exchangeCode) != req.Exchange || domain.Environment(environmentCode) != req.Environment ||
+		domain.Market(marketCode) != req.Market || req.Market != domain.MarketSpot {
+		return reconciliation.SpotRepairResult{}, ErrPermissionDenied
+	}
+
+	var currentSnapshotRaw []byte
+	var currentTotal, currentWallet, currentAvailable float64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT snapshot_json, total_value, wallet_balance, available_balance
+		FROM portfolios WHERE portfolio_id = $1 AND user_id = $2 FOR UPDATE`, req.PortfolioID, req.UserID,
+	).Scan(&currentSnapshotRaw, &currentTotal, &currentWallet, &currentAvailable); err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("lock Spot repair Portfolio: %w", err)
+	}
+	var currentSnapshot portfolioSnapshotJSON
+	if len(currentSnapshotRaw) > 0 {
+		if err := json.Unmarshal(currentSnapshotRaw, &currentSnapshot); err != nil {
+			return reconciliation.SpotRepairResult{}, fmt.Errorf("decode current Portfolio snapshot: %w", err)
+		}
+	}
+
+	var oldTotal, oldWallet, oldAvailable float64
+	err = tx.QueryRowContext(ctx, `
+		SELECT total_value, wallet_balance, available_balance
+		FROM venue_wallet_states WHERE venue_id = $1 FOR UPDATE`, req.VenueID,
+	).Scan(&oldTotal, &oldWallet, &oldAvailable)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("lock current Spot Venue wallet: %w", err)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		oldTotal, oldWallet, oldAvailable = 0, 0, 0
+	}
+
+	authoritative := commit.Authoritative
+	authoritative.PortfolioID = req.PortfolioID
+	authoritative.Environment = req.Environment
+	updatedAt := authoritative.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = req.TriggeredAt
+	}
+	if updatedAt.IsZero() {
+		updatedAt = time.Now().UTC()
+	}
+	authoritative.UpdatedAt = updatedAt.UTC()
+	venueSnapshotJSON, err := json.Marshal(portfolioSnapshotJSON{Spot: authoritative.Spot})
+	if err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("encode authoritative Spot Venue wallet: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO venue_wallet_states (
+			venue_id, portfolio_id, user_id, exchange, environment, market,
+			total_value, wallet_balance, available_balance, snapshot_json, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (venue_id) DO UPDATE SET
+			portfolio_id=EXCLUDED.portfolio_id, user_id=EXCLUDED.user_id,
+			exchange=EXCLUDED.exchange, environment=EXCLUDED.environment, market=EXCLUDED.market,
+			total_value=EXCLUDED.total_value, wallet_balance=EXCLUDED.wallet_balance,
+			available_balance=EXCLUDED.available_balance, snapshot_json=EXCLUDED.snapshot_json,
+			updated_at=EXCLUDED.updated_at`,
+		req.VenueID, req.PortfolioID, req.UserID, int16(req.Exchange), int16(req.Environment), int16(req.Market),
+		authoritative.TotalValue, authoritative.WalletBalance, authoritative.AvailableBalance, venueSnapshotJSON, authoritative.UpdatedAt,
+	); err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("replace authoritative Spot Venue wallet: %w", err)
+	}
+
+	newTotal := currentTotal - oldTotal + authoritative.TotalValue
+	newWallet := currentWallet - oldWallet + authoritative.WalletBalance
+	newAvailable := currentAvailable - oldAvailable + authoritative.AvailableBalance
+	if spotValuationUnavailable(authoritative) {
+		newTotal, newWallet, newAvailable = currentTotal, currentWallet, currentAvailable
+	}
+	currentSnapshot.Spot = authoritative.Spot
+	mergedSnapshotJSON, err := json.Marshal(currentSnapshot)
+	if err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("encode repaired Portfolio snapshot: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE portfolios SET snapshot_json=$1, total_value=$2, wallet_balance=$3,
+			available_balance=$4, state_updated_at=$5, updated_at=$5
+		WHERE portfolio_id=$6 AND user_id=$7`,
+		mergedSnapshotJSON, newTotal, newWallet, newAvailable, authoritative.UpdatedAt, req.PortfolioID, req.UserID,
+	); err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("replace repaired Portfolio state: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO portfolio_snapshots (
+			time, portfolio_id, user_id, environment, total_value, wallet_balance,
+			available_balance, snapshot_reason, strategy_id, session_id, snapshot_json
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		authoritative.UpdatedAt, req.PortfolioID, req.UserID, int16(req.Environment),
+		newTotal, newWallet, newAvailable, int16(domain.SnapshotReasonReconciliationExchange),
+		nullableRepairStrategyID(req.StrategyID), nullableRepairSessionID(req.SessionID), mergedSnapshotJSON,
+	); err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("archive repaired Portfolio snapshot: %w", err)
+	}
+
+	if err := insertSpotRepairRunTx(ctx, tx, commit, true, reconciliation.SpotRepairStatusSucceeded, ""); err != nil {
+		return reconciliation.SpotRepairResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return reconciliation.SpotRepairResult{}, fmt.Errorf("commit Spot repair: %w", err)
+	}
+	return reconciliation.SpotRepairResult{
+		RunID: req.RunID, RepairSource: req.RepairSource,
+		RepairStatus: reconciliation.SpotRepairStatusSucceeded, HardPass: true, SoftPass: true,
+		RepairedIdentities: append([]domain.SpotRepairIdentity(nil), commit.RepairedIdentities...),
+	}, nil
+}
+
+func (r *TimescaleRepository) FailSpotRepair(ctx context.Context, failure reconciliation.SpotRepairFailure) error {
+	req := failure.Request
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin failed Spot repair: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, req.RunID); err != nil {
+		return fmt.Errorf("lock failed Spot repair run: %w", err)
+	}
+	if _, found, err := findSpotRepairTx(ctx, tx, req.RunID); err != nil {
+		return err
+	} else if found {
+		return tx.Commit()
+	}
+	commit := reconciliation.SpotRepairCommit{Request: req}
+	if err := insertSpotRepairRunTx(ctx, tx, commit, false, reconciliation.SpotRepairStatusFailed, failure.Cause); err != nil {
+		return err
+	}
+	if strings.TrimSpace(req.SessionID) != "" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE strategy_sessions
+			SET status=5, error=$1, error_code='SPOT_RECONCILIATION_FAILED', error_message=$1
+			WHERE session_id=$2 AND portfolio_id=$3 AND user_id=$4 AND status=3`,
+			failure.SessionError, req.SessionID, req.PortfolioID, req.UserID,
+		); err != nil {
+			return fmt.Errorf("mark failed Spot repair Session recoverable: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit failed Spot repair: %w", err)
+	}
+	return nil
+}
+
+func insertSpotRepairRunTx(ctx context.Context, tx *sql.Tx, commit reconciliation.SpotRepairCommit, pass bool, status, failureCause string) error {
+	req := commit.Request
+	portfolioDiff := reconciliationPortfolioDiffJSON{
+		ExchangeSnapshot: commit.Authoritative, LocalSnapshot: commit.Local,
+		FieldDiffs: commit.ObservedDiff.FieldDiffs, AdvisoryDiffs: commit.ObservedDiff.AdvisoryDiffs,
+	}
+	portfolioDiffJSON, err := json.Marshal(struct {
+		reconciliationPortfolioDiffJSON
+		FailureCause string `json:"failure_cause,omitempty"`
+	}{reconciliationPortfolioDiffJSON: portfolioDiff, FailureCause: failureCause})
+	if err != nil {
+		return fmt.Errorf("encode Spot repair diff: %w", err)
+	}
+	venueDiffs := []domain.VenueReconciliationDiff{{
+		VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market,
+		ExchangeSnapshot: commit.Authoritative, LocalSnapshot: commit.Local,
+		FieldDiffs: commit.ObservedDiff.FieldDiffs, AdvisoryDiffs: commit.ObservedDiff.AdvisoryDiffs,
+		HardPass: pass, SoftPass: pass,
+	}}
+	venueDiffsJSON, err := json.Marshal(venueDiffs)
+	if err != nil {
+		return fmt.Errorf("encode Spot repair Venue diff: %w", err)
+	}
+	identitiesJSON, err := json.Marshal(commit.RepairedIdentities)
+	if err != nil {
+		return fmt.Errorf("encode Spot repaired identities: %w", err)
+	}
+	runTime := req.TriggeredAt
+	if runTime.IsZero() {
+		runTime = time.Now().UTC()
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO reconciliation_runs (
+			time, run_id, portfolio_id, user_id, session_id, strategy_id, environment,
+			snapshot_reason, run_type, hard_pass, soft_pass, portfolio_diff_json,
+			venue_diffs_json, repair_source, repair_status, repaired_identities_json
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10,$11,$12,$13,$14,$15)`,
+		runTime.UTC(), req.RunID, req.PortfolioID, req.UserID, strings.TrimSpace(req.SessionID),
+		nullableRepairStrategyID(req.StrategyID), int16(req.Environment), int16(spotRepairSnapshotReason(req.RepairSource)),
+		string(spotRepairRunType(req.RepairSource)), pass, portfolioDiffJSON, venueDiffsJSON,
+		string(req.RepairSource), status, identitiesJSON,
+	)
+	if err != nil {
+		return fmt.Errorf("insert Spot repair run: %w", err)
+	}
+	return nil
+}
+
+func findSpotRepairTx(ctx context.Context, tx *sql.Tx, runID string) (reconciliation.SpotRepairResult, bool, error) {
+	return scanSpotRepair(tx.QueryRowContext(ctx, `
+		SELECT run_id, repair_source, repair_status, hard_pass, soft_pass, repaired_identities_json
+		FROM reconciliation_runs
+		WHERE run_id=$1 AND repair_status IN ('succeeded', 'failed')
+		ORDER BY time DESC LIMIT 1`, strings.TrimSpace(runID)))
+}
+
+type spotRepairRow interface{ Scan(...any) error }
+
+func scanSpotRepair(row spotRepairRow) (reconciliation.SpotRepairResult, bool, error) {
+	var result reconciliation.SpotRepairResult
+	var source string
+	var identitiesJSON []byte
+	if err := row.Scan(&result.RunID, &source, &result.RepairStatus, &result.HardPass, &result.SoftPass, &identitiesJSON); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return reconciliation.SpotRepairResult{}, false, nil
+		}
+		return reconciliation.SpotRepairResult{}, false, fmt.Errorf("scan Spot repair: %w", err)
+	}
+	result.RepairSource = reconciliation.SpotRepairSource(source)
+	if len(identitiesJSON) > 0 {
+		if err := json.Unmarshal(identitiesJSON, &result.RepairedIdentities); err != nil {
+			return reconciliation.SpotRepairResult{}, false, fmt.Errorf("decode Spot repaired identities: %w", err)
+		}
+	}
+	return result, true, nil
+}
+
+func spotValuationUnavailable(info domain.OnlinePortfolioInfo) bool {
+	if info.TotalValue != 0 || info.WalletBalance != 0 || info.AvailableBalance != 0 {
+		return false
+	}
+	for _, asset := range info.Spot.Assets {
+		free, freeOK := new(big.Rat).SetString(firstNonEmptyRepairDecimal(asset.FreeDecimal, asset.Free))
+		locked, lockedOK := new(big.Rat).SetString(firstNonEmptyRepairDecimal(asset.LockedDecimal, asset.Locked))
+		if (freeOK && free.Sign() != 0) || (lockedOK && locked.Sign() != 0) {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmptyRepairDecimal(exact string, display float64) string {
+	if strings.TrimSpace(exact) != "" {
+		return strings.TrimSpace(exact)
+	}
+	return strconv.FormatFloat(display, 'f', -1, 64)
+}
+
+func spotRepairSnapshotReason(source reconciliation.SpotRepairSource) domain.SnapshotReason {
+	if source == reconciliation.SpotRepairSourceOrderEvent {
+		return domain.SnapshotReasonOrderFill
+	}
+	if source == reconciliation.SpotRepairSourcePeriodic {
+		return domain.SnapshotReasonPeriodicSample
+	}
+	return domain.SnapshotReasonRestartRecovery
+}
+
+func spotRepairRunType(source reconciliation.SpotRepairSource) domain.ReconciliationRunType {
+	if source == reconciliation.SpotRepairSourcePeriodic {
+		return domain.ReconciliationRunSampled
+	}
+	return domain.ReconciliationRunEvent
+}
+
+func nullableRepairStrategyID(value int64) any {
+	if value <= 0 {
+		return nil
+	}
+	return value
+}
+
+func nullableRepairSessionID(value string) any {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 // ListReconciliationRuns returns persisted reconciliation runs for one session,
@@ -2062,7 +2429,10 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 			portfolio_diff_json,
 			venue_diffs_json,
 			hard_pass,
-			soft_pass
+			soft_pass,
+			repair_source,
+			repair_status,
+			repaired_identities_json
 		FROM reconciliation_runs
 		WHERE user_id = $1
 		  AND session_id = $2
@@ -2081,6 +2451,7 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 		var reason int16
 		var portfolioDiffJSON []byte
 		var venueDiffsJSON []byte
+		var repairedIdentitiesJSON []byte
 		var runType string
 		if err := rows.Scan(
 			&run.Time,
@@ -2096,6 +2467,9 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 			&venueDiffsJSON,
 			&run.HardPass,
 			&run.SoftPass,
+			&run.RepairSource,
+			&run.RepairStatus,
+			&repairedIdentitiesJSON,
 		); err != nil {
 			return nil, 0, false, fmt.Errorf("scan reconciliation run: %w", err)
 		}
@@ -2116,6 +2490,11 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 				return nil, 0, false, fmt.Errorf("decode venue_diffs_json for run %s: %w", run.RunID, err)
 			}
 			run.VenueDiffs = []domain.VenueReconciliationDiff(venueDiffs)
+		}
+		if len(repairedIdentitiesJSON) > 0 {
+			if err := json.Unmarshal(repairedIdentitiesJSON, &run.RepairedIdentities); err != nil {
+				return nil, 0, false, fmt.Errorf("decode repaired identities for run %s: %w", run.RunID, err)
+			}
 		}
 		out = append(out, run)
 	}

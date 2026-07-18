@@ -2,6 +2,8 @@ package mockserver
 
 import (
 	"encoding/json"
+	"math/big"
+	"strings"
 )
 
 // SpotAccountFixture mirrors the signed Binance GET /api/v3/account response.
@@ -66,6 +68,12 @@ type SpotSymbolFilterFixture struct {
 }
 
 func FuturesOrderTradeUpdate(event BinanceOrderEvent) []byte {
+	origQty := exactOrFloat(event.OrigQtyDecimal, event.OrigQty)
+	price := exactOrFloat(event.PriceDecimal, event.Price)
+	lastQty := exactOrFloat(event.LastFilledQtyDecimal, event.LastFilledQty)
+	lastPrice := exactOrFloat(event.LastFilledPriceDecimal, event.LastFilledPrice)
+	accumulatedQty := exactOrFloat(event.AccumulatedFilledQtyDecimal, event.AccumulatedFilledQty)
+	cumulativeQuote := exactOrProduct(event.CumulativeQuoteQtyDecimal, accumulatedQty, lastPrice, event.CumulativeQuoteQty)
 	payload := map[string]any{
 		"e": "ORDER_TRADE_UPDATE",
 		"E": nowMillis(event.EventTime),
@@ -80,10 +88,13 @@ func FuturesOrderTradeUpdate(event BinanceOrderEvent) []byte {
 			"X":  event.OrderStatus,
 			"i":  formatOrderID(event.ExchangeOrderID),
 			"t":  formatTradeID(event.ExchangeTradeID),
-			"l":  formatFloat(event.LastFilledQty),
-			"L":  formatFloat(event.LastFilledPrice),
-			"z":  formatFloat(event.AccumulatedFilledQty),
-			"n":  formatFloat(event.Fee),
+			"q":  origQty,
+			"p":  price,
+			"l":  lastQty,
+			"L":  lastPrice,
+			"z":  accumulatedQty,
+			"Z":  cumulativeQuote,
+			"n":  exactOrFloat(event.FeeDecimal, event.Fee),
 			"N":  event.FeeAsset,
 			"R":  event.ReduceOnly,
 		},
@@ -93,6 +104,13 @@ func FuturesOrderTradeUpdate(event BinanceOrderEvent) []byte {
 }
 
 func SpotExecutionReport(event BinanceOrderEvent) []byte {
+	origQty := exactOrFloat(event.OrigQtyDecimal, event.OrigQty)
+	price := exactOrFloat(event.PriceDecimal, event.Price)
+	lastQty := exactOrFloat(event.LastFilledQtyDecimal, event.LastFilledQty)
+	lastPrice := exactOrFloat(event.LastFilledPriceDecimal, event.LastFilledPrice)
+	lastQuote := exactOrProduct(event.LastQuoteQtyDecimal, lastQty, lastPrice, event.LastQuoteQty)
+	accumulatedQty := exactOrFloat(event.AccumulatedFilledQtyDecimal, event.AccumulatedFilledQty)
+	cumulativeQuote := exactOrProduct(event.CumulativeQuoteQtyDecimal, accumulatedQty, lastPrice, event.CumulativeQuoteQty)
 	payload := map[string]any{
 		"e": "executionReport",
 		"E": nowMillis(event.EventTime),
@@ -103,14 +121,46 @@ func SpotExecutionReport(event BinanceOrderEvent) []byte {
 		"f": event.TimeInForce,
 		"x": event.ExecutionType,
 		"X": event.OrderStatus,
+		"q": origQty,
+		"p": price,
 		"i": formatOrderID(event.ExchangeOrderID),
 		"t": formatTradeID(event.ExchangeTradeID),
-		"l": formatFloat(event.LastFilledQty),
-		"L": formatFloat(event.LastFilledPrice),
-		"z": formatFloat(event.AccumulatedFilledQty),
-		"n": formatFloat(event.Fee),
+		"l": lastQty,
+		"L": lastPrice,
+		"Y": lastQuote,
+		"z": accumulatedQty,
+		"Z": cumulativeQuote,
+		"n": exactOrFloat(event.FeeDecimal, event.Fee),
 		"N": event.FeeAsset,
 	}
 	encoded, _ := json.Marshal(payload)
 	return encoded
+}
+
+func exactOrFloat(exact string, fallback float64) string {
+	if value := strings.TrimSpace(exact); value != "" {
+		return value
+	}
+	return formatFloat(fallback)
+}
+
+func exactOrProduct(exact, left, right string, fallback float64) string {
+	if value := strings.TrimSpace(exact); value != "" {
+		return value
+	}
+	leftRat, leftOK := new(big.Rat).SetString(strings.TrimSpace(left))
+	rightRat, rightOK := new(big.Rat).SetString(strings.TrimSpace(right))
+	if leftOK && rightOK {
+		return new(big.Rat).Mul(leftRat, rightRat).FloatString(decimalScale(left) + decimalScale(right))
+	}
+	return formatFloat(fallback)
+}
+
+func decimalScale(value string) int {
+	value = strings.TrimSpace(value)
+	dot := strings.IndexByte(value, '.')
+	if dot < 0 {
+		return 0
+	}
+	return len(value) - dot - 1
 }

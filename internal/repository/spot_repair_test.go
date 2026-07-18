@@ -1,0 +1,121 @@
+package repository
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/hushine-tech/core-service/internal/config"
+	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/reconciliation"
+)
+
+func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.T) {
+	repo, ctx := notificationTestRepo(t)
+	user := createNotificationTestUser(t, ctx, repo)
+	seed := time.Now().UnixNano()
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
+		UserID: user.ID, Name: fmt.Sprintf("spot-repair-%d", seed), Environment: domain.EnvironmentDemo,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	venue, err := repo.CreateVenue(ctx, domain.Venue{
+		UserID: user.ID, PortfolioID: &portfolioID,
+		Exchange: domain.ExchangeBinance, Market: domain.MarketSpot, Environment: domain.EnvironmentDemo,
+		DisplayName: fmt.Sprintf("spot-repair-venue-%d", seed), APIKey: fmt.Sprintf("key-%d", seed),
+		CredentialInfo: "encrypted-test-value", CredentialKeyVersion: "v1", CredentialFingerprint: fmt.Sprintf("fp-%d", seed),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID := fmt.Sprintf("spot-repair-session-%d", seed)
+	if err := repo.SaveSession(ctx, domain.StrategySession{
+		SessionID: sessionID, PortfolioID: portfolioID, UserID: user.ID,
+		Environment: domain.EnvironmentDemo, Status: "running", RuntimeID: "runtime-keep", Leverage: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	initialPortfolio := domain.OnlinePortfolioInfo{
+		PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
+		Futures:    domain.FuturesWallet{WalletBalance: 100},
+		Spot:       domain.SpotWallet{Assets: []domain.SpotAsset{{Asset: "BTC", Free: 0.9, FreeDecimal: "0.90000000", LockedDecimal: "0"}}},
+		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+	}
+	if err := repo.UpdatePortfolioState(ctx, initialPortfolio); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpsertVenueWalletState(ctx, venue, domain.OnlinePortfolioInfo{
+		PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{Asset: "BTC", Free: 0.9, FreeDecimal: "0.90000000", LockedDecimal: "0"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := reconciliation.SpotRepairRequest{
+		RunID: fmt.Sprintf("repair-success-%d", seed), PortfolioID: portfolioID, VenueID: venue.VenueID, UserID: user.ID,
+		SessionID: sessionID, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+		RepairSource: reconciliation.SpotRepairSourcePeriodic, TriggeredAt: time.Now().UTC(),
+	}
+	authoritative := domain.OnlinePortfolioInfo{
+		PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
+			{Asset: "BTC", Free: 1, FreeDecimal: "1.00000000", LockedDecimal: "0"},
+			{Asset: "BNB", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0"},
+		}},
+		TotalValue: 50_000, WalletBalance: 50_000, AvailableBalance: 50_000,
+	}
+	commit := reconciliation.SpotRepairCommit{
+		Request: req, Local: initialPortfolio, Authoritative: authoritative,
+		ObservedDiff: reconciliation.Compare(initialPortfolio, authoritative, reconciliation.NewThresholds(config.DefaultReconciliationConfig().Thresholds)),
+		RepairedIdentities: []domain.SpotRepairIdentity{{
+			VenueID: venue.VenueID, Exchange: domain.ExchangeBinance, Market: domain.MarketSpot,
+			Symbol: "BTCUSDT", ExchangeOrderID: "1001", ExchangeTradeID: "9001",
+		}},
+	}
+	result, err := repo.ApplySpotRepair(ctx, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.HardPass || result.RepairStatus != reconciliation.SpotRepairStatusSucceeded {
+		t.Fatalf("result = %+v", result)
+	}
+	duplicate, err := repo.ApplySpotRepair(ctx, commit)
+	if err != nil || duplicate.RunID != result.RunID {
+		t.Fatalf("duplicate result=%+v err=%v", duplicate, err)
+	}
+	local, err := repo.ReadSpotRepairLocalState(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(local.Spot.Assets) != 2 || local.Spot.Assets[1].Asset != "BNB" {
+		t.Fatalf("repaired venue state = %+v", local.Spot.Assets)
+	}
+	portfolio, err := repo.GetPortfolioState(ctx, portfolioID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if portfolio.Futures.WalletBalance != 100 || len(portfolio.Spot.Assets) != 2 {
+		t.Fatalf("merged Portfolio state = %+v", portfolio)
+	}
+
+	failureReq := req
+	failureReq.RunID = fmt.Sprintf("repair-failure-%d", seed)
+	if err := repo.FailSpotRepair(ctx, reconciliation.SpotRepairFailure{
+		Request: failureReq, RepairSource: reconciliation.SpotRepairSourceAcceptedTimeout,
+		Cause: "account unavailable", SessionError: "SPOT_RECONCILIATION_FAILED:" + failureReq.RunID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := repo.GetSession(ctx, sessionID, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.Status != "recoverable" || session.RuntimeID != "runtime-keep" || session.Error != "SPOT_RECONCILIATION_FAILED:"+failureReq.RunID {
+		t.Fatalf("failed repair session = %+v", session)
+	}
+	found, ok, err := repo.FindSpotRepair(ctx, failureReq.RunID)
+	if err != nil || !ok || found.RepairStatus != reconciliation.SpotRepairStatusFailed {
+		t.Fatalf("failed repair lookup=%+v ok=%t err=%v", found, ok, err)
+	}
+}

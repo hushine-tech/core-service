@@ -77,7 +77,7 @@ func TestScannerWritesFillLifecycleEvent(t *testing.T) {
 	now := time.Now().UTC()
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		Environment:     0,
 		Exchange:        1,
@@ -121,11 +121,65 @@ func TestScannerWritesFillLifecycleEvent(t *testing.T) {
 	}
 }
 
+func TestScannerReportsAcceptedSpotOrderForAuthoritativeWalletRepair(t *testing.T) {
+	now := time.Now().UTC()
+	order := OpenOrder{
+		SessionID: "spot-session", PortfolioID: 1, VenueID: 10,
+		Environment: 1, Exchange: 1, Market: 1, Side: "BUY",
+		IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
+		ExchangeOrderID: "ex-1", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
+	}
+	store := &scannerStoreStub{orders: []OpenOrder{order}}
+	reader := &stateReaderStub{state: OrderState{
+		ExchangeOrderID: "ex-1", ClientOrderID: "cid-1", Symbol: "BTCUSDT", Status: "NEW",
+		OrigQty: 0.01, OrigQtyDecimal: "0.01000000", RemainingQty: 0.01, RemainingQtyDecimal: "0.01000000",
+		UpdatedAt: now,
+	}}
+	var observed []OpenOrder
+	scanner := NewScanner(store, reader, ScannerConfig{OnAuthoritativeState: func(_ context.Context, got OpenOrder, state OrderState) error {
+		observed = append(observed, got)
+		if state.Status != "NEW" {
+			t.Fatalf("observed state = %+v, want NEW", state)
+		}
+		return nil
+	}})
+
+	written, err := scanner.ScanOnce(context.Background(), now)
+	if err != nil {
+		t.Fatalf("ScanOnce: %v", err)
+	}
+	if written != 0 || len(observed) != 1 || observed[0].OrderID != order.OrderID {
+		t.Fatalf("written=%d observed=%+v, want accepted Spot order observed once", written, observed)
+	}
+}
+
+func TestHasCompleteFillDetailsUsesExactDecimals(t *testing.T) {
+	state := OrderState{ExecutedQty: 0.3, ExecutedQtyDecimal: "0.300000000000000001"}
+	trades := []FillDelta{{Qty: 0.3, QtyDecimal: "0.300000000000000000"}}
+	if hasCompleteFillDetails(state, trades) {
+		t.Fatal("binary-float-equal but exact-decimal-incomplete trades were accepted")
+	}
+}
+
+func TestScannerQuantityDecisionsUseExactDecimals(t *testing.T) {
+	tinyFill := OrderState{Status: "PARTIALLY_FILLED", ExecutedQtyDecimal: "0.000000000000000001"}
+	if !hasFillDelta(tinyFill) {
+		t.Fatal("exact positive execution must trigger REST trade recovery when display quantity underflows")
+	}
+	terminal := OrderState{
+		OrigQtyDecimal: "1.000000000000000000", ExecutedQtyDecimal: "1.000000000000000000",
+		RemainingQtyDecimal: "0.000000000000000000",
+	}
+	if !isTerminalOrderState(terminal) || terminalOrderStatus(terminal) != "FILLED" {
+		t.Fatalf("exact terminal state not recognized: %+v", terminal)
+	}
+}
+
 func TestScannerQueriesTradesWithRecoveredExchangeOrderID(t *testing.T) {
 	now := time.Now().UTC()
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:     "sess-1",
-		PortfolioID:     1,
+		PortfolioID:   1,
 		VenueID:       10,
 		Environment:   2,
 		Exchange:      1,
@@ -155,7 +209,7 @@ func TestScannerMarksTerminalRecoveredOrderResolved(t *testing.T) {
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		Environment:     2,
 		Exchange:        1,
@@ -206,7 +260,7 @@ func TestScannerKeepsTerminalOrderRecoverableWhenTradesIncomplete(t *testing.T) 
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		Environment:     2,
 		Exchange:        1,
@@ -286,7 +340,7 @@ func TestScannerRestRecoveryCompletesPartialOrderWithMockBinance(t *testing.T) {
 
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		Environment:     2,
 		Exchange:        1,
@@ -329,7 +383,7 @@ func TestScannerForceClosesExpiredRecoveryOrder(t *testing.T) {
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:          "sess-1",
-		PortfolioID:          1,
+		PortfolioID:        1,
 		VenueID:            10,
 		Environment:        2,
 		Exchange:           1,
@@ -394,7 +448,7 @@ func TestScannerQueriesFinalStateWhenForceCloseCancelFails(t *testing.T) {
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:          "sess-1",
-		PortfolioID:          1,
+		PortfolioID:        1,
 		VenueID:            10,
 		Environment:        2,
 		Exchange:           1,
@@ -433,7 +487,7 @@ func TestScannerBackoffsWhenForceCloseCancelFailsAndOrderStillOpen(t *testing.T)
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:          "sess-1",
-		PortfolioID:          1,
+		PortfolioID:        1,
 		VenueID:            10,
 		Environment:        2,
 		Exchange:           1,
@@ -473,7 +527,7 @@ func TestScannerBackoffsWhenForceCloseCancelAndQueryFail(t *testing.T) {
 	now := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:          "sess-1",
-		PortfolioID:          1,
+		PortfolioID:        1,
 		VenueID:            10,
 		Environment:        2,
 		Exchange:           1,
@@ -512,7 +566,7 @@ func TestScannerBackoffsWhenForceCloseCancelAndQueryFail(t *testing.T) {
 func TestValidateEventRouteFactsAllowsPositionSideBoth(t *testing.T) {
 	err := ValidateEventRouteFacts(Event{
 		SessionID:    "sess-1",
-		PortfolioID:    1,
+		PortfolioID:  1,
 		VenueID:      10,
 		Environment:  0,
 		Exchange:     1,
@@ -535,7 +589,7 @@ func TestScannerRejectsLifecycleEventWithoutRouteFacts(t *testing.T) {
 	now := time.Now().UTC()
 	store := &scannerStoreStub{orders: []OpenOrder{{
 		SessionID:       "sess-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		ExchangeOrderID: "ex-1",
 		Symbol:          "ETHUSDT",
@@ -557,7 +611,7 @@ func TestScannerRejectsLifecycleEventWithoutRouteFacts(t *testing.T) {
 func TestValidateEventRouteFactsRejectsMissingSymbol(t *testing.T) {
 	err := ValidateEventRouteFacts(Event{
 		SessionID:    "sess-1",
-		PortfolioID:    1,
+		PortfolioID:  1,
 		VenueID:      10,
 		Environment:  0,
 		Exchange:     1,
@@ -577,7 +631,7 @@ func TestValidateEventRouteFactsRejectsMissingSymbol(t *testing.T) {
 func TestValidateEventRouteFactsRejectsUnsupportedEventSource(t *testing.T) {
 	err := ValidateEventRouteFacts(Event{
 		SessionID:    "sess-1",
-		PortfolioID:    1,
+		PortfolioID:  1,
 		VenueID:      10,
 		Environment:  0,
 		Exchange:     1,

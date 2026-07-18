@@ -38,30 +38,42 @@ type RecoveryRequest struct {
 }
 
 type FillResult struct {
-	ExchangeTradeID string
-	Qty             float64
-	FillPrice       float64
-	Fee             float64
-	FeeMissing      bool
+	ExchangeTradeID  string
+	Qty              float64
+	QtyDecimal       string
+	FillPrice        float64
+	FillPriceDecimal string
+	Fee              float64
+	FeeDecimal       string
+	QuoteQty         float64
+	QuoteQtyDecimal  string
+	FeeAsset         string
+	FeeMissing       bool
 }
 
 // OrderResult captures the exchange execution outcome for one attempt.
 type OrderResult struct {
-	ExchangeOrderID string
-	ClientOrderID   string
-	Symbol          string
-	Side            string
-	OrderType       string
-	TimeInForce     string
-	Status          string // "NEW" / "PARTIALLY_FILLED" / "FILLED" / "FAILED" / ...
-	OrigQty         float64
-	ExecutedQty     float64
-	RemainingQty    float64
-	AvgPrice        float64
-	Price           float64
-	Fills           []FillResult
-	ErrorMessage    string
-	FillPending     bool
+	ExchangeOrderID           string
+	ClientOrderID             string
+	Symbol                    string
+	Side                      string
+	OrderType                 string
+	TimeInForce               string
+	Status                    string // "NEW" / "PARTIALLY_FILLED" / "FILLED" / "FAILED" / ...
+	OrigQty                   float64
+	OrigQtyDecimal            string
+	ExecutedQty               float64
+	ExecutedQtyDecimal        string
+	RemainingQty              float64
+	RemainingQtyDecimal       string
+	AvgPrice                  float64
+	AvgPriceDecimal           string
+	Price                     float64
+	PriceDecimal              *string
+	CumulativeQuoteQtyDecimal string
+	Fills                     []FillResult
+	ErrorMessage              string
+	FillPending               bool
 }
 
 var ErrOrderNotFound = errors.New("exchange order not found")

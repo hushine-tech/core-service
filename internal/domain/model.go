@@ -103,7 +103,7 @@ var ErrInvalidVenueModes = errors.New("invalid venue margin/position modes for m
 type Venue struct {
 	VenueID               int64
 	UserID                int64
-	PortfolioID             *int64
+	PortfolioID           *int64
 	Exchange              Exchange
 	Market                Market
 	Environment           Environment
@@ -139,20 +139,20 @@ func (v Venue) ValidateMarketModes() error {
 }
 
 type VenueEvent struct {
-	EventID    int64
-	VenueID    int64
-	PortfolioID  *int64
-	UserID     int64
-	EventType  int16
-	Reason     string
-	DetailJSON string
-	CreatedAt  time.Time
+	EventID     int64
+	VenueID     int64
+	PortfolioID *int64
+	UserID      int64
+	EventType   int16
+	Reason      string
+	DetailJSON  string
+	CreatedAt   time.Time
 }
 
 type SessionVenue struct {
 	SessionID             string
 	VenueID               int64
-	PortfolioID             int64
+	PortfolioID           int64
 	UserID                int64
 	Exchange              Exchange
 	Market                Market
@@ -167,7 +167,7 @@ type SessionVenue struct {
 }
 
 type VenueRouteMeta struct {
-	PortfolioID      int64
+	PortfolioID    int64
 	VenueID        int64
 	UserID         int64
 	Environment    Environment
@@ -205,7 +205,7 @@ const (
 // StrategySession represents a single strategy execution run (backtest or live).
 type StrategySession struct {
 	SessionID       string
-	PortfolioID       int64
+	PortfolioID     int64
 	UserID          int64
 	StrategyID      int64
 	Environment     Environment
@@ -238,7 +238,7 @@ const (
 // SnapshotRow represents an portfolio snapshot row (for session detail queries).
 type SnapshotRow struct {
 	Time             time.Time
-	PortfolioID        int64
+	PortfolioID      int64
 	SnapshotReason   SnapshotReason
 	TotalValue       float64
 	WalletBalance    float64
@@ -251,19 +251,19 @@ type SnapshotRow struct {
 
 // Portfolio represents a registered trading portfolio.
 type Portfolio struct {
-	PortfolioID      int64         `json:"portfolio_id"`
-	UserID         int64         `json:"user_id"`
-	Name           string        `json:"name"`
-	Description    string        `json:"description"`
-	Environment    Environment   `json:"environment"`
+	PortfolioID    int64           `json:"portfolio_id"`
+	UserID         int64           `json:"user_id"`
+	Name           string          `json:"name"`
+	Description    string          `json:"description"`
+	Environment    Environment     `json:"environment"`
 	Status         PortfolioStatus `json:"status"`
-	APIKey         string        `json:"api_key,omitempty"`
-	APISecret      string        `json:"api_secret,omitempty"`
-	MarginMode     string        `json:"margin_mode"`
-	PositionMode   string        `json:"position_mode"`
-	SlippageBps    float64       `json:"slippage_bps"`
-	DefaultFeeRate float64       `json:"default_fee_rate"`
-	CreatedAt      time.Time     `json:"created_at"`
+	APIKey         string          `json:"api_key,omitempty"`
+	APISecret      string          `json:"api_secret,omitempty"`
+	MarginMode     string          `json:"margin_mode"`
+	PositionMode   string          `json:"position_mode"`
+	SlippageBps    float64         `json:"slippage_bps"`
+	DefaultFeeRate float64         `json:"default_fee_rate"`
+	CreatedAt      time.Time       `json:"created_at"`
 	// 当前钱包状态（存储在 portfolios 表）
 	FuturesJSON      *FuturesWallet `json:"futures_json,omitempty"`
 	SpotJSON         *SpotWallet    `json:"spot_json,omitempty"`
@@ -377,7 +377,7 @@ type SnapshotMetadata struct {
 }
 
 type PortfolioSnapshot struct {
-	PortfolioID   int64            `json:"portfolio_id"`
+	PortfolioID int64            `json:"portfolio_id"`
 	Exchange    string           `json:"exchange"`
 	Environment string           `json:"environment"`
 	Futures     FuturesWallet    `json:"futures"`
@@ -409,18 +409,18 @@ type User struct {
 
 // PortfolioStrategy represents a strategy mounted to an portfolio.
 type PortfolioStrategy struct {
-	PortfolioID  int64
-	StrategyID int64
-	Active     bool
-	MountedAt  time.Time
-	Strategy   Strategy
+	PortfolioID int64
+	StrategyID  int64
+	Active      bool
+	MountedAt   time.Time
+	Strategy    Strategy
 }
 
 // OnlinePortfolioInfo is the unified portfolio state returned to strategy-service.
 // For backtest: sourced from DB (strategy_push updates).
 // For demo/live: sourced from exchange venues.
 type OnlinePortfolioInfo struct {
-	PortfolioID        int64         `json:"portfolio_id"`
+	PortfolioID      int64         `json:"portfolio_id"`
 	Environment      Environment   `json:"environment"`
 	Futures          FuturesWallet `json:"futures"`
 	Spot             SpotWallet    `json:"spot"`
@@ -472,47 +472,59 @@ type FieldDiff struct {
 // VenueWalletSnapshot is the canonical wallet state for one bound venue.
 // Reconciliation compares these first, then compares the merged portfolio view.
 type VenueWalletSnapshot struct {
-	VenueID     int64             `json:"venue_id"`
-	Exchange    Exchange          `json:"exchange"`
-	Environment Environment       `json:"environment"`
-	Market      Market            `json:"market"`
+	VenueID     int64               `json:"venue_id"`
+	Exchange    Exchange            `json:"exchange"`
+	Environment Environment         `json:"environment"`
+	Market      Market              `json:"market"`
 	Snapshot    OnlinePortfolioInfo `json:"snapshot"`
 }
 
 // VenueReconciliationDiff is one venue-level compare result.
 // Written into reconciliation_runs.venue_diffs_json.
 type VenueReconciliationDiff struct {
-	VenueID          int64             `json:"venue_id"`
-	Exchange         Exchange          `json:"exchange"`
-	Environment      Environment       `json:"environment"`
-	Market           Market            `json:"market"`
+	VenueID          int64               `json:"venue_id"`
+	Exchange         Exchange            `json:"exchange"`
+	Environment      Environment         `json:"environment"`
+	Market           Market              `json:"market"`
 	ExchangeSnapshot OnlinePortfolioInfo `json:"exchange_snapshot"`
 	LocalSnapshot    OnlinePortfolioInfo `json:"local_snapshot"`
-	FieldDiffs       []FieldDiff       `json:"field_diffs"`
-	AdvisoryDiffs    []FieldDiff       `json:"advisory_diffs"`
-	HardPass         bool              `json:"hard_pass"`
-	SoftPass         bool              `json:"soft_pass"`
+	FieldDiffs       []FieldDiff         `json:"field_diffs"`
+	AdvisoryDiffs    []FieldDiff         `json:"advisory_diffs"`
+	HardPass         bool                `json:"hard_pass"`
+	SoftPass         bool                `json:"soft_pass"`
 }
 
 // ReconciliationRun is one compare execution — Phase C shadow-compare record.
 // Written by core-service's reconciliation goroutine (never by main flow).
 type ReconciliationRun struct {
-	Time             time.Time
-	RunID            string
+	Time               time.Time
+	RunID              string
 	PortfolioID        int64
-	UserID           int64
-	SessionID        string // empty when not triggered by a session
-	StrategyID       int64  // 0 when not triggered by a strategy
-	Environment      Environment
-	SnapshotReason   SnapshotReason
-	RunType          ReconciliationRunType
-	ExchangeSnapshot OnlinePortfolioInfo // canonical
-	LocalSnapshot    OnlinePortfolioInfo // canonical
-	VenueDiffs       []VenueReconciliationDiff
-	FieldDiffs       []FieldDiff // Hard + Soft tier diffs only
-	AdvisoryDiffs    []FieldDiff // Advisory tier (not gated)
-	HardPass         bool
-	SoftPass         bool
+	UserID             int64
+	SessionID          string // empty when not triggered by a session
+	StrategyID         int64  // 0 when not triggered by a strategy
+	Environment        Environment
+	SnapshotReason     SnapshotReason
+	RunType            ReconciliationRunType
+	ExchangeSnapshot   OnlinePortfolioInfo // canonical
+	LocalSnapshot      OnlinePortfolioInfo // canonical
+	VenueDiffs         []VenueReconciliationDiff
+	FieldDiffs         []FieldDiff // Hard + Soft tier diffs only
+	AdvisoryDiffs      []FieldDiff // Advisory tier (not gated)
+	HardPass           bool
+	SoftPass           bool
+	RepairSource       string
+	RepairStatus       string
+	RepairedIdentities []SpotRepairIdentity
+}
+
+type SpotRepairIdentity struct {
+	VenueID         int64    `json:"venue_id"`
+	Exchange        Exchange `json:"exchange"`
+	Market          Market   `json:"market"`
+	Symbol          string   `json:"symbol"`
+	ExchangeOrderID string   `json:"exchange_order_id"`
+	ExchangeTradeID string   `json:"exchange_trade_id,omitempty"`
 }
 
 // RunTypeFromReason derives the ReconciliationRunType from a SnapshotReason.

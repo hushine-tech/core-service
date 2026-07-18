@@ -53,10 +53,14 @@ func (f stubAdapterFactory) OrderCanceller() (exchangeadapter.OrderCanceller, er
 
 type recordingAdapterOrderExecutor struct {
 	lastReq exchangeadapter.OrderRequest
+	result  exchangeadapter.OrderResult
 }
 
 func (e *recordingAdapterOrderExecutor) PlaceOrder(_ context.Context, req exchangeadapter.OrderRequest) (exchangeadapter.OrderResult, error) {
 	e.lastReq = req
+	if e.result.Status != "" {
+		return e.result, nil
+	}
 	return exchangeadapter.OrderResult{
 		ExchangeOrderID: "adapter-order-1",
 		Symbol:          req.Symbol,
@@ -64,6 +68,56 @@ func (e *recordingAdapterOrderExecutor) PlaceOrder(_ context.Context, req exchan
 		OrigQty:         req.Qty,
 		RemainingQty:    req.Qty,
 	}, nil
+}
+
+func TestAdapterRouterPreservesSpotExactFillsAndCommissionAsset(t *testing.T) {
+	price := "0.00000001"
+	adapterExec := &recordingAdapterOrderExecutor{result: exchangeadapter.OrderResult{
+		ExchangeOrderID:           "adapter-spot-1",
+		Symbol:                    "BTCUSDT",
+		Status:                    "FILLED",
+		OrigQtyDecimal:            "9007199254740993.00000000",
+		ExecutedQtyDecimal:        "9007199254740993.00000000",
+		RemainingQtyDecimal:       "0.00000000",
+		AvgPriceDecimal:           "0.00000001",
+		PriceDecimal:              &price,
+		CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
+		Fills: []exchangeadapter.FillDelta{{
+			ExchangeTradeID:  "trade-7",
+			QtyDecimal:       "9007199254740993.00000000",
+			FillPriceDecimal: "0.00000001",
+			FeeDecimal:       "0.00000001",
+			QuoteQtyDecimal:  "90071992.547409930000000000",
+			FeeAsset:         "BNB",
+		}},
+	}}
+	registry := exchangeadapter.NewRegistry()
+	registry.Register(exchangeadapter.ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
+	}, stubAdapterFactory{orderExecutor: adapterExec})
+	router := NewAdapterRouter(registry)
+
+	got, err := router.Execute(context.Background(), OrderRequest{
+		PortfolioID: 1, Symbol: "BTCUSDT", Side: "BUY", OrderType: "LIMIT",
+		QtyDecimal: "9007199254740993.00000000", PriceDecimal: &price,
+	}, portfoliometa.Meta{
+		PortfolioID: 1, VenueID: 10, UserID: 77,
+		Environment: int32(domain.EnvironmentBacktest), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got.OrigQtyDecimal != adapterExec.result.OrigQtyDecimal ||
+		got.ExecutedQtyDecimal != adapterExec.result.ExecutedQtyDecimal ||
+		got.CumulativeQuoteQtyDecimal != adapterExec.result.CumulativeQuoteQtyDecimal ||
+		got.PriceDecimal == nil || *got.PriceDecimal != price {
+		t.Fatalf("exact order result = %#v", got)
+	}
+	if len(got.Fills) != 1 || got.Fills[0].FeeAsset != "BNB" ||
+		got.Fills[0].QtyDecimal != adapterExec.result.Fills[0].QtyDecimal ||
+		got.Fills[0].QuoteQtyDecimal != adapterExec.result.Fills[0].QuoteQtyDecimal {
+		t.Fatalf("exact fill result = %#v", got.Fills)
+	}
 }
 
 type stubAdapterOrderStateReader struct {
@@ -186,6 +240,48 @@ func TestAdapterRecoveryClientCancelOrderUsesAdapterCapability(t *testing.T) {
 	}
 }
 
+func TestAdapterRecoveryClientPreservesExactSpotStateAndFills(t *testing.T) {
+	price := "0.00000001"
+	reader := stubAdapterOrderStateReader{
+		state: exchangeadapter.OrderState{
+			ExchangeOrderID: "exact-order", Symbol: "ETHUSDT", Status: "FILLED",
+			OrigQtyDecimal: "9007199254740993.00000000", ExecutedQtyDecimal: "9007199254740993.00000000",
+			RemainingQtyDecimal: "0", AvgPriceDecimal: "0.00000001", PriceDecimal: &price,
+			CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
+		},
+		trades: []exchangeadapter.FillDelta{{
+			ExchangeTradeID: "exact-trade", ExchangeOrderID: "exact-order", Symbol: "ETHUSDT",
+			QtyDecimal: "9007199254740993.00000000", FillPriceDecimal: "0.00000001",
+			FeeDecimal: "0.00000001", QuoteQtyDecimal: "90071992.547409930000000000", FeeAsset: "BNB",
+		}},
+	}
+	registry := exchangeadapter.NewRegistry()
+	registry.Register(exchangeadapter.ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
+	}, stubAdapterFactory{orderStateReader: reader})
+	client := NewAdapterRecoveryClient(registry, recoveryMetaGetterStub{meta: portfoliometa.Meta{
+		PortfolioID: 1, VenueID: 10, Environment: int32(domain.EnvironmentBacktest),
+		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+	}})
+	open := lifecycle.OpenOrder{PortfolioID: 1, VenueID: 10, Exchange: 1, Market: 1, Symbol: "ETHUSDT", ExchangeOrderID: "exact-order"}
+	state, err := client.QueryOrder(context.Background(), open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trades, err := client.QueryTrades(context.Background(), open)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.OrigQtyDecimal != reader.state.OrigQtyDecimal || state.PriceDecimal == nil || *state.PriceDecimal != price ||
+		state.CumulativeQuoteQtyDecimal != reader.state.CumulativeQuoteQtyDecimal {
+		t.Fatalf("state = %#v", state)
+	}
+	if len(trades) != 1 || trades[0].QtyDecimal != reader.trades[0].QtyDecimal ||
+		trades[0].QuoteQtyDecimal != reader.trades[0].QuoteQtyDecimal || trades[0].FeeAsset != "BNB" {
+		t.Fatalf("trades = %#v", trades)
+	}
+}
+
 func TestAdapterRouter_ResolveMarksInconsistentRecoveredTradesFillPending(t *testing.T) {
 	registry := exchangeadapter.NewRegistry()
 	registry.Register(exchangeadapter.ImplementationRoute{
@@ -235,5 +331,19 @@ func TestAdapterRouter_ResolveMarksInconsistentRecoveredTradesFillPending(t *tes
 	}
 	if result.ErrorMessage == "" {
 		t.Fatal("ErrorMessage is empty, want inconsistency reason")
+	}
+}
+
+func TestRecoveredFillPendingUsesExactDecimalsBeforeDisplayFloats(t *testing.T) {
+	state := exchangeadapter.OrderState{
+		ExecutedQty:        9007199254740992,
+		ExecutedQtyDecimal: "9007199254740993.00000000",
+	}
+	trades := []exchangeadapter.FillDelta{{
+		Qty:        9007199254740992,
+		QtyDecimal: "9007199254740992.00000000",
+	}}
+	if got := recoveredFillPendingMessage(state, trades); got == "" {
+		t.Fatal("binary-float-equal but exact-decimal-different recovery was accepted")
 	}
 }

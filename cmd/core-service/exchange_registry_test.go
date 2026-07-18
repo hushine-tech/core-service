@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -13,7 +14,7 @@ func TestRegisterExchangeFactoriesIncludesBinanceSpotOrderRoutes(t *testing.T) {
 
 	registerExchangeFactories(registry, nil)
 
-	for _, env := range []domain.Environment{domain.EnvironmentBacktest, domain.EnvironmentDemo, domain.EnvironmentLive} {
+	for _, env := range []domain.Environment{domain.EnvironmentBacktest, domain.EnvironmentDemo} {
 		route := exchangeadapter.Route{
 			VenueID:     101,
 			Exchange:    domain.ExchangeBinance,
@@ -47,6 +48,28 @@ func TestRegisterExchangeFactoriesIncludesBinanceSpotOrderRoutes(t *testing.T) {
 		if capability.Market != domain.MarketSpot {
 			t.Fatalf("Market = %v, want spot", capability.Market)
 		}
+	}
+}
+
+func TestRegistryRejectsLiveSpotButKeepsLiveFutures(t *testing.T) {
+	registry := exchangeadapter.NewRegistry()
+	registerExchangeFactories(registry, nil)
+
+	liveSpot := exchangeadapter.Route{
+		VenueID: 101, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentLive, Market: domain.MarketSpot,
+	}
+	if _, err := registry.PortfolioSnapshotReader(liveSpot); !errors.Is(err, exchangeadapter.ErrRouteUnsupported) {
+		t.Fatalf("live Spot error = %v, want route unsupported", err)
+	}
+	if _, err := registry.SpotSymbolRulesSnapshotReader(liveSpot); !errors.Is(err, exchangeadapter.ErrRouteUnsupported) {
+		t.Fatalf("live Spot metadata error = %v, want route unsupported", err)
+	}
+
+	liveFutures := exchangeadapter.Route{
+		VenueID: 102, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentLive, Market: domain.MarketPerpetualFutures,
+	}
+	if _, err := registry.PortfolioSnapshotReader(liveFutures); err != nil {
+		t.Fatalf("live Futures route unavailable: %v", err)
 	}
 }
 

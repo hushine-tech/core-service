@@ -17,6 +17,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/venuekeys"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const serviceTestUserID int64 = 7
@@ -311,10 +312,14 @@ func (s *stubRepo) SaveSnapshot(_ context.Context, _ int64, _ domain.SnapshotRea
 }
 
 type preflightFactory struct {
-	symbolRulesReader   adapter.SymbolRulesReader
-	leverageManager     adapter.FuturesLeverageManager
-	credentialValidator adapter.CredentialValidator
-	symbolRulesErr      error
+	symbolRulesReader       adapter.SymbolRulesReader
+	spotRulesSnapshotReader adapter.SpotSymbolRulesSnapshotReader
+	portfolioSnapshotReader adapter.PortfolioSnapshotReader
+	leverageManager         adapter.FuturesLeverageManager
+	credentialValidator     adapter.CredentialValidator
+	symbolRulesErr          error
+	spotRulesErr            error
+	portfolioSnapshotErr    error
 }
 
 type preflightSymbolRulesReader struct {
@@ -336,13 +341,32 @@ func (f preflightFactory) CredentialValidator() (adapter.CredentialValidator, er
 	return nil, errors.New("not implemented")
 }
 func (f preflightFactory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, error) {
+	if f.portfolioSnapshotErr != nil {
+		return nil, f.portfolioSnapshotErr
+	}
+	if f.portfolioSnapshotReader != nil {
+		return f.portfolioSnapshotReader, nil
+	}
 	return nil, errors.New("not implemented")
 }
 func (f preflightFactory) SymbolRulesReader() (adapter.SymbolRulesReader, error) {
 	if f.symbolRulesErr != nil {
 		return nil, f.symbolRulesErr
 	}
-	return f.symbolRulesReader, nil
+	if f.symbolRulesReader != nil {
+		return f.symbolRulesReader, nil
+	}
+	return nil, errors.New("not implemented")
+}
+
+func (f preflightFactory) SpotSymbolRulesSnapshotReader() (adapter.SpotSymbolRulesSnapshotReader, error) {
+	if f.spotRulesErr != nil {
+		return nil, f.spotRulesErr
+	}
+	if f.spotRulesSnapshotReader != nil {
+		return f.spotRulesSnapshotReader, nil
+	}
+	return nil, errors.New("not implemented")
 }
 func (f preflightFactory) OrderExecutor() (adapter.OrderExecutor, error) {
 	return nil, errors.New("not implemented")
@@ -1213,6 +1237,37 @@ func TestPreflightStrategySessionReportsMissingVenue(t *testing.T) {
 	}
 	if len(resp.GetIssues()) != 1 || resp.GetIssues()[0].GetCode() != "VENUE_MISSING" {
 		t.Fatalf("issues = %+v", resp.GetIssues())
+	}
+}
+
+func TestRequiredSymbolDescriptorFieldNumbers(t *testing.T) {
+	fields := (&portfoliov1.RequiredSymbol{}).ProtoReflect().Descriptor().Fields()
+	want := map[string]protoreflect.FieldNumber{
+		"exchange":             1,
+		"market":               2,
+		"symbol":               3,
+		"order_target":         4,
+		"required_order_types": 5,
+	}
+	for name, number := range want {
+		field := fields.ByName(protoreflect.Name(name))
+		if field == nil || field.Number() != number {
+			t.Fatalf("RequiredSymbol.%s = %v, want field %d", name, field, number)
+		}
+	}
+}
+
+func TestPreflightIssueDescriptorFieldNumbers(t *testing.T) {
+	fields := (&portfoliov1.PreflightIssue{}).ProtoReflect().Descriptor().Fields()
+	want := map[string]protoreflect.FieldNumber{
+		"code": 1, "message": 2, "exchange": 3, "market": 4, "symbol": 5,
+		"venue_id": 6, "filter_type": 7,
+	}
+	for name, number := range want {
+		field := fields.ByName(protoreflect.Name(name))
+		if field == nil || field.Number() != number {
+			t.Fatalf("PreflightIssue.%s = %v, want field %d", name, field, number)
+		}
 	}
 }
 

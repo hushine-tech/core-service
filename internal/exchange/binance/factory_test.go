@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/exchange/binance/mockserver"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
 )
 
@@ -100,6 +104,88 @@ func TestBinanceSpotFactoryProvidesOrderExecutorAndCapabilityProvider(t *testing
 	assertContains(t, capability.TimeInForce, "GTC")
 	assertContains(t, capability.TimeInForce, "IOC")
 	assertContains(t, capability.TimeInForce, "FOK")
+}
+
+func TestSpotOnlyCredentialUsesOnlyOfficialSpotAccountAndMetadataEndpoints(t *testing.T) {
+	mock := mockserver.New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+	route := adapter.Route{
+		VenueID: 3, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+	}
+	factory := NewFactoryWithEndpoints(route, nil, Endpoints{RESTBaseURL: server.URL})
+	validator, err := factory.CredentialValidator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := validator.ValidateCredential(context.Background(), json.RawMessage(`{"api_key":"spot-only-key","api_secret":"spot-only-secret"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountReader, err := factory.PortfolioSnapshotReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accountReader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
+		UserID: 7, PortfolioID: 11, VenueID: route.VenueID,
+		Exchange: route.Exchange, Environment: route.Environment, Market: route.Market, Credential: parsed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	metadataReader, err := factory.SpotSymbolRulesSnapshotReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := metadataReader.ReadSpotSymbolRulesSnapshot(context.Background(), adapter.SpotSymbolRulesSnapshotRequest{
+		VenueID: route.VenueID, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+		Credential: parsed, Symbols: []string{"BTCUSDT"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if mock.Count(http.MethodGet, "/api/v3/account") != 1 || mock.Count(http.MethodGet, "/api/v3/exchangeInfo") != 1 {
+		t.Fatalf("Spot calls account=%d exchangeInfo=%d", mock.Count(http.MethodGet, "/api/v3/account"), mock.Count(http.MethodGet, "/api/v3/exchangeInfo"))
+	}
+	for _, path := range []string{"/fapi/v1/account", "/fapi/v1/exchangeInfo"} {
+		if calls := mock.Count(http.MethodGet, path); calls != 0 {
+			t.Fatalf("unexpected Futures endpoint %s calls=%d", path, calls)
+		}
+	}
+}
+
+func TestSpotBacktestFactoryPerformsNoNetworkIO(t *testing.T) {
+	var requests atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		requests.Add(1)
+	}))
+	defer server.Close()
+	t.Setenv("BINANCE_SPOT_REST_BASE_URL", server.URL)
+	route := adapter.Route{
+		VenueID: 3, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
+	}
+	factory := NewBacktestFactory(route)
+	metadataReader, err := factory.SpotSymbolRulesSnapshotReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := metadataReader.ReadSpotSymbolRulesSnapshot(context.Background(), adapter.SpotSymbolRulesSnapshotRequest{
+		VenueID: route.VenueID, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+		Symbols: []string{"BTCUSDT"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	accountReader, err := factory.PortfolioSnapshotReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accountReader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
+		UserID: 7, PortfolioID: 11, VenueID: route.VenueID,
+		Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("Backtest network requests=%d, want 0", got)
+	}
 }
 
 func TestBinanceFuturesOrderCapabilityIncludesAdvancedNativeSemantics(t *testing.T) {

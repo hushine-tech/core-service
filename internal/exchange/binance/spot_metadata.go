@@ -252,9 +252,10 @@ func parseSpotExchangeInfo(body []byte, requested []string, endpoint string, env
 		}
 		rules[symbol] = rule
 	}
+	missing := make([]string, 0)
 	for _, symbol := range symbols {
 		if _, ok := rules[symbol]; !ok {
-			return adapter.SpotSymbolRulesSnapshot{}, fmt.Errorf("Binance Spot exchangeInfo missing requested symbol %s", symbol)
+			missing = append(missing, symbol)
 		}
 	}
 	exchangeFilters, err := parseSpotFilterList(raw.ExchangeFilters)
@@ -269,7 +270,7 @@ func parseSpotExchangeInfo(body []byte, requested []string, endpoint string, env
 	if err != nil {
 		return adapter.SpotSymbolRulesSnapshot{}, fmt.Errorf("parse asset filters: %w", err)
 	}
-	return adapter.SpotSymbolRulesSnapshot{
+	snapshot := adapter.SpotSymbolRulesSnapshot{
 		RulesBySymbol: rules,
 		AccountFilters: adapter.AccountFilterSnapshot{
 			ExchangeFilters: exchangeFilters,
@@ -279,7 +280,14 @@ func parseSpotExchangeInfo(body []byte, requested []string, endpoint string, env
 		ReadAt:      readAt.UTC(),
 		Endpoint:    strings.TrimSpace(endpoint),
 		Environment: environment,
-	}, nil
+	}
+	if len(missing) > 0 {
+		return snapshot, adapter.SpotMetadataError{
+			Code: adapter.CodeSpotSymbolMissing, Symbols: missing,
+			Message: fmt.Sprintf("Binance Spot exchangeInfo missing requested symbols %s", strings.Join(missing, ",")),
+		}
+	}
+	return snapshot, nil
 }
 
 func parseSpotSymbolRule(raw rawSpotExchangeSymbol) (adapter.SpotSymbolRule, error) {

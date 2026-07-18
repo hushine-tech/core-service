@@ -14,6 +14,7 @@ const (
 	CodeSpotAccountPermission      = "SPOT_ACCOUNT_PERMISSION"
 	CodeSpotAccountTradingDisabled = "SPOT_ACCOUNT_TRADING_DISABLED"
 	CodeSpotAccountSchema          = "SPOT_ACCOUNT_SCHEMA"
+	CodeSpotSymbolMissing          = "SPOT_SYMBOL_MISSING"
 )
 
 var (
@@ -32,6 +33,21 @@ type Error struct {
 	BinanceCode int
 	Message     string
 	Retryable   bool
+}
+
+// SpotMetadataError preserves target identity for batch metadata failures.
+// Callers may continue validating the partial snapshot returned alongside it.
+type SpotMetadataError struct {
+	Code    string
+	Symbols []string
+	Message string
+}
+
+func (e SpotMetadataError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("%s: %s", e.Code, e.Message)
+	}
+	return e.Code
 }
 
 func (e Error) Error() string {

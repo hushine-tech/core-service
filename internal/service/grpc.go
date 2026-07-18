@@ -1200,6 +1200,16 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 	if leverageIssue != nil {
 		issues = append(issues, leverageIssue)
 	}
+	spotRequirements, err := collectSpotPreflightRequirements(req, environmentFromPortfolio(portfolio))
+	if err != nil {
+		return nil, err
+	}
+	spotRequirementsByRoute := make(map[adapter.ImplementationRoute]spotPreflightRouteRequirement, len(spotRequirements))
+	for _, requirement := range spotRequirements {
+		spotRequirementsByRoute[requirement.Route] = requirement
+	}
+	spotRouteMeta := make(map[adapter.ImplementationRoute]domain.VenueRouteMeta, len(spotRequirements))
+	spotRouteBlocked := make(map[adapter.ImplementationRoute]bool, len(spotRequirements))
 
 	resolved := make([]*portfoliov1.VenueEntry, 0, len(req.GetRequiredRoutes()))
 	resolvedVenueIDs := make(map[adapter.ImplementationRoute]int64, len(req.GetRequiredRoutes()))
@@ -1212,6 +1222,21 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 		if err != nil {
 			return nil, err
 		}
+		implementation := adapter.ImplementationRoute{
+			Exchange:    exchangeValue,
+			Environment: environmentFromPortfolio(portfolio),
+			Market:      market,
+		}
+		if market == domain.MarketSpot {
+			decision := s.spotPreflightDecision(implementation.Environment)
+			if !decision.Effective {
+				requirement := spotRequirementsByRoute[implementation]
+				venueID := s.spotCapabilityVenueID(ctx, req.GetPortfolioId(), implementation)
+				issues = append(issues, spotPreflightIssues(requirement, venueID, decision.Code, "Spot session start is disabled by product capability policy.")...)
+				spotRouteBlocked[implementation] = true
+				continue
+			}
+		}
 		meta, err := s.repo.ResolveVenueRouteMeta(ctx, req.GetPortfolioId(), exchangeValue, market)
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
@@ -1221,6 +1246,9 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 					Exchange: int32(exchangeValue),
 					Market:   int32(market),
 				})
+				if market == domain.MarketSpot {
+					spotRouteBlocked[implementation] = true
+				}
 				continue
 			}
 			return nil, mapRepoErr(err)
@@ -1231,7 +1259,11 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 				Message:  "venue environment does not match portfolio environment",
 				Exchange: int32(exchangeValue),
 				Market:   int32(market),
+				VenueId:  meta.VenueID,
 			})
+			if market == domain.MarketSpot {
+				spotRouteBlocked[implementation] = true
+			}
 			continue
 		}
 		if meta.Environment != domain.EnvironmentBacktest && strings.TrimSpace(meta.CredentialInfo) == "" {
@@ -1240,7 +1272,11 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 				Message:  "venue credential is missing",
 				Exchange: int32(exchangeValue),
 				Market:   int32(market),
+				VenueId:  meta.VenueID,
 			})
+			if market == domain.MarketSpot {
+				spotRouteBlocked[implementation] = true
+			}
 			continue
 		}
 		resolved = append(resolved, &portfoliov1.VenueEntry{
@@ -1255,7 +1291,59 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			MarginMode:   int32(meta.MarginMode),
 			PositionMode: int32(meta.PositionMode),
 		})
-		resolvedVenueIDs[adapter.ImplementationRoute{Exchange: meta.Exchange, Environment: meta.Environment, Market: meta.Market}] = meta.VenueID
+		resolvedVenueIDs[implementation] = meta.VenueID
+		if market == domain.MarketSpot {
+			spotRouteMeta[implementation] = meta
+		}
+	}
+	for _, requirement := range spotRequirements {
+		if spotRouteBlocked[requirement.Route] {
+			continue
+		}
+		meta, ok := spotRouteMeta[requirement.Route]
+		if !ok {
+			decision := s.spotPreflightDecision(requirement.Route.Environment)
+			if !decision.Effective {
+				venueID := s.spotCapabilityVenueID(ctx, req.GetPortfolioId(), requirement.Route)
+				issues = append(issues, spotPreflightIssues(requirement, venueID, decision.Code, "Spot session start is disabled by product capability policy.")...)
+				spotRouteBlocked[requirement.Route] = true
+				continue
+			}
+			meta, err = s.repo.ResolveVenueRouteMeta(ctx, req.GetPortfolioId(), requirement.Route.Exchange, requirement.Route.Market)
+			if err != nil {
+				if errors.Is(err, repository.ErrNotFound) {
+					issues = append(issues, spotPreflightIssues(requirement, 0, "VENUE_MISSING", "active Spot venue is missing")...)
+					spotRouteBlocked[requirement.Route] = true
+					continue
+				}
+				return nil, mapRepoErr(err)
+			}
+			if meta.Environment != requirement.Route.Environment {
+				issues = append(issues, spotPreflightIssues(requirement, meta.VenueID, "VENUE_ENVIRONMENT_MISMATCH", "Spot venue environment does not match portfolio environment")...)
+				spotRouteBlocked[requirement.Route] = true
+				continue
+			}
+			if meta.Environment != domain.EnvironmentBacktest && strings.TrimSpace(meta.CredentialInfo) == "" {
+				issues = append(issues, spotPreflightIssues(requirement, meta.VenueID, "VENUE_CREDENTIAL_MISSING", "Spot venue credential is missing")...)
+				spotRouteBlocked[requirement.Route] = true
+				continue
+			}
+			resolved = append(resolved, &portfoliov1.VenueEntry{
+				VenueId:      meta.VenueID,
+				UserId:       meta.UserID,
+				PortfolioId:  meta.PortfolioID,
+				Exchange:     int32(meta.Exchange),
+				Market:       int32(meta.Market),
+				Environment:  int32(meta.Environment),
+				Status:       int32(domain.VenueStatusActive),
+				ApiKey:       meta.APIKey,
+				MarginMode:   int32(meta.MarginMode),
+				PositionMode: int32(meta.PositionMode),
+			})
+			resolvedVenueIDs[requirement.Route] = meta.VenueID
+			spotRouteMeta[requirement.Route] = meta
+		}
+		issues = append(issues, s.preflightSpotRoute(ctx, portfolio, requirement, meta)...)
 	}
 	leverageChecked := make(map[string]struct{})
 	for _, sym := range req.GetRequiredSymbols() {
@@ -1266,6 +1354,9 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 		market, err := validateMarket(sym.GetMarket())
 		if err != nil {
 			return nil, err
+		}
+		if market == domain.MarketSpot {
+			continue
 		}
 		symbol := strings.ToUpper(strings.TrimSpace(sym.GetSymbol()))
 		if symbol == "" {
@@ -1347,7 +1438,7 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			}
 		}
 	}
-	if len(issues) > 0 {
+	if len(issues) > 0 && !spotCapabilityRejected(issues) {
 		if err := s.savePreflightFailedSession(ctx, req, portfolio, issues); err != nil {
 			return nil, err
 		}
@@ -1357,6 +1448,16 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 		Issues:         issues,
 		ResolvedVenues: resolved,
 	}, nil
+}
+
+func spotCapabilityRejected(issues []*portfoliov1.PreflightIssue) bool {
+	for _, issue := range issues {
+		switch issue.GetCode() {
+		case capability.CodeSpotCapabilityDisabled, capability.CodeSpotLiveRolloutGuard:
+			return true
+		}
+	}
+	return false
 }
 
 func parsePreflightLeverage(value float64) (int32, *portfoliov1.PreflightIssue) {
@@ -1499,20 +1600,24 @@ func (s *PortfolioGRPCService) savePreflightFailedSession(
 	}
 	firstIssue := issues[0]
 	type preflightIssueDetail struct {
-		Code     string `json:"code"`
-		Message  string `json:"message"`
-		Exchange int32  `json:"exchange,omitempty"`
-		Market   int32  `json:"market,omitempty"`
-		Symbol   string `json:"symbol,omitempty"`
+		Code       string `json:"code"`
+		Message    string `json:"message"`
+		Exchange   int32  `json:"exchange,omitempty"`
+		Market     int32  `json:"market,omitempty"`
+		Symbol     string `json:"symbol,omitempty"`
+		VenueID    int64  `json:"venue_id,omitempty"`
+		FilterType string `json:"filter_type,omitempty"`
 	}
 	details := make([]preflightIssueDetail, 0, len(issues))
 	for _, issue := range issues {
 		details = append(details, preflightIssueDetail{
-			Code:     issue.GetCode(),
-			Message:  issue.GetMessage(),
-			Exchange: issue.GetExchange(),
-			Market:   issue.GetMarket(),
-			Symbol:   issue.GetSymbol(),
+			Code:       issue.GetCode(),
+			Message:    issue.GetMessage(),
+			Exchange:   issue.GetExchange(),
+			Market:     issue.GetMarket(),
+			Symbol:     issue.GetSymbol(),
+			VenueID:    issue.GetVenueId(),
+			FilterType: issue.GetFilterType(),
 		})
 	}
 	detailJSON, err := json.Marshal(struct {
@@ -1919,6 +2024,14 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 			}
 			info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
 			venueSnapshot := portfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue)
+			if venue.Market == domain.MarketSpot && len(requiredSymbols[adapter.Route{
+				VenueID: venue.VenueID, Exchange: venue.Exchange, Environment: venue.Environment, Market: venue.Market,
+			}.Implementation()]) > 0 {
+				route := adapter.Route{VenueID: venue.VenueID, Exchange: venue.Exchange, Environment: venue.Environment, Market: venue.Market}
+				if err := s.attachSpotMetadataSnapshot(ctx, route, adapter.ParsedCredential{}, requiredSymbols[route.Implementation()], &venueSnapshot); err != nil {
+					return adapter.PortfolioSnapshot{}, err
+				}
+			}
 			snapshot.TotalValue += venueSnapshot.TotalValue
 			snapshot.WalletBalance += venueSnapshot.WalletBalance
 			snapshot.AvailableBalance += venueSnapshot.AvailableBalance
@@ -1984,6 +2097,11 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, status.Errorf(codes.Unavailable, "read venue portfolio snapshot: %v", err)
 		}
+		if venue.Market == domain.MarketSpot && len(requiredSymbols[route.Implementation()]) > 0 {
+			if err := s.attachSpotMetadataSnapshot(ctx, route, parsed, requiredSymbols[route.Implementation()], &venueSnapshot); err != nil {
+				return adapter.PortfolioSnapshot{}, err
+			}
+		}
 		if venueSnapshot.VenueID == 0 {
 			venueSnapshot.VenueID = venue.VenueID
 		}
@@ -2015,6 +2133,88 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 		out.VenueSnapshots = append(out.VenueSnapshots, venueSnapshot)
 	}
 	return out, nil
+}
+
+func (s *PortfolioGRPCService) attachSpotMetadataSnapshot(
+	ctx context.Context,
+	route adapter.Route,
+	credential adapter.ParsedCredential,
+	symbols []string,
+	target *adapter.PortfolioSnapshot,
+) error {
+	if target == nil || len(symbols) == 0 {
+		return nil
+	}
+	if s.registry == nil {
+		return status.Error(codes.FailedPrecondition, "Spot metadata registry is not configured")
+	}
+	reader, err := s.registry.SpotSymbolRulesSnapshotReader(route)
+	if err != nil || reader == nil {
+		return status.Errorf(codes.FailedPrecondition, "Spot metadata reader: %v", err)
+	}
+	requested := normalizeUniqueSymbols(symbols)
+	snapshot, err := reader.ReadSpotSymbolRulesSnapshot(ctx, adapter.SpotSymbolRulesSnapshotRequest{
+		VenueID: route.VenueID, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+		Credential: credential, Symbols: requested,
+	})
+	if err != nil {
+		return status.Errorf(codes.Unavailable, "read Spot metadata snapshot: %v", err)
+	}
+	metadata, err := spotMetadataFromRulesSnapshot(snapshot, requested)
+	if err != nil {
+		return status.Errorf(codes.FailedPrecondition, "invalid Spot metadata snapshot: %v", err)
+	}
+	target.SpotSymbols = metadata
+	if route.Environment == domain.EnvironmentBacktest && target.SpotAccount == nil {
+		target.SpotAccount = &adapter.SpotAccountCapability{CanTrade: true, AccountType: "SPOT", Permissions: []string{"SPOT"}}
+	}
+	return nil
+}
+
+func normalizeUniqueSymbols(symbols []string) []string {
+	seen := make(map[string]struct{}, len(symbols))
+	out := make([]string, 0, len(symbols))
+	for _, symbol := range symbols {
+		symbol = strings.ToUpper(strings.TrimSpace(symbol))
+		if symbol == "" {
+			continue
+		}
+		if _, ok := seen[symbol]; ok {
+			continue
+		}
+		seen[symbol] = struct{}{}
+		out = append(out, symbol)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func spotMetadataFromRulesSnapshot(snapshot adapter.SpotSymbolRulesSnapshot, symbols []string) ([]adapter.SpotSymbolMetadata, error) {
+	metadata := make([]adapter.SpotSymbolMetadata, 0, len(symbols))
+	for _, symbol := range normalizeUniqueSymbols(symbols) {
+		rule, ok := snapshot.RulesBySymbol[symbol]
+		if !ok || !strings.EqualFold(strings.TrimSpace(rule.Symbol), symbol) {
+			return nil, fmt.Errorf("symbol %s is missing", symbol)
+		}
+		permissionSets := make([][]string, len(rule.PermissionSets))
+		for index := range rule.PermissionSets {
+			permissionSets[index] = append([]string(nil), rule.PermissionSets[index]...)
+		}
+		metadata = append(metadata, adapter.SpotSymbolMetadata{
+			Symbol:              rule.Symbol,
+			Status:              rule.Status,
+			BaseAsset:           rule.BaseAsset,
+			QuoteAsset:          rule.QuoteAsset,
+			BaseAssetPrecision:  rule.BaseAssetPrecision,
+			QuoteAssetPrecision: rule.QuoteAssetPrecision,
+			SpotTradingAllowed:  rule.SpotTradingAllowed,
+			PermissionSets:      permissionSets,
+			OrderTypes:          append([]string(nil), rule.OrderTypes...),
+			Filters:             append([]adapter.SymbolFilter(nil), rule.Filters...),
+			SnapshotTime:        snapshot.ReadAt,
+		})
+	}
+	return metadata, nil
 }
 
 func emptyPortfolioSnapshot(portfolio domain.Portfolio) adapter.PortfolioSnapshot {

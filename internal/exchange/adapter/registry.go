@@ -141,13 +141,20 @@ func (r boundSpotSymbolRulesSnapshotReader) ReadSpotSymbolRulesSnapshot(ctx cont
 		return SpotSymbolRulesSnapshot{}, err
 	}
 	snapshot, err := r.reader.ReadSpotSymbolRulesSnapshot(ctx, req)
+	if spotSnapshotHasIdentity(snapshot) && snapshot.Environment != r.route.Environment {
+		return SpotSymbolRulesSnapshot{}, RouteMismatch(requestRoute, "Spot metadata environment does not match bound route")
+	}
 	if err != nil {
-		return SpotSymbolRulesSnapshot{}, err
+		return snapshot, err
 	}
 	if snapshot.Environment != r.route.Environment {
 		return SpotSymbolRulesSnapshot{}, RouteMismatch(requestRoute, "Spot metadata environment does not match bound route")
 	}
 	return snapshot, nil
+}
+
+func spotSnapshotHasIdentity(snapshot SpotSymbolRulesSnapshot) bool {
+	return len(snapshot.RulesBySymbol) > 0 || snapshot.Endpoint != "" || !snapshot.ReadAt.IsZero()
 }
 
 type boundSymbolRulesReader struct {

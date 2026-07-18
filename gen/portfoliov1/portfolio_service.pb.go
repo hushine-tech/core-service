@@ -1962,12 +1962,14 @@ func (x *RequiredRoute) GetMarket() int32 {
 }
 
 type RequiredSymbol struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Exchange      int32                  `protobuf:"varint,1,opt,name=exchange,proto3" json:"exchange,omitempty"`
-	Market        int32                  `protobuf:"varint,2,opt,name=market,proto3" json:"market,omitempty"`
-	Symbol        string                 `protobuf:"bytes,3,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Exchange           int32                  `protobuf:"varint,1,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	Market             int32                  `protobuf:"varint,2,opt,name=market,proto3" json:"market,omitempty"`
+	Symbol             string                 `protobuf:"bytes,3,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	OrderTarget        bool                   `protobuf:"varint,4,opt,name=order_target,json=orderTarget,proto3" json:"order_target,omitempty"`
+	RequiredOrderTypes []string               `protobuf:"bytes,5,rep,name=required_order_types,json=requiredOrderTypes,proto3" json:"required_order_types,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RequiredSymbol) Reset() {
@@ -2021,6 +2023,20 @@ func (x *RequiredSymbol) GetSymbol() string {
 	return ""
 }
 
+func (x *RequiredSymbol) GetOrderTarget() bool {
+	if x != nil {
+		return x.OrderTarget
+	}
+	return false
+}
+
+func (x *RequiredSymbol) GetRequiredOrderTypes() []string {
+	if x != nil {
+		return x.RequiredOrderTypes
+	}
+	return nil
+}
+
 type PreflightIssue struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
@@ -2028,6 +2044,8 @@ type PreflightIssue struct {
 	Exchange      int32                  `protobuf:"varint,3,opt,name=exchange,proto3" json:"exchange,omitempty"`
 	Market        int32                  `protobuf:"varint,4,opt,name=market,proto3" json:"market,omitempty"`
 	Symbol        string                 `protobuf:"bytes,5,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	VenueId       int64                  `protobuf:"varint,6,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	FilterType    string                 `protobuf:"bytes,7,opt,name=filter_type,json=filterType,proto3" json:"filter_type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2093,6 +2111,20 @@ func (x *PreflightIssue) GetMarket() int32 {
 func (x *PreflightIssue) GetSymbol() string {
 	if x != nil {
 		return x.Symbol
+	}
+	return ""
+}
+
+func (x *PreflightIssue) GetVenueId() int64 {
+	if x != nil {
+		return x.VenueId
+	}
+	return 0
+}
+
+func (x *PreflightIssue) GetFilterType() string {
+	if x != nil {
+		return x.FilterType
 	}
 	return ""
 }
@@ -9459,17 +9491,22 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x14ArchiveVenueResponse\"C\n" +
 	"\rRequiredRoute\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\x05R\bexchange\x12\x16\n" +
-	"\x06market\x18\x02 \x01(\x05R\x06market\"\\\n" +
+	"\x06market\x18\x02 \x01(\x05R\x06market\"\xb1\x01\n" +
 	"\x0eRequiredSymbol\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\x05R\bexchange\x12\x16\n" +
 	"\x06market\x18\x02 \x01(\x05R\x06market\x12\x16\n" +
-	"\x06symbol\x18\x03 \x01(\tR\x06symbol\"\x8a\x01\n" +
+	"\x06symbol\x18\x03 \x01(\tR\x06symbol\x12!\n" +
+	"\forder_target\x18\x04 \x01(\bR\vorderTarget\x120\n" +
+	"\x14required_order_types\x18\x05 \x03(\tR\x12requiredOrderTypes\"\xc6\x01\n" +
 	"\x0ePreflightIssue\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1a\n" +
 	"\bexchange\x18\x03 \x01(\x05R\bexchange\x12\x16\n" +
 	"\x06market\x18\x04 \x01(\x05R\x06market\x12\x16\n" +
-	"\x06symbol\x18\x05 \x01(\tR\x06symbol\"\xc8\x02\n" +
+	"\x06symbol\x18\x05 \x01(\tR\x06symbol\x12\x19\n" +
+	"\bvenue_id\x18\x06 \x01(\x03R\avenueId\x12\x1f\n" +
+	"\vfilter_type\x18\a \x01(\tR\n" +
+	"filterType\"\xc8\x02\n" +
 	"\x1fPreflightStrategySessionRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12!\n" +
 	"\fportfolio_id\x18\x02 \x01(\x03R\vportfolioId\x12D\n" +

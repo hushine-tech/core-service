@@ -3,6 +3,7 @@ package binance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -97,6 +98,26 @@ func TestSpotMetadataRejectsMalformedPermissionSetsDuplicateFiltersAndMissingSym
 				t.Fatal("expected metadata schema error")
 			}
 		})
+	}
+}
+
+func TestSpotMetadataMissingSymbolReturnsTypedPartialSnapshot(t *testing.T) {
+	snapshot, err := parseSpotExchangeInfo(
+		[]byte(officialSpotExchangeInfoJSON("BTCUSDT")),
+		[]string{"BTCUSDT", "ETHUSDT"},
+		"endpoint",
+		domain.EnvironmentDemo,
+		time.Now(),
+	)
+	if err == nil {
+		t.Fatal("missing symbol error = nil")
+	}
+	var typed adapter.SpotMetadataError
+	if !errors.As(err, &typed) || typed.Code != adapter.CodeSpotSymbolMissing || !reflect.DeepEqual(typed.Symbols, []string{"ETHUSDT"}) {
+		t.Fatalf("missing symbol error = %#v (%v)", typed, err)
+	}
+	if snapshot.RulesBySymbol["BTCUSDT"].BaseAsset != "BTC" || len(snapshot.RulesBySymbol) != 1 {
+		t.Fatalf("partial snapshot = %#v", snapshot)
 	}
 }
 

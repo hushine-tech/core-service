@@ -366,6 +366,8 @@ message RequiredSymbol {
   int32 exchange = 1;
   int32 market = 2;
   string symbol = 3;
+  bool order_target = 4;
+  repeated string required_order_types = 5;
 }
 
 message PreflightIssue {
@@ -374,6 +376,8 @@ message PreflightIssue {
   int32 exchange = 3;
   int32 market = 4;
   string symbol = 5;
+  int64 venue_id = 6;
+  string filter_type = 7;
 }
 
 message PreflightStrategySessionRequest {

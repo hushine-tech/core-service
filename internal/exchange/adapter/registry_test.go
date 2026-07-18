@@ -122,6 +122,8 @@ type routeRecordingSpotRulesReader struct {
 	calls            int
 	forceEnvironment bool
 	environment      domain.Environment
+	rules            map[string]SpotSymbolRule
+	err              error
 }
 
 func (r *routeRecordingSpotRulesReader) ReadSpotSymbolRulesSnapshot(_ context.Context, req SpotSymbolRulesSnapshotRequest) (SpotSymbolRulesSnapshot, error) {
@@ -130,7 +132,7 @@ func (r *routeRecordingSpotRulesReader) ReadSpotSymbolRulesSnapshot(_ context.Co
 	if r.forceEnvironment {
 		environment = r.environment
 	}
-	return SpotSymbolRulesSnapshot{Environment: environment}, nil
+	return SpotSymbolRulesSnapshot{Environment: environment, RulesBySymbol: r.rules}, r.err
 }
 
 func TestRegistryBindsSpotMetadataSnapshotReaderToVenueRoute(t *testing.T) {
@@ -172,6 +174,50 @@ func TestRegistryRejectsSpotMetadataSnapshotFromDifferentEnvironment(t *testing.
 	})
 	if !errors.Is(err, ErrRouteMismatch) {
 		t.Fatalf("snapshot environment mismatch err = %v", err)
+	}
+}
+
+func TestRegistryPreservesOnlyRouteMatchingPartialSpotMetadataSnapshot(t *testing.T) {
+	implementation := ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	missingErr := SpotMetadataError{Code: CodeSpotSymbolMissing, Symbols: []string{"ETHUSDT"}}
+	tests := []struct {
+		name            string
+		environment     domain.Environment
+		wantRouteError  bool
+		wantPartialRule bool
+	}{
+		{name: "matching route", environment: domain.EnvironmentDemo, wantPartialRule: true},
+		{name: "wrong environment", environment: domain.EnvironmentBacktest, wantRouteError: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := &routeRecordingSpotRulesReader{
+				forceEnvironment: true,
+				environment:      tc.environment,
+				rules:            map[string]SpotSymbolRule{"BTCUSDT": {Symbol: "BTCUSDT"}},
+				err:              missingErr,
+			}
+			registry := NewRegistry()
+			registry.Register(implementation, testFactory{spotRulesSnapshotReader: upstream})
+			reader, err := registry.SpotSymbolRulesSnapshotReader(implementation.Bind(101))
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := reader.ReadSpotSymbolRulesSnapshot(context.Background(), SpotSymbolRulesSnapshotRequest{
+				VenueID: 101, Exchange: implementation.Exchange, Environment: implementation.Environment, Market: implementation.Market,
+				Symbols: []string{"BTCUSDT", "ETHUSDT"},
+			})
+			if tc.wantRouteError {
+				if !errors.Is(err, ErrRouteMismatch) {
+					t.Fatalf("error=%v, want route mismatch", err)
+				}
+				return
+			}
+			var typed SpotMetadataError
+			if !errors.As(err, &typed) || snapshot.RulesBySymbol["BTCUSDT"].Symbol != "BTCUSDT" {
+				t.Fatalf("snapshot=%#v error=%v", snapshot, err)
+			}
+		})
 	}
 }
 

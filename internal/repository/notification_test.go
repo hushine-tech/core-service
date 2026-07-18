@@ -4,19 +4,39 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 )
 
+func TestNotificationTestDSNDefaultsToBoundedLocalConnection(t *testing.T) {
+	t.Setenv("TIMESCALEDB_DSN", "")
+
+	dsn := notificationTestDSN()
+
+	if !strings.Contains(dsn, "host=127.0.0.1") {
+		t.Fatalf("default notification test DSN = %q, want local host", dsn)
+	}
+	if !strings.Contains(dsn, "connect_timeout=1") {
+		t.Fatalf("default notification test DSN = %q, want bounded connection", dsn)
+	}
+	if strings.Contains(dsn, "192.168.88.10") {
+		t.Fatalf("default notification test DSN = %q, must not contact remote DB", dsn)
+	}
+}
+
+func notificationTestDSN() string {
+	if dsn := os.Getenv("TIMESCALEDB_DSN"); dsn != "" {
+		return dsn
+	}
+	return "host=127.0.0.1 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable connect_timeout=1"
+}
+
 func notificationTestRepo(t *testing.T) (*TimescaleRepository, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("TIMESCALEDB_DSN")
-	if dsn == "" {
-		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable"
-	}
-	repo, err := NewTimescaleRepository(dsn, nil)
+	repo, err := NewTimescaleRepository(notificationTestDSN(), nil)
 	if err != nil {
 		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set TIMESCALEDB_DSN or ensure DB is up.", err)
 	}

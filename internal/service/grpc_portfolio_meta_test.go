@@ -921,10 +921,16 @@ func TestCreateBacktestVenueUsesBootstrapWalletState(t *testing.T) {
 			}},
 		},
 		Spot: &portfoliov1.SpotWallet{
-			Free: 250,
 			Assets: []*portfoliov1.SpotAsset{{
-				Symbol:        "BTCUSDT",
-				Qty:           0.01,
+				Asset:         "USDT",
+				Free:          250,
+				FreeDecimal:   "250.00000000",
+				LockedDecimal: "0.00000000",
+			}, {
+				Asset:         "BTC",
+				Free:          0.01,
+				FreeDecimal:   "0.01000000",
+				LockedDecimal: "0.00000000",
 				AvgEntryPrice: 25000,
 			}},
 		},
@@ -939,7 +945,7 @@ func TestCreateBacktestVenueUsesBootstrapWalletState(t *testing.T) {
 	if state.Futures.InitialBalance != 1500 || len(state.Futures.Positions) != 1 || state.Futures.Positions[0].Symbol != "ETHUSDT" {
 		t.Fatalf("futures state = %+v, want bootstrap futures", state.Futures)
 	}
-	if state.Spot.Free != 250 || len(state.Spot.Assets) != 1 || state.Spot.Assets[0].Symbol != "BTCUSDT" {
+	if state.Spot.Free != 250 || len(state.Spot.Assets) != 2 || state.Spot.Assets[0].Asset != "USDT" || state.Spot.Assets[1].Asset != "BTC" {
 		t.Fatalf("spot state = %+v, want bootstrap spot", state.Spot)
 	}
 }

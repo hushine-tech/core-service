@@ -2465,6 +2465,9 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *portfoliov1.Venue
 			AvailableBalance: balance.AvailableBalance,
 			Locked:           balance.Locked,
 			ValueUsdt:        balance.ValueUSDT,
+			AvailableDecimal: balance.AvailableDecimal,
+			LockedDecimal:    balance.LockedDecimal,
+			WalletDecimal:    balance.WalletDecimal,
 		})
 	}
 	for _, position := range snapshot.Positions {
@@ -2477,6 +2480,69 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *portfoliov1.Venue
 			UnrealizedPnl:    position.UnrealizedPnl,
 			MarginBalance:    position.MarginBalance,
 			LiquidationPrice: position.LiquidationPrice,
+		})
+	}
+	for _, metadata := range snapshot.SpotSymbols {
+		out.SpotSymbols = append(out.SpotSymbols, toProtoSpotSymbolMetadata(metadata))
+	}
+	if snapshot.SpotAccount != nil {
+		out.SpotAccount = &portfoliov1.SpotAccountCapability{
+			CanTrade:    snapshot.SpotAccount.CanTrade,
+			AccountType: snapshot.SpotAccount.AccountType,
+			Permissions: append([]string(nil), snapshot.SpotAccount.Permissions...),
+		}
+	}
+	return out
+}
+
+func toProtoSpotSymbolMetadata(metadata adapter.SpotSymbolMetadata) *portfoliov1.SpotSymbolMetadata {
+	out := &portfoliov1.SpotSymbolMetadata{
+		Symbol:              metadata.Symbol,
+		Status:              metadata.Status,
+		BaseAsset:           metadata.BaseAsset,
+		QuoteAsset:          metadata.QuoteAsset,
+		BaseAssetPrecision:  metadata.BaseAssetPrecision,
+		QuoteAssetPrecision: metadata.QuoteAssetPrecision,
+		SpotTradingAllowed:  metadata.SpotTradingAllowed,
+		OrderTypes:          append([]string(nil), metadata.OrderTypes...),
+	}
+	if !metadata.SnapshotTime.IsZero() {
+		out.SnapshotTimeMs = metadata.SnapshotTime.UnixMilli()
+	}
+	for _, permissionSet := range metadata.PermissionSets {
+		out.PermissionSets = append(out.PermissionSets, &portfoliov1.SpotSymbolPermissionSet{
+			Alternatives: append([]string(nil), permissionSet...),
+		})
+	}
+	for _, filter := range metadata.Filters {
+		out.Filters = append(out.Filters, &portfoliov1.SpotSymbolFilter{
+			FilterType:          filter.FilterType,
+			MinPrice:            filter.MinPrice,
+			MaxPrice:            filter.MaxPrice,
+			TickSize:            filter.TickSize,
+			MinQty:              filter.MinQty,
+			MaxQty:              filter.MaxQty,
+			StepSize:            filter.StepSize,
+			MinNotional:         filter.MinNotional,
+			MaxNotional:         filter.MaxNotional,
+			ApplyToMarket:       filter.ApplyToMarket,
+			ApplyMinToMarket:    filter.ApplyMinToMarket,
+			ApplyMaxToMarket:    filter.ApplyMaxToMarket,
+			AvgPriceMins:        filter.AvgPriceMins,
+			Limit:               filter.Limit,
+			MultiplierUp:        filter.MultiplierUp,
+			MultiplierDown:      filter.MultiplierDown,
+			BidMultiplierUp:     filter.BidMultiplierUp,
+			BidMultiplierDown:   filter.BidMultiplierDown,
+			AskMultiplierUp:     filter.AskMultiplierUp,
+			AskMultiplierDown:   filter.AskMultiplierDown,
+			RawJson:             filter.RawJSON,
+			MaxPosition:         filter.MaxPosition,
+			MaxNumOrders:        filter.MaxNumOrders,
+			MaxNumAlgoOrders:    filter.MaxNumAlgoOrders,
+			MaxNumIcebergOrders: filter.MaxNumIcebergOrders,
+			MaxNumOrderAmends:   filter.MaxNumOrderAmends,
+			MaxNumOrderLists:    filter.MaxNumOrderLists,
 		})
 	}
 	return out
@@ -2612,12 +2678,25 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 }
 
 func toProtoSpotWallet(sw domain.SpotWallet) *portfoliov1.SpotWallet {
-	assets := make([]*portfoliov1.SpotAsset, 0, len(sw.Assets))
+	assets := make([]*portfoliov1.SpotAsset, 0, len(sw.Assets)+1)
+	hasUSDT := false
 	for _, a := range sw.Assets {
+		assetCode := strings.ToUpper(strings.TrimSpace(a.Asset))
+		free := a.Free
+		if assetCode == "" {
+			assetCode = strings.ToUpper(strings.TrimSpace(a.Symbol))
+			free = a.Qty
+		}
+		if assetCode == "" {
+			continue
+		}
+		hasUSDT = hasUSDT || assetCode == "USDT"
 		asset := &portfoliov1.SpotAsset{
-			Symbol:        a.Symbol,
-			Qty:           a.Qty,
+			Asset:         assetCode,
+			Free:          free,
 			Locked:        a.Locked,
+			FreeDecimal:   a.FreeDecimal,
+			LockedDecimal: a.LockedDecimal,
 			AvgEntryPrice: a.AvgEntryPrice,
 		}
 		if a.Price != nil {
@@ -2625,7 +2704,14 @@ func toProtoSpotWallet(sw domain.SpotWallet) *portfoliov1.SpotWallet {
 		}
 		assets = append(assets, asset)
 	}
-	return &portfoliov1.SpotWallet{Free: sw.Free, Locked: sw.Locked, Assets: assets}
+	if !hasUSDT && (sw.Free != 0 || sw.Locked != 0) {
+		assets = append(assets, &portfoliov1.SpotAsset{
+			Asset:  "USDT",
+			Free:   sw.Free,
+			Locked: sw.Locked,
+		})
+	}
+	return &portfoliov1.SpotWallet{Assets: assets}
 }
 
 func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
@@ -2746,20 +2832,52 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 }
 
 func fromProtoSpotWallet(s *portfoliov1.SpotWallet) domain.SpotWallet {
-	assets := make([]domain.SpotAsset, 0, len(s.GetAssets()))
+	assets := make([]domain.SpotAsset, 0, len(s.GetAssets())+1)
+	hasUSDT := false
 	for _, a := range s.GetAssets() {
+		assetCode := strings.ToUpper(strings.TrimSpace(a.GetAsset()))
+		free := a.GetFree()
+		if assetCode == "" {
+			assetCode = strings.ToUpper(strings.TrimSpace(a.GetSymbol()))
+			free = a.GetQty()
+		}
+		if assetCode == "" {
+			continue
+		}
+		hasUSDT = hasUSDT || assetCode == "USDT"
 		asset := domain.SpotAsset{
-			Symbol:        a.GetSymbol(),
-			Qty:           a.GetQty(),
+			Asset:         assetCode,
+			Free:          free,
 			Locked:        a.GetLocked(),
+			FreeDecimal:   a.GetFreeDecimal(),
+			LockedDecimal: a.GetLockedDecimal(),
 			AvgEntryPrice: a.GetAvgEntryPrice(),
+			Symbol:        assetCode,
+			Qty:           free,
 		}
 		if a.Price != nil {
 			asset.Price = a.Price
 		}
 		assets = append(assets, asset)
 	}
-	return domain.SpotWallet{Free: s.GetFree(), Locked: s.GetLocked(), Assets: assets}
+	if !hasUSDT && (s.GetFree() != 0 || s.GetLocked() != 0) {
+		assets = append(assets, domain.SpotAsset{
+			Asset:  "USDT",
+			Free:   s.GetFree(),
+			Locked: s.GetLocked(),
+			Symbol: "USDT",
+			Qty:    s.GetFree(),
+		})
+	}
+	wallet := domain.SpotWallet{Assets: assets}
+	for _, asset := range assets {
+		if asset.Asset == "USDT" {
+			wallet.Free = asset.Free
+			wallet.Locked = asset.Locked
+			break
+		}
+	}
+	return wallet
 }
 
 // ── 策略管理 RPC ──────────────────────────────────────────────────────────────

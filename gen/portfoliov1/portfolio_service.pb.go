@@ -2764,6 +2764,8 @@ type VenueSnapshot struct {
 	Balances         []*BalanceEntry        `protobuf:"bytes,9,rep,name=balances,proto3" json:"balances,omitempty"`
 	Positions        []*PositionEntry       `protobuf:"bytes,10,rep,name=positions,proto3" json:"positions,omitempty"`
 	Wallet           *PortfolioWalletState  `protobuf:"bytes,11,opt,name=wallet,proto3" json:"wallet,omitempty"`
+	SpotSymbols      []*SpotSymbolMetadata  `protobuf:"bytes,12,rep,name=spot_symbols,json=spotSymbols,proto3" json:"spot_symbols,omitempty"`
+	SpotAccount      *SpotAccountCapability `protobuf:"bytes,13,opt,name=spot_account,json=spotAccount,proto3" json:"spot_account,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -2875,6 +2877,20 @@ func (x *VenueSnapshot) GetWallet() *PortfolioWalletState {
 	return nil
 }
 
+func (x *VenueSnapshot) GetSpotSymbols() []*SpotSymbolMetadata {
+	if x != nil {
+		return x.SpotSymbols
+	}
+	return nil
+}
+
+func (x *VenueSnapshot) GetSpotAccount() *SpotAccountCapability {
+	if x != nil {
+		return x.SpotAccount
+	}
+	return nil
+}
+
 type BalanceEntry struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Asset            string                 `protobuf:"bytes,1,opt,name=asset,proto3" json:"asset,omitempty"`
@@ -2882,6 +2898,9 @@ type BalanceEntry struct {
 	AvailableBalance float64                `protobuf:"fixed64,3,opt,name=available_balance,json=availableBalance,proto3" json:"available_balance,omitempty"`
 	Locked           float64                `protobuf:"fixed64,4,opt,name=locked,proto3" json:"locked,omitempty"`
 	ValueUsdt        float64                `protobuf:"fixed64,5,opt,name=value_usdt,json=valueUsdt,proto3" json:"value_usdt,omitempty"`
+	AvailableDecimal string                 `protobuf:"bytes,6,opt,name=available_decimal,json=availableDecimal,proto3" json:"available_decimal,omitempty"`
+	LockedDecimal    string                 `protobuf:"bytes,7,opt,name=locked_decimal,json=lockedDecimal,proto3" json:"locked_decimal,omitempty"`
+	WalletDecimal    string                 `protobuf:"bytes,8,opt,name=wallet_decimal,json=walletDecimal,proto3" json:"wallet_decimal,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -2949,6 +2968,27 @@ func (x *BalanceEntry) GetValueUsdt() float64 {
 		return x.ValueUsdt
 	}
 	return 0
+}
+
+func (x *BalanceEntry) GetAvailableDecimal() string {
+	if x != nil {
+		return x.AvailableDecimal
+	}
+	return ""
+}
+
+func (x *BalanceEntry) GetLockedDecimal() string {
+	if x != nil {
+		return x.LockedDecimal
+	}
+	return ""
+}
+
+func (x *BalanceEntry) GetWalletDecimal() string {
+	if x != nil {
+		return x.WalletDecimal
+	}
+	return ""
 }
 
 type PositionEntry struct {
@@ -3780,10 +3820,12 @@ func (x *FuturesRiskBracket) GetCumulative() float64 {
 }
 
 type SpotWallet struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Free          float64                `protobuf:"fixed64,1,opt,name=free,proto3" json:"free,omitempty"`
-	Locked        float64                `protobuf:"fixed64,2,opt,name=locked,proto3" json:"locked,omitempty"`
-	Assets        []*SpotAsset           `protobuf:"bytes,3,rep,name=assets,proto3" json:"assets,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Deprecated: Marked as deprecated in portfolio_service.proto.
+	Free float64 `protobuf:"fixed64,1,opt,name=free,proto3" json:"free,omitempty"`
+	// Deprecated: Marked as deprecated in portfolio_service.proto.
+	Locked        float64      `protobuf:"fixed64,2,opt,name=locked,proto3" json:"locked,omitempty"`
+	Assets        []*SpotAsset `protobuf:"bytes,3,rep,name=assets,proto3" json:"assets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3818,6 +3860,7 @@ func (*SpotWallet) Descriptor() ([]byte, []int) {
 	return file_portfolio_service_proto_rawDescGZIP(), []int{49}
 }
 
+// Deprecated: Marked as deprecated in portfolio_service.proto.
 func (x *SpotWallet) GetFree() float64 {
 	if x != nil {
 		return x.Free
@@ -3825,6 +3868,7 @@ func (x *SpotWallet) GetFree() float64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in portfolio_service.proto.
 func (x *SpotWallet) GetLocked() float64 {
 	if x != nil {
 		return x.Locked
@@ -3840,12 +3884,19 @@ func (x *SpotWallet) GetAssets() []*SpotAsset {
 }
 
 type SpotAsset struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Symbol        string                 `protobuf:"bytes,1,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	Qty           float64                `protobuf:"fixed64,2,opt,name=qty,proto3" json:"qty,omitempty"`
-	Locked        float64                `protobuf:"fixed64,3,opt,name=locked,proto3" json:"locked,omitempty"`
-	AvgEntryPrice float64                `protobuf:"fixed64,4,opt,name=avg_entry_price,json=avgEntryPrice,proto3" json:"avg_entry_price,omitempty"`
-	Price         *float64               `protobuf:"fixed64,5,opt,name=price,proto3,oneof" json:"price,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Deprecated: Marked as deprecated in portfolio_service.proto.
+	Symbol string `protobuf:"bytes,1,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	// Deprecated: Marked as deprecated in portfolio_service.proto.
+	Qty float64 `protobuf:"fixed64,2,opt,name=qty,proto3" json:"qty,omitempty"`
+	// Deprecated: Marked as deprecated in portfolio_service.proto.
+	Locked        float64  `protobuf:"fixed64,3,opt,name=locked,proto3" json:"locked,omitempty"`
+	AvgEntryPrice float64  `protobuf:"fixed64,4,opt,name=avg_entry_price,json=avgEntryPrice,proto3" json:"avg_entry_price,omitempty"`
+	Price         *float64 `protobuf:"fixed64,5,opt,name=price,proto3,oneof" json:"price,omitempty"`
+	Asset         string   `protobuf:"bytes,6,opt,name=asset,proto3" json:"asset,omitempty"`
+	Free          float64  `protobuf:"fixed64,7,opt,name=free,proto3" json:"free,omitempty"`
+	FreeDecimal   string   `protobuf:"bytes,8,opt,name=free_decimal,json=freeDecimal,proto3" json:"free_decimal,omitempty"`
+	LockedDecimal string   `protobuf:"bytes,9,opt,name=locked_decimal,json=lockedDecimal,proto3" json:"locked_decimal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3880,6 +3931,7 @@ func (*SpotAsset) Descriptor() ([]byte, []int) {
 	return file_portfolio_service_proto_rawDescGZIP(), []int{50}
 }
 
+// Deprecated: Marked as deprecated in portfolio_service.proto.
 func (x *SpotAsset) GetSymbol() string {
 	if x != nil {
 		return x.Symbol
@@ -3887,6 +3939,7 @@ func (x *SpotAsset) GetSymbol() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in portfolio_service.proto.
 func (x *SpotAsset) GetQty() float64 {
 	if x != nil {
 		return x.Qty
@@ -3894,6 +3947,7 @@ func (x *SpotAsset) GetQty() float64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in portfolio_service.proto.
 func (x *SpotAsset) GetLocked() float64 {
 	if x != nil {
 		return x.Locked
@@ -3915,6 +3969,590 @@ func (x *SpotAsset) GetPrice() float64 {
 	return 0
 }
 
+func (x *SpotAsset) GetAsset() string {
+	if x != nil {
+		return x.Asset
+	}
+	return ""
+}
+
+func (x *SpotAsset) GetFree() float64 {
+	if x != nil {
+		return x.Free
+	}
+	return 0
+}
+
+func (x *SpotAsset) GetFreeDecimal() string {
+	if x != nil {
+		return x.FreeDecimal
+	}
+	return ""
+}
+
+func (x *SpotAsset) GetLockedDecimal() string {
+	if x != nil {
+		return x.LockedDecimal
+	}
+	return ""
+}
+
+type SpotSymbolPermissionSet struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Alternatives  []string               `protobuf:"bytes,1,rep,name=alternatives,proto3" json:"alternatives,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpotSymbolPermissionSet) Reset() {
+	*x = SpotSymbolPermissionSet{}
+	mi := &file_portfolio_service_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpotSymbolPermissionSet) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpotSymbolPermissionSet) ProtoMessage() {}
+
+func (x *SpotSymbolPermissionSet) ProtoReflect() protoreflect.Message {
+	mi := &file_portfolio_service_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpotSymbolPermissionSet.ProtoReflect.Descriptor instead.
+func (*SpotSymbolPermissionSet) Descriptor() ([]byte, []int) {
+	return file_portfolio_service_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *SpotSymbolPermissionSet) GetAlternatives() []string {
+	if x != nil {
+		return x.Alternatives
+	}
+	return nil
+}
+
+type SpotSymbolMetadata struct {
+	state               protoimpl.MessageState     `protogen:"open.v1"`
+	Symbol              string                     `protobuf:"bytes,1,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	Status              string                     `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	BaseAsset           string                     `protobuf:"bytes,3,opt,name=base_asset,json=baseAsset,proto3" json:"base_asset,omitempty"`
+	QuoteAsset          string                     `protobuf:"bytes,4,opt,name=quote_asset,json=quoteAsset,proto3" json:"quote_asset,omitempty"`
+	BaseAssetPrecision  int32                      `protobuf:"varint,5,opt,name=base_asset_precision,json=baseAssetPrecision,proto3" json:"base_asset_precision,omitempty"`
+	QuoteAssetPrecision int32                      `protobuf:"varint,6,opt,name=quote_asset_precision,json=quoteAssetPrecision,proto3" json:"quote_asset_precision,omitempty"`
+	SpotTradingAllowed  bool                       `protobuf:"varint,7,opt,name=spot_trading_allowed,json=spotTradingAllowed,proto3" json:"spot_trading_allowed,omitempty"`
+	PermissionSets      []*SpotSymbolPermissionSet `protobuf:"bytes,8,rep,name=permission_sets,json=permissionSets,proto3" json:"permission_sets,omitempty"`
+	OrderTypes          []string                   `protobuf:"bytes,9,rep,name=order_types,json=orderTypes,proto3" json:"order_types,omitempty"`
+	Filters             []*SpotSymbolFilter        `protobuf:"bytes,10,rep,name=filters,proto3" json:"filters,omitempty"`
+	SnapshotTimeMs      int64                      `protobuf:"varint,11,opt,name=snapshot_time_ms,json=snapshotTimeMs,proto3" json:"snapshot_time_ms,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *SpotSymbolMetadata) Reset() {
+	*x = SpotSymbolMetadata{}
+	mi := &file_portfolio_service_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpotSymbolMetadata) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpotSymbolMetadata) ProtoMessage() {}
+
+func (x *SpotSymbolMetadata) ProtoReflect() protoreflect.Message {
+	mi := &file_portfolio_service_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpotSymbolMetadata.ProtoReflect.Descriptor instead.
+func (*SpotSymbolMetadata) Descriptor() ([]byte, []int) {
+	return file_portfolio_service_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *SpotSymbolMetadata) GetSymbol() string {
+	if x != nil {
+		return x.Symbol
+	}
+	return ""
+}
+
+func (x *SpotSymbolMetadata) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *SpotSymbolMetadata) GetBaseAsset() string {
+	if x != nil {
+		return x.BaseAsset
+	}
+	return ""
+}
+
+func (x *SpotSymbolMetadata) GetQuoteAsset() string {
+	if x != nil {
+		return x.QuoteAsset
+	}
+	return ""
+}
+
+func (x *SpotSymbolMetadata) GetBaseAssetPrecision() int32 {
+	if x != nil {
+		return x.BaseAssetPrecision
+	}
+	return 0
+}
+
+func (x *SpotSymbolMetadata) GetQuoteAssetPrecision() int32 {
+	if x != nil {
+		return x.QuoteAssetPrecision
+	}
+	return 0
+}
+
+func (x *SpotSymbolMetadata) GetSpotTradingAllowed() bool {
+	if x != nil {
+		return x.SpotTradingAllowed
+	}
+	return false
+}
+
+func (x *SpotSymbolMetadata) GetPermissionSets() []*SpotSymbolPermissionSet {
+	if x != nil {
+		return x.PermissionSets
+	}
+	return nil
+}
+
+func (x *SpotSymbolMetadata) GetOrderTypes() []string {
+	if x != nil {
+		return x.OrderTypes
+	}
+	return nil
+}
+
+func (x *SpotSymbolMetadata) GetFilters() []*SpotSymbolFilter {
+	if x != nil {
+		return x.Filters
+	}
+	return nil
+}
+
+func (x *SpotSymbolMetadata) GetSnapshotTimeMs() int64 {
+	if x != nil {
+		return x.SnapshotTimeMs
+	}
+	return 0
+}
+
+type SpotSymbolFilter struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	FilterType          string                 `protobuf:"bytes,1,opt,name=filter_type,json=filterType,proto3" json:"filter_type,omitempty"`
+	MinPrice            string                 `protobuf:"bytes,2,opt,name=min_price,json=minPrice,proto3" json:"min_price,omitempty"`
+	MaxPrice            string                 `protobuf:"bytes,3,opt,name=max_price,json=maxPrice,proto3" json:"max_price,omitempty"`
+	TickSize            string                 `protobuf:"bytes,4,opt,name=tick_size,json=tickSize,proto3" json:"tick_size,omitempty"`
+	MinQty              string                 `protobuf:"bytes,5,opt,name=min_qty,json=minQty,proto3" json:"min_qty,omitempty"`
+	MaxQty              string                 `protobuf:"bytes,6,opt,name=max_qty,json=maxQty,proto3" json:"max_qty,omitempty"`
+	StepSize            string                 `protobuf:"bytes,7,opt,name=step_size,json=stepSize,proto3" json:"step_size,omitempty"`
+	MinNotional         string                 `protobuf:"bytes,8,opt,name=min_notional,json=minNotional,proto3" json:"min_notional,omitempty"`
+	MaxNotional         string                 `protobuf:"bytes,9,opt,name=max_notional,json=maxNotional,proto3" json:"max_notional,omitempty"`
+	ApplyToMarket       bool                   `protobuf:"varint,10,opt,name=apply_to_market,json=applyToMarket,proto3" json:"apply_to_market,omitempty"`
+	ApplyMinToMarket    bool                   `protobuf:"varint,11,opt,name=apply_min_to_market,json=applyMinToMarket,proto3" json:"apply_min_to_market,omitempty"`
+	ApplyMaxToMarket    bool                   `protobuf:"varint,12,opt,name=apply_max_to_market,json=applyMaxToMarket,proto3" json:"apply_max_to_market,omitempty"`
+	AvgPriceMins        int32                  `protobuf:"varint,13,opt,name=avg_price_mins,json=avgPriceMins,proto3" json:"avg_price_mins,omitempty"`
+	Limit               int64                  `protobuf:"varint,14,opt,name=limit,proto3" json:"limit,omitempty"`
+	MultiplierUp        string                 `protobuf:"bytes,15,opt,name=multiplier_up,json=multiplierUp,proto3" json:"multiplier_up,omitempty"`
+	MultiplierDown      string                 `protobuf:"bytes,16,opt,name=multiplier_down,json=multiplierDown,proto3" json:"multiplier_down,omitempty"`
+	BidMultiplierUp     string                 `protobuf:"bytes,17,opt,name=bid_multiplier_up,json=bidMultiplierUp,proto3" json:"bid_multiplier_up,omitempty"`
+	BidMultiplierDown   string                 `protobuf:"bytes,18,opt,name=bid_multiplier_down,json=bidMultiplierDown,proto3" json:"bid_multiplier_down,omitempty"`
+	AskMultiplierUp     string                 `protobuf:"bytes,19,opt,name=ask_multiplier_up,json=askMultiplierUp,proto3" json:"ask_multiplier_up,omitempty"`
+	AskMultiplierDown   string                 `protobuf:"bytes,20,opt,name=ask_multiplier_down,json=askMultiplierDown,proto3" json:"ask_multiplier_down,omitempty"`
+	RawJson             string                 `protobuf:"bytes,21,opt,name=raw_json,json=rawJson,proto3" json:"raw_json,omitempty"`
+	MaxPosition         string                 `protobuf:"bytes,22,opt,name=max_position,json=maxPosition,proto3" json:"max_position,omitempty"`
+	MaxNumOrders        int64                  `protobuf:"varint,23,opt,name=max_num_orders,json=maxNumOrders,proto3" json:"max_num_orders,omitempty"`
+	MaxNumAlgoOrders    int64                  `protobuf:"varint,24,opt,name=max_num_algo_orders,json=maxNumAlgoOrders,proto3" json:"max_num_algo_orders,omitempty"`
+	MaxNumIcebergOrders int64                  `protobuf:"varint,25,opt,name=max_num_iceberg_orders,json=maxNumIcebergOrders,proto3" json:"max_num_iceberg_orders,omitempty"`
+	MaxNumOrderAmends   int64                  `protobuf:"varint,26,opt,name=max_num_order_amends,json=maxNumOrderAmends,proto3" json:"max_num_order_amends,omitempty"`
+	MaxNumOrderLists    int64                  `protobuf:"varint,27,opt,name=max_num_order_lists,json=maxNumOrderLists,proto3" json:"max_num_order_lists,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *SpotSymbolFilter) Reset() {
+	*x = SpotSymbolFilter{}
+	mi := &file_portfolio_service_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpotSymbolFilter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpotSymbolFilter) ProtoMessage() {}
+
+func (x *SpotSymbolFilter) ProtoReflect() protoreflect.Message {
+	mi := &file_portfolio_service_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpotSymbolFilter.ProtoReflect.Descriptor instead.
+func (*SpotSymbolFilter) Descriptor() ([]byte, []int) {
+	return file_portfolio_service_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *SpotSymbolFilter) GetFilterType() string {
+	if x != nil {
+		return x.FilterType
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMinPrice() string {
+	if x != nil {
+		return x.MinPrice
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMaxPrice() string {
+	if x != nil {
+		return x.MaxPrice
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetTickSize() string {
+	if x != nil {
+		return x.TickSize
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMinQty() string {
+	if x != nil {
+		return x.MinQty
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMaxQty() string {
+	if x != nil {
+		return x.MaxQty
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetStepSize() string {
+	if x != nil {
+		return x.StepSize
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMinNotional() string {
+	if x != nil {
+		return x.MinNotional
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMaxNotional() string {
+	if x != nil {
+		return x.MaxNotional
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetApplyToMarket() bool {
+	if x != nil {
+		return x.ApplyToMarket
+	}
+	return false
+}
+
+func (x *SpotSymbolFilter) GetApplyMinToMarket() bool {
+	if x != nil {
+		return x.ApplyMinToMarket
+	}
+	return false
+}
+
+func (x *SpotSymbolFilter) GetApplyMaxToMarket() bool {
+	if x != nil {
+		return x.ApplyMaxToMarket
+	}
+	return false
+}
+
+func (x *SpotSymbolFilter) GetAvgPriceMins() int32 {
+	if x != nil {
+		return x.AvgPriceMins
+	}
+	return 0
+}
+
+func (x *SpotSymbolFilter) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *SpotSymbolFilter) GetMultiplierUp() string {
+	if x != nil {
+		return x.MultiplierUp
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMultiplierDown() string {
+	if x != nil {
+		return x.MultiplierDown
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetBidMultiplierUp() string {
+	if x != nil {
+		return x.BidMultiplierUp
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetBidMultiplierDown() string {
+	if x != nil {
+		return x.BidMultiplierDown
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetAskMultiplierUp() string {
+	if x != nil {
+		return x.AskMultiplierUp
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetAskMultiplierDown() string {
+	if x != nil {
+		return x.AskMultiplierDown
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetRawJson() string {
+	if x != nil {
+		return x.RawJson
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMaxPosition() string {
+	if x != nil {
+		return x.MaxPosition
+	}
+	return ""
+}
+
+func (x *SpotSymbolFilter) GetMaxNumOrders() int64 {
+	if x != nil {
+		return x.MaxNumOrders
+	}
+	return 0
+}
+
+func (x *SpotSymbolFilter) GetMaxNumAlgoOrders() int64 {
+	if x != nil {
+		return x.MaxNumAlgoOrders
+	}
+	return 0
+}
+
+func (x *SpotSymbolFilter) GetMaxNumIcebergOrders() int64 {
+	if x != nil {
+		return x.MaxNumIcebergOrders
+	}
+	return 0
+}
+
+func (x *SpotSymbolFilter) GetMaxNumOrderAmends() int64 {
+	if x != nil {
+		return x.MaxNumOrderAmends
+	}
+	return 0
+}
+
+func (x *SpotSymbolFilter) GetMaxNumOrderLists() int64 {
+	if x != nil {
+		return x.MaxNumOrderLists
+	}
+	return 0
+}
+
+type SpotAccountCapability struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CanTrade      bool                   `protobuf:"varint,1,opt,name=can_trade,json=canTrade,proto3" json:"can_trade,omitempty"`
+	AccountType   string                 `protobuf:"bytes,2,opt,name=account_type,json=accountType,proto3" json:"account_type,omitempty"`
+	Permissions   []string               `protobuf:"bytes,3,rep,name=permissions,proto3" json:"permissions,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpotAccountCapability) Reset() {
+	*x = SpotAccountCapability{}
+	mi := &file_portfolio_service_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpotAccountCapability) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpotAccountCapability) ProtoMessage() {}
+
+func (x *SpotAccountCapability) ProtoReflect() protoreflect.Message {
+	mi := &file_portfolio_service_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpotAccountCapability.ProtoReflect.Descriptor instead.
+func (*SpotAccountCapability) Descriptor() ([]byte, []int) {
+	return file_portfolio_service_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *SpotAccountCapability) GetCanTrade() bool {
+	if x != nil {
+		return x.CanTrade
+	}
+	return false
+}
+
+func (x *SpotAccountCapability) GetAccountType() string {
+	if x != nil {
+		return x.AccountType
+	}
+	return ""
+}
+
+func (x *SpotAccountCapability) GetPermissions() []string {
+	if x != nil {
+		return x.Permissions
+	}
+	return nil
+}
+
+type SymbolCatalogEntry struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Symbol             string                 `protobuf:"bytes,1,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	BaseAsset          string                 `protobuf:"bytes,2,opt,name=base_asset,json=baseAsset,proto3" json:"base_asset,omitempty"`
+	QuoteAsset         string                 `protobuf:"bytes,3,opt,name=quote_asset,json=quoteAsset,proto3" json:"quote_asset,omitempty"`
+	Status             string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
+	SpotTradingAllowed bool                   `protobuf:"varint,5,opt,name=spot_trading_allowed,json=spotTradingAllowed,proto3" json:"spot_trading_allowed,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *SymbolCatalogEntry) Reset() {
+	*x = SymbolCatalogEntry{}
+	mi := &file_portfolio_service_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SymbolCatalogEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SymbolCatalogEntry) ProtoMessage() {}
+
+func (x *SymbolCatalogEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_portfolio_service_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SymbolCatalogEntry.ProtoReflect.Descriptor instead.
+func (*SymbolCatalogEntry) Descriptor() ([]byte, []int) {
+	return file_portfolio_service_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *SymbolCatalogEntry) GetSymbol() string {
+	if x != nil {
+		return x.Symbol
+	}
+	return ""
+}
+
+func (x *SymbolCatalogEntry) GetBaseAsset() string {
+	if x != nil {
+		return x.BaseAsset
+	}
+	return ""
+}
+
+func (x *SymbolCatalogEntry) GetQuoteAsset() string {
+	if x != nil {
+		return x.QuoteAsset
+	}
+	return ""
+}
+
+func (x *SymbolCatalogEntry) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *SymbolCatalogEntry) GetSpotTradingAllowed() bool {
+	if x != nil {
+		return x.SpotTradingAllowed
+	}
+	return false
+}
+
 type ListSymbolsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "spot" — USDT spot pairs; "usdm_futures" — USDT-M perpetuals.
@@ -3927,7 +4565,7 @@ type ListSymbolsRequest struct {
 
 func (x *ListSymbolsRequest) Reset() {
 	*x = ListSymbolsRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[51]
+	mi := &file_portfolio_service_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3939,7 +4577,7 @@ func (x *ListSymbolsRequest) String() string {
 func (*ListSymbolsRequest) ProtoMessage() {}
 
 func (x *ListSymbolsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[51]
+	mi := &file_portfolio_service_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3952,7 +4590,7 @@ func (x *ListSymbolsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSymbolsRequest.ProtoReflect.Descriptor instead.
 func (*ListSymbolsRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{51}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ListSymbolsRequest) GetMarket() string {
@@ -3980,14 +4618,15 @@ type ListSymbolsResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Symbols []string               `protobuf:"bytes,1,rep,name=symbols,proto3" json:"symbols,omitempty"`
 	// True when serving last good cache because refresh failed.
-	Stale         bool `protobuf:"varint,2,opt,name=stale,proto3" json:"stale,omitempty"`
+	Stale         bool                  `protobuf:"varint,2,opt,name=stale,proto3" json:"stale,omitempty"`
+	Entries       []*SymbolCatalogEntry `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListSymbolsResponse) Reset() {
 	*x = ListSymbolsResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[52]
+	mi := &file_portfolio_service_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3999,7 +4638,7 @@ func (x *ListSymbolsResponse) String() string {
 func (*ListSymbolsResponse) ProtoMessage() {}
 
 func (x *ListSymbolsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[52]
+	mi := &file_portfolio_service_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4012,7 +4651,7 @@ func (x *ListSymbolsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSymbolsResponse.ProtoReflect.Descriptor instead.
 func (*ListSymbolsResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{52}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ListSymbolsResponse) GetSymbols() []string {
@@ -4027,6 +4666,13 @@ func (x *ListSymbolsResponse) GetStale() bool {
 		return x.Stale
 	}
 	return false
+}
+
+func (x *ListSymbolsResponse) GetEntries() []*SymbolCatalogEntry {
+	if x != nil {
+		return x.Entries
+	}
+	return nil
 }
 
 type StrategyEntry struct {
@@ -4048,7 +4694,7 @@ type StrategyEntry struct {
 
 func (x *StrategyEntry) Reset() {
 	*x = StrategyEntry{}
-	mi := &file_portfolio_service_proto_msgTypes[53]
+	mi := &file_portfolio_service_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4060,7 +4706,7 @@ func (x *StrategyEntry) String() string {
 func (*StrategyEntry) ProtoMessage() {}
 
 func (x *StrategyEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[53]
+	mi := &file_portfolio_service_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4073,7 +4719,7 @@ func (x *StrategyEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StrategyEntry.ProtoReflect.Descriptor instead.
 func (*StrategyEntry) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{53}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *StrategyEntry) GetStrategyId() int64 {
@@ -4161,7 +4807,7 @@ type CreateStrategyRequest struct {
 
 func (x *CreateStrategyRequest) Reset() {
 	*x = CreateStrategyRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[54]
+	mi := &file_portfolio_service_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4173,7 +4819,7 @@ func (x *CreateStrategyRequest) String() string {
 func (*CreateStrategyRequest) ProtoMessage() {}
 
 func (x *CreateStrategyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[54]
+	mi := &file_portfolio_service_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4186,7 +4832,7 @@ func (x *CreateStrategyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateStrategyRequest.ProtoReflect.Descriptor instead.
 func (*CreateStrategyRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{54}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *CreateStrategyRequest) GetName() string {
@@ -4247,7 +4893,7 @@ type CreateStrategyResponse struct {
 
 func (x *CreateStrategyResponse) Reset() {
 	*x = CreateStrategyResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[55]
+	mi := &file_portfolio_service_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4259,7 +4905,7 @@ func (x *CreateStrategyResponse) String() string {
 func (*CreateStrategyResponse) ProtoMessage() {}
 
 func (x *CreateStrategyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[55]
+	mi := &file_portfolio_service_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4272,7 +4918,7 @@ func (x *CreateStrategyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateStrategyResponse.ProtoReflect.Descriptor instead.
 func (*CreateStrategyResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{55}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *CreateStrategyResponse) GetStrategy() *StrategyEntry {
@@ -4297,7 +4943,7 @@ type ListStrategiesRequest struct {
 
 func (x *ListStrategiesRequest) Reset() {
 	*x = ListStrategiesRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[56]
+	mi := &file_portfolio_service_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4309,7 +4955,7 @@ func (x *ListStrategiesRequest) String() string {
 func (*ListStrategiesRequest) ProtoMessage() {}
 
 func (x *ListStrategiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[56]
+	mi := &file_portfolio_service_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4322,7 +4968,7 @@ func (x *ListStrategiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListStrategiesRequest.ProtoReflect.Descriptor instead.
 func (*ListStrategiesRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{56}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ListStrategiesRequest) GetNamePrefix() string {
@@ -4371,7 +5017,7 @@ type ListStrategiesResponse struct {
 
 func (x *ListStrategiesResponse) Reset() {
 	*x = ListStrategiesResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[57]
+	mi := &file_portfolio_service_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4383,7 +5029,7 @@ func (x *ListStrategiesResponse) String() string {
 func (*ListStrategiesResponse) ProtoMessage() {}
 
 func (x *ListStrategiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[57]
+	mi := &file_portfolio_service_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4396,7 +5042,7 @@ func (x *ListStrategiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListStrategiesResponse.ProtoReflect.Descriptor instead.
 func (*ListStrategiesResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{57}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ListStrategiesResponse) GetStrategies() []*StrategyEntry {
@@ -4430,7 +5076,7 @@ type GetStrategyRequest struct {
 
 func (x *GetStrategyRequest) Reset() {
 	*x = GetStrategyRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[58]
+	mi := &file_portfolio_service_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4442,7 +5088,7 @@ func (x *GetStrategyRequest) String() string {
 func (*GetStrategyRequest) ProtoMessage() {}
 
 func (x *GetStrategyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[58]
+	mi := &file_portfolio_service_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4455,7 +5101,7 @@ func (x *GetStrategyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStrategyRequest.ProtoReflect.Descriptor instead.
 func (*GetStrategyRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{58}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *GetStrategyRequest) GetStrategyId() int64 {
@@ -4481,7 +5127,7 @@ type GetStrategyResponse struct {
 
 func (x *GetStrategyResponse) Reset() {
 	*x = GetStrategyResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[59]
+	mi := &file_portfolio_service_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4493,7 +5139,7 @@ func (x *GetStrategyResponse) String() string {
 func (*GetStrategyResponse) ProtoMessage() {}
 
 func (x *GetStrategyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[59]
+	mi := &file_portfolio_service_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4506,7 +5152,7 @@ func (x *GetStrategyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStrategyResponse.ProtoReflect.Descriptor instead.
 func (*GetStrategyResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{59}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *GetStrategyResponse) GetStrategy() *StrategyEntry {
@@ -4526,7 +5172,7 @@ type ArchiveStrategyRequest struct {
 
 func (x *ArchiveStrategyRequest) Reset() {
 	*x = ArchiveStrategyRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[60]
+	mi := &file_portfolio_service_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4538,7 +5184,7 @@ func (x *ArchiveStrategyRequest) String() string {
 func (*ArchiveStrategyRequest) ProtoMessage() {}
 
 func (x *ArchiveStrategyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[60]
+	mi := &file_portfolio_service_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4551,7 +5197,7 @@ func (x *ArchiveStrategyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveStrategyRequest.ProtoReflect.Descriptor instead.
 func (*ArchiveStrategyRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{60}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ArchiveStrategyRequest) GetStrategyId() int64 {
@@ -4576,7 +5222,7 @@ type ArchiveStrategyResponse struct {
 
 func (x *ArchiveStrategyResponse) Reset() {
 	*x = ArchiveStrategyResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[61]
+	mi := &file_portfolio_service_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4588,7 +5234,7 @@ func (x *ArchiveStrategyResponse) String() string {
 func (*ArchiveStrategyResponse) ProtoMessage() {}
 
 func (x *ArchiveStrategyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[61]
+	mi := &file_portfolio_service_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4601,7 +5247,7 @@ func (x *ArchiveStrategyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveStrategyResponse.ProtoReflect.Descriptor instead.
 func (*ArchiveStrategyResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{61}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{66}
 }
 
 type MountStrategyRequest struct {
@@ -4615,7 +5261,7 @@ type MountStrategyRequest struct {
 
 func (x *MountStrategyRequest) Reset() {
 	*x = MountStrategyRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[62]
+	mi := &file_portfolio_service_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4627,7 +5273,7 @@ func (x *MountStrategyRequest) String() string {
 func (*MountStrategyRequest) ProtoMessage() {}
 
 func (x *MountStrategyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[62]
+	mi := &file_portfolio_service_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4640,7 +5286,7 @@ func (x *MountStrategyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MountStrategyRequest.ProtoReflect.Descriptor instead.
 func (*MountStrategyRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{62}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *MountStrategyRequest) GetPortfolioId() int64 {
@@ -4672,7 +5318,7 @@ type MountStrategyResponse struct {
 
 func (x *MountStrategyResponse) Reset() {
 	*x = MountStrategyResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[63]
+	mi := &file_portfolio_service_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4684,7 +5330,7 @@ func (x *MountStrategyResponse) String() string {
 func (*MountStrategyResponse) ProtoMessage() {}
 
 func (x *MountStrategyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[63]
+	mi := &file_portfolio_service_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4697,7 +5343,7 @@ func (x *MountStrategyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MountStrategyResponse.ProtoReflect.Descriptor instead.
 func (*MountStrategyResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{63}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{68}
 }
 
 type UnmountStrategyRequest struct {
@@ -4711,7 +5357,7 @@ type UnmountStrategyRequest struct {
 
 func (x *UnmountStrategyRequest) Reset() {
 	*x = UnmountStrategyRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[64]
+	mi := &file_portfolio_service_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4723,7 +5369,7 @@ func (x *UnmountStrategyRequest) String() string {
 func (*UnmountStrategyRequest) ProtoMessage() {}
 
 func (x *UnmountStrategyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[64]
+	mi := &file_portfolio_service_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4736,7 +5382,7 @@ func (x *UnmountStrategyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnmountStrategyRequest.ProtoReflect.Descriptor instead.
 func (*UnmountStrategyRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{64}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *UnmountStrategyRequest) GetPortfolioId() int64 {
@@ -4768,7 +5414,7 @@ type UnmountStrategyResponse struct {
 
 func (x *UnmountStrategyResponse) Reset() {
 	*x = UnmountStrategyResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[65]
+	mi := &file_portfolio_service_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4780,7 +5426,7 @@ func (x *UnmountStrategyResponse) String() string {
 func (*UnmountStrategyResponse) ProtoMessage() {}
 
 func (x *UnmountStrategyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[65]
+	mi := &file_portfolio_service_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4793,7 +5439,7 @@ func (x *UnmountStrategyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnmountStrategyResponse.ProtoReflect.Descriptor instead.
 func (*UnmountStrategyResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{65}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{70}
 }
 
 type ActivateStrategyRequest struct {
@@ -4807,7 +5453,7 @@ type ActivateStrategyRequest struct {
 
 func (x *ActivateStrategyRequest) Reset() {
 	*x = ActivateStrategyRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[66]
+	mi := &file_portfolio_service_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4819,7 +5465,7 @@ func (x *ActivateStrategyRequest) String() string {
 func (*ActivateStrategyRequest) ProtoMessage() {}
 
 func (x *ActivateStrategyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[66]
+	mi := &file_portfolio_service_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4832,7 +5478,7 @@ func (x *ActivateStrategyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivateStrategyRequest.ProtoReflect.Descriptor instead.
 func (*ActivateStrategyRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{66}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ActivateStrategyRequest) GetPortfolioId() int64 {
@@ -4864,7 +5510,7 @@ type ActivateStrategyResponse struct {
 
 func (x *ActivateStrategyResponse) Reset() {
 	*x = ActivateStrategyResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[67]
+	mi := &file_portfolio_service_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4876,7 +5522,7 @@ func (x *ActivateStrategyResponse) String() string {
 func (*ActivateStrategyResponse) ProtoMessage() {}
 
 func (x *ActivateStrategyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[67]
+	mi := &file_portfolio_service_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4889,7 +5535,7 @@ func (x *ActivateStrategyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivateStrategyResponse.ProtoReflect.Descriptor instead.
 func (*ActivateStrategyResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{67}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{72}
 }
 
 type DeactivateStrategyRequest struct {
@@ -4903,7 +5549,7 @@ type DeactivateStrategyRequest struct {
 
 func (x *DeactivateStrategyRequest) Reset() {
 	*x = DeactivateStrategyRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[68]
+	mi := &file_portfolio_service_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4915,7 +5561,7 @@ func (x *DeactivateStrategyRequest) String() string {
 func (*DeactivateStrategyRequest) ProtoMessage() {}
 
 func (x *DeactivateStrategyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[68]
+	mi := &file_portfolio_service_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4928,7 +5574,7 @@ func (x *DeactivateStrategyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeactivateStrategyRequest.ProtoReflect.Descriptor instead.
 func (*DeactivateStrategyRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{68}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *DeactivateStrategyRequest) GetPortfolioId() int64 {
@@ -4960,7 +5606,7 @@ type DeactivateStrategyResponse struct {
 
 func (x *DeactivateStrategyResponse) Reset() {
 	*x = DeactivateStrategyResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[69]
+	mi := &file_portfolio_service_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4972,7 +5618,7 @@ func (x *DeactivateStrategyResponse) String() string {
 func (*DeactivateStrategyResponse) ProtoMessage() {}
 
 func (x *DeactivateStrategyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[69]
+	mi := &file_portfolio_service_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4985,7 +5631,7 @@ func (x *DeactivateStrategyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeactivateStrategyResponse.ProtoReflect.Descriptor instead.
 func (*DeactivateStrategyResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{69}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{74}
 }
 
 type ListPortfolioStrategiesRequest struct {
@@ -4998,7 +5644,7 @@ type ListPortfolioStrategiesRequest struct {
 
 func (x *ListPortfolioStrategiesRequest) Reset() {
 	*x = ListPortfolioStrategiesRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[70]
+	mi := &file_portfolio_service_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5010,7 +5656,7 @@ func (x *ListPortfolioStrategiesRequest) String() string {
 func (*ListPortfolioStrategiesRequest) ProtoMessage() {}
 
 func (x *ListPortfolioStrategiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[70]
+	mi := &file_portfolio_service_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5023,7 +5669,7 @@ func (x *ListPortfolioStrategiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPortfolioStrategiesRequest.ProtoReflect.Descriptor instead.
 func (*ListPortfolioStrategiesRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{70}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ListPortfolioStrategiesRequest) GetPortfolioId() int64 {
@@ -5051,7 +5697,7 @@ type PortfolioStrategyEntry struct {
 
 func (x *PortfolioStrategyEntry) Reset() {
 	*x = PortfolioStrategyEntry{}
-	mi := &file_portfolio_service_proto_msgTypes[71]
+	mi := &file_portfolio_service_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5063,7 +5709,7 @@ func (x *PortfolioStrategyEntry) String() string {
 func (*PortfolioStrategyEntry) ProtoMessage() {}
 
 func (x *PortfolioStrategyEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[71]
+	mi := &file_portfolio_service_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5076,7 +5722,7 @@ func (x *PortfolioStrategyEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortfolioStrategyEntry.ProtoReflect.Descriptor instead.
 func (*PortfolioStrategyEntry) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{71}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *PortfolioStrategyEntry) GetStrategy() *StrategyEntry {
@@ -5109,7 +5755,7 @@ type ListPortfolioStrategiesResponse struct {
 
 func (x *ListPortfolioStrategiesResponse) Reset() {
 	*x = ListPortfolioStrategiesResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[72]
+	mi := &file_portfolio_service_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5121,7 +5767,7 @@ func (x *ListPortfolioStrategiesResponse) String() string {
 func (*ListPortfolioStrategiesResponse) ProtoMessage() {}
 
 func (x *ListPortfolioStrategiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[72]
+	mi := &file_portfolio_service_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5134,7 +5780,7 @@ func (x *ListPortfolioStrategiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPortfolioStrategiesResponse.ProtoReflect.Descriptor instead.
 func (*ListPortfolioStrategiesResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{72}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ListPortfolioStrategiesResponse) GetEntries() []*PortfolioStrategyEntry {
@@ -5153,7 +5799,7 @@ type GetActiveStrategyRequest struct {
 
 func (x *GetActiveStrategyRequest) Reset() {
 	*x = GetActiveStrategyRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[73]
+	mi := &file_portfolio_service_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5165,7 +5811,7 @@ func (x *GetActiveStrategyRequest) String() string {
 func (*GetActiveStrategyRequest) ProtoMessage() {}
 
 func (x *GetActiveStrategyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[73]
+	mi := &file_portfolio_service_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5178,7 +5824,7 @@ func (x *GetActiveStrategyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetActiveStrategyRequest.ProtoReflect.Descriptor instead.
 func (*GetActiveStrategyRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{73}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *GetActiveStrategyRequest) GetPortfolioId() int64 {
@@ -5203,7 +5849,7 @@ type GetActiveStrategyResponse struct {
 
 func (x *GetActiveStrategyResponse) Reset() {
 	*x = GetActiveStrategyResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[74]
+	mi := &file_portfolio_service_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5215,7 +5861,7 @@ func (x *GetActiveStrategyResponse) String() string {
 func (*GetActiveStrategyResponse) ProtoMessage() {}
 
 func (x *GetActiveStrategyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[74]
+	mi := &file_portfolio_service_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5228,7 +5874,7 @@ func (x *GetActiveStrategyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetActiveStrategyResponse.ProtoReflect.Descriptor instead.
 func (*GetActiveStrategyResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{74}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *GetActiveStrategyResponse) GetStrategyId() int64 {
@@ -5305,7 +5951,7 @@ type StrategySessionEntry struct {
 
 func (x *StrategySessionEntry) Reset() {
 	*x = StrategySessionEntry{}
-	mi := &file_portfolio_service_proto_msgTypes[75]
+	mi := &file_portfolio_service_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5317,7 +5963,7 @@ func (x *StrategySessionEntry) String() string {
 func (*StrategySessionEntry) ProtoMessage() {}
 
 func (x *StrategySessionEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[75]
+	mi := &file_portfolio_service_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5330,7 +5976,7 @@ func (x *StrategySessionEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StrategySessionEntry.ProtoReflect.Descriptor instead.
 func (*StrategySessionEntry) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{75}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *StrategySessionEntry) GetSessionId() string {
@@ -5527,7 +6173,7 @@ type SaveSessionRequest struct {
 
 func (x *SaveSessionRequest) Reset() {
 	*x = SaveSessionRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[76]
+	mi := &file_portfolio_service_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5539,7 +6185,7 @@ func (x *SaveSessionRequest) String() string {
 func (*SaveSessionRequest) ProtoMessage() {}
 
 func (x *SaveSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[76]
+	mi := &file_portfolio_service_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5552,7 +6198,7 @@ func (x *SaveSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveSessionRequest.ProtoReflect.Descriptor instead.
 func (*SaveSessionRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{76}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *SaveSessionRequest) GetSessionId() string {
@@ -5675,7 +6321,7 @@ type SaveSessionResponse struct {
 
 func (x *SaveSessionResponse) Reset() {
 	*x = SaveSessionResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[77]
+	mi := &file_portfolio_service_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5687,7 +6333,7 @@ func (x *SaveSessionResponse) String() string {
 func (*SaveSessionResponse) ProtoMessage() {}
 
 func (x *SaveSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[77]
+	mi := &file_portfolio_service_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5700,7 +6346,7 @@ func (x *SaveSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveSessionResponse.ProtoReflect.Descriptor instead.
 func (*SaveSessionResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{77}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{82}
 }
 
 type UpdateSessionRequest struct {
@@ -5716,7 +6362,7 @@ type UpdateSessionRequest struct {
 
 func (x *UpdateSessionRequest) Reset() {
 	*x = UpdateSessionRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[78]
+	mi := &file_portfolio_service_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5728,7 +6374,7 @@ func (x *UpdateSessionRequest) String() string {
 func (*UpdateSessionRequest) ProtoMessage() {}
 
 func (x *UpdateSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[78]
+	mi := &file_portfolio_service_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5741,7 +6387,7 @@ func (x *UpdateSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSessionRequest.ProtoReflect.Descriptor instead.
 func (*UpdateSessionRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{78}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *UpdateSessionRequest) GetSessionId() string {
@@ -5787,7 +6433,7 @@ type UpdateSessionResponse struct {
 
 func (x *UpdateSessionResponse) Reset() {
 	*x = UpdateSessionResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[79]
+	mi := &file_portfolio_service_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5799,7 +6445,7 @@ func (x *UpdateSessionResponse) String() string {
 func (*UpdateSessionResponse) ProtoMessage() {}
 
 func (x *UpdateSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[79]
+	mi := &file_portfolio_service_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5812,7 +6458,7 @@ func (x *UpdateSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSessionResponse.ProtoReflect.Descriptor instead.
 func (*UpdateSessionResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{79}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{84}
 }
 
 type GetSessionRequest struct {
@@ -5825,7 +6471,7 @@ type GetSessionRequest struct {
 
 func (x *GetSessionRequest) Reset() {
 	*x = GetSessionRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[80]
+	mi := &file_portfolio_service_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5837,7 +6483,7 @@ func (x *GetSessionRequest) String() string {
 func (*GetSessionRequest) ProtoMessage() {}
 
 func (x *GetSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[80]
+	mi := &file_portfolio_service_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5850,7 +6496,7 @@ func (x *GetSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSessionRequest.ProtoReflect.Descriptor instead.
 func (*GetSessionRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{80}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *GetSessionRequest) GetSessionId() string {
@@ -5876,7 +6522,7 @@ type GetSessionResponse struct {
 
 func (x *GetSessionResponse) Reset() {
 	*x = GetSessionResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[81]
+	mi := &file_portfolio_service_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5888,7 +6534,7 @@ func (x *GetSessionResponse) String() string {
 func (*GetSessionResponse) ProtoMessage() {}
 
 func (x *GetSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[81]
+	mi := &file_portfolio_service_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5901,7 +6547,7 @@ func (x *GetSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSessionResponse.ProtoReflect.Descriptor instead.
 func (*GetSessionResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{81}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *GetSessionResponse) GetSession() *StrategySessionEntry {
@@ -5932,7 +6578,7 @@ type ListSessionsRequest struct {
 
 func (x *ListSessionsRequest) Reset() {
 	*x = ListSessionsRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[82]
+	mi := &file_portfolio_service_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5944,7 +6590,7 @@ func (x *ListSessionsRequest) String() string {
 func (*ListSessionsRequest) ProtoMessage() {}
 
 func (x *ListSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[82]
+	mi := &file_portfolio_service_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5957,7 +6603,7 @@ func (x *ListSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{82}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ListSessionsRequest) GetPortfolioId() int64 {
@@ -6055,7 +6701,7 @@ type ListSessionsResponse struct {
 
 func (x *ListSessionsResponse) Reset() {
 	*x = ListSessionsResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[83]
+	mi := &file_portfolio_service_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6067,7 +6713,7 @@ func (x *ListSessionsResponse) String() string {
 func (*ListSessionsResponse) ProtoMessage() {}
 
 func (x *ListSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[83]
+	mi := &file_portfolio_service_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6080,7 +6726,7 @@ func (x *ListSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{83}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *ListSessionsResponse) GetSessions() []*StrategySessionEntry {
@@ -6113,7 +6759,7 @@ type ListRunningSessionsRequest struct {
 
 func (x *ListRunningSessionsRequest) Reset() {
 	*x = ListRunningSessionsRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[84]
+	mi := &file_portfolio_service_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6125,7 +6771,7 @@ func (x *ListRunningSessionsRequest) String() string {
 func (*ListRunningSessionsRequest) ProtoMessage() {}
 
 func (x *ListRunningSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[84]
+	mi := &file_portfolio_service_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6138,7 +6784,7 @@ func (x *ListRunningSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunningSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListRunningSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{84}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *ListRunningSessionsRequest) GetRuntimeId() string {
@@ -6157,7 +6803,7 @@ type ListRunningSessionsResponse struct {
 
 func (x *ListRunningSessionsResponse) Reset() {
 	*x = ListRunningSessionsResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[85]
+	mi := &file_portfolio_service_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6169,7 +6815,7 @@ func (x *ListRunningSessionsResponse) String() string {
 func (*ListRunningSessionsResponse) ProtoMessage() {}
 
 func (x *ListRunningSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[85]
+	mi := &file_portfolio_service_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6182,7 +6828,7 @@ func (x *ListRunningSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRunningSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListRunningSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{85}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *ListRunningSessionsResponse) GetSessions() []*StrategySessionEntry {
@@ -6202,7 +6848,7 @@ type MarkRuntimeSessionsRecoverableRequest struct {
 
 func (x *MarkRuntimeSessionsRecoverableRequest) Reset() {
 	*x = MarkRuntimeSessionsRecoverableRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[86]
+	mi := &file_portfolio_service_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6214,7 +6860,7 @@ func (x *MarkRuntimeSessionsRecoverableRequest) String() string {
 func (*MarkRuntimeSessionsRecoverableRequest) ProtoMessage() {}
 
 func (x *MarkRuntimeSessionsRecoverableRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[86]
+	mi := &file_portfolio_service_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6227,7 +6873,7 @@ func (x *MarkRuntimeSessionsRecoverableRequest) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use MarkRuntimeSessionsRecoverableRequest.ProtoReflect.Descriptor instead.
 func (*MarkRuntimeSessionsRecoverableRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{86}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *MarkRuntimeSessionsRecoverableRequest) GetRuntimeId() string {
@@ -6253,7 +6899,7 @@ type MarkRuntimeSessionsRecoverableResponse struct {
 
 func (x *MarkRuntimeSessionsRecoverableResponse) Reset() {
 	*x = MarkRuntimeSessionsRecoverableResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[87]
+	mi := &file_portfolio_service_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6265,7 +6911,7 @@ func (x *MarkRuntimeSessionsRecoverableResponse) String() string {
 func (*MarkRuntimeSessionsRecoverableResponse) ProtoMessage() {}
 
 func (x *MarkRuntimeSessionsRecoverableResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[87]
+	mi := &file_portfolio_service_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6278,7 +6924,7 @@ func (x *MarkRuntimeSessionsRecoverableResponse) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use MarkRuntimeSessionsRecoverableResponse.ProtoReflect.Descriptor instead.
 func (*MarkRuntimeSessionsRecoverableResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{87}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *MarkRuntimeSessionsRecoverableResponse) GetSessionsMarked() int64 {
@@ -6300,7 +6946,7 @@ type ListSessionSnapshotsRequest struct {
 
 func (x *ListSessionSnapshotsRequest) Reset() {
 	*x = ListSessionSnapshotsRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[88]
+	mi := &file_portfolio_service_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6312,7 +6958,7 @@ func (x *ListSessionSnapshotsRequest) String() string {
 func (*ListSessionSnapshotsRequest) ProtoMessage() {}
 
 func (x *ListSessionSnapshotsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[88]
+	mi := &file_portfolio_service_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6325,7 +6971,7 @@ func (x *ListSessionSnapshotsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionSnapshotsRequest.ProtoReflect.Descriptor instead.
 func (*ListSessionSnapshotsRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{88}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *ListSessionSnapshotsRequest) GetSessionId() string {
@@ -6371,7 +7017,7 @@ type ListSessionSnapshotsResponse struct {
 
 func (x *ListSessionSnapshotsResponse) Reset() {
 	*x = ListSessionSnapshotsResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[89]
+	mi := &file_portfolio_service_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6383,7 +7029,7 @@ func (x *ListSessionSnapshotsResponse) String() string {
 func (*ListSessionSnapshotsResponse) ProtoMessage() {}
 
 func (x *ListSessionSnapshotsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[89]
+	mi := &file_portfolio_service_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6396,7 +7042,7 @@ func (x *ListSessionSnapshotsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSessionSnapshotsResponse.ProtoReflect.Descriptor instead.
 func (*ListSessionSnapshotsResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{89}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ListSessionSnapshotsResponse) GetItems() []*SnapshotEntry {
@@ -6445,7 +7091,7 @@ type SnapshotEntry struct {
 
 func (x *SnapshotEntry) Reset() {
 	*x = SnapshotEntry{}
-	mi := &file_portfolio_service_proto_msgTypes[90]
+	mi := &file_portfolio_service_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6457,7 +7103,7 @@ func (x *SnapshotEntry) String() string {
 func (*SnapshotEntry) ProtoMessage() {}
 
 func (x *SnapshotEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[90]
+	mi := &file_portfolio_service_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6470,7 +7116,7 @@ func (x *SnapshotEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotEntry.ProtoReflect.Descriptor instead.
 func (*SnapshotEntry) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{90}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *SnapshotEntry) GetTime() *timestamppb.Timestamp {
@@ -6562,7 +7208,7 @@ type StrategyIndicatorDefinition struct {
 
 func (x *StrategyIndicatorDefinition) Reset() {
 	*x = StrategyIndicatorDefinition{}
-	mi := &file_portfolio_service_proto_msgTypes[91]
+	mi := &file_portfolio_service_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6574,7 +7220,7 @@ func (x *StrategyIndicatorDefinition) String() string {
 func (*StrategyIndicatorDefinition) ProtoMessage() {}
 
 func (x *StrategyIndicatorDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[91]
+	mi := &file_portfolio_service_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6587,7 +7233,7 @@ func (x *StrategyIndicatorDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StrategyIndicatorDefinition.ProtoReflect.Descriptor instead.
 func (*StrategyIndicatorDefinition) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{91}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *StrategyIndicatorDefinition) GetSessionId() string {
@@ -6685,7 +7331,7 @@ type StrategyIndicatorChunk struct {
 
 func (x *StrategyIndicatorChunk) Reset() {
 	*x = StrategyIndicatorChunk{}
-	mi := &file_portfolio_service_proto_msgTypes[92]
+	mi := &file_portfolio_service_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6697,7 +7343,7 @@ func (x *StrategyIndicatorChunk) String() string {
 func (*StrategyIndicatorChunk) ProtoMessage() {}
 
 func (x *StrategyIndicatorChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[92]
+	mi := &file_portfolio_service_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6710,7 +7356,7 @@ func (x *StrategyIndicatorChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StrategyIndicatorChunk.ProtoReflect.Descriptor instead.
 func (*StrategyIndicatorChunk) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{92}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *StrategyIndicatorChunk) GetSessionId() string {
@@ -6795,7 +7441,7 @@ type SaveStrategyIndicatorsRequest struct {
 
 func (x *SaveStrategyIndicatorsRequest) Reset() {
 	*x = SaveStrategyIndicatorsRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[93]
+	mi := &file_portfolio_service_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6807,7 +7453,7 @@ func (x *SaveStrategyIndicatorsRequest) String() string {
 func (*SaveStrategyIndicatorsRequest) ProtoMessage() {}
 
 func (x *SaveStrategyIndicatorsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[93]
+	mi := &file_portfolio_service_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6820,7 +7466,7 @@ func (x *SaveStrategyIndicatorsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveStrategyIndicatorsRequest.ProtoReflect.Descriptor instead.
 func (*SaveStrategyIndicatorsRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{93}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *SaveStrategyIndicatorsRequest) GetSessionId() string {
@@ -6861,7 +7507,7 @@ type SaveStrategyIndicatorsResponse struct {
 
 func (x *SaveStrategyIndicatorsResponse) Reset() {
 	*x = SaveStrategyIndicatorsResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[94]
+	mi := &file_portfolio_service_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6873,7 +7519,7 @@ func (x *SaveStrategyIndicatorsResponse) String() string {
 func (*SaveStrategyIndicatorsResponse) ProtoMessage() {}
 
 func (x *SaveStrategyIndicatorsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[94]
+	mi := &file_portfolio_service_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6886,7 +7532,7 @@ func (x *SaveStrategyIndicatorsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveStrategyIndicatorsResponse.ProtoReflect.Descriptor instead.
 func (*SaveStrategyIndicatorsResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{94}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *SaveStrategyIndicatorsResponse) GetDefinitionsSaved() int32 {
@@ -6914,7 +7560,7 @@ type ListStrategyIndicatorsRequest struct {
 
 func (x *ListStrategyIndicatorsRequest) Reset() {
 	*x = ListStrategyIndicatorsRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[95]
+	mi := &file_portfolio_service_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6926,7 +7572,7 @@ func (x *ListStrategyIndicatorsRequest) String() string {
 func (*ListStrategyIndicatorsRequest) ProtoMessage() {}
 
 func (x *ListStrategyIndicatorsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[95]
+	mi := &file_portfolio_service_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6939,7 +7585,7 @@ func (x *ListStrategyIndicatorsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListStrategyIndicatorsRequest.ProtoReflect.Descriptor instead.
 func (*ListStrategyIndicatorsRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{95}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *ListStrategyIndicatorsRequest) GetSessionId() string {
@@ -6972,7 +7618,7 @@ type ListStrategyIndicatorsResponse struct {
 
 func (x *ListStrategyIndicatorsResponse) Reset() {
 	*x = ListStrategyIndicatorsResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[96]
+	mi := &file_portfolio_service_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6984,7 +7630,7 @@ func (x *ListStrategyIndicatorsResponse) String() string {
 func (*ListStrategyIndicatorsResponse) ProtoMessage() {}
 
 func (x *ListStrategyIndicatorsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[96]
+	mi := &file_portfolio_service_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6997,7 +7643,7 @@ func (x *ListStrategyIndicatorsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListStrategyIndicatorsResponse.ProtoReflect.Descriptor instead.
 func (*ListStrategyIndicatorsResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{96}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *ListStrategyIndicatorsResponse) GetDefinitions() []*StrategyIndicatorDefinition {
@@ -7021,7 +7667,7 @@ type ListStrategyIndicatorChunksRequest struct {
 
 func (x *ListStrategyIndicatorChunksRequest) Reset() {
 	*x = ListStrategyIndicatorChunksRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[97]
+	mi := &file_portfolio_service_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7033,7 +7679,7 @@ func (x *ListStrategyIndicatorChunksRequest) String() string {
 func (*ListStrategyIndicatorChunksRequest) ProtoMessage() {}
 
 func (x *ListStrategyIndicatorChunksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[97]
+	mi := &file_portfolio_service_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7046,7 +7692,7 @@ func (x *ListStrategyIndicatorChunksRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ListStrategyIndicatorChunksRequest.ProtoReflect.Descriptor instead.
 func (*ListStrategyIndicatorChunksRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{97}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *ListStrategyIndicatorChunksRequest) GetSessionId() string {
@@ -7100,7 +7746,7 @@ type ListStrategyIndicatorChunksResponse struct {
 
 func (x *ListStrategyIndicatorChunksResponse) Reset() {
 	*x = ListStrategyIndicatorChunksResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[98]
+	mi := &file_portfolio_service_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7112,7 +7758,7 @@ func (x *ListStrategyIndicatorChunksResponse) String() string {
 func (*ListStrategyIndicatorChunksResponse) ProtoMessage() {}
 
 func (x *ListStrategyIndicatorChunksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[98]
+	mi := &file_portfolio_service_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7125,7 +7771,7 @@ func (x *ListStrategyIndicatorChunksResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use ListStrategyIndicatorChunksResponse.ProtoReflect.Descriptor instead.
 func (*ListStrategyIndicatorChunksResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{98}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *ListStrategyIndicatorChunksResponse) GetChunks() []*StrategyIndicatorChunk {
@@ -7147,7 +7793,7 @@ type ListReconciliationRunsRequest struct {
 
 func (x *ListReconciliationRunsRequest) Reset() {
 	*x = ListReconciliationRunsRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[99]
+	mi := &file_portfolio_service_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7159,7 +7805,7 @@ func (x *ListReconciliationRunsRequest) String() string {
 func (*ListReconciliationRunsRequest) ProtoMessage() {}
 
 func (x *ListReconciliationRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[99]
+	mi := &file_portfolio_service_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7172,7 +7818,7 @@ func (x *ListReconciliationRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListReconciliationRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListReconciliationRunsRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{99}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *ListReconciliationRunsRequest) GetSessionId() string {
@@ -7216,7 +7862,7 @@ type ListReconciliationRunsResponse struct {
 
 func (x *ListReconciliationRunsResponse) Reset() {
 	*x = ListReconciliationRunsResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[100]
+	mi := &file_portfolio_service_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7228,7 +7874,7 @@ func (x *ListReconciliationRunsResponse) String() string {
 func (*ListReconciliationRunsResponse) ProtoMessage() {}
 
 func (x *ListReconciliationRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[100]
+	mi := &file_portfolio_service_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7241,7 +7887,7 @@ func (x *ListReconciliationRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListReconciliationRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListReconciliationRunsResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{100}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *ListReconciliationRunsResponse) GetItems() []*ReconciliationRunEntry {
@@ -7282,7 +7928,7 @@ type GetSessionReconciliationSummaryRequest struct {
 
 func (x *GetSessionReconciliationSummaryRequest) Reset() {
 	*x = GetSessionReconciliationSummaryRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[101]
+	mi := &file_portfolio_service_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7294,7 +7940,7 @@ func (x *GetSessionReconciliationSummaryRequest) String() string {
 func (*GetSessionReconciliationSummaryRequest) ProtoMessage() {}
 
 func (x *GetSessionReconciliationSummaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[101]
+	mi := &file_portfolio_service_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7307,7 +7953,7 @@ func (x *GetSessionReconciliationSummaryRequest) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use GetSessionReconciliationSummaryRequest.ProtoReflect.Descriptor instead.
 func (*GetSessionReconciliationSummaryRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{101}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *GetSessionReconciliationSummaryRequest) GetSessionId() string {
@@ -7335,7 +7981,7 @@ type GetSessionReconciliationSummaryResponse struct {
 
 func (x *GetSessionReconciliationSummaryResponse) Reset() {
 	*x = GetSessionReconciliationSummaryResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[102]
+	mi := &file_portfolio_service_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7347,7 +7993,7 @@ func (x *GetSessionReconciliationSummaryResponse) String() string {
 func (*GetSessionReconciliationSummaryResponse) ProtoMessage() {}
 
 func (x *GetSessionReconciliationSummaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[102]
+	mi := &file_portfolio_service_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7360,7 +8006,7 @@ func (x *GetSessionReconciliationSummaryResponse) ProtoReflect() protoreflect.Me
 
 // Deprecated: Use GetSessionReconciliationSummaryResponse.ProtoReflect.Descriptor instead.
 func (*GetSessionReconciliationSummaryResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{102}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *GetSessionReconciliationSummaryResponse) GetTotalRuns() int64 {
@@ -7407,7 +8053,7 @@ type ReconciliationRunEntry struct {
 
 func (x *ReconciliationRunEntry) Reset() {
 	*x = ReconciliationRunEntry{}
-	mi := &file_portfolio_service_proto_msgTypes[103]
+	mi := &file_portfolio_service_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7419,7 +8065,7 @@ func (x *ReconciliationRunEntry) String() string {
 func (*ReconciliationRunEntry) ProtoMessage() {}
 
 func (x *ReconciliationRunEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[103]
+	mi := &file_portfolio_service_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7432,7 +8078,7 @@ func (x *ReconciliationRunEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconciliationRunEntry.ProtoReflect.Descriptor instead.
 func (*ReconciliationRunEntry) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{103}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *ReconciliationRunEntry) GetTime() *timestamppb.Timestamp {
@@ -7556,7 +8202,7 @@ type FieldDiffEntry struct {
 
 func (x *FieldDiffEntry) Reset() {
 	*x = FieldDiffEntry{}
-	mi := &file_portfolio_service_proto_msgTypes[104]
+	mi := &file_portfolio_service_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7568,7 +8214,7 @@ func (x *FieldDiffEntry) String() string {
 func (*FieldDiffEntry) ProtoMessage() {}
 
 func (x *FieldDiffEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[104]
+	mi := &file_portfolio_service_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7581,7 +8227,7 @@ func (x *FieldDiffEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldDiffEntry.ProtoReflect.Descriptor instead.
 func (*FieldDiffEntry) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{104}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *FieldDiffEntry) GetField() string {
@@ -7655,7 +8301,7 @@ type NotificationPlan struct {
 
 func (x *NotificationPlan) Reset() {
 	*x = NotificationPlan{}
-	mi := &file_portfolio_service_proto_msgTypes[105]
+	mi := &file_portfolio_service_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7667,7 +8313,7 @@ func (x *NotificationPlan) String() string {
 func (*NotificationPlan) ProtoMessage() {}
 
 func (x *NotificationPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[105]
+	mi := &file_portfolio_service_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7680,7 +8326,7 @@ func (x *NotificationPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotificationPlan.ProtoReflect.Descriptor instead.
 func (*NotificationPlan) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{105}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *NotificationPlan) GetPlanCode() string {
@@ -7744,7 +8390,7 @@ type NotificationPreferences struct {
 
 func (x *NotificationPreferences) Reset() {
 	*x = NotificationPreferences{}
-	mi := &file_portfolio_service_proto_msgTypes[106]
+	mi := &file_portfolio_service_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7756,7 +8402,7 @@ func (x *NotificationPreferences) String() string {
 func (*NotificationPreferences) ProtoMessage() {}
 
 func (x *NotificationPreferences) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[106]
+	mi := &file_portfolio_service_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7769,7 +8415,7 @@ func (x *NotificationPreferences) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotificationPreferences.ProtoReflect.Descriptor instead.
 func (*NotificationPreferences) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{106}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *NotificationPreferences) GetSystemEnabled() bool {
@@ -7816,7 +8462,7 @@ type NotificationChannel struct {
 
 func (x *NotificationChannel) Reset() {
 	*x = NotificationChannel{}
-	mi := &file_portfolio_service_proto_msgTypes[107]
+	mi := &file_portfolio_service_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7828,7 +8474,7 @@ func (x *NotificationChannel) String() string {
 func (*NotificationChannel) ProtoMessage() {}
 
 func (x *NotificationChannel) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[107]
+	mi := &file_portfolio_service_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7841,7 +8487,7 @@ func (x *NotificationChannel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NotificationChannel.ProtoReflect.Descriptor instead.
 func (*NotificationChannel) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{107}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *NotificationChannel) GetChannel() string {
@@ -7909,7 +8555,7 @@ type GetNotificationSettingsRequest struct {
 
 func (x *GetNotificationSettingsRequest) Reset() {
 	*x = GetNotificationSettingsRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[108]
+	mi := &file_portfolio_service_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7921,7 +8567,7 @@ func (x *GetNotificationSettingsRequest) String() string {
 func (*GetNotificationSettingsRequest) ProtoMessage() {}
 
 func (x *GetNotificationSettingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[108]
+	mi := &file_portfolio_service_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7934,7 +8580,7 @@ func (x *GetNotificationSettingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetNotificationSettingsRequest.ProtoReflect.Descriptor instead.
 func (*GetNotificationSettingsRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{108}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *GetNotificationSettingsRequest) GetUserId() int64 {
@@ -7956,7 +8602,7 @@ type GetNotificationSettingsResponse struct {
 
 func (x *GetNotificationSettingsResponse) Reset() {
 	*x = GetNotificationSettingsResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[109]
+	mi := &file_portfolio_service_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7968,7 +8614,7 @@ func (x *GetNotificationSettingsResponse) String() string {
 func (*GetNotificationSettingsResponse) ProtoMessage() {}
 
 func (x *GetNotificationSettingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[109]
+	mi := &file_portfolio_service_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7981,7 +8627,7 @@ func (x *GetNotificationSettingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetNotificationSettingsResponse.ProtoReflect.Descriptor instead.
 func (*GetNotificationSettingsResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{109}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *GetNotificationSettingsResponse) GetPreferences() *NotificationPreferences {
@@ -8022,7 +8668,7 @@ type UpdateNotificationPreferencesRequest struct {
 
 func (x *UpdateNotificationPreferencesRequest) Reset() {
 	*x = UpdateNotificationPreferencesRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[110]
+	mi := &file_portfolio_service_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8034,7 +8680,7 @@ func (x *UpdateNotificationPreferencesRequest) String() string {
 func (*UpdateNotificationPreferencesRequest) ProtoMessage() {}
 
 func (x *UpdateNotificationPreferencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[110]
+	mi := &file_portfolio_service_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8047,7 +8693,7 @@ func (x *UpdateNotificationPreferencesRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use UpdateNotificationPreferencesRequest.ProtoReflect.Descriptor instead.
 func (*UpdateNotificationPreferencesRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{110}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *UpdateNotificationPreferencesRequest) GetUserId() int64 {
@@ -8073,7 +8719,7 @@ type UpdateNotificationPreferencesResponse struct {
 
 func (x *UpdateNotificationPreferencesResponse) Reset() {
 	*x = UpdateNotificationPreferencesResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[111]
+	mi := &file_portfolio_service_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8085,7 +8731,7 @@ func (x *UpdateNotificationPreferencesResponse) String() string {
 func (*UpdateNotificationPreferencesResponse) ProtoMessage() {}
 
 func (x *UpdateNotificationPreferencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[111]
+	mi := &file_portfolio_service_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8098,7 +8744,7 @@ func (x *UpdateNotificationPreferencesResponse) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use UpdateNotificationPreferencesResponse.ProtoReflect.Descriptor instead.
 func (*UpdateNotificationPreferencesResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{111}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *UpdateNotificationPreferencesResponse) GetSettings() *GetNotificationSettingsResponse {
@@ -8118,7 +8764,7 @@ type CreateNotificationBindCodeRequest struct {
 
 func (x *CreateNotificationBindCodeRequest) Reset() {
 	*x = CreateNotificationBindCodeRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[112]
+	mi := &file_portfolio_service_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8130,7 +8776,7 @@ func (x *CreateNotificationBindCodeRequest) String() string {
 func (*CreateNotificationBindCodeRequest) ProtoMessage() {}
 
 func (x *CreateNotificationBindCodeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[112]
+	mi := &file_portfolio_service_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8143,7 +8789,7 @@ func (x *CreateNotificationBindCodeRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use CreateNotificationBindCodeRequest.ProtoReflect.Descriptor instead.
 func (*CreateNotificationBindCodeRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{112}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *CreateNotificationBindCodeRequest) GetUserId() int64 {
@@ -8171,7 +8817,7 @@ type CreateNotificationBindCodeResponse struct {
 
 func (x *CreateNotificationBindCodeResponse) Reset() {
 	*x = CreateNotificationBindCodeResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[113]
+	mi := &file_portfolio_service_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8183,7 +8829,7 @@ func (x *CreateNotificationBindCodeResponse) String() string {
 func (*CreateNotificationBindCodeResponse) ProtoMessage() {}
 
 func (x *CreateNotificationBindCodeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[113]
+	mi := &file_portfolio_service_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8196,7 +8842,7 @@ func (x *CreateNotificationBindCodeResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use CreateNotificationBindCodeResponse.ProtoReflect.Descriptor instead.
 func (*CreateNotificationBindCodeResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{113}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *CreateNotificationBindCodeResponse) GetBindCode() string {
@@ -8230,7 +8876,7 @@ type ConfirmNotificationBindingRequest struct {
 
 func (x *ConfirmNotificationBindingRequest) Reset() {
 	*x = ConfirmNotificationBindingRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[114]
+	mi := &file_portfolio_service_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8242,7 +8888,7 @@ func (x *ConfirmNotificationBindingRequest) String() string {
 func (*ConfirmNotificationBindingRequest) ProtoMessage() {}
 
 func (x *ConfirmNotificationBindingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[114]
+	mi := &file_portfolio_service_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8255,7 +8901,7 @@ func (x *ConfirmNotificationBindingRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ConfirmNotificationBindingRequest.ProtoReflect.Descriptor instead.
 func (*ConfirmNotificationBindingRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{114}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *ConfirmNotificationBindingRequest) GetUserId() int64 {
@@ -8281,7 +8927,7 @@ type ConfirmNotificationBindingResponse struct {
 
 func (x *ConfirmNotificationBindingResponse) Reset() {
 	*x = ConfirmNotificationBindingResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[115]
+	mi := &file_portfolio_service_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8293,7 +8939,7 @@ func (x *ConfirmNotificationBindingResponse) String() string {
 func (*ConfirmNotificationBindingResponse) ProtoMessage() {}
 
 func (x *ConfirmNotificationBindingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[115]
+	mi := &file_portfolio_service_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8306,7 +8952,7 @@ func (x *ConfirmNotificationBindingResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ConfirmNotificationBindingResponse.ProtoReflect.Descriptor instead.
 func (*ConfirmNotificationBindingResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{115}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *ConfirmNotificationBindingResponse) GetSettings() *GetNotificationSettingsResponse {
@@ -8326,7 +8972,7 @@ type UnbindNotificationChannelRequest struct {
 
 func (x *UnbindNotificationChannelRequest) Reset() {
 	*x = UnbindNotificationChannelRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[116]
+	mi := &file_portfolio_service_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8338,7 +8984,7 @@ func (x *UnbindNotificationChannelRequest) String() string {
 func (*UnbindNotificationChannelRequest) ProtoMessage() {}
 
 func (x *UnbindNotificationChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[116]
+	mi := &file_portfolio_service_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8351,7 +8997,7 @@ func (x *UnbindNotificationChannelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnbindNotificationChannelRequest.ProtoReflect.Descriptor instead.
 func (*UnbindNotificationChannelRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{116}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *UnbindNotificationChannelRequest) GetUserId() int64 {
@@ -8377,7 +9023,7 @@ type UnbindNotificationChannelResponse struct {
 
 func (x *UnbindNotificationChannelResponse) Reset() {
 	*x = UnbindNotificationChannelResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[117]
+	mi := &file_portfolio_service_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8389,7 +9035,7 @@ func (x *UnbindNotificationChannelResponse) String() string {
 func (*UnbindNotificationChannelResponse) ProtoMessage() {}
 
 func (x *UnbindNotificationChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[117]
+	mi := &file_portfolio_service_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8402,7 +9048,7 @@ func (x *UnbindNotificationChannelResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use UnbindNotificationChannelResponse.ProtoReflect.Descriptor instead.
 func (*UnbindNotificationChannelResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{117}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *UnbindNotificationChannelResponse) GetSettings() *GetNotificationSettingsResponse {
@@ -8421,7 +9067,7 @@ type SendTestNotificationRequest struct {
 
 func (x *SendTestNotificationRequest) Reset() {
 	*x = SendTestNotificationRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[118]
+	mi := &file_portfolio_service_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8433,7 +9079,7 @@ func (x *SendTestNotificationRequest) String() string {
 func (*SendTestNotificationRequest) ProtoMessage() {}
 
 func (x *SendTestNotificationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[118]
+	mi := &file_portfolio_service_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8446,7 +9092,7 @@ func (x *SendTestNotificationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendTestNotificationRequest.ProtoReflect.Descriptor instead.
 func (*SendTestNotificationRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{118}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *SendTestNotificationRequest) GetUserId() int64 {
@@ -8466,7 +9112,7 @@ type SendTestNotificationResponse struct {
 
 func (x *SendTestNotificationResponse) Reset() {
 	*x = SendTestNotificationResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[119]
+	mi := &file_portfolio_service_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8478,7 +9124,7 @@ func (x *SendTestNotificationResponse) String() string {
 func (*SendTestNotificationResponse) ProtoMessage() {}
 
 func (x *SendTestNotificationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[119]
+	mi := &file_portfolio_service_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8491,7 +9137,7 @@ func (x *SendTestNotificationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendTestNotificationResponse.ProtoReflect.Descriptor instead.
 func (*SendTestNotificationResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{119}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *SendTestNotificationResponse) GetAccepted() bool {
@@ -8735,7 +9381,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x123\n" +
 	"\x06venues\x18\a \x03(\v2\x1b.portfolio.v1.VenueSnapshotR\x06venues\x12:\n" +
-	"\x06wallet\x18\b \x01(\v2\".portfolio.v1.PortfolioWalletStateR\x06wallet\"\xdf\x03\n" +
+	"\x06wallet\x18\b \x01(\v2\".portfolio.v1.PortfolioWalletStateR\x06wallet\"\xec\x04\n" +
 	"\rVenueSnapshot\x12\x19\n" +
 	"\bvenue_id\x18\x01 \x01(\x03R\avenueId\x12\x1a\n" +
 	"\bexchange\x18\x02 \x01(\x05R\bexchange\x12 \n" +
@@ -8750,14 +9396,19 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\bbalances\x18\t \x03(\v2\x1a.portfolio.v1.BalanceEntryR\bbalances\x129\n" +
 	"\tpositions\x18\n" +
 	" \x03(\v2\x1b.portfolio.v1.PositionEntryR\tpositions\x12:\n" +
-	"\x06wallet\x18\v \x01(\v2\".portfolio.v1.PortfolioWalletStateR\x06wallet\"\xaf\x01\n" +
+	"\x06wallet\x18\v \x01(\v2\".portfolio.v1.PortfolioWalletStateR\x06wallet\x12C\n" +
+	"\fspot_symbols\x18\f \x03(\v2 .portfolio.v1.SpotSymbolMetadataR\vspotSymbols\x12F\n" +
+	"\fspot_account\x18\r \x01(\v2#.portfolio.v1.SpotAccountCapabilityR\vspotAccount\"\xaa\x02\n" +
 	"\fBalanceEntry\x12\x14\n" +
 	"\x05asset\x18\x01 \x01(\tR\x05asset\x12%\n" +
 	"\x0ewallet_balance\x18\x02 \x01(\x01R\rwalletBalance\x12+\n" +
 	"\x11available_balance\x18\x03 \x01(\x01R\x10availableBalance\x12\x16\n" +
 	"\x06locked\x18\x04 \x01(\x01R\x06locked\x12\x1d\n" +
 	"\n" +
-	"value_usdt\x18\x05 \x01(\x01R\tvalueUsdt\"\x99\x02\n" +
+	"value_usdt\x18\x05 \x01(\x01R\tvalueUsdt\x12+\n" +
+	"\x11available_decimal\x18\x06 \x01(\tR\x10availableDecimal\x12%\n" +
+	"\x0elocked_decimal\x18\a \x01(\tR\rlockedDecimal\x12%\n" +
+	"\x0ewallet_decimal\x18\b \x01(\tR\rwalletDecimal\"\x99\x02\n" +
 	"\rPositionEntry\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12#\n" +
 	"\rposition_side\x18\x02 \x01(\tR\fpositionSide\x12\x10\n" +
@@ -8853,26 +9504,91 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x12maint_margin_ratio\x18\x05 \x01(\x01R\x10maintMarginRatio\x12\x1e\n" +
 	"\n" +
 	"cumulative\x18\x06 \x01(\x01R\n" +
-	"cumulative\"i\n" +
+	"cumulative\"q\n" +
 	"\n" +
-	"SpotWallet\x12\x12\n" +
-	"\x04free\x18\x01 \x01(\x01R\x04free\x12\x16\n" +
-	"\x06locked\x18\x02 \x01(\x01R\x06locked\x12/\n" +
-	"\x06assets\x18\x03 \x03(\v2\x17.portfolio.v1.SpotAssetR\x06assets\"\x9a\x01\n" +
-	"\tSpotAsset\x12\x16\n" +
-	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x10\n" +
-	"\x03qty\x18\x02 \x01(\x01R\x03qty\x12\x16\n" +
-	"\x06locked\x18\x03 \x01(\x01R\x06locked\x12&\n" +
+	"SpotWallet\x12\x16\n" +
+	"\x04free\x18\x01 \x01(\x01B\x02\x18\x01R\x04free\x12\x1a\n" +
+	"\x06locked\x18\x02 \x01(\x01B\x02\x18\x01R\x06locked\x12/\n" +
+	"\x06assets\x18\x03 \x03(\v2\x17.portfolio.v1.SpotAssetR\x06assets\"\x9a\x02\n" +
+	"\tSpotAsset\x12\x1a\n" +
+	"\x06symbol\x18\x01 \x01(\tB\x02\x18\x01R\x06symbol\x12\x14\n" +
+	"\x03qty\x18\x02 \x01(\x01B\x02\x18\x01R\x03qty\x12\x1a\n" +
+	"\x06locked\x18\x03 \x01(\x01B\x02\x18\x01R\x06locked\x12&\n" +
 	"\x0favg_entry_price\x18\x04 \x01(\x01R\ravgEntryPrice\x12\x19\n" +
-	"\x05price\x18\x05 \x01(\x01H\x00R\x05price\x88\x01\x01B\b\n" +
-	"\x06_price\"X\n" +
+	"\x05price\x18\x05 \x01(\x01H\x00R\x05price\x88\x01\x01\x12\x14\n" +
+	"\x05asset\x18\x06 \x01(\tR\x05asset\x12\x12\n" +
+	"\x04free\x18\a \x01(\x01R\x04free\x12!\n" +
+	"\ffree_decimal\x18\b \x01(\tR\vfreeDecimal\x12%\n" +
+	"\x0elocked_decimal\x18\t \x01(\tR\rlockedDecimalB\b\n" +
+	"\x06_price\"=\n" +
+	"\x17SpotSymbolPermissionSet\x12\"\n" +
+	"\falternatives\x18\x01 \x03(\tR\falternatives\"\xf1\x03\n" +
+	"\x12SpotSymbolMetadata\x12\x16\n" +
+	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1d\n" +
+	"\n" +
+	"base_asset\x18\x03 \x01(\tR\tbaseAsset\x12\x1f\n" +
+	"\vquote_asset\x18\x04 \x01(\tR\n" +
+	"quoteAsset\x120\n" +
+	"\x14base_asset_precision\x18\x05 \x01(\x05R\x12baseAssetPrecision\x122\n" +
+	"\x15quote_asset_precision\x18\x06 \x01(\x05R\x13quoteAssetPrecision\x120\n" +
+	"\x14spot_trading_allowed\x18\a \x01(\bR\x12spotTradingAllowed\x12N\n" +
+	"\x0fpermission_sets\x18\b \x03(\v2%.portfolio.v1.SpotSymbolPermissionSetR\x0epermissionSets\x12\x1f\n" +
+	"\vorder_types\x18\t \x03(\tR\n" +
+	"orderTypes\x128\n" +
+	"\afilters\x18\n" +
+	" \x03(\v2\x1e.portfolio.v1.SpotSymbolFilterR\afilters\x12(\n" +
+	"\x10snapshot_time_ms\x18\v \x01(\x03R\x0esnapshotTimeMs\"\x8f\b\n" +
+	"\x10SpotSymbolFilter\x12\x1f\n" +
+	"\vfilter_type\x18\x01 \x01(\tR\n" +
+	"filterType\x12\x1b\n" +
+	"\tmin_price\x18\x02 \x01(\tR\bminPrice\x12\x1b\n" +
+	"\tmax_price\x18\x03 \x01(\tR\bmaxPrice\x12\x1b\n" +
+	"\ttick_size\x18\x04 \x01(\tR\btickSize\x12\x17\n" +
+	"\amin_qty\x18\x05 \x01(\tR\x06minQty\x12\x17\n" +
+	"\amax_qty\x18\x06 \x01(\tR\x06maxQty\x12\x1b\n" +
+	"\tstep_size\x18\a \x01(\tR\bstepSize\x12!\n" +
+	"\fmin_notional\x18\b \x01(\tR\vminNotional\x12!\n" +
+	"\fmax_notional\x18\t \x01(\tR\vmaxNotional\x12&\n" +
+	"\x0fapply_to_market\x18\n" +
+	" \x01(\bR\rapplyToMarket\x12-\n" +
+	"\x13apply_min_to_market\x18\v \x01(\bR\x10applyMinToMarket\x12-\n" +
+	"\x13apply_max_to_market\x18\f \x01(\bR\x10applyMaxToMarket\x12$\n" +
+	"\x0eavg_price_mins\x18\r \x01(\x05R\favgPriceMins\x12\x14\n" +
+	"\x05limit\x18\x0e \x01(\x03R\x05limit\x12#\n" +
+	"\rmultiplier_up\x18\x0f \x01(\tR\fmultiplierUp\x12'\n" +
+	"\x0fmultiplier_down\x18\x10 \x01(\tR\x0emultiplierDown\x12*\n" +
+	"\x11bid_multiplier_up\x18\x11 \x01(\tR\x0fbidMultiplierUp\x12.\n" +
+	"\x13bid_multiplier_down\x18\x12 \x01(\tR\x11bidMultiplierDown\x12*\n" +
+	"\x11ask_multiplier_up\x18\x13 \x01(\tR\x0faskMultiplierUp\x12.\n" +
+	"\x13ask_multiplier_down\x18\x14 \x01(\tR\x11askMultiplierDown\x12\x19\n" +
+	"\braw_json\x18\x15 \x01(\tR\arawJson\x12!\n" +
+	"\fmax_position\x18\x16 \x01(\tR\vmaxPosition\x12$\n" +
+	"\x0emax_num_orders\x18\x17 \x01(\x03R\fmaxNumOrders\x12-\n" +
+	"\x13max_num_algo_orders\x18\x18 \x01(\x03R\x10maxNumAlgoOrders\x123\n" +
+	"\x16max_num_iceberg_orders\x18\x19 \x01(\x03R\x13maxNumIcebergOrders\x12/\n" +
+	"\x14max_num_order_amends\x18\x1a \x01(\x03R\x11maxNumOrderAmends\x12-\n" +
+	"\x13max_num_order_lists\x18\x1b \x01(\x03R\x10maxNumOrderLists\"y\n" +
+	"\x15SpotAccountCapability\x12\x1b\n" +
+	"\tcan_trade\x18\x01 \x01(\bR\bcanTrade\x12!\n" +
+	"\faccount_type\x18\x02 \x01(\tR\vaccountType\x12 \n" +
+	"\vpermissions\x18\x03 \x03(\tR\vpermissions\"\xb6\x01\n" +
+	"\x12SymbolCatalogEntry\x12\x16\n" +
+	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x1d\n" +
+	"\n" +
+	"base_asset\x18\x02 \x01(\tR\tbaseAsset\x12\x1f\n" +
+	"\vquote_asset\x18\x03 \x01(\tR\n" +
+	"quoteAsset\x12\x16\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status\x120\n" +
+	"\x14spot_trading_allowed\x18\x05 \x01(\bR\x12spotTradingAllowed\"X\n" +
 	"\x12ListSymbolsRequest\x12\x16\n" +
 	"\x06market\x18\x01 \x01(\tR\x06market\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\x05R\x05limit\"E\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\"\x81\x01\n" +
 	"\x13ListSymbolsResponse\x12\x18\n" +
 	"\asymbols\x18\x01 \x03(\tR\asymbols\x12\x14\n" +
-	"\x05stale\x18\x02 \x01(\bR\x05stale\"\xd6\x02\n" +
+	"\x05stale\x18\x02 \x01(\bR\x05stale\x12:\n" +
+	"\aentries\x18\x03 \x03(\v2 .portfolio.v1.SymbolCatalogEntryR\aentries\"\xd6\x02\n" +
 	"\rStrategyEntry\x12\x1f\n" +
 	"\vstrategy_id\x18\x01 \x01(\x03R\n" +
 	"strategyId\x12\x12\n" +
@@ -9328,7 +10044,7 @@ func file_portfolio_service_proto_rawDescGZIP() []byte {
 	return file_portfolio_service_proto_rawDescData
 }
 
-var file_portfolio_service_proto_msgTypes = make([]protoimpl.MessageInfo, 120)
+var file_portfolio_service_proto_msgTypes = make([]protoimpl.MessageInfo, 125)
 var file_portfolio_service_proto_goTypes = []any{
 	(*User)(nil),                                    // 0: portfolio.v1.User
 	(*GetUserRequest)(nil),                          // 1: portfolio.v1.GetUserRequest
@@ -9381,90 +10097,95 @@ var file_portfolio_service_proto_goTypes = []any{
 	(*FuturesRiskBracket)(nil),                      // 48: portfolio.v1.FuturesRiskBracket
 	(*SpotWallet)(nil),                              // 49: portfolio.v1.SpotWallet
 	(*SpotAsset)(nil),                               // 50: portfolio.v1.SpotAsset
-	(*ListSymbolsRequest)(nil),                      // 51: portfolio.v1.ListSymbolsRequest
-	(*ListSymbolsResponse)(nil),                     // 52: portfolio.v1.ListSymbolsResponse
-	(*StrategyEntry)(nil),                           // 53: portfolio.v1.StrategyEntry
-	(*CreateStrategyRequest)(nil),                   // 54: portfolio.v1.CreateStrategyRequest
-	(*CreateStrategyResponse)(nil),                  // 55: portfolio.v1.CreateStrategyResponse
-	(*ListStrategiesRequest)(nil),                   // 56: portfolio.v1.ListStrategiesRequest
-	(*ListStrategiesResponse)(nil),                  // 57: portfolio.v1.ListStrategiesResponse
-	(*GetStrategyRequest)(nil),                      // 58: portfolio.v1.GetStrategyRequest
-	(*GetStrategyResponse)(nil),                     // 59: portfolio.v1.GetStrategyResponse
-	(*ArchiveStrategyRequest)(nil),                  // 60: portfolio.v1.ArchiveStrategyRequest
-	(*ArchiveStrategyResponse)(nil),                 // 61: portfolio.v1.ArchiveStrategyResponse
-	(*MountStrategyRequest)(nil),                    // 62: portfolio.v1.MountStrategyRequest
-	(*MountStrategyResponse)(nil),                   // 63: portfolio.v1.MountStrategyResponse
-	(*UnmountStrategyRequest)(nil),                  // 64: portfolio.v1.UnmountStrategyRequest
-	(*UnmountStrategyResponse)(nil),                 // 65: portfolio.v1.UnmountStrategyResponse
-	(*ActivateStrategyRequest)(nil),                 // 66: portfolio.v1.ActivateStrategyRequest
-	(*ActivateStrategyResponse)(nil),                // 67: portfolio.v1.ActivateStrategyResponse
-	(*DeactivateStrategyRequest)(nil),               // 68: portfolio.v1.DeactivateStrategyRequest
-	(*DeactivateStrategyResponse)(nil),              // 69: portfolio.v1.DeactivateStrategyResponse
-	(*ListPortfolioStrategiesRequest)(nil),          // 70: portfolio.v1.ListPortfolioStrategiesRequest
-	(*PortfolioStrategyEntry)(nil),                  // 71: portfolio.v1.PortfolioStrategyEntry
-	(*ListPortfolioStrategiesResponse)(nil),         // 72: portfolio.v1.ListPortfolioStrategiesResponse
-	(*GetActiveStrategyRequest)(nil),                // 73: portfolio.v1.GetActiveStrategyRequest
-	(*GetActiveStrategyResponse)(nil),               // 74: portfolio.v1.GetActiveStrategyResponse
-	(*StrategySessionEntry)(nil),                    // 75: portfolio.v1.StrategySessionEntry
-	(*SaveSessionRequest)(nil),                      // 76: portfolio.v1.SaveSessionRequest
-	(*SaveSessionResponse)(nil),                     // 77: portfolio.v1.SaveSessionResponse
-	(*UpdateSessionRequest)(nil),                    // 78: portfolio.v1.UpdateSessionRequest
-	(*UpdateSessionResponse)(nil),                   // 79: portfolio.v1.UpdateSessionResponse
-	(*GetSessionRequest)(nil),                       // 80: portfolio.v1.GetSessionRequest
-	(*GetSessionResponse)(nil),                      // 81: portfolio.v1.GetSessionResponse
-	(*ListSessionsRequest)(nil),                     // 82: portfolio.v1.ListSessionsRequest
-	(*ListSessionsResponse)(nil),                    // 83: portfolio.v1.ListSessionsResponse
-	(*ListRunningSessionsRequest)(nil),              // 84: portfolio.v1.ListRunningSessionsRequest
-	(*ListRunningSessionsResponse)(nil),             // 85: portfolio.v1.ListRunningSessionsResponse
-	(*MarkRuntimeSessionsRecoverableRequest)(nil),   // 86: portfolio.v1.MarkRuntimeSessionsRecoverableRequest
-	(*MarkRuntimeSessionsRecoverableResponse)(nil),  // 87: portfolio.v1.MarkRuntimeSessionsRecoverableResponse
-	(*ListSessionSnapshotsRequest)(nil),             // 88: portfolio.v1.ListSessionSnapshotsRequest
-	(*ListSessionSnapshotsResponse)(nil),            // 89: portfolio.v1.ListSessionSnapshotsResponse
-	(*SnapshotEntry)(nil),                           // 90: portfolio.v1.SnapshotEntry
-	(*StrategyIndicatorDefinition)(nil),             // 91: portfolio.v1.StrategyIndicatorDefinition
-	(*StrategyIndicatorChunk)(nil),                  // 92: portfolio.v1.StrategyIndicatorChunk
-	(*SaveStrategyIndicatorsRequest)(nil),           // 93: portfolio.v1.SaveStrategyIndicatorsRequest
-	(*SaveStrategyIndicatorsResponse)(nil),          // 94: portfolio.v1.SaveStrategyIndicatorsResponse
-	(*ListStrategyIndicatorsRequest)(nil),           // 95: portfolio.v1.ListStrategyIndicatorsRequest
-	(*ListStrategyIndicatorsResponse)(nil),          // 96: portfolio.v1.ListStrategyIndicatorsResponse
-	(*ListStrategyIndicatorChunksRequest)(nil),      // 97: portfolio.v1.ListStrategyIndicatorChunksRequest
-	(*ListStrategyIndicatorChunksResponse)(nil),     // 98: portfolio.v1.ListStrategyIndicatorChunksResponse
-	(*ListReconciliationRunsRequest)(nil),           // 99: portfolio.v1.ListReconciliationRunsRequest
-	(*ListReconciliationRunsResponse)(nil),          // 100: portfolio.v1.ListReconciliationRunsResponse
-	(*GetSessionReconciliationSummaryRequest)(nil),  // 101: portfolio.v1.GetSessionReconciliationSummaryRequest
-	(*GetSessionReconciliationSummaryResponse)(nil), // 102: portfolio.v1.GetSessionReconciliationSummaryResponse
-	(*ReconciliationRunEntry)(nil),                  // 103: portfolio.v1.ReconciliationRunEntry
-	(*FieldDiffEntry)(nil),                          // 104: portfolio.v1.FieldDiffEntry
-	(*NotificationPlan)(nil),                        // 105: portfolio.v1.NotificationPlan
-	(*NotificationPreferences)(nil),                 // 106: portfolio.v1.NotificationPreferences
-	(*NotificationChannel)(nil),                     // 107: portfolio.v1.NotificationChannel
-	(*GetNotificationSettingsRequest)(nil),          // 108: portfolio.v1.GetNotificationSettingsRequest
-	(*GetNotificationSettingsResponse)(nil),         // 109: portfolio.v1.GetNotificationSettingsResponse
-	(*UpdateNotificationPreferencesRequest)(nil),    // 110: portfolio.v1.UpdateNotificationPreferencesRequest
-	(*UpdateNotificationPreferencesResponse)(nil),   // 111: portfolio.v1.UpdateNotificationPreferencesResponse
-	(*CreateNotificationBindCodeRequest)(nil),       // 112: portfolio.v1.CreateNotificationBindCodeRequest
-	(*CreateNotificationBindCodeResponse)(nil),      // 113: portfolio.v1.CreateNotificationBindCodeResponse
-	(*ConfirmNotificationBindingRequest)(nil),       // 114: portfolio.v1.ConfirmNotificationBindingRequest
-	(*ConfirmNotificationBindingResponse)(nil),      // 115: portfolio.v1.ConfirmNotificationBindingResponse
-	(*UnbindNotificationChannelRequest)(nil),        // 116: portfolio.v1.UnbindNotificationChannelRequest
-	(*UnbindNotificationChannelResponse)(nil),       // 117: portfolio.v1.UnbindNotificationChannelResponse
-	(*SendTestNotificationRequest)(nil),             // 118: portfolio.v1.SendTestNotificationRequest
-	(*SendTestNotificationResponse)(nil),            // 119: portfolio.v1.SendTestNotificationResponse
-	(*timestamppb.Timestamp)(nil),                   // 120: google.protobuf.Timestamp
+	(*SpotSymbolPermissionSet)(nil),                 // 51: portfolio.v1.SpotSymbolPermissionSet
+	(*SpotSymbolMetadata)(nil),                      // 52: portfolio.v1.SpotSymbolMetadata
+	(*SpotSymbolFilter)(nil),                        // 53: portfolio.v1.SpotSymbolFilter
+	(*SpotAccountCapability)(nil),                   // 54: portfolio.v1.SpotAccountCapability
+	(*SymbolCatalogEntry)(nil),                      // 55: portfolio.v1.SymbolCatalogEntry
+	(*ListSymbolsRequest)(nil),                      // 56: portfolio.v1.ListSymbolsRequest
+	(*ListSymbolsResponse)(nil),                     // 57: portfolio.v1.ListSymbolsResponse
+	(*StrategyEntry)(nil),                           // 58: portfolio.v1.StrategyEntry
+	(*CreateStrategyRequest)(nil),                   // 59: portfolio.v1.CreateStrategyRequest
+	(*CreateStrategyResponse)(nil),                  // 60: portfolio.v1.CreateStrategyResponse
+	(*ListStrategiesRequest)(nil),                   // 61: portfolio.v1.ListStrategiesRequest
+	(*ListStrategiesResponse)(nil),                  // 62: portfolio.v1.ListStrategiesResponse
+	(*GetStrategyRequest)(nil),                      // 63: portfolio.v1.GetStrategyRequest
+	(*GetStrategyResponse)(nil),                     // 64: portfolio.v1.GetStrategyResponse
+	(*ArchiveStrategyRequest)(nil),                  // 65: portfolio.v1.ArchiveStrategyRequest
+	(*ArchiveStrategyResponse)(nil),                 // 66: portfolio.v1.ArchiveStrategyResponse
+	(*MountStrategyRequest)(nil),                    // 67: portfolio.v1.MountStrategyRequest
+	(*MountStrategyResponse)(nil),                   // 68: portfolio.v1.MountStrategyResponse
+	(*UnmountStrategyRequest)(nil),                  // 69: portfolio.v1.UnmountStrategyRequest
+	(*UnmountStrategyResponse)(nil),                 // 70: portfolio.v1.UnmountStrategyResponse
+	(*ActivateStrategyRequest)(nil),                 // 71: portfolio.v1.ActivateStrategyRequest
+	(*ActivateStrategyResponse)(nil),                // 72: portfolio.v1.ActivateStrategyResponse
+	(*DeactivateStrategyRequest)(nil),               // 73: portfolio.v1.DeactivateStrategyRequest
+	(*DeactivateStrategyResponse)(nil),              // 74: portfolio.v1.DeactivateStrategyResponse
+	(*ListPortfolioStrategiesRequest)(nil),          // 75: portfolio.v1.ListPortfolioStrategiesRequest
+	(*PortfolioStrategyEntry)(nil),                  // 76: portfolio.v1.PortfolioStrategyEntry
+	(*ListPortfolioStrategiesResponse)(nil),         // 77: portfolio.v1.ListPortfolioStrategiesResponse
+	(*GetActiveStrategyRequest)(nil),                // 78: portfolio.v1.GetActiveStrategyRequest
+	(*GetActiveStrategyResponse)(nil),               // 79: portfolio.v1.GetActiveStrategyResponse
+	(*StrategySessionEntry)(nil),                    // 80: portfolio.v1.StrategySessionEntry
+	(*SaveSessionRequest)(nil),                      // 81: portfolio.v1.SaveSessionRequest
+	(*SaveSessionResponse)(nil),                     // 82: portfolio.v1.SaveSessionResponse
+	(*UpdateSessionRequest)(nil),                    // 83: portfolio.v1.UpdateSessionRequest
+	(*UpdateSessionResponse)(nil),                   // 84: portfolio.v1.UpdateSessionResponse
+	(*GetSessionRequest)(nil),                       // 85: portfolio.v1.GetSessionRequest
+	(*GetSessionResponse)(nil),                      // 86: portfolio.v1.GetSessionResponse
+	(*ListSessionsRequest)(nil),                     // 87: portfolio.v1.ListSessionsRequest
+	(*ListSessionsResponse)(nil),                    // 88: portfolio.v1.ListSessionsResponse
+	(*ListRunningSessionsRequest)(nil),              // 89: portfolio.v1.ListRunningSessionsRequest
+	(*ListRunningSessionsResponse)(nil),             // 90: portfolio.v1.ListRunningSessionsResponse
+	(*MarkRuntimeSessionsRecoverableRequest)(nil),   // 91: portfolio.v1.MarkRuntimeSessionsRecoverableRequest
+	(*MarkRuntimeSessionsRecoverableResponse)(nil),  // 92: portfolio.v1.MarkRuntimeSessionsRecoverableResponse
+	(*ListSessionSnapshotsRequest)(nil),             // 93: portfolio.v1.ListSessionSnapshotsRequest
+	(*ListSessionSnapshotsResponse)(nil),            // 94: portfolio.v1.ListSessionSnapshotsResponse
+	(*SnapshotEntry)(nil),                           // 95: portfolio.v1.SnapshotEntry
+	(*StrategyIndicatorDefinition)(nil),             // 96: portfolio.v1.StrategyIndicatorDefinition
+	(*StrategyIndicatorChunk)(nil),                  // 97: portfolio.v1.StrategyIndicatorChunk
+	(*SaveStrategyIndicatorsRequest)(nil),           // 98: portfolio.v1.SaveStrategyIndicatorsRequest
+	(*SaveStrategyIndicatorsResponse)(nil),          // 99: portfolio.v1.SaveStrategyIndicatorsResponse
+	(*ListStrategyIndicatorsRequest)(nil),           // 100: portfolio.v1.ListStrategyIndicatorsRequest
+	(*ListStrategyIndicatorsResponse)(nil),          // 101: portfolio.v1.ListStrategyIndicatorsResponse
+	(*ListStrategyIndicatorChunksRequest)(nil),      // 102: portfolio.v1.ListStrategyIndicatorChunksRequest
+	(*ListStrategyIndicatorChunksResponse)(nil),     // 103: portfolio.v1.ListStrategyIndicatorChunksResponse
+	(*ListReconciliationRunsRequest)(nil),           // 104: portfolio.v1.ListReconciliationRunsRequest
+	(*ListReconciliationRunsResponse)(nil),          // 105: portfolio.v1.ListReconciliationRunsResponse
+	(*GetSessionReconciliationSummaryRequest)(nil),  // 106: portfolio.v1.GetSessionReconciliationSummaryRequest
+	(*GetSessionReconciliationSummaryResponse)(nil), // 107: portfolio.v1.GetSessionReconciliationSummaryResponse
+	(*ReconciliationRunEntry)(nil),                  // 108: portfolio.v1.ReconciliationRunEntry
+	(*FieldDiffEntry)(nil),                          // 109: portfolio.v1.FieldDiffEntry
+	(*NotificationPlan)(nil),                        // 110: portfolio.v1.NotificationPlan
+	(*NotificationPreferences)(nil),                 // 111: portfolio.v1.NotificationPreferences
+	(*NotificationChannel)(nil),                     // 112: portfolio.v1.NotificationChannel
+	(*GetNotificationSettingsRequest)(nil),          // 113: portfolio.v1.GetNotificationSettingsRequest
+	(*GetNotificationSettingsResponse)(nil),         // 114: portfolio.v1.GetNotificationSettingsResponse
+	(*UpdateNotificationPreferencesRequest)(nil),    // 115: portfolio.v1.UpdateNotificationPreferencesRequest
+	(*UpdateNotificationPreferencesResponse)(nil),   // 116: portfolio.v1.UpdateNotificationPreferencesResponse
+	(*CreateNotificationBindCodeRequest)(nil),       // 117: portfolio.v1.CreateNotificationBindCodeRequest
+	(*CreateNotificationBindCodeResponse)(nil),      // 118: portfolio.v1.CreateNotificationBindCodeResponse
+	(*ConfirmNotificationBindingRequest)(nil),       // 119: portfolio.v1.ConfirmNotificationBindingRequest
+	(*ConfirmNotificationBindingResponse)(nil),      // 120: portfolio.v1.ConfirmNotificationBindingResponse
+	(*UnbindNotificationChannelRequest)(nil),        // 121: portfolio.v1.UnbindNotificationChannelRequest
+	(*UnbindNotificationChannelResponse)(nil),       // 122: portfolio.v1.UnbindNotificationChannelResponse
+	(*SendTestNotificationRequest)(nil),             // 123: portfolio.v1.SendTestNotificationRequest
+	(*SendTestNotificationResponse)(nil),            // 124: portfolio.v1.SendTestNotificationResponse
+	(*timestamppb.Timestamp)(nil),                   // 125: google.protobuf.Timestamp
 }
 var file_portfolio_service_proto_depIdxs = []int32{
-	120, // 0: portfolio.v1.User.created_at:type_name -> google.protobuf.Timestamp
+	125, // 0: portfolio.v1.User.created_at:type_name -> google.protobuf.Timestamp
 	0,   // 1: portfolio.v1.GetUserResponse.user:type_name -> portfolio.v1.User
 	0,   // 2: portfolio.v1.CreateUserResponse.user:type_name -> portfolio.v1.User
 	0,   // 3: portfolio.v1.VerifyUserPasswordResponse.user:type_name -> portfolio.v1.User
 	13,  // 4: portfolio.v1.ListPortfoliosResponse.portfolios:type_name -> portfolio.v1.PortfolioRegistryEntry
 	13,  // 5: portfolio.v1.GetPortfolioResponse.portfolio:type_name -> portfolio.v1.PortfolioRegistryEntry
-	120, // 6: portfolio.v1.CreatePortfolioResponse.created_at:type_name -> google.protobuf.Timestamp
-	120, // 7: portfolio.v1.PortfolioRegistryEntry.created_at:type_name -> google.protobuf.Timestamp
-	120, // 8: portfolio.v1.VenueEntry.created_at:type_name -> google.protobuf.Timestamp
-	120, // 9: portfolio.v1.VenueEntry.updated_at:type_name -> google.protobuf.Timestamp
-	120, // 10: portfolio.v1.VenueEntry.last_used_at:type_name -> google.protobuf.Timestamp
-	120, // 11: portfolio.v1.VenueEntry.archived_at:type_name -> google.protobuf.Timestamp
+	125, // 6: portfolio.v1.CreatePortfolioResponse.created_at:type_name -> google.protobuf.Timestamp
+	125, // 7: portfolio.v1.PortfolioRegistryEntry.created_at:type_name -> google.protobuf.Timestamp
+	125, // 8: portfolio.v1.VenueEntry.created_at:type_name -> google.protobuf.Timestamp
+	125, // 9: portfolio.v1.VenueEntry.updated_at:type_name -> google.protobuf.Timestamp
+	125, // 10: portfolio.v1.VenueEntry.last_used_at:type_name -> google.protobuf.Timestamp
+	125, // 11: portfolio.v1.VenueEntry.archived_at:type_name -> google.protobuf.Timestamp
 	45,  // 12: portfolio.v1.CreateVenueRequest.futures:type_name -> portfolio.v1.FuturesWallet
 	49,  // 13: portfolio.v1.CreateVenueRequest.spot:type_name -> portfolio.v1.SpotWallet
 	14,  // 14: portfolio.v1.CreateVenueResponse.venue:type_name -> portfolio.v1.VenueEntry
@@ -9480,157 +10201,162 @@ var file_portfolio_service_proto_depIdxs = []int32{
 	14,  // 24: portfolio.v1.PreflightStrategySessionResponse.resolved_venues:type_name -> portfolio.v1.VenueEntry
 	30,  // 25: portfolio.v1.GetPortfolioSnapshotRequest.required_symbols:type_name -> portfolio.v1.RequiredSymbol
 	40,  // 26: portfolio.v1.GetPortfolioSnapshotResponse.snapshot:type_name -> portfolio.v1.PortfolioSnapshot
-	120, // 27: portfolio.v1.UpdatePortfolioSnapshotRequest.snapshot_time:type_name -> google.protobuf.Timestamp
+	125, // 27: portfolio.v1.UpdatePortfolioSnapshotRequest.snapshot_time:type_name -> google.protobuf.Timestamp
 	40,  // 28: portfolio.v1.UpdatePortfolioSnapshotResponse.snapshot:type_name -> portfolio.v1.PortfolioSnapshot
 	45,  // 29: portfolio.v1.UpdatePortfolioWalletStateRequest.futures:type_name -> portfolio.v1.FuturesWallet
 	49,  // 30: portfolio.v1.UpdatePortfolioWalletStateRequest.spot:type_name -> portfolio.v1.SpotWallet
-	120, // 31: portfolio.v1.UpdatePortfolioWalletStateRequest.snapshot_time:type_name -> google.protobuf.Timestamp
+	125, // 31: portfolio.v1.UpdatePortfolioWalletStateRequest.snapshot_time:type_name -> google.protobuf.Timestamp
 	44,  // 32: portfolio.v1.UpdatePortfolioWalletStateResponse.wallet:type_name -> portfolio.v1.PortfolioWalletState
-	120, // 33: portfolio.v1.PortfolioSnapshot.updated_at:type_name -> google.protobuf.Timestamp
+	125, // 33: portfolio.v1.PortfolioSnapshot.updated_at:type_name -> google.protobuf.Timestamp
 	41,  // 34: portfolio.v1.PortfolioSnapshot.venues:type_name -> portfolio.v1.VenueSnapshot
 	44,  // 35: portfolio.v1.PortfolioSnapshot.wallet:type_name -> portfolio.v1.PortfolioWalletState
-	120, // 36: portfolio.v1.VenueSnapshot.updated_at:type_name -> google.protobuf.Timestamp
+	125, // 36: portfolio.v1.VenueSnapshot.updated_at:type_name -> google.protobuf.Timestamp
 	42,  // 37: portfolio.v1.VenueSnapshot.balances:type_name -> portfolio.v1.BalanceEntry
 	43,  // 38: portfolio.v1.VenueSnapshot.positions:type_name -> portfolio.v1.PositionEntry
 	44,  // 39: portfolio.v1.VenueSnapshot.wallet:type_name -> portfolio.v1.PortfolioWalletState
-	45,  // 40: portfolio.v1.PortfolioWalletState.futures:type_name -> portfolio.v1.FuturesWallet
-	49,  // 41: portfolio.v1.PortfolioWalletState.spot:type_name -> portfolio.v1.SpotWallet
-	120, // 42: portfolio.v1.PortfolioWalletState.updated_at:type_name -> google.protobuf.Timestamp
-	46,  // 43: portfolio.v1.FuturesWallet.positions:type_name -> portfolio.v1.FuturesPosition
-	47,  // 44: portfolio.v1.FuturesWallet.risk_metadata:type_name -> portfolio.v1.FuturesRiskMetadata
-	48,  // 45: portfolio.v1.FuturesRiskMetadata.brackets:type_name -> portfolio.v1.FuturesRiskBracket
-	50,  // 46: portfolio.v1.SpotWallet.assets:type_name -> portfolio.v1.SpotAsset
-	120, // 47: portfolio.v1.StrategyEntry.created_at:type_name -> google.protobuf.Timestamp
-	53,  // 48: portfolio.v1.CreateStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
-	53,  // 49: portfolio.v1.ListStrategiesResponse.strategies:type_name -> portfolio.v1.StrategyEntry
-	53,  // 50: portfolio.v1.GetStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
-	53,  // 51: portfolio.v1.PortfolioStrategyEntry.strategy:type_name -> portfolio.v1.StrategyEntry
-	120, // 52: portfolio.v1.PortfolioStrategyEntry.mounted_at:type_name -> google.protobuf.Timestamp
-	71,  // 53: portfolio.v1.ListPortfolioStrategiesResponse.entries:type_name -> portfolio.v1.PortfolioStrategyEntry
-	120, // 54: portfolio.v1.StrategySessionEntry.started_at:type_name -> google.protobuf.Timestamp
-	120, // 55: portfolio.v1.StrategySessionEntry.completed_at:type_name -> google.protobuf.Timestamp
-	120, // 56: portfolio.v1.StrategySessionEntry.created_at:type_name -> google.protobuf.Timestamp
-	75,  // 57: portfolio.v1.GetSessionResponse.session:type_name -> portfolio.v1.StrategySessionEntry
-	75,  // 58: portfolio.v1.ListSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
-	75,  // 59: portfolio.v1.ListRunningSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
-	90,  // 60: portfolio.v1.ListSessionSnapshotsResponse.items:type_name -> portfolio.v1.SnapshotEntry
-	120, // 61: portfolio.v1.SnapshotEntry.time:type_name -> google.protobuf.Timestamp
-	91,  // 62: portfolio.v1.SaveStrategyIndicatorsRequest.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinition
-	92,  // 63: portfolio.v1.SaveStrategyIndicatorsRequest.chunks:type_name -> portfolio.v1.StrategyIndicatorChunk
-	91,  // 64: portfolio.v1.ListStrategyIndicatorsResponse.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinition
-	92,  // 65: portfolio.v1.ListStrategyIndicatorChunksResponse.chunks:type_name -> portfolio.v1.StrategyIndicatorChunk
-	103, // 66: portfolio.v1.ListReconciliationRunsResponse.items:type_name -> portfolio.v1.ReconciliationRunEntry
-	120, // 67: portfolio.v1.ReconciliationRunEntry.time:type_name -> google.protobuf.Timestamp
-	104, // 68: portfolio.v1.ReconciliationRunEntry.field_diffs:type_name -> portfolio.v1.FieldDiffEntry
-	104, // 69: portfolio.v1.ReconciliationRunEntry.advisory_diffs:type_name -> portfolio.v1.FieldDiffEntry
-	120, // 70: portfolio.v1.NotificationChannel.bound_at:type_name -> google.protobuf.Timestamp
-	120, // 71: portfolio.v1.NotificationChannel.last_delivery_at:type_name -> google.protobuf.Timestamp
-	106, // 72: portfolio.v1.GetNotificationSettingsResponse.preferences:type_name -> portfolio.v1.NotificationPreferences
-	105, // 73: portfolio.v1.GetNotificationSettingsResponse.plan:type_name -> portfolio.v1.NotificationPlan
-	107, // 74: portfolio.v1.GetNotificationSettingsResponse.telegram:type_name -> portfolio.v1.NotificationChannel
-	106, // 75: portfolio.v1.UpdateNotificationPreferencesRequest.preferences:type_name -> portfolio.v1.NotificationPreferences
-	109, // 76: portfolio.v1.UpdateNotificationPreferencesResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	120, // 77: portfolio.v1.CreateNotificationBindCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	109, // 78: portfolio.v1.ConfirmNotificationBindingResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	109, // 79: portfolio.v1.UnbindNotificationChannelResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	109, // 80: portfolio.v1.SendTestNotificationResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	3,   // 81: portfolio.v1.PortfolioService.CreateUser:input_type -> portfolio.v1.CreateUserRequest
-	5,   // 82: portfolio.v1.PortfolioService.VerifyUserPassword:input_type -> portfolio.v1.VerifyUserPasswordRequest
-	1,   // 83: portfolio.v1.PortfolioService.GetUser:input_type -> portfolio.v1.GetUserRequest
-	11,  // 84: portfolio.v1.PortfolioService.CreatePortfolio:input_type -> portfolio.v1.CreatePortfolioRequest
-	7,   // 85: portfolio.v1.PortfolioService.ListPortfolios:input_type -> portfolio.v1.ListPortfoliosRequest
-	9,   // 86: portfolio.v1.PortfolioService.GetPortfolio:input_type -> portfolio.v1.GetPortfolioRequest
-	15,  // 87: portfolio.v1.PortfolioService.CreateVenue:input_type -> portfolio.v1.CreateVenueRequest
-	17,  // 88: portfolio.v1.PortfolioService.ListVenues:input_type -> portfolio.v1.ListVenuesRequest
-	19,  // 89: portfolio.v1.PortfolioService.GetVenue:input_type -> portfolio.v1.GetVenueRequest
-	21,  // 90: portfolio.v1.PortfolioService.GetVenueOnlineInfo:input_type -> portfolio.v1.GetVenueOnlineInfoRequest
-	23,  // 91: portfolio.v1.PortfolioService.BindVenue:input_type -> portfolio.v1.BindVenueRequest
-	25,  // 92: portfolio.v1.PortfolioService.ReleaseVenue:input_type -> portfolio.v1.ReleaseVenueRequest
-	27,  // 93: portfolio.v1.PortfolioService.ArchiveVenue:input_type -> portfolio.v1.ArchiveVenueRequest
-	32,  // 94: portfolio.v1.PortfolioService.PreflightStrategySession:input_type -> portfolio.v1.PreflightStrategySessionRequest
-	34,  // 95: portfolio.v1.PortfolioService.GetPortfolioSnapshot:input_type -> portfolio.v1.GetPortfolioSnapshotRequest
-	36,  // 96: portfolio.v1.PortfolioService.UpdatePortfolioSnapshot:input_type -> portfolio.v1.UpdatePortfolioSnapshotRequest
-	38,  // 97: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:input_type -> portfolio.v1.UpdatePortfolioWalletStateRequest
-	51,  // 98: portfolio.v1.PortfolioService.ListSymbols:input_type -> portfolio.v1.ListSymbolsRequest
-	54,  // 99: portfolio.v1.PortfolioService.CreateStrategy:input_type -> portfolio.v1.CreateStrategyRequest
-	56,  // 100: portfolio.v1.PortfolioService.ListStrategies:input_type -> portfolio.v1.ListStrategiesRequest
-	58,  // 101: portfolio.v1.PortfolioService.GetStrategy:input_type -> portfolio.v1.GetStrategyRequest
-	60,  // 102: portfolio.v1.PortfolioService.ArchiveStrategy:input_type -> portfolio.v1.ArchiveStrategyRequest
-	62,  // 103: portfolio.v1.PortfolioService.MountStrategy:input_type -> portfolio.v1.MountStrategyRequest
-	64,  // 104: portfolio.v1.PortfolioService.UnmountStrategy:input_type -> portfolio.v1.UnmountStrategyRequest
-	66,  // 105: portfolio.v1.PortfolioService.ActivateStrategy:input_type -> portfolio.v1.ActivateStrategyRequest
-	68,  // 106: portfolio.v1.PortfolioService.DeactivateStrategy:input_type -> portfolio.v1.DeactivateStrategyRequest
-	70,  // 107: portfolio.v1.PortfolioService.ListPortfolioStrategies:input_type -> portfolio.v1.ListPortfolioStrategiesRequest
-	73,  // 108: portfolio.v1.PortfolioService.GetActiveStrategy:input_type -> portfolio.v1.GetActiveStrategyRequest
-	76,  // 109: portfolio.v1.PortfolioService.SaveSession:input_type -> portfolio.v1.SaveSessionRequest
-	78,  // 110: portfolio.v1.PortfolioService.UpdateSession:input_type -> portfolio.v1.UpdateSessionRequest
-	80,  // 111: portfolio.v1.PortfolioService.GetSession:input_type -> portfolio.v1.GetSessionRequest
-	82,  // 112: portfolio.v1.PortfolioService.ListSessions:input_type -> portfolio.v1.ListSessionsRequest
-	84,  // 113: portfolio.v1.PortfolioService.ListRunningSessions:input_type -> portfolio.v1.ListRunningSessionsRequest
-	86,  // 114: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:input_type -> portfolio.v1.MarkRuntimeSessionsRecoverableRequest
-	88,  // 115: portfolio.v1.PortfolioService.ListSessionSnapshots:input_type -> portfolio.v1.ListSessionSnapshotsRequest
-	99,  // 116: portfolio.v1.PortfolioService.ListReconciliationRuns:input_type -> portfolio.v1.ListReconciliationRunsRequest
-	101, // 117: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:input_type -> portfolio.v1.GetSessionReconciliationSummaryRequest
-	93,  // 118: portfolio.v1.PortfolioService.SaveStrategyIndicators:input_type -> portfolio.v1.SaveStrategyIndicatorsRequest
-	95,  // 119: portfolio.v1.PortfolioService.ListStrategyIndicators:input_type -> portfolio.v1.ListStrategyIndicatorsRequest
-	97,  // 120: portfolio.v1.PortfolioService.ListStrategyIndicatorChunks:input_type -> portfolio.v1.ListStrategyIndicatorChunksRequest
-	108, // 121: portfolio.v1.PortfolioService.GetNotificationSettings:input_type -> portfolio.v1.GetNotificationSettingsRequest
-	110, // 122: portfolio.v1.PortfolioService.UpdateNotificationPreferences:input_type -> portfolio.v1.UpdateNotificationPreferencesRequest
-	112, // 123: portfolio.v1.PortfolioService.CreateNotificationBindCode:input_type -> portfolio.v1.CreateNotificationBindCodeRequest
-	114, // 124: portfolio.v1.PortfolioService.ConfirmNotificationBinding:input_type -> portfolio.v1.ConfirmNotificationBindingRequest
-	116, // 125: portfolio.v1.PortfolioService.UnbindNotificationChannel:input_type -> portfolio.v1.UnbindNotificationChannelRequest
-	118, // 126: portfolio.v1.PortfolioService.SendTestNotification:input_type -> portfolio.v1.SendTestNotificationRequest
-	4,   // 127: portfolio.v1.PortfolioService.CreateUser:output_type -> portfolio.v1.CreateUserResponse
-	6,   // 128: portfolio.v1.PortfolioService.VerifyUserPassword:output_type -> portfolio.v1.VerifyUserPasswordResponse
-	2,   // 129: portfolio.v1.PortfolioService.GetUser:output_type -> portfolio.v1.GetUserResponse
-	12,  // 130: portfolio.v1.PortfolioService.CreatePortfolio:output_type -> portfolio.v1.CreatePortfolioResponse
-	8,   // 131: portfolio.v1.PortfolioService.ListPortfolios:output_type -> portfolio.v1.ListPortfoliosResponse
-	10,  // 132: portfolio.v1.PortfolioService.GetPortfolio:output_type -> portfolio.v1.GetPortfolioResponse
-	16,  // 133: portfolio.v1.PortfolioService.CreateVenue:output_type -> portfolio.v1.CreateVenueResponse
-	18,  // 134: portfolio.v1.PortfolioService.ListVenues:output_type -> portfolio.v1.ListVenuesResponse
-	20,  // 135: portfolio.v1.PortfolioService.GetVenue:output_type -> portfolio.v1.GetVenueResponse
-	22,  // 136: portfolio.v1.PortfolioService.GetVenueOnlineInfo:output_type -> portfolio.v1.GetVenueOnlineInfoResponse
-	24,  // 137: portfolio.v1.PortfolioService.BindVenue:output_type -> portfolio.v1.BindVenueResponse
-	26,  // 138: portfolio.v1.PortfolioService.ReleaseVenue:output_type -> portfolio.v1.ReleaseVenueResponse
-	28,  // 139: portfolio.v1.PortfolioService.ArchiveVenue:output_type -> portfolio.v1.ArchiveVenueResponse
-	33,  // 140: portfolio.v1.PortfolioService.PreflightStrategySession:output_type -> portfolio.v1.PreflightStrategySessionResponse
-	35,  // 141: portfolio.v1.PortfolioService.GetPortfolioSnapshot:output_type -> portfolio.v1.GetPortfolioSnapshotResponse
-	37,  // 142: portfolio.v1.PortfolioService.UpdatePortfolioSnapshot:output_type -> portfolio.v1.UpdatePortfolioSnapshotResponse
-	39,  // 143: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:output_type -> portfolio.v1.UpdatePortfolioWalletStateResponse
-	52,  // 144: portfolio.v1.PortfolioService.ListSymbols:output_type -> portfolio.v1.ListSymbolsResponse
-	55,  // 145: portfolio.v1.PortfolioService.CreateStrategy:output_type -> portfolio.v1.CreateStrategyResponse
-	57,  // 146: portfolio.v1.PortfolioService.ListStrategies:output_type -> portfolio.v1.ListStrategiesResponse
-	59,  // 147: portfolio.v1.PortfolioService.GetStrategy:output_type -> portfolio.v1.GetStrategyResponse
-	61,  // 148: portfolio.v1.PortfolioService.ArchiveStrategy:output_type -> portfolio.v1.ArchiveStrategyResponse
-	63,  // 149: portfolio.v1.PortfolioService.MountStrategy:output_type -> portfolio.v1.MountStrategyResponse
-	65,  // 150: portfolio.v1.PortfolioService.UnmountStrategy:output_type -> portfolio.v1.UnmountStrategyResponse
-	67,  // 151: portfolio.v1.PortfolioService.ActivateStrategy:output_type -> portfolio.v1.ActivateStrategyResponse
-	69,  // 152: portfolio.v1.PortfolioService.DeactivateStrategy:output_type -> portfolio.v1.DeactivateStrategyResponse
-	72,  // 153: portfolio.v1.PortfolioService.ListPortfolioStrategies:output_type -> portfolio.v1.ListPortfolioStrategiesResponse
-	74,  // 154: portfolio.v1.PortfolioService.GetActiveStrategy:output_type -> portfolio.v1.GetActiveStrategyResponse
-	77,  // 155: portfolio.v1.PortfolioService.SaveSession:output_type -> portfolio.v1.SaveSessionResponse
-	79,  // 156: portfolio.v1.PortfolioService.UpdateSession:output_type -> portfolio.v1.UpdateSessionResponse
-	81,  // 157: portfolio.v1.PortfolioService.GetSession:output_type -> portfolio.v1.GetSessionResponse
-	83,  // 158: portfolio.v1.PortfolioService.ListSessions:output_type -> portfolio.v1.ListSessionsResponse
-	85,  // 159: portfolio.v1.PortfolioService.ListRunningSessions:output_type -> portfolio.v1.ListRunningSessionsResponse
-	87,  // 160: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:output_type -> portfolio.v1.MarkRuntimeSessionsRecoverableResponse
-	89,  // 161: portfolio.v1.PortfolioService.ListSessionSnapshots:output_type -> portfolio.v1.ListSessionSnapshotsResponse
-	100, // 162: portfolio.v1.PortfolioService.ListReconciliationRuns:output_type -> portfolio.v1.ListReconciliationRunsResponse
-	102, // 163: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:output_type -> portfolio.v1.GetSessionReconciliationSummaryResponse
-	94,  // 164: portfolio.v1.PortfolioService.SaveStrategyIndicators:output_type -> portfolio.v1.SaveStrategyIndicatorsResponse
-	96,  // 165: portfolio.v1.PortfolioService.ListStrategyIndicators:output_type -> portfolio.v1.ListStrategyIndicatorsResponse
-	98,  // 166: portfolio.v1.PortfolioService.ListStrategyIndicatorChunks:output_type -> portfolio.v1.ListStrategyIndicatorChunksResponse
-	109, // 167: portfolio.v1.PortfolioService.GetNotificationSettings:output_type -> portfolio.v1.GetNotificationSettingsResponse
-	111, // 168: portfolio.v1.PortfolioService.UpdateNotificationPreferences:output_type -> portfolio.v1.UpdateNotificationPreferencesResponse
-	113, // 169: portfolio.v1.PortfolioService.CreateNotificationBindCode:output_type -> portfolio.v1.CreateNotificationBindCodeResponse
-	115, // 170: portfolio.v1.PortfolioService.ConfirmNotificationBinding:output_type -> portfolio.v1.ConfirmNotificationBindingResponse
-	117, // 171: portfolio.v1.PortfolioService.UnbindNotificationChannel:output_type -> portfolio.v1.UnbindNotificationChannelResponse
-	119, // 172: portfolio.v1.PortfolioService.SendTestNotification:output_type -> portfolio.v1.SendTestNotificationResponse
-	127, // [127:173] is the sub-list for method output_type
-	81,  // [81:127] is the sub-list for method input_type
-	81,  // [81:81] is the sub-list for extension type_name
-	81,  // [81:81] is the sub-list for extension extendee
-	0,   // [0:81] is the sub-list for field type_name
+	52,  // 40: portfolio.v1.VenueSnapshot.spot_symbols:type_name -> portfolio.v1.SpotSymbolMetadata
+	54,  // 41: portfolio.v1.VenueSnapshot.spot_account:type_name -> portfolio.v1.SpotAccountCapability
+	45,  // 42: portfolio.v1.PortfolioWalletState.futures:type_name -> portfolio.v1.FuturesWallet
+	49,  // 43: portfolio.v1.PortfolioWalletState.spot:type_name -> portfolio.v1.SpotWallet
+	125, // 44: portfolio.v1.PortfolioWalletState.updated_at:type_name -> google.protobuf.Timestamp
+	46,  // 45: portfolio.v1.FuturesWallet.positions:type_name -> portfolio.v1.FuturesPosition
+	47,  // 46: portfolio.v1.FuturesWallet.risk_metadata:type_name -> portfolio.v1.FuturesRiskMetadata
+	48,  // 47: portfolio.v1.FuturesRiskMetadata.brackets:type_name -> portfolio.v1.FuturesRiskBracket
+	50,  // 48: portfolio.v1.SpotWallet.assets:type_name -> portfolio.v1.SpotAsset
+	51,  // 49: portfolio.v1.SpotSymbolMetadata.permission_sets:type_name -> portfolio.v1.SpotSymbolPermissionSet
+	53,  // 50: portfolio.v1.SpotSymbolMetadata.filters:type_name -> portfolio.v1.SpotSymbolFilter
+	55,  // 51: portfolio.v1.ListSymbolsResponse.entries:type_name -> portfolio.v1.SymbolCatalogEntry
+	125, // 52: portfolio.v1.StrategyEntry.created_at:type_name -> google.protobuf.Timestamp
+	58,  // 53: portfolio.v1.CreateStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
+	58,  // 54: portfolio.v1.ListStrategiesResponse.strategies:type_name -> portfolio.v1.StrategyEntry
+	58,  // 55: portfolio.v1.GetStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
+	58,  // 56: portfolio.v1.PortfolioStrategyEntry.strategy:type_name -> portfolio.v1.StrategyEntry
+	125, // 57: portfolio.v1.PortfolioStrategyEntry.mounted_at:type_name -> google.protobuf.Timestamp
+	76,  // 58: portfolio.v1.ListPortfolioStrategiesResponse.entries:type_name -> portfolio.v1.PortfolioStrategyEntry
+	125, // 59: portfolio.v1.StrategySessionEntry.started_at:type_name -> google.protobuf.Timestamp
+	125, // 60: portfolio.v1.StrategySessionEntry.completed_at:type_name -> google.protobuf.Timestamp
+	125, // 61: portfolio.v1.StrategySessionEntry.created_at:type_name -> google.protobuf.Timestamp
+	80,  // 62: portfolio.v1.GetSessionResponse.session:type_name -> portfolio.v1.StrategySessionEntry
+	80,  // 63: portfolio.v1.ListSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
+	80,  // 64: portfolio.v1.ListRunningSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
+	95,  // 65: portfolio.v1.ListSessionSnapshotsResponse.items:type_name -> portfolio.v1.SnapshotEntry
+	125, // 66: portfolio.v1.SnapshotEntry.time:type_name -> google.protobuf.Timestamp
+	96,  // 67: portfolio.v1.SaveStrategyIndicatorsRequest.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinition
+	97,  // 68: portfolio.v1.SaveStrategyIndicatorsRequest.chunks:type_name -> portfolio.v1.StrategyIndicatorChunk
+	96,  // 69: portfolio.v1.ListStrategyIndicatorsResponse.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinition
+	97,  // 70: portfolio.v1.ListStrategyIndicatorChunksResponse.chunks:type_name -> portfolio.v1.StrategyIndicatorChunk
+	108, // 71: portfolio.v1.ListReconciliationRunsResponse.items:type_name -> portfolio.v1.ReconciliationRunEntry
+	125, // 72: portfolio.v1.ReconciliationRunEntry.time:type_name -> google.protobuf.Timestamp
+	109, // 73: portfolio.v1.ReconciliationRunEntry.field_diffs:type_name -> portfolio.v1.FieldDiffEntry
+	109, // 74: portfolio.v1.ReconciliationRunEntry.advisory_diffs:type_name -> portfolio.v1.FieldDiffEntry
+	125, // 75: portfolio.v1.NotificationChannel.bound_at:type_name -> google.protobuf.Timestamp
+	125, // 76: portfolio.v1.NotificationChannel.last_delivery_at:type_name -> google.protobuf.Timestamp
+	111, // 77: portfolio.v1.GetNotificationSettingsResponse.preferences:type_name -> portfolio.v1.NotificationPreferences
+	110, // 78: portfolio.v1.GetNotificationSettingsResponse.plan:type_name -> portfolio.v1.NotificationPlan
+	112, // 79: portfolio.v1.GetNotificationSettingsResponse.telegram:type_name -> portfolio.v1.NotificationChannel
+	111, // 80: portfolio.v1.UpdateNotificationPreferencesRequest.preferences:type_name -> portfolio.v1.NotificationPreferences
+	114, // 81: portfolio.v1.UpdateNotificationPreferencesResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	125, // 82: portfolio.v1.CreateNotificationBindCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	114, // 83: portfolio.v1.ConfirmNotificationBindingResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	114, // 84: portfolio.v1.UnbindNotificationChannelResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	114, // 85: portfolio.v1.SendTestNotificationResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	3,   // 86: portfolio.v1.PortfolioService.CreateUser:input_type -> portfolio.v1.CreateUserRequest
+	5,   // 87: portfolio.v1.PortfolioService.VerifyUserPassword:input_type -> portfolio.v1.VerifyUserPasswordRequest
+	1,   // 88: portfolio.v1.PortfolioService.GetUser:input_type -> portfolio.v1.GetUserRequest
+	11,  // 89: portfolio.v1.PortfolioService.CreatePortfolio:input_type -> portfolio.v1.CreatePortfolioRequest
+	7,   // 90: portfolio.v1.PortfolioService.ListPortfolios:input_type -> portfolio.v1.ListPortfoliosRequest
+	9,   // 91: portfolio.v1.PortfolioService.GetPortfolio:input_type -> portfolio.v1.GetPortfolioRequest
+	15,  // 92: portfolio.v1.PortfolioService.CreateVenue:input_type -> portfolio.v1.CreateVenueRequest
+	17,  // 93: portfolio.v1.PortfolioService.ListVenues:input_type -> portfolio.v1.ListVenuesRequest
+	19,  // 94: portfolio.v1.PortfolioService.GetVenue:input_type -> portfolio.v1.GetVenueRequest
+	21,  // 95: portfolio.v1.PortfolioService.GetVenueOnlineInfo:input_type -> portfolio.v1.GetVenueOnlineInfoRequest
+	23,  // 96: portfolio.v1.PortfolioService.BindVenue:input_type -> portfolio.v1.BindVenueRequest
+	25,  // 97: portfolio.v1.PortfolioService.ReleaseVenue:input_type -> portfolio.v1.ReleaseVenueRequest
+	27,  // 98: portfolio.v1.PortfolioService.ArchiveVenue:input_type -> portfolio.v1.ArchiveVenueRequest
+	32,  // 99: portfolio.v1.PortfolioService.PreflightStrategySession:input_type -> portfolio.v1.PreflightStrategySessionRequest
+	34,  // 100: portfolio.v1.PortfolioService.GetPortfolioSnapshot:input_type -> portfolio.v1.GetPortfolioSnapshotRequest
+	36,  // 101: portfolio.v1.PortfolioService.UpdatePortfolioSnapshot:input_type -> portfolio.v1.UpdatePortfolioSnapshotRequest
+	38,  // 102: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:input_type -> portfolio.v1.UpdatePortfolioWalletStateRequest
+	56,  // 103: portfolio.v1.PortfolioService.ListSymbols:input_type -> portfolio.v1.ListSymbolsRequest
+	59,  // 104: portfolio.v1.PortfolioService.CreateStrategy:input_type -> portfolio.v1.CreateStrategyRequest
+	61,  // 105: portfolio.v1.PortfolioService.ListStrategies:input_type -> portfolio.v1.ListStrategiesRequest
+	63,  // 106: portfolio.v1.PortfolioService.GetStrategy:input_type -> portfolio.v1.GetStrategyRequest
+	65,  // 107: portfolio.v1.PortfolioService.ArchiveStrategy:input_type -> portfolio.v1.ArchiveStrategyRequest
+	67,  // 108: portfolio.v1.PortfolioService.MountStrategy:input_type -> portfolio.v1.MountStrategyRequest
+	69,  // 109: portfolio.v1.PortfolioService.UnmountStrategy:input_type -> portfolio.v1.UnmountStrategyRequest
+	71,  // 110: portfolio.v1.PortfolioService.ActivateStrategy:input_type -> portfolio.v1.ActivateStrategyRequest
+	73,  // 111: portfolio.v1.PortfolioService.DeactivateStrategy:input_type -> portfolio.v1.DeactivateStrategyRequest
+	75,  // 112: portfolio.v1.PortfolioService.ListPortfolioStrategies:input_type -> portfolio.v1.ListPortfolioStrategiesRequest
+	78,  // 113: portfolio.v1.PortfolioService.GetActiveStrategy:input_type -> portfolio.v1.GetActiveStrategyRequest
+	81,  // 114: portfolio.v1.PortfolioService.SaveSession:input_type -> portfolio.v1.SaveSessionRequest
+	83,  // 115: portfolio.v1.PortfolioService.UpdateSession:input_type -> portfolio.v1.UpdateSessionRequest
+	85,  // 116: portfolio.v1.PortfolioService.GetSession:input_type -> portfolio.v1.GetSessionRequest
+	87,  // 117: portfolio.v1.PortfolioService.ListSessions:input_type -> portfolio.v1.ListSessionsRequest
+	89,  // 118: portfolio.v1.PortfolioService.ListRunningSessions:input_type -> portfolio.v1.ListRunningSessionsRequest
+	91,  // 119: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:input_type -> portfolio.v1.MarkRuntimeSessionsRecoverableRequest
+	93,  // 120: portfolio.v1.PortfolioService.ListSessionSnapshots:input_type -> portfolio.v1.ListSessionSnapshotsRequest
+	104, // 121: portfolio.v1.PortfolioService.ListReconciliationRuns:input_type -> portfolio.v1.ListReconciliationRunsRequest
+	106, // 122: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:input_type -> portfolio.v1.GetSessionReconciliationSummaryRequest
+	98,  // 123: portfolio.v1.PortfolioService.SaveStrategyIndicators:input_type -> portfolio.v1.SaveStrategyIndicatorsRequest
+	100, // 124: portfolio.v1.PortfolioService.ListStrategyIndicators:input_type -> portfolio.v1.ListStrategyIndicatorsRequest
+	102, // 125: portfolio.v1.PortfolioService.ListStrategyIndicatorChunks:input_type -> portfolio.v1.ListStrategyIndicatorChunksRequest
+	113, // 126: portfolio.v1.PortfolioService.GetNotificationSettings:input_type -> portfolio.v1.GetNotificationSettingsRequest
+	115, // 127: portfolio.v1.PortfolioService.UpdateNotificationPreferences:input_type -> portfolio.v1.UpdateNotificationPreferencesRequest
+	117, // 128: portfolio.v1.PortfolioService.CreateNotificationBindCode:input_type -> portfolio.v1.CreateNotificationBindCodeRequest
+	119, // 129: portfolio.v1.PortfolioService.ConfirmNotificationBinding:input_type -> portfolio.v1.ConfirmNotificationBindingRequest
+	121, // 130: portfolio.v1.PortfolioService.UnbindNotificationChannel:input_type -> portfolio.v1.UnbindNotificationChannelRequest
+	123, // 131: portfolio.v1.PortfolioService.SendTestNotification:input_type -> portfolio.v1.SendTestNotificationRequest
+	4,   // 132: portfolio.v1.PortfolioService.CreateUser:output_type -> portfolio.v1.CreateUserResponse
+	6,   // 133: portfolio.v1.PortfolioService.VerifyUserPassword:output_type -> portfolio.v1.VerifyUserPasswordResponse
+	2,   // 134: portfolio.v1.PortfolioService.GetUser:output_type -> portfolio.v1.GetUserResponse
+	12,  // 135: portfolio.v1.PortfolioService.CreatePortfolio:output_type -> portfolio.v1.CreatePortfolioResponse
+	8,   // 136: portfolio.v1.PortfolioService.ListPortfolios:output_type -> portfolio.v1.ListPortfoliosResponse
+	10,  // 137: portfolio.v1.PortfolioService.GetPortfolio:output_type -> portfolio.v1.GetPortfolioResponse
+	16,  // 138: portfolio.v1.PortfolioService.CreateVenue:output_type -> portfolio.v1.CreateVenueResponse
+	18,  // 139: portfolio.v1.PortfolioService.ListVenues:output_type -> portfolio.v1.ListVenuesResponse
+	20,  // 140: portfolio.v1.PortfolioService.GetVenue:output_type -> portfolio.v1.GetVenueResponse
+	22,  // 141: portfolio.v1.PortfolioService.GetVenueOnlineInfo:output_type -> portfolio.v1.GetVenueOnlineInfoResponse
+	24,  // 142: portfolio.v1.PortfolioService.BindVenue:output_type -> portfolio.v1.BindVenueResponse
+	26,  // 143: portfolio.v1.PortfolioService.ReleaseVenue:output_type -> portfolio.v1.ReleaseVenueResponse
+	28,  // 144: portfolio.v1.PortfolioService.ArchiveVenue:output_type -> portfolio.v1.ArchiveVenueResponse
+	33,  // 145: portfolio.v1.PortfolioService.PreflightStrategySession:output_type -> portfolio.v1.PreflightStrategySessionResponse
+	35,  // 146: portfolio.v1.PortfolioService.GetPortfolioSnapshot:output_type -> portfolio.v1.GetPortfolioSnapshotResponse
+	37,  // 147: portfolio.v1.PortfolioService.UpdatePortfolioSnapshot:output_type -> portfolio.v1.UpdatePortfolioSnapshotResponse
+	39,  // 148: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:output_type -> portfolio.v1.UpdatePortfolioWalletStateResponse
+	57,  // 149: portfolio.v1.PortfolioService.ListSymbols:output_type -> portfolio.v1.ListSymbolsResponse
+	60,  // 150: portfolio.v1.PortfolioService.CreateStrategy:output_type -> portfolio.v1.CreateStrategyResponse
+	62,  // 151: portfolio.v1.PortfolioService.ListStrategies:output_type -> portfolio.v1.ListStrategiesResponse
+	64,  // 152: portfolio.v1.PortfolioService.GetStrategy:output_type -> portfolio.v1.GetStrategyResponse
+	66,  // 153: portfolio.v1.PortfolioService.ArchiveStrategy:output_type -> portfolio.v1.ArchiveStrategyResponse
+	68,  // 154: portfolio.v1.PortfolioService.MountStrategy:output_type -> portfolio.v1.MountStrategyResponse
+	70,  // 155: portfolio.v1.PortfolioService.UnmountStrategy:output_type -> portfolio.v1.UnmountStrategyResponse
+	72,  // 156: portfolio.v1.PortfolioService.ActivateStrategy:output_type -> portfolio.v1.ActivateStrategyResponse
+	74,  // 157: portfolio.v1.PortfolioService.DeactivateStrategy:output_type -> portfolio.v1.DeactivateStrategyResponse
+	77,  // 158: portfolio.v1.PortfolioService.ListPortfolioStrategies:output_type -> portfolio.v1.ListPortfolioStrategiesResponse
+	79,  // 159: portfolio.v1.PortfolioService.GetActiveStrategy:output_type -> portfolio.v1.GetActiveStrategyResponse
+	82,  // 160: portfolio.v1.PortfolioService.SaveSession:output_type -> portfolio.v1.SaveSessionResponse
+	84,  // 161: portfolio.v1.PortfolioService.UpdateSession:output_type -> portfolio.v1.UpdateSessionResponse
+	86,  // 162: portfolio.v1.PortfolioService.GetSession:output_type -> portfolio.v1.GetSessionResponse
+	88,  // 163: portfolio.v1.PortfolioService.ListSessions:output_type -> portfolio.v1.ListSessionsResponse
+	90,  // 164: portfolio.v1.PortfolioService.ListRunningSessions:output_type -> portfolio.v1.ListRunningSessionsResponse
+	92,  // 165: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:output_type -> portfolio.v1.MarkRuntimeSessionsRecoverableResponse
+	94,  // 166: portfolio.v1.PortfolioService.ListSessionSnapshots:output_type -> portfolio.v1.ListSessionSnapshotsResponse
+	105, // 167: portfolio.v1.PortfolioService.ListReconciliationRuns:output_type -> portfolio.v1.ListReconciliationRunsResponse
+	107, // 168: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:output_type -> portfolio.v1.GetSessionReconciliationSummaryResponse
+	99,  // 169: portfolio.v1.PortfolioService.SaveStrategyIndicators:output_type -> portfolio.v1.SaveStrategyIndicatorsResponse
+	101, // 170: portfolio.v1.PortfolioService.ListStrategyIndicators:output_type -> portfolio.v1.ListStrategyIndicatorsResponse
+	103, // 171: portfolio.v1.PortfolioService.ListStrategyIndicatorChunks:output_type -> portfolio.v1.ListStrategyIndicatorChunksResponse
+	114, // 172: portfolio.v1.PortfolioService.GetNotificationSettings:output_type -> portfolio.v1.GetNotificationSettingsResponse
+	116, // 173: portfolio.v1.PortfolioService.UpdateNotificationPreferences:output_type -> portfolio.v1.UpdateNotificationPreferencesResponse
+	118, // 174: portfolio.v1.PortfolioService.CreateNotificationBindCode:output_type -> portfolio.v1.CreateNotificationBindCodeResponse
+	120, // 175: portfolio.v1.PortfolioService.ConfirmNotificationBinding:output_type -> portfolio.v1.ConfirmNotificationBindingResponse
+	122, // 176: portfolio.v1.PortfolioService.UnbindNotificationChannel:output_type -> portfolio.v1.UnbindNotificationChannelResponse
+	124, // 177: portfolio.v1.PortfolioService.SendTestNotification:output_type -> portfolio.v1.SendTestNotificationResponse
+	132, // [132:178] is the sub-list for method output_type
+	86,  // [86:132] is the sub-list for method input_type
+	86,  // [86:86] is the sub-list for extension type_name
+	86,  // [86:86] is the sub-list for extension extendee
+	0,   // [0:86] is the sub-list for field type_name
 }
 
 func init() { file_portfolio_service_proto_init() }
@@ -9640,14 +10366,14 @@ func file_portfolio_service_proto_init() {
 	}
 	file_portfolio_service_proto_msgTypes[46].OneofWrappers = []any{}
 	file_portfolio_service_proto_msgTypes[50].OneofWrappers = []any{}
-	file_portfolio_service_proto_msgTypes[106].OneofWrappers = []any{}
+	file_portfolio_service_proto_msgTypes[111].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_portfolio_service_proto_rawDesc), len(file_portfolio_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   120,
+			NumMessages:   125,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

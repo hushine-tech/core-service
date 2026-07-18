@@ -46,6 +46,8 @@ type PortfolioSnapshot struct {
 	AvailableBalance float64
 	Balances         []BalanceEntry
 	Positions        []PositionEntry
+	SpotSymbols      []SpotSymbolMetadata
+	SpotAccount      *SpotAccountCapability
 	VenueSnapshots   []PortfolioSnapshot
 	OnlineInfo       *domain.OnlinePortfolioInfo
 	UpdatedAt        time.Time
@@ -58,6 +60,47 @@ type BalanceEntry struct {
 	AvailableBalance float64
 	Locked           float64
 	ValueUSDT        float64
+	AvailableDecimal string
+	LockedDecimal    string
+	WalletDecimal    string
+}
+
+type SpotSymbolMetadata struct {
+	Symbol              string
+	Status              string
+	BaseAsset           string
+	QuoteAsset          string
+	BaseAssetPrecision  int32
+	QuoteAssetPrecision int32
+	SpotTradingAllowed  bool
+	PermissionSets      [][]string
+	OrderTypes          []string
+	Filters             []SymbolFilter
+	SnapshotTime        time.Time
+}
+
+type SymbolFilter struct {
+	FilterType                                        string
+	MinPrice, MaxPrice, TickSize                      string
+	MinQty, MaxQty, StepSize                          string
+	MinNotional, MaxNotional                          string
+	MultiplierUp, MultiplierDown                      string
+	BidMultiplierUp, BidMultiplierDown                string
+	AskMultiplierUp, AskMultiplierDown                string
+	ApplyToMarket, ApplyMinToMarket, ApplyMaxToMarket bool
+	AvgPriceMins                                      int32
+	Limit                                             int64
+	MaxPosition                                       string
+	MaxNumOrders, MaxNumAlgoOrders                    int64
+	MaxNumIcebergOrders, MaxNumOrderAmends            int64
+	MaxNumOrderLists                                  int64
+	RawJSON                                           string
+}
+
+type SpotAccountCapability struct {
+	CanTrade    bool
+	AccountType string
+	Permissions []string
 }
 
 type PositionEntry struct {

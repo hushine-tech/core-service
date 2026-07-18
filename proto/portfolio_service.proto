@@ -458,6 +458,8 @@ message VenueSnapshot {
   repeated BalanceEntry balances = 9;
   repeated PositionEntry positions = 10;
   PortfolioWalletState wallet = 11;
+  repeated SpotSymbolMetadata spot_symbols = 12;
+  SpotAccountCapability spot_account = 13;
 }
 
 message BalanceEntry {
@@ -466,6 +468,9 @@ message BalanceEntry {
   double available_balance = 3;
   double locked = 4;
   double value_usdt = 5;
+  string available_decimal = 6;
+  string locked_decimal = 7;
+  string wallet_decimal = 8;
 }
 
 message PositionEntry {
@@ -574,17 +579,83 @@ message FuturesRiskBracket {
 }
 
 message SpotWallet {
-  double free = 1;
-  double locked = 2;
+  double free = 1 [deprecated = true];
+  double locked = 2 [deprecated = true];
   repeated SpotAsset assets = 3;
 }
 
 message SpotAsset {
-  string symbol = 1;
-  double qty = 2;
-  double locked = 3;
+  string symbol = 1 [deprecated = true];
+  double qty = 2 [deprecated = true];
+  double locked = 3 [deprecated = true];
   double avg_entry_price = 4;
   optional double price = 5;
+  string asset = 6;
+  double free = 7;
+  string free_decimal = 8;
+  string locked_decimal = 9;
+}
+
+message SpotSymbolPermissionSet {
+  repeated string alternatives = 1;
+}
+
+message SpotSymbolMetadata {
+  string symbol = 1;
+  string status = 2;
+  string base_asset = 3;
+  string quote_asset = 4;
+  int32 base_asset_precision = 5;
+  int32 quote_asset_precision = 6;
+  bool spot_trading_allowed = 7;
+  repeated SpotSymbolPermissionSet permission_sets = 8;
+  repeated string order_types = 9;
+  repeated SpotSymbolFilter filters = 10;
+  int64 snapshot_time_ms = 11;
+}
+
+message SpotSymbolFilter {
+  string filter_type = 1;
+  string min_price = 2;
+  string max_price = 3;
+  string tick_size = 4;
+  string min_qty = 5;
+  string max_qty = 6;
+  string step_size = 7;
+  string min_notional = 8;
+  string max_notional = 9;
+  bool apply_to_market = 10;
+  bool apply_min_to_market = 11;
+  bool apply_max_to_market = 12;
+  int32 avg_price_mins = 13;
+  int64 limit = 14;
+  string multiplier_up = 15;
+  string multiplier_down = 16;
+  string bid_multiplier_up = 17;
+  string bid_multiplier_down = 18;
+  string ask_multiplier_up = 19;
+  string ask_multiplier_down = 20;
+  string raw_json = 21;
+  string max_position = 22;
+  int64 max_num_orders = 23;
+  int64 max_num_algo_orders = 24;
+  int64 max_num_iceberg_orders = 25;
+  int64 max_num_order_amends = 26;
+  int64 max_num_order_lists = 27;
+}
+
+message SpotAccountCapability {
+  bool can_trade = 1;
+  string account_type = 2;
+  repeated string permissions = 3;
+}
+
+message SymbolCatalogEntry {
+  string symbol = 1;
+  string base_asset = 2;
+  string quote_asset = 3;
+  string status = 4;
+  bool spot_trading_allowed = 5;
 }
 
 message ListSymbolsRequest {
@@ -598,6 +669,7 @@ message ListSymbolsResponse {
   repeated string symbols = 1;
   // True when serving last good cache because refresh failed.
   bool stale = 2;
+  repeated SymbolCatalogEntry entries = 3;
 }
 
 // ── 策略管理消息 ─────────────────────────────────────────────────────────────

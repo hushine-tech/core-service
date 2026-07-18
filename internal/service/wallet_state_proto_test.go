@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 )
 
@@ -95,5 +96,59 @@ func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T
 	}
 	if got := w.GetFutures().GetPositions()[0].GetMarginMode(); got != "cross" {
 		t.Fatalf("position.margin_mode = %q, want cross", got)
+	}
+}
+
+func TestToProtoPortfolioWalletStateWritesCanonicalSpotAssets(t *testing.T) {
+	info := domain.OnlinePortfolioInfo{
+		Environment: domain.EnvironmentBacktest,
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
+			{
+				Asset:         "USDT",
+				Free:          1000,
+				FreeDecimal:   "1000.00000000",
+				LockedDecimal: "0.00000000",
+			},
+			{
+				Asset:         "BTC",
+				Free:          0.25,
+				Locked:        0.01,
+				FreeDecimal:   "0.25000000",
+				LockedDecimal: "0.01000000",
+			},
+		}},
+	}
+
+	spot := toProtoPortfolioWalletState(info).GetSpot()
+	if spot.GetFree() != 0 || spot.GetLocked() != 0 {
+		t.Fatalf("deprecated wallet-level balances must be unset: %+v", spot)
+	}
+	if len(spot.GetAssets()) != 2 {
+		t.Fatalf("assets = %d, want 2", len(spot.GetAssets()))
+	}
+	btc := spot.GetAssets()[1]
+	if btc.GetAsset() != "BTC" || btc.GetFree() != 0.25 || btc.GetFreeDecimal() != "0.25000000" || btc.GetLockedDecimal() != "0.01000000" {
+		t.Fatalf("canonical BTC asset = %+v", btc)
+	}
+	if btc.GetSymbol() != "" || btc.GetQty() != 0 {
+		t.Fatalf("deprecated symbol/qty fields must be unset: %+v", btc)
+	}
+}
+
+func TestFromProtoSpotWalletReadsLegacyAssetCode(t *testing.T) {
+	wallet := fromProtoSpotWallet(&portfoliov1.SpotWallet{
+		Free:   250,
+		Locked: 2,
+		Assets: []*portfoliov1.SpotAsset{{
+			Symbol: "BTC",
+			Qty:    0.01,
+			Locked: 0.001,
+		}},
+	})
+	if len(wallet.Assets) != 2 {
+		t.Fatalf("assets = %+v, want BTC and USDT", wallet.Assets)
+	}
+	if wallet.Assets[0].Asset != "BTC" || wallet.Assets[0].Free != 0.01 || wallet.Assets[1].Asset != "USDT" || wallet.Assets[1].Free != 250 {
+		t.Fatalf("canonical legacy wallet = %+v", wallet)
 	}
 }

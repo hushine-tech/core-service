@@ -234,6 +234,65 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 	}
 }
 
+func TestVenueSnapshotSpotMetadataAndExactBalancesArePreserved(t *testing.T) {
+	got := toProtoVenueSnapshot(adapter.PortfolioSnapshot{
+		VenueID:     88,
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketSpot,
+		Balances: []adapter.BalanceEntry{{
+			Asset:            "BTC",
+			WalletBalance:    0.26,
+			AvailableBalance: 0.25,
+			Locked:           0.01,
+			AvailableDecimal: "0.25000000",
+			LockedDecimal:    "0.01000000",
+			WalletDecimal:    "0.26000000",
+		}},
+		SpotSymbols: []adapter.SpotSymbolMetadata{{
+			Symbol:              "BTCUSDT",
+			Status:              "TRADING",
+			BaseAsset:           "BTC",
+			QuoteAsset:          "USDT",
+			BaseAssetPrecision:  8,
+			QuoteAssetPrecision: 8,
+			SpotTradingAllowed:  true,
+			PermissionSets:      [][]string{{"SPOT", "MARGIN"}},
+			OrderTypes:          []string{"LIMIT", "MARKET"},
+			Filters: []adapter.SymbolFilter{{
+				FilterType: "LOT_SIZE",
+				MinQty:     "0.00001000",
+				StepSize:   "0.00001000",
+			}},
+			SnapshotTime: time.UnixMilli(1784000000000).UTC(),
+		}},
+		SpotAccount: &adapter.SpotAccountCapability{
+			CanTrade:    true,
+			AccountType: "SPOT",
+			Permissions: []string{"SPOT"},
+		},
+		UpdatedAt: time.Unix(100, 0).UTC(),
+	})
+
+	balance := got.GetBalances()[0]
+	if balance.GetAvailableDecimal() != "0.25000000" || balance.GetLockedDecimal() != "0.01000000" || balance.GetWalletDecimal() != "0.26000000" {
+		t.Fatalf("exact balance = %+v", balance)
+	}
+	metadata := got.GetSpotSymbols()[0]
+	if metadata.GetSymbol() != "BTCUSDT" || metadata.GetBaseAsset() != "BTC" || metadata.GetQuoteAsset() != "USDT" || !metadata.GetSpotTradingAllowed() {
+		t.Fatalf("spot metadata = %+v", metadata)
+	}
+	if got.GetSpotAccount().GetAccountType() != "SPOT" || !got.GetSpotAccount().GetCanTrade() {
+		t.Fatalf("spot account capability = %+v", got.GetSpotAccount())
+	}
+	if len(metadata.GetPermissionSets()) != 1 || len(metadata.GetPermissionSets()[0].GetAlternatives()) != 2 {
+		t.Fatalf("permission sets = %+v", metadata.GetPermissionSets())
+	}
+	if metadata.GetFilters()[0].GetStepSize() != "0.00001000" {
+		t.Fatalf("filters = %+v", metadata.GetFilters())
+	}
+}
+
 func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) {
 	portfolioID := int64(15)
 	venueID := int64(88)

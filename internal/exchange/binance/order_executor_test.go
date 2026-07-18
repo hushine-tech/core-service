@@ -137,6 +137,37 @@ func TestBinanceSpotOrderUsesExactDecimalParameters(t *testing.T) {
 	}
 }
 
+func TestBacktestSpotMarketFillPreservesExactLedgerFacts(t *testing.T) {
+	exec := simulatedOrderExecutor{route: adapter.Route{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
+	}}
+	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
+		PortfolioID: 8, VenueID: 10, Exchange: domain.ExchangeBinance,
+		Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
+		Symbol: "BTCUSDT", Side: "SELL", OrderType: "MARKET", ReduceOnly: true,
+		Qty: 0.01, QtyDecimal: "0.01000000",
+		MarkPrice: 50000, MarkPriceDecimal: "50000.00000000",
+		DefaultFeeRate: 0.001, ClientOrderID: "backtest-close",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "FILLED" || result.OrigQtyDecimal != "0.01000000" ||
+		result.ExecutedQtyDecimal != "0.01000000" || result.RemainingQtyDecimal != "0" ||
+		result.AvgPriceDecimal != "50000.00000000" || result.CumulativeQuoteQtyDecimal != "500" {
+		t.Fatalf("result=%+v", result)
+	}
+	if len(result.Fills) != 1 {
+		t.Fatalf("fills=%+v", result.Fills)
+	}
+	fill := result.Fills[0]
+	if fill.ExchangeTradeID == "" || fill.QtyDecimal != "0.01000000" ||
+		fill.FillPriceDecimal != "50000.00000000" || fill.QuoteQtyDecimal != "500" ||
+		fill.FeeDecimal != "0.5" || fill.FeeAsset != "USDT" {
+		t.Fatalf("fill=%+v", fill)
+	}
+}
+
 func TestBinanceSpotMalformedNewResponseRequiresRecovery(t *testing.T) {
 	result := spotOrderResultFromResponse(adapter.OrderRequest{
 		Market: domain.MarketSpot, Symbol: "BTCUSDT", Side: "BUY", QtyDecimal: "1.00000000",

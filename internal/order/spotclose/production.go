@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,6 +119,96 @@ func (r *RegistryMetadataReader) ReadSpotSymbolRulesSnapshot(ctx context.Context
 
 type RegistryAccountReader struct {
 	registry *adapter.Registry
+}
+
+type BacktestWalletReader interface {
+	GetVenueWalletState(context.Context, int64, int64) (domain.OnlinePortfolioInfo, error)
+}
+
+type RoutedAccountReader struct {
+	remote   *RegistryAccountReader
+	backtest BacktestWalletReader
+}
+
+func NewRoutedAccountReader(registry *adapter.Registry, backtest BacktestWalletReader) *RoutedAccountReader {
+	return &RoutedAccountReader{remote: NewRegistryAccountReader(registry), backtest: backtest}
+}
+
+func (r *RoutedAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
+	if req.Environment != domain.EnvironmentBacktest {
+		if r == nil || r.remote == nil {
+			return adapter.PortfolioSnapshot{}, errors.New("Spot account registry is unavailable")
+		}
+		return r.remote.ReadPortfolioSnapshot(ctx, req)
+	}
+	if r == nil || r.backtest == nil {
+		return adapter.PortfolioSnapshot{}, errors.New("persisted Backtest Spot wallet reader is unavailable")
+	}
+	info, err := r.backtest.GetVenueWalletState(ctx, req.VenueID, req.UserID)
+	if err != nil {
+		return adapter.PortfolioSnapshot{}, fmt.Errorf("read persisted Backtest Spot wallet: %w", err)
+	}
+	if info.PortfolioID != 0 && info.PortfolioID != req.PortfolioID ||
+		info.Environment != 0 && info.Environment != domain.EnvironmentBacktest {
+		return adapter.PortfolioSnapshot{}, &CloseError{Code: CodeRouteMismatch, Message: "persisted Backtest Spot wallet route does not match request"}
+	}
+	snapshot := adapter.PortfolioSnapshot{
+		UserID: req.UserID, PortfolioID: req.PortfolioID, VenueID: req.VenueID,
+		Exchange: req.Exchange, Environment: req.Environment, Market: req.Market,
+		TotalValue: info.TotalValue, WalletBalance: info.WalletBalance,
+		AvailableBalance: info.AvailableBalance, UpdatedAt: info.UpdatedAt,
+	}
+	seenAssets := make(map[string]struct{}, len(info.Spot.Assets))
+	for _, asset := range info.Spot.Assets {
+		code := strings.ToUpper(strings.TrimSpace(asset.Asset))
+		if code == "" {
+			code = strings.ToUpper(strings.TrimSpace(asset.Symbol))
+		}
+		if code == "" {
+			return adapter.PortfolioSnapshot{}, errors.New("persisted Backtest Spot wallet contains an empty asset")
+		}
+		if _, duplicate := seenAssets[code]; duplicate {
+			return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet repeats asset %s", code)
+		}
+		seenAssets[code] = struct{}{}
+		freeValue := asset.Free
+		if freeValue == 0 && asset.Qty != 0 {
+			freeValue = asset.Qty
+		}
+		free := strings.TrimSpace(asset.FreeDecimal)
+		if free == "" {
+			free = strconv.FormatFloat(freeValue, 'f', -1, 64)
+		}
+		locked := strings.TrimSpace(asset.LockedDecimal)
+		if locked == "" {
+			locked = strconv.FormatFloat(asset.Locked, 'f', -1, 64)
+		}
+		freeRat, freeErr := parseUnsignedDecimal(free)
+		lockedRat, lockedErr := parseUnsignedDecimal(locked)
+		if freeErr != nil || lockedErr != nil {
+			return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet has invalid %s decimals", code)
+		}
+		walletRat := new(big.Rat).Add(freeRat, lockedRat)
+		walletDecimal, walletErr := finiteDecimalText(walletRat)
+		if walletErr != nil {
+			return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet has invalid %s total: %w", code, walletErr)
+		}
+		freeValue, _ = freeRat.Float64()
+		lockedValue, _ := lockedRat.Float64()
+		walletValue, _ := walletRat.Float64()
+		valueUSDT := 0.0
+		if code == "USDT" {
+			valueUSDT = walletValue
+		} else if asset.Price != nil {
+			valueUSDT = walletValue * *asset.Price
+		}
+		snapshot.Balances = append(snapshot.Balances, adapter.BalanceEntry{
+			Asset: code, WalletBalance: walletValue,
+			AvailableBalance: freeValue, Locked: lockedValue, ValueUSDT: valueUSDT,
+			AvailableDecimal: free, LockedDecimal: locked, WalletDecimal: walletDecimal,
+		})
+	}
+	return snapshot, nil
 }
 
 func NewRegistryAccountReader(registry *adapter.Registry) *RegistryAccountReader {

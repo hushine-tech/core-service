@@ -29,10 +29,15 @@ type spotCloseOrderRepository interface {
 	spotclose.DurableOrderStateReader
 }
 
+type spotClosePortfolioRepository interface {
+	spotclose.DeclarationReader
+	spotclose.BacktestWalletReader
+}
+
 func configureProductionSpotClose(
 	orderService *ordersvc.OrderGRPCService,
 	meta spotclose.RouteMetaGetter,
-	declarations spotclose.DeclarationReader,
+	declarations spotClosePortfolioRepository,
 	policy *capability.Policy,
 	registry *exchangeadapter.Registry,
 	facts spotclose.FactsReader,
@@ -70,7 +75,7 @@ func configureProductionSpotClose(
 	planner := spotclose.NewPlanner(spotclose.Dependencies{
 		Resolver: spotclose.NewProductionResolver(meta, declarations, policy),
 		Metadata: spotclose.NewRegistryMetadataReader(registry),
-		Account:  spotclose.NewRegistryAccountReader(registry),
+		Account:  spotclose.NewRoutedAccountReader(registry, declarations),
 		Facts:    facts, Store: store, Placer: orderService,
 		Waiter:          spotclose.NewRepositoryTerminalWaiter(store, 250*time.Millisecond),
 		AttemptResolver: orderService, Reconciler: reconciler,

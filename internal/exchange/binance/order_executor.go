@@ -65,6 +65,9 @@ func (e simulatedOrderExecutor) PlaceOrder(_ context.Context, req adapter.OrderR
 	if strings.EqualFold(orderType, "LIMIT") {
 		return placeSimulatedLimitOrder(req, orderType)
 	}
+	if market == domain.MarketSpot {
+		return placeSimulatedSpotMarketOrder(req, orderType)
+	}
 
 	price := req.MarkPrice
 	if req.Price != nil {
@@ -111,6 +114,101 @@ func (e simulatedOrderExecutor) PlaceOrder(_ context.Context, req adapter.OrderR
 				TradeTime:       time.Now().UTC(),
 			},
 		},
+	}, nil
+}
+
+func placeSimulatedSpotMarketOrder(req adapter.OrderRequest, orderType string) (adapter.OrderResult, error) {
+	qtySource := spotDecimalSource(req.QtyDecimal, "", math.Abs(req.Qty))
+	qtyDecimal, qty, qtyRat, err := parseExactBinanceDecimal(qtySource, "simulated spot quantity", true)
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
+	priceSource := req.MarkPriceDecimal
+	priceDisplay := req.MarkPrice
+	if req.Price != nil {
+		priceDisplay = *req.Price
+		priceSource = stringPointerValue(req.PriceDecimal)
+	}
+	if priceSource == "" {
+		priceSource = strconv.FormatFloat(priceDisplay, 'f', -1, 64)
+	}
+	_, referencePrice, _, err := parseExactBinanceDecimal(priceSource, "simulated spot price", true)
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
+	side, err := normalizeOrderSide(req.Side)
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
+	slippageFactor := req.SlippageBps / 10000.0
+	fillPrice := referencePrice
+	if side == "BUY" {
+		fillPrice = referencePrice * (1 + slippageFactor)
+	} else {
+		fillPrice = referencePrice * (1 - slippageFactor)
+	}
+	fillPrice = math.Round(fillPrice*1e8) / 1e8
+	fillPriceSource := strconv.FormatFloat(fillPrice, 'f', 8, 64)
+	fillPriceDecimal, fillPriceDisplay, fillPriceRat, err := parseExactBinanceDecimal(fillPriceSource, "simulated spot fill price", true)
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
+	quoteDecimal, quote, err := exactDecimalMultiply(qtyRat, fillPriceRat, "simulated spot quote quantity")
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
+	feeRateSource := strconv.FormatFloat(req.DefaultFeeRate, 'f', -1, 64)
+	_, _, feeRateRat, err := parseExactBinanceDecimal(feeRateSource, "simulated spot fee rate", false)
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
+	quoteRat, ok := new(big.Rat).SetString(quoteDecimal)
+	if !ok {
+		return adapter.OrderResult{}, fmt.Errorf("invalid simulated spot quote quantity")
+	}
+	feeDecimal, fee, err := exactDecimalMultiply(quoteRat, feeRateRat, "simulated spot fee")
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
+	now := time.Now().UTC()
+	exchangeOrderID := fmt.Sprintf("sim-%d", now.UnixNano())
+	tradeID := fmt.Sprintf("sim-trade-%d", now.UnixNano())
+	zero := "0"
+	return adapter.OrderResult{
+		ExchangeOrderID:           exchangeOrderID,
+		ClientOrderID:             strings.TrimSpace(req.ClientOrderID),
+		Symbol:                    strings.ToUpper(strings.TrimSpace(req.Symbol)),
+		Side:                      side,
+		PositionSide:              req.PositionSide,
+		OrderType:                 orderType,
+		TimeInForce:               req.TimeInForce,
+		Status:                    "FILLED",
+		OrigQty:                   qty,
+		OrigQtyDecimal:            qtyDecimal,
+		ExecutedQty:               qty,
+		ExecutedQtyDecimal:        qtyDecimal,
+		RemainingQty:              0,
+		RemainingQtyDecimal:       zero,
+		AvgPrice:                  fillPriceDisplay,
+		AvgPriceDecimal:           fillPriceDecimal,
+		Price:                     referencePrice,
+		PriceDecimal:              stringPointer(priceSource),
+		CumulativeQuoteQtyDecimal: quoteDecimal,
+		Fills: []adapter.FillDelta{{
+			ExchangeTradeID:  tradeID,
+			ExchangeOrderID:  exchangeOrderID,
+			Symbol:           strings.ToUpper(strings.TrimSpace(req.Symbol)),
+			Qty:              qty,
+			QtyDecimal:       qtyDecimal,
+			FillPrice:        fillPriceDisplay,
+			FillPriceDecimal: fillPriceDecimal,
+			Fee:              fee,
+			FeeDecimal:       feeDecimal,
+			QuoteQty:         quote,
+			QuoteQtyDecimal:  quoteDecimal,
+			FeeAsset:         "USDT",
+			TradeTime:        now,
+		}},
 	}, nil
 }
 

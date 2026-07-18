@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
@@ -56,6 +57,51 @@ func TestPlannerPlansAllTargetsThenClosesInDeterministicOrder(t *testing.T) {
 	}
 	if len(store.leases) != 0 {
 		t.Fatalf("successful close did not release leases: %#v", store.leases)
+	}
+}
+
+func TestPlannerRebuildsBacktestFinalSnapshotFromDurableFills(t *testing.T) {
+	deps, placer, _ := validDependencies()
+	deps.Resolver = &fixedResolver{backtest: true}
+	unchanged := spotAccountForEnvironment(domain.EnvironmentBacktest,
+		asset("BTC", "0.01000000", "0"),
+		asset("USDT", "100.00000000", "0"),
+	)
+	deps.Account = &scriptedAccountReader{snapshots: []adapter.PortfolioSnapshot{unchanged, unchanged}}
+	filled := &orderv1.ResolveOrderAttemptResponse{
+		IntentId: "durable-intent", AttemptId: "durable-attempt", AttemptStatus: "ACCEPTED",
+		Order: &orderv1.ExchangeOrderEntry{
+			OrderId: "order-BTCUSDT", ExchangeOrderId: "exchange-BTCUSDT",
+			PortfolioId: 8, VenueId: 10, Environment: int32(domain.EnvironmentBacktest),
+			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+			SessionId: "session-1", Symbol: "BTCUSDT", Side: "SELL", Status: "FILLED",
+			OrigQtyDecimal: "0.01000000", ExecutedQtyDecimal: "0.01000000",
+			RemainingQtyDecimal: "0", CumulativeQuoteQtyDecimal: "500.00000000",
+		},
+		FillDeltas: []*orderv1.OrderFillEntry{{
+			OrderId: "order-BTCUSDT", ExchangeOrderId: "exchange-BTCUSDT", ExchangeTradeId: "trade-BTCUSDT",
+			PortfolioId: 8, VenueId: 10, Environment: int32(domain.EnvironmentBacktest),
+			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+			SessionId: "session-1", Symbol: "BTCUSDT", Side: "SELL",
+			QtyDecimal: "0.01000000", FillPriceDecimal: "50000.00000000",
+			QuoteQtyDecimal: "500.00000000", FeeDecimal: "0.50000000", FeeAsset: "USDT",
+		}},
+	}
+	deps.AttemptResolver = &scriptedAttemptResolver{responses: []*orderv1.ResolveOrderAttemptResponse{filled}}
+
+	result, err := NewPlanner(deps).Close(context.Background(), closeRequest("BTCUSDT"))
+	if err != nil || result.Status != ResultStopped {
+		t.Fatalf("result=%#v err=%v orders=%d", result, err, len(placer.requests))
+	}
+	if len(result.FinalSnapshots) != 1 {
+		t.Fatalf("final snapshots=%d", len(result.FinalSnapshots))
+	}
+	balances := result.FinalSnapshots[0].GetBalances()
+	if got := protoBalance(balances, "BTC"); got.GetAvailableDecimal() != "0" || got.GetLockedDecimal() != "0" {
+		t.Fatalf("BTC balance=%+v", got)
+	}
+	if got := protoBalance(balances, "USDT"); got.GetAvailableDecimal() != "599.5" || got.GetLockedDecimal() != "0" {
+		t.Fatalf("USDT balance=%+v", got)
 	}
 }
 
@@ -401,16 +447,22 @@ func closeRequest(symbols ...string) Request {
 	return Request{UserID: 7, PortfolioID: 8, StrategyID: 9, SessionID: "session-1", OperationID: "stop-1", Targets: targets}
 }
 
-type fixedResolver struct{}
+type fixedResolver struct {
+	backtest bool
+}
 
-func (*fixedResolver) ResolveSpotCloseTarget(_ context.Context, req Request, target Target) (ResolvedTarget, error) {
+func (r *fixedResolver) ResolveSpotCloseTarget(_ context.Context, req Request, target Target) (ResolvedTarget, error) {
 	if req.UserID != 7 || req.PortfolioID != 8 || req.StrategyID != 9 || req.SessionID != "session-1" {
 		return ResolvedTarget{}, errors.New("ownership mismatch")
 	}
 	if target.VenueID != 10 || target.Exchange != domain.ExchangeBinance || target.Market != domain.MarketSpot {
 		return ResolvedTarget{}, errors.New(CodeRouteMismatch)
 	}
-	return ResolvedTarget{Target: target, Environment: domain.EnvironmentDemo, Credential: adapter.ParsedCredential{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo}}, nil
+	environment := domain.EnvironmentDemo
+	if r != nil && r.backtest {
+		environment = domain.EnvironmentBacktest
+	}
+	return ResolvedTarget{Target: target, Environment: environment, Credential: adapter.ParsedCredential{Exchange: domain.ExchangeBinance, Environment: environment}}, nil
 }
 
 type checkingMetadataReader struct {
@@ -605,11 +657,24 @@ func asset(code, free, locked string) adapter.BalanceEntry {
 }
 
 func spotAccount(assets ...adapter.BalanceEntry) adapter.PortfolioSnapshot {
+	return spotAccountForEnvironment(domain.EnvironmentDemo, assets...)
+}
+
+func spotAccountForEnvironment(environment domain.Environment, assets ...adapter.BalanceEntry) adapter.PortfolioSnapshot {
 	return adapter.PortfolioSnapshot{
 		UserID: 7, PortfolioID: 8, VenueID: 10, Exchange: domain.ExchangeBinance,
-		Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+		Environment: environment, Market: domain.MarketSpot,
 		Balances: assets, UpdatedAt: time.Now().UTC(),
 	}
+}
+
+func protoBalance(items []*portfoliov1.BalanceEntry, asset string) *portfoliov1.BalanceEntry {
+	for _, item := range items {
+		if item.GetAsset() == asset {
+			return item
+		}
+	}
+	return &portfoliov1.BalanceEntry{}
 }
 
 func defaultRules() map[string]adapter.SpotSymbolRule {

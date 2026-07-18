@@ -157,7 +157,7 @@ func (p *Planner) Close(ctx context.Context, req Request) (Result, error) {
 		return p.failAfterSend(ctx, req, owner, leases, results, failedCandidate, code, execErr)
 	}
 
-	finalSnapshots, err := p.readFinalSnapshots(ctx, req, state.candidates)
+	finalSnapshots, err := p.readFinalSnapshots(ctx, req, state)
 	if err != nil {
 		return p.failAfterSend(ctx, req, owner, leases, results, firstCandidate(state.candidates), CodeResidualBalance, err)
 	}
@@ -636,8 +636,12 @@ func (p *Planner) executePlan(ctx context.Context, req Request, owner Owner, lea
 	return results, closeCandidate{}, nil
 }
 
-func (p *Planner) readFinalSnapshots(ctx context.Context, req Request, candidates []closeCandidate) ([]*portfoliov1.VenueSnapshot, error) {
-	byRoute := groupCandidates(candidates)
+func (p *Planner) readFinalSnapshots(ctx context.Context, req Request, state planningState) ([]*portfoliov1.VenueSnapshot, error) {
+	byRoute := groupCandidates(state.candidates)
+	plans := make(map[LeaseKey]TargetPlan, len(state.plans))
+	for _, plan := range state.plans {
+		plans[leaseKeyForTargetPlan(plan)] = plan
+	}
 	keys := make([]routeKey, 0, len(byRoute))
 	for key := range byRoute {
 		keys = append(keys, key)
@@ -653,6 +657,12 @@ func (p *Planner) readFinalSnapshots(ctx context.Context, req Request, candidate
 		if err := validateAccountRoute(key, req, snapshot); err != nil {
 			return nil, err
 		}
+		if key.Environment == domain.EnvironmentBacktest {
+			snapshot, err = p.replayBacktestCloseLedger(ctx, req, snapshot, items, plans)
+			if err != nil {
+				return nil, fmt.Errorf("rebuild final Backtest Spot account from durable fills: %w", err)
+			}
+		}
 		for _, candidate := range items {
 			free, locked, err := exactAssetBalance(snapshot, candidate.key.BaseAsset)
 			if err != nil {
@@ -665,6 +675,85 @@ func (p *Planner) readFinalSnapshots(ctx context.Context, req Request, candidate
 		final = append(final, venueSnapshotFromAdapter(snapshot))
 	}
 	return final, nil
+}
+
+func (p *Planner) replayBacktestCloseLedger(
+	ctx context.Context,
+	req Request,
+	snapshot adapter.PortfolioSnapshot,
+	candidates []closeCandidate,
+	plans map[LeaseKey]TargetPlan,
+) (adapter.PortfolioSnapshot, error) {
+	snapshot.Balances = append([]adapter.BalanceEntry(nil), snapshot.Balances...)
+	for _, candidate := range candidates {
+		plan, ok := plans[candidate.key]
+		if !ok {
+			return snapshot, fmt.Errorf("missing durable plan for %s", candidate.resolved.Target.Symbol)
+		}
+		if decimalIsZero(plan.PlannedQtyDecimal) {
+			continue
+		}
+		resolved, err := p.deps.AttemptResolver.ResolveOrderAttempt(ctx, &orderv1.ResolveOrderAttemptRequest{
+			PortfolioId:   req.PortfolioID,
+			IntentId:      plan.IntentID,
+			AttemptId:     plan.AttemptID,
+			ClientOrderId: plan.ClientOrderID,
+		})
+		if err != nil {
+			return snapshot, fmt.Errorf("resolve %s close attempt: %w", candidate.resolved.Target.Symbol, err)
+		}
+		if resolved == nil || resolved.GetOrder() == nil {
+			return snapshot, fmt.Errorf("%s close attempt has no durable order", candidate.resolved.Target.Symbol)
+		}
+		order := resolved.GetOrder()
+		if err := validateBacktestCloseOrder(req, candidate, plan, order); err != nil {
+			return snapshot, err
+		}
+		if err := validateTerminalFill(protoOrderState(order), plan.PlannedQtyDecimal); err != nil {
+			return snapshot, err
+		}
+		if len(resolved.GetFillDeltas()) == 0 {
+			return snapshot, fmt.Errorf("%s close order has no durable fill deltas", candidate.resolved.Target.Symbol)
+		}
+		filledQty := new(big.Rat)
+		filledQuote := new(big.Rat)
+		tradeIDs := make(map[string]struct{}, len(resolved.GetFillDeltas()))
+		for _, fill := range resolved.GetFillDeltas() {
+			qty, quote, fee, feeAsset, tradeID, fillErr := exactBacktestCloseFill(req, candidate, order, fill)
+			if fillErr != nil {
+				return snapshot, fillErr
+			}
+			if _, duplicate := tradeIDs[tradeID]; duplicate {
+				return snapshot, fmt.Errorf("%s close order repeats trade identity %s", candidate.resolved.Target.Symbol, tradeID)
+			}
+			tradeIDs[tradeID] = struct{}{}
+			filledQty.Add(filledQty, qty)
+			filledQuote.Add(filledQuote, quote)
+			if err := adjustSnapshotAvailable(&snapshot, candidate.key.BaseAsset, new(big.Rat).Neg(qty)); err != nil {
+				return snapshot, err
+			}
+			if err := adjustSnapshotAvailable(&snapshot, candidate.rule.QuoteAsset, quote); err != nil {
+				return snapshot, err
+			}
+			if fee.Sign() > 0 {
+				if err := adjustSnapshotAvailable(&snapshot, feeAsset, new(big.Rat).Neg(fee)); err != nil {
+					return snapshot, err
+				}
+			}
+		}
+		planned, _ := parseUnsignedDecimal(plan.PlannedQtyDecimal)
+		if filledQty.Cmp(planned) != 0 {
+			return snapshot, fmt.Errorf("%s durable fill quantity does not equal planned close quantity", candidate.resolved.Target.Symbol)
+		}
+		if cumulative := strings.TrimSpace(order.GetCumulativeQuoteQtyDecimal()); cumulative != "" {
+			expected, parseErr := parseUnsignedDecimal(cumulative)
+			if parseErr != nil || filledQuote.Cmp(expected) != 0 {
+				return snapshot, fmt.Errorf("%s durable fill quote total does not equal order cumulative quote", candidate.resolved.Target.Symbol)
+			}
+		}
+	}
+	snapshot.UpdatedAt = p.deps.Now().UTC()
+	return snapshot, nil
 }
 
 func (p *Planner) failBeforeSend(ctx context.Context, req Request, owner Owner, leases []Lease, plans []TargetPlan, code string, cause error) (Result, error) {

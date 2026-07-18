@@ -57,6 +57,27 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 		SessionID: sessionID, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
 		RepairSource: reconciliation.SpotRepairSourcePeriodic, TriggeredAt: time.Now().UTC(),
 	}
+	pendingReq := req
+	pendingReq.RunID = fmt.Sprintf("repair-pending-%d", seed)
+	pendingReq.RepairSource = reconciliation.SpotRepairSourceStopClose
+	if err := repo.BeginSpotRepair(ctx, pendingReq); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.BeginSpotRepair(ctx, pendingReq); err != nil {
+		t.Fatalf("idempotent pending insert: %v", err)
+	}
+	var pendingCount int
+	if err := repo.db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM reconciliation_runs
+		WHERE run_id=$1 AND repair_status='pending'`, pendingReq.RunID).Scan(&pendingCount); err != nil {
+		t.Fatal(err)
+	}
+	if pendingCount != 1 {
+		t.Fatalf("pending reconciliation rows=%d, want 1", pendingCount)
+	}
+	if found, ok, err := repo.FindSpotRepair(ctx, pendingReq.RunID); err != nil || ok {
+		t.Fatalf("pending row must not masquerade as terminal: found=%+v ok=%t err=%v", found, ok, err)
+	}
 	authoritative := domain.OnlinePortfolioInfo{
 		PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
 		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{

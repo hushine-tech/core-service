@@ -23,6 +23,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/repository"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
+	"github.com/hushine-tech/core-service/internal/order/spotclose"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -40,15 +41,26 @@ type RouterExecutor interface {
 	Resolve(ctx context.Context, req executor.RecoveryRequest, meta portfoliometa.Meta) (executor.OrderResult, error)
 }
 
+type SpotClosePlanner interface {
+	Close(context.Context, spotclose.Request) (spotclose.Result, error)
+}
+
 // OrderGRPCService implements the OrderService gRPC interface.
 type OrderGRPCService struct {
 	orderv1.UnimplementedOrderServiceServer
-	metaGetter MetaGetter
-	routerExec RouterExecutor
-	repo       repository.Repository
-	notifier   ordernotify.Publisher
-	riskGate   orderrisk.Gate
-	spotPolicy *capability.Policy
+	metaGetter         MetaGetter
+	routerExec         RouterExecutor
+	repo               repository.Repository
+	notifier           ordernotify.Publisher
+	riskGate           orderrisk.Gate
+	spotPolicy         *capability.Policy
+	spotClosePlanner   SpotClosePlanner
+	spotAdmissionGuard spotclose.AdmissionGuard
+}
+
+func (s *OrderGRPCService) SetSpotClosePlanner(planner SpotClosePlanner, guard spotclose.AdmissionGuard) {
+	s.spotClosePlanner = planner
+	s.spotAdmissionGuard = guard
 }
 
 const (
@@ -152,7 +164,8 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	if err := validatePositionSide(meta, req.GetPositionSide()); err != nil {
 		return nil, err
 	}
-	if meta.Market == marketSpot {
+	admissionOwner, internalSpotClose := spotclose.AdmissionOwnerFromContext(ctx)
+	if meta.Market == marketSpot && !internalSpotClose {
 		decision := s.spotPolicy.Check(domain.Environment(meta.Environment), capability.SpotActionOrder, strings.TrimSpace(req.GetSessionId()) != "")
 		if !decision.Effective {
 			return rejectSpotOrder(ctx, req, meta, orderErrorSpec{
@@ -162,6 +175,45 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	}
 	if err := s.metaGetter.ValidateActiveSession(ctx, meta, req.GetStrategyId(), req.GetSessionId()); err != nil {
 		return nil, err
+	}
+	if meta.Market == marketSpot {
+		if internalSpotClose {
+			if strings.TrimSpace(req.GetSessionId()) == "" || admissionOwner.Owner.SessionID != strings.TrimSpace(req.GetSessionId()) ||
+				admissionOwner.Owner.OperationID == "" || admissionOwner.IntentID != strings.TrimSpace(req.GetIntentId()) ||
+				admissionOwner.ClientOrderID == "" || admissionOwner.Generation <= 0 {
+				return nil, status.Error(codes.PermissionDenied, "invalid internal Spot close admission owner")
+			}
+			if s.spotAdmissionGuard == nil {
+				return nil, status.Error(codes.FailedPrecondition, "Spot close admission guard is not configured")
+			}
+			decision := s.spotPolicy.Check(domain.Environment(meta.Environment), capability.SpotActionClose, true)
+			if !decision.Effective {
+				return rejectSpotOrder(ctx, req, meta, orderErrorSpec{
+					code: decision.Code, message: "spot order capability is not enabled", source: "preflight",
+				}), nil
+			}
+		}
+		if s.spotAdmissionGuard != nil {
+			var owner *spotclose.AdmissionOwner
+			if internalSpotClose {
+				owner = &admissionOwner
+			}
+			if err := s.spotAdmissionGuard.ReviewSpotOrderAdmission(ctx, spotclose.AdmissionRequest{
+				VenueID: meta.VenueID, Exchange: domain.Exchange(meta.Exchange), Market: domain.Market(meta.Market),
+				Symbol: req.GetSymbol(), Owner: owner,
+			}); err != nil {
+				code := "SPOT_CLOSE_ADMISSION_UNAVAILABLE"
+				retryable := true
+				if errors.Is(err, spotclose.ErrLeaseConflict) {
+					code = spotclose.CodeLeaseConflict
+					retryable = false
+				}
+				return rejectSpotOrder(ctx, req, meta, orderErrorSpec{
+					code: code, message: "Spot asset is fenced by an active close operation",
+					source: "admission", retryable: retryable,
+				}), nil
+			}
+		}
 	}
 	orderTypeCode, orderTypeText, timeInForce, err := normalizeOrderContract(req)
 	if err != nil {
@@ -208,6 +260,9 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	}
 	attemptID := uuid.New().String()
 	clientOrderID := buildClientOrderID(intentID, attemptID)
+	if internalSpotClose {
+		clientOrderID = admissionOwner.ClientOrderID
+	}
 	market := meta.Market
 
 	intent := repository.OrderIntent{

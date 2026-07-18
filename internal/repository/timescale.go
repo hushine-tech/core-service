@@ -82,6 +82,45 @@ func (r *TimescaleRepository) LoadSpotRiskFact(ctx context.Context, snapshotID s
 	return record, nil
 }
 
+func (r *TimescaleRepository) LoadSpotRiskFactForSessionRoute(
+	ctx context.Context,
+	sessionID string,
+	userID, portfolioID, venueID int64,
+	exchange, market int32,
+	symbol string,
+) (orderrisk.StoredSpotRiskFact, error) {
+	var record orderrisk.StoredSpotRiskFact
+	var storedExchange, environment, storedMarket int16
+	var factsJSON []byte
+	err := r.db.QueryRowContext(ctx, `
+		SELECT snapshot_id, session_id, portfolio_id, venue_id, user_id,
+		       exchange, environment, market, symbol, captured_at, facts_json
+		FROM spot_session_risk_facts
+		WHERE session_id=$1 AND user_id=$2 AND portfolio_id=$3 AND venue_id=$4
+		  AND exchange=$5 AND market=$6 AND UPPER(symbol)=UPPER($7)
+		ORDER BY captured_at DESC
+		LIMIT 1`,
+		strings.TrimSpace(sessionID), userID, portfolioID, venueID,
+		exchange, market, strings.TrimSpace(symbol),
+	).Scan(
+		&record.SnapshotID, &record.SessionID, &record.PortfolioID, &record.VenueID, &record.UserID,
+		&storedExchange, &environment, &storedMarket, &record.Symbol, &record.CapturedAt, &factsJSON,
+	)
+	if err == sql.ErrNoRows {
+		return orderrisk.StoredSpotRiskFact{}, orderrisk.ErrSpotRiskFactNotFound
+	}
+	if err != nil {
+		return orderrisk.StoredSpotRiskFact{}, fmt.Errorf("load Session Spot risk facts: %w", err)
+	}
+	record.Exchange = int32(storedExchange)
+	record.Environment = int32(environment)
+	record.Market = int32(storedMarket)
+	if err := json.Unmarshal(factsJSON, &record.Facts); err != nil {
+		return orderrisk.StoredSpotRiskFact{}, fmt.Errorf("decode Session Spot risk facts: %w", err)
+	}
+	return record, nil
+}
+
 // NewTimescaleRepository opens a connection to TimescaleDB, runs migrations, and returns the repo.
 func NewTimescaleRepository(dsn string, logger elog.Logger) (*TimescaleRepository, error) {
 	db, err := sql.Open("postgres", dsn)
@@ -2081,6 +2120,65 @@ func (r *TimescaleRepository) FindSpotRepair(ctx context.Context, runID string) 
 		WHERE run_id = $1 AND repair_status IN ('succeeded', 'failed')
 		ORDER BY time DESC
 		LIMIT 1`, strings.TrimSpace(runID)))
+}
+
+// BeginSpotRepair persists the synchronous durability tombstone required by a
+// Spot stop-and-close failure before the RPC is allowed to return. It is
+// idempotent only for the same run and ownership facts.
+func (r *TimescaleRepository) BeginSpotRepair(ctx context.Context, req reconciliation.SpotRepairRequest) error {
+	if r == nil || r.db == nil {
+		return errors.New("Spot repair repository is unavailable")
+	}
+	if strings.TrimSpace(req.RunID) == "" || req.PortfolioID <= 0 || req.VenueID <= 0 || req.UserID <= 0 ||
+		req.Exchange != domain.ExchangeBinance || req.Market != domain.MarketSpot ||
+		(req.Environment != domain.EnvironmentDemo && req.Environment != domain.EnvironmentLive) ||
+		req.RepairSource != reconciliation.SpotRepairSourceStopClose {
+		return errors.New("invalid pending Spot close repair request")
+	}
+	runTime := req.TriggeredAt
+	if runTime.IsZero() {
+		runTime = time.Now().UTC()
+	}
+	venueFacts, err := json.Marshal([]map[string]any{{
+		"venue_id": req.VenueID, "exchange": req.Exchange,
+		"environment": req.Environment, "market": req.Market,
+	}})
+	if err != nil {
+		return fmt.Errorf("encode pending Spot repair route: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, `
+		INSERT INTO reconciliation_runs (
+			time, run_id, portfolio_id, user_id, session_id, strategy_id, environment,
+			snapshot_reason, run_type, hard_pass, soft_pass, portfolio_diff_json,
+			venue_diffs_json, repair_source, repair_status, repaired_identities_json
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,false,'{}'::jsonb,$10::jsonb,$11,'pending','[]'::jsonb)
+		ON CONFLICT DO NOTHING`,
+		runTime.UTC(), strings.TrimSpace(req.RunID), req.PortfolioID, req.UserID,
+		strings.TrimSpace(req.SessionID), nullableRepairStrategyID(req.StrategyID), int16(req.Environment),
+		int16(domain.SnapshotReasonRestartRecovery), string(domain.ReconciliationRunEvent),
+		string(venueFacts), string(req.RepairSource),
+	); err != nil {
+		return fmt.Errorf("insert pending Spot repair: %w", err)
+	}
+	var portfolioID, userID int64
+	var sessionID, source, status string
+	var strategyID sql.NullInt64
+	var environment int16
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT portfolio_id, user_id, session_id, strategy_id, environment, repair_source, repair_status
+		FROM reconciliation_runs
+		WHERE run_id=$1 AND repair_status='pending'
+		ORDER BY time DESC LIMIT 1`, strings.TrimSpace(req.RunID)).Scan(
+		&portfolioID, &userID, &sessionID, &strategyID, &environment, &source, &status,
+	); err != nil {
+		return fmt.Errorf("verify pending Spot repair: %w", err)
+	}
+	if portfolioID != req.PortfolioID || userID != req.UserID || sessionID != strings.TrimSpace(req.SessionID) ||
+		domain.Environment(environment) != req.Environment || source != string(req.RepairSource) || status != "pending" ||
+		(strategyID.Valid != (req.StrategyID > 0)) || (strategyID.Valid && strategyID.Int64 != req.StrategyID) {
+		return errors.New("pending Spot repair run_id conflicts with existing ownership facts")
+	}
+	return nil
 }
 
 func (r *TimescaleRepository) ReadSpotRepairLocalState(ctx context.Context, req reconciliation.SpotRepairRequest) (domain.OnlinePortfolioInfo, error) {

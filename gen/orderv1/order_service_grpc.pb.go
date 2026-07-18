@@ -26,6 +26,7 @@ const (
 	OrderService_QueryOrderFills_FullMethodName          = "/order.v1.OrderService/QueryOrderFills"
 	OrderService_ResolveOrderAttempt_FullMethodName      = "/order.v1.OrderService/ResolveOrderAttempt"
 	OrderService_ListOrderLifecycleEvents_FullMethodName = "/order.v1.OrderService/ListOrderLifecycleEvents"
+	OrderService_CloseSpotTargets_FullMethodName         = "/order.v1.OrderService/CloseSpotTargets"
 )
 
 // OrderServiceClient is the client API for OrderService service.
@@ -48,6 +49,9 @@ type OrderServiceClient interface {
 	ResolveOrderAttempt(ctx context.Context, in *ResolveOrderAttemptRequest, opts ...grpc.CallOption) (*ResolveOrderAttemptResponse, error)
 	// Cursor-readable normalized order lifecycle events.
 	ListOrderLifecycleEvents(ctx context.Context, in *ListOrderLifecycleEventsRequest, opts ...grpc.CallOption) (*ListOrderLifecycleEventsResponse, error)
+	// Atomically plans and closes the complete free balance of declared Binance
+	// Spot USDT targets for one active strategy Session.
+	CloseSpotTargets(ctx context.Context, in *CloseSpotTargetsRequest, opts ...grpc.CallOption) (*CloseSpotTargetsResponse, error)
 }
 
 type orderServiceClient struct {
@@ -128,6 +132,16 @@ func (c *orderServiceClient) ListOrderLifecycleEvents(ctx context.Context, in *L
 	return out, nil
 }
 
+func (c *orderServiceClient) CloseSpotTargets(ctx context.Context, in *CloseSpotTargetsRequest, opts ...grpc.CallOption) (*CloseSpotTargetsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CloseSpotTargetsResponse)
+	err := c.cc.Invoke(ctx, OrderService_CloseSpotTargets_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // OrderServiceServer is the server API for OrderService service.
 // All implementations must embed UnimplementedOrderServiceServer
 // for forward compatibility.
@@ -148,6 +162,9 @@ type OrderServiceServer interface {
 	ResolveOrderAttempt(context.Context, *ResolveOrderAttemptRequest) (*ResolveOrderAttemptResponse, error)
 	// Cursor-readable normalized order lifecycle events.
 	ListOrderLifecycleEvents(context.Context, *ListOrderLifecycleEventsRequest) (*ListOrderLifecycleEventsResponse, error)
+	// Atomically plans and closes the complete free balance of declared Binance
+	// Spot USDT targets for one active strategy Session.
+	CloseSpotTargets(context.Context, *CloseSpotTargetsRequest) (*CloseSpotTargetsResponse, error)
 	mustEmbedUnimplementedOrderServiceServer()
 }
 
@@ -178,6 +195,9 @@ func (UnimplementedOrderServiceServer) ResolveOrderAttempt(context.Context, *Res
 }
 func (UnimplementedOrderServiceServer) ListOrderLifecycleEvents(context.Context, *ListOrderLifecycleEventsRequest) (*ListOrderLifecycleEventsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListOrderLifecycleEvents not implemented")
+}
+func (UnimplementedOrderServiceServer) CloseSpotTargets(context.Context, *CloseSpotTargetsRequest) (*CloseSpotTargetsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CloseSpotTargets not implemented")
 }
 func (UnimplementedOrderServiceServer) mustEmbedUnimplementedOrderServiceServer() {}
 func (UnimplementedOrderServiceServer) testEmbeddedByValue()                      {}
@@ -326,6 +346,24 @@ func _OrderService_ListOrderLifecycleEvents_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _OrderService_CloseSpotTargets_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CloseSpotTargetsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(OrderServiceServer).CloseSpotTargets(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: OrderService_CloseSpotTargets_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(OrderServiceServer).CloseSpotTargets(ctx, req.(*CloseSpotTargetsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // OrderService_ServiceDesc is the grpc.ServiceDesc for OrderService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -360,6 +398,10 @@ var OrderService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListOrderLifecycleEvents",
 			Handler:    _OrderService_ListOrderLifecycleEvents_Handler,
+		},
+		{
+			MethodName: "CloseSpotTargets",
+			Handler:    _OrderService_CloseSpotTargets_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

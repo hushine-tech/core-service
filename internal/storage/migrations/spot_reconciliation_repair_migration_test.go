@@ -41,6 +41,28 @@ func TestSpotReconciliationRepairMigrationContract(t *testing.T) {
 	}
 }
 
+func TestSpotClosePendingReconciliationMigrationContract(t *testing.T) {
+	raw, err := os.ReadFile("0004_spot_close_reconciliation_pending.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlText := strings.ToLower(string(raw))
+	for _, required := range []string{
+		"repair_status in ('compare_only', 'pending', 'succeeded', 'failed')",
+		"idx_reconciliation_runs_pending_run_id",
+		"where repair_status = 'pending'",
+	} {
+		if !strings.Contains(sqlText, required) {
+			t.Fatalf("0004 missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"drop table", "drop column", "alter column run_id"} {
+		if strings.Contains(sqlText, forbidden) {
+			t.Fatalf("0004 contains destructive operation %q", forbidden)
+		}
+	}
+}
+
 func TestSpotReconciliationRepairMigrationFreshBootstrap(t *testing.T) {
 	db := newMigrationTestDatabase(t)
 	applyMigrationFiles(t, db,
@@ -48,6 +70,7 @@ func TestSpotReconciliationRepairMigrationFreshBootstrap(t *testing.T) {
 		"0001_current_schema_baseline.sql",
 		"0002_spot_risk_facts.sql",
 		"0003_spot_reconciliation_repair.sql",
+		"0004_spot_close_reconciliation_pending.sql",
 	)
 	assertSpotRepairColumns(t, db)
 }
@@ -62,7 +85,7 @@ func TestSpotReconciliationRepairMigrationPopulatedUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed historical reconciliation run: %v", err)
 	}
-	applyMigrationFiles(t, db, "0003_spot_reconciliation_repair.sql")
+	applyMigrationFiles(t, db, "0003_spot_reconciliation_repair.sql", "0004_spot_close_reconciliation_pending.sql")
 	assertSpotRepairColumns(t, db)
 	var source, status, identities string
 	if err := db.QueryRow(`SELECT repair_source, repair_status, repaired_identities_json::text FROM reconciliation_runs WHERE run_id='historical-run'`).Scan(&source, &status, &identities); err != nil {

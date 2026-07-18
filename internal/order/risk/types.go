@@ -105,6 +105,7 @@ type SpotOpenOrder struct {
 type SpotRiskFacts struct {
 	SnapshotID            string
 	CapturedAt            time.Time
+	OrderTarget           bool `json:"order_target,omitempty"`
 	Metadata              adapter.SpotSymbolRule
 	ExchangeFilters       []adapter.SymbolFilter
 	SymbolFilters         []adapter.SymbolFilter

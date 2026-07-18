@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestCurrentOrderMigrationSetIncludesSpotRouteIdentity(t *testing.T) {
+func TestCurrentOrderMigrationSetIncludesSpotCloseOperations(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -22,9 +22,35 @@ func TestCurrentOrderMigrationSetIncludesSpotRouteIdentity(t *testing.T) {
 		}
 	}
 	sort.Strings(got)
-	want := []string{"0000_create_schema_migrations.sql", "0001_current_schema_baseline.sql", "0002_spot_order_route_identity.sql"}
+	want := []string{
+		"0000_create_schema_migrations.sql",
+		"0001_current_schema_baseline.sql",
+		"0002_spot_order_route_identity.sql",
+		"0003_spot_close_operations.sql",
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("order migration set = %v, want %v", got, want)
+	}
+}
+
+func TestSpotCloseOperationsMigrationContract(t *testing.T) {
+	body, err := os.ReadFile("0003_spot_close_operations.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ToLower(string(body))
+	for _, required := range []string{
+		"create table if not exists spot_close_operations",
+		"primary key (session_id, operation_id)",
+		"create table if not exists spot_close_targets",
+		"planned_qty numeric(38,18)",
+		"create table if not exists spot_order_admission_leases",
+		"primary key (venue_id, exchange, market, base_asset)",
+		"foreign key (owner_session_id, owner_operation_id)",
+	} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("0003 missing %q", required)
+		}
 	}
 }
 

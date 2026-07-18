@@ -190,7 +190,7 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 			}
 			snapshotID := spotRiskSnapshotID(sessionID, meta, required.Symbol)
 			facts := orderrisk.SpotRiskFacts{
-				SnapshotID: snapshotID, CapturedAt: capturedAt, Metadata: rule,
+				SnapshotID: snapshotID, CapturedAt: capturedAt, OrderTarget: required.OrderTarget, Metadata: rule,
 				ExchangeFilters: append([]adapter.SymbolFilter(nil), snapshot.AccountFilters.ExchangeFilters...),
 				SymbolFilters:   append([]adapter.SymbolFilter(nil), snapshot.AccountFilters.SymbolFilters...),
 				AssetFilters:    append([]adapter.AssetFilter(nil), snapshot.AccountFilters.AssetFilters...),

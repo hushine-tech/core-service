@@ -68,6 +68,33 @@ func TestSpotRiskFactSnapshotDescriptorFieldNumbers(t *testing.T) {
 	})
 }
 
+func TestCloseSpotTargetsDescriptorFieldNumbers(t *testing.T) {
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("SpotCloseTarget"), map[string]protoreflect.FieldNumber{
+		"venue_id": 1, "exchange": 2, "market": 3, "symbol": 4,
+	})
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("CloseSpotTargetsRequest"), map[string]protoreflect.FieldNumber{
+		"portfolio_id": 1, "strategy_id": 2, "session_id": 3, "targets": 4,
+		"operation_id": 5, "user_id": 100,
+	})
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("SpotCloseTargetResult"), map[string]protoreflect.FieldNumber{
+		"target": 1, "base_asset": 2, "planned_qty_decimal": 3, "order_id": 4,
+		"status": 5, "code": 6, "message": 7,
+	})
+	response := orderv1.File_order_service_proto.Messages().ByName("CloseSpotTargetsResponse")
+	assertMessageFieldNumbers(t, response, map[string]protoreflect.FieldNumber{
+		"status": 1, "code": 2, "results": 3, "final_snapshots": 4,
+		"reconciliation_run_id": 5, "reconciliation_required": 6, "operation_id": 7,
+	})
+	finalSnapshots := response.Fields().ByName("final_snapshots")
+	if finalSnapshots == nil || finalSnapshots.Message() == nil || finalSnapshots.Message().FullName() != "portfolio.v1.VenueSnapshot" {
+		t.Fatalf("CloseSpotTargetsResponse.final_snapshots=%v, want portfolio.v1.VenueSnapshot", finalSnapshots)
+	}
+	service := orderv1.File_order_service_proto.Services().ByName("OrderService")
+	if service == nil || service.Methods().ByName("CloseSpotTargets") == nil {
+		t.Fatal("OrderService.CloseSpotTargets descriptor is missing")
+	}
+}
+
 func assertMessageFieldNumbers(t *testing.T, message protoreflect.MessageDescriptor, want map[string]protoreflect.FieldNumber) {
 	t.Helper()
 	if message == nil {

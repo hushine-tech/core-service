@@ -7,6 +7,7 @@
 package orderv1
 
 import (
+	portfoliov1 "github.com/hushine-tech/core-service/gen/portfoliov1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -21,6 +22,342 @@ const (
 	// Verify that runtime/protoimpl is sufficiently up-to-date.
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
+
+type SpotCloseTarget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	VenueId       int64                  `protobuf:"varint,1,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	Exchange      int32                  `protobuf:"varint,2,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	Market        int32                  `protobuf:"varint,3,opt,name=market,proto3" json:"market,omitempty"`
+	Symbol        string                 `protobuf:"bytes,4,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpotCloseTarget) Reset() {
+	*x = SpotCloseTarget{}
+	mi := &file_order_service_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpotCloseTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpotCloseTarget) ProtoMessage() {}
+
+func (x *SpotCloseTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_order_service_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpotCloseTarget.ProtoReflect.Descriptor instead.
+func (*SpotCloseTarget) Descriptor() ([]byte, []int) {
+	return file_order_service_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *SpotCloseTarget) GetVenueId() int64 {
+	if x != nil {
+		return x.VenueId
+	}
+	return 0
+}
+
+func (x *SpotCloseTarget) GetExchange() int32 {
+	if x != nil {
+		return x.Exchange
+	}
+	return 0
+}
+
+func (x *SpotCloseTarget) GetMarket() int32 {
+	if x != nil {
+		return x.Market
+	}
+	return 0
+}
+
+func (x *SpotCloseTarget) GetSymbol() string {
+	if x != nil {
+		return x.Symbol
+	}
+	return ""
+}
+
+type CloseSpotTargetsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	PortfolioId   int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
+	StrategyId    int64                  `protobuf:"varint,2,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Targets       []*SpotCloseTarget     `protobuf:"bytes,4,rep,name=targets,proto3" json:"targets,omitempty"`
+	OperationId   string                 `protobuf:"bytes,5,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	UserId        int64                  `protobuf:"varint,100,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CloseSpotTargetsRequest) Reset() {
+	*x = CloseSpotTargetsRequest{}
+	mi := &file_order_service_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloseSpotTargetsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloseSpotTargetsRequest) ProtoMessage() {}
+
+func (x *CloseSpotTargetsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_order_service_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloseSpotTargetsRequest.ProtoReflect.Descriptor instead.
+func (*CloseSpotTargetsRequest) Descriptor() ([]byte, []int) {
+	return file_order_service_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *CloseSpotTargetsRequest) GetPortfolioId() int64 {
+	if x != nil {
+		return x.PortfolioId
+	}
+	return 0
+}
+
+func (x *CloseSpotTargetsRequest) GetStrategyId() int64 {
+	if x != nil {
+		return x.StrategyId
+	}
+	return 0
+}
+
+func (x *CloseSpotTargetsRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *CloseSpotTargetsRequest) GetTargets() []*SpotCloseTarget {
+	if x != nil {
+		return x.Targets
+	}
+	return nil
+}
+
+func (x *CloseSpotTargetsRequest) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *CloseSpotTargetsRequest) GetUserId() int64 {
+	if x != nil {
+		return x.UserId
+	}
+	return 0
+}
+
+type SpotCloseTargetResult struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Target            *SpotCloseTarget       `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	BaseAsset         string                 `protobuf:"bytes,2,opt,name=base_asset,json=baseAsset,proto3" json:"base_asset,omitempty"`
+	PlannedQtyDecimal string                 `protobuf:"bytes,3,opt,name=planned_qty_decimal,json=plannedQtyDecimal,proto3" json:"planned_qty_decimal,omitempty"`
+	OrderId           string                 `protobuf:"bytes,4,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	Status            string                 `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
+	Code              string                 `protobuf:"bytes,6,opt,name=code,proto3" json:"code,omitempty"`
+	Message           string                 `protobuf:"bytes,7,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *SpotCloseTargetResult) Reset() {
+	*x = SpotCloseTargetResult{}
+	mi := &file_order_service_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpotCloseTargetResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpotCloseTargetResult) ProtoMessage() {}
+
+func (x *SpotCloseTargetResult) ProtoReflect() protoreflect.Message {
+	mi := &file_order_service_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpotCloseTargetResult.ProtoReflect.Descriptor instead.
+func (*SpotCloseTargetResult) Descriptor() ([]byte, []int) {
+	return file_order_service_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SpotCloseTargetResult) GetTarget() *SpotCloseTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *SpotCloseTargetResult) GetBaseAsset() string {
+	if x != nil {
+		return x.BaseAsset
+	}
+	return ""
+}
+
+func (x *SpotCloseTargetResult) GetPlannedQtyDecimal() string {
+	if x != nil {
+		return x.PlannedQtyDecimal
+	}
+	return ""
+}
+
+func (x *SpotCloseTargetResult) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *SpotCloseTargetResult) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *SpotCloseTargetResult) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *SpotCloseTargetResult) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+type CloseSpotTargetsResponse struct {
+	state                  protoimpl.MessageState       `protogen:"open.v1"`
+	Status                 string                       `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	Code                   string                       `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Results                []*SpotCloseTargetResult     `protobuf:"bytes,3,rep,name=results,proto3" json:"results,omitempty"`
+	FinalSnapshots         []*portfoliov1.VenueSnapshot `protobuf:"bytes,4,rep,name=final_snapshots,json=finalSnapshots,proto3" json:"final_snapshots,omitempty"`
+	ReconciliationRunId    string                       `protobuf:"bytes,5,opt,name=reconciliation_run_id,json=reconciliationRunId,proto3" json:"reconciliation_run_id,omitempty"`
+	ReconciliationRequired bool                         `protobuf:"varint,6,opt,name=reconciliation_required,json=reconciliationRequired,proto3" json:"reconciliation_required,omitempty"`
+	OperationId            string                       `protobuf:"bytes,7,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *CloseSpotTargetsResponse) Reset() {
+	*x = CloseSpotTargetsResponse{}
+	mi := &file_order_service_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloseSpotTargetsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloseSpotTargetsResponse) ProtoMessage() {}
+
+func (x *CloseSpotTargetsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_order_service_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloseSpotTargetsResponse.ProtoReflect.Descriptor instead.
+func (*CloseSpotTargetsResponse) Descriptor() ([]byte, []int) {
+	return file_order_service_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *CloseSpotTargetsResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *CloseSpotTargetsResponse) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *CloseSpotTargetsResponse) GetResults() []*SpotCloseTargetResult {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
+func (x *CloseSpotTargetsResponse) GetFinalSnapshots() []*portfoliov1.VenueSnapshot {
+	if x != nil {
+		return x.FinalSnapshots
+	}
+	return nil
+}
+
+func (x *CloseSpotTargetsResponse) GetReconciliationRunId() string {
+	if x != nil {
+		return x.ReconciliationRunId
+	}
+	return ""
+}
+
+func (x *CloseSpotTargetsResponse) GetReconciliationRequired() bool {
+	if x != nil {
+		return x.ReconciliationRequired
+	}
+	return false
+}
+
+func (x *CloseSpotTargetsResponse) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
 
 type PlaceOrderRequest struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -52,7 +389,7 @@ type PlaceOrderRequest struct {
 
 func (x *PlaceOrderRequest) Reset() {
 	*x = PlaceOrderRequest{}
-	mi := &file_order_service_proto_msgTypes[0]
+	mi := &file_order_service_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -64,7 +401,7 @@ func (x *PlaceOrderRequest) String() string {
 func (*PlaceOrderRequest) ProtoMessage() {}
 
 func (x *PlaceOrderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[0]
+	mi := &file_order_service_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77,7 +414,7 @@ func (x *PlaceOrderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceOrderRequest.ProtoReflect.Descriptor instead.
 func (*PlaceOrderRequest) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{0}
+	return file_order_service_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *PlaceOrderRequest) GetPortfolioId() int64 {
@@ -250,7 +587,7 @@ type PlaceOrderResponse struct {
 
 func (x *PlaceOrderResponse) Reset() {
 	*x = PlaceOrderResponse{}
-	mi := &file_order_service_proto_msgTypes[1]
+	mi := &file_order_service_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -262,7 +599,7 @@ func (x *PlaceOrderResponse) String() string {
 func (*PlaceOrderResponse) ProtoMessage() {}
 
 func (x *PlaceOrderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[1]
+	mi := &file_order_service_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -275,7 +612,7 @@ func (x *PlaceOrderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlaceOrderResponse.ProtoReflect.Descriptor instead.
 func (*PlaceOrderResponse) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{1}
+	return file_order_service_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *PlaceOrderResponse) GetIntentId() string {
@@ -346,7 +683,7 @@ type ResolveOrderAttemptRequest struct {
 
 func (x *ResolveOrderAttemptRequest) Reset() {
 	*x = ResolveOrderAttemptRequest{}
-	mi := &file_order_service_proto_msgTypes[2]
+	mi := &file_order_service_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -358,7 +695,7 @@ func (x *ResolveOrderAttemptRequest) String() string {
 func (*ResolveOrderAttemptRequest) ProtoMessage() {}
 
 func (x *ResolveOrderAttemptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[2]
+	mi := &file_order_service_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -371,7 +708,7 @@ func (x *ResolveOrderAttemptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveOrderAttemptRequest.ProtoReflect.Descriptor instead.
 func (*ResolveOrderAttemptRequest) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{2}
+	return file_order_service_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ResolveOrderAttemptRequest) GetPortfolioId() int64 {
@@ -418,7 +755,7 @@ type ResolveOrderAttemptResponse struct {
 
 func (x *ResolveOrderAttemptResponse) Reset() {
 	*x = ResolveOrderAttemptResponse{}
-	mi := &file_order_service_proto_msgTypes[3]
+	mi := &file_order_service_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -430,7 +767,7 @@ func (x *ResolveOrderAttemptResponse) String() string {
 func (*ResolveOrderAttemptResponse) ProtoMessage() {}
 
 func (x *ResolveOrderAttemptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[3]
+	mi := &file_order_service_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -443,7 +780,7 @@ func (x *ResolveOrderAttemptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveOrderAttemptResponse.ProtoReflect.Descriptor instead.
 func (*ResolveOrderAttemptResponse) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{3}
+	return file_order_service_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ResolveOrderAttemptResponse) GetIntentId() string {
@@ -520,7 +857,7 @@ type OrderErrorDetail struct {
 
 func (x *OrderErrorDetail) Reset() {
 	*x = OrderErrorDetail{}
-	mi := &file_order_service_proto_msgTypes[4]
+	mi := &file_order_service_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +869,7 @@ func (x *OrderErrorDetail) String() string {
 func (*OrderErrorDetail) ProtoMessage() {}
 
 func (x *OrderErrorDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[4]
+	mi := &file_order_service_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,7 +882,7 @@ func (x *OrderErrorDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderErrorDetail.ProtoReflect.Descriptor instead.
 func (*OrderErrorDetail) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{4}
+	return file_order_service_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *OrderErrorDetail) GetCode() string {
@@ -632,7 +969,7 @@ type QueryOrderIntentsRequest struct {
 
 func (x *QueryOrderIntentsRequest) Reset() {
 	*x = QueryOrderIntentsRequest{}
-	mi := &file_order_service_proto_msgTypes[5]
+	mi := &file_order_service_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -644,7 +981,7 @@ func (x *QueryOrderIntentsRequest) String() string {
 func (*QueryOrderIntentsRequest) ProtoMessage() {}
 
 func (x *QueryOrderIntentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[5]
+	mi := &file_order_service_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -657,7 +994,7 @@ func (x *QueryOrderIntentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryOrderIntentsRequest.ProtoReflect.Descriptor instead.
 func (*QueryOrderIntentsRequest) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{5}
+	return file_order_service_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *QueryOrderIntentsRequest) GetPortfolioId() int64 {
@@ -712,7 +1049,7 @@ type QueryOrderIntentsResponse struct {
 
 func (x *QueryOrderIntentsResponse) Reset() {
 	*x = QueryOrderIntentsResponse{}
-	mi := &file_order_service_proto_msgTypes[6]
+	mi := &file_order_service_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -724,7 +1061,7 @@ func (x *QueryOrderIntentsResponse) String() string {
 func (*QueryOrderIntentsResponse) ProtoMessage() {}
 
 func (x *QueryOrderIntentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[6]
+	mi := &file_order_service_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -737,7 +1074,7 @@ func (x *QueryOrderIntentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryOrderIntentsResponse.ProtoReflect.Descriptor instead.
 func (*QueryOrderIntentsResponse) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{6}
+	return file_order_service_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *QueryOrderIntentsResponse) GetIntents() []*OrderIntentEntry {
@@ -784,7 +1121,7 @@ type OrderIntentEntry struct {
 
 func (x *OrderIntentEntry) Reset() {
 	*x = OrderIntentEntry{}
-	mi := &file_order_service_proto_msgTypes[7]
+	mi := &file_order_service_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -796,7 +1133,7 @@ func (x *OrderIntentEntry) String() string {
 func (*OrderIntentEntry) ProtoMessage() {}
 
 func (x *OrderIntentEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[7]
+	mi := &file_order_service_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -809,7 +1146,7 @@ func (x *OrderIntentEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderIntentEntry.ProtoReflect.Descriptor instead.
 func (*OrderIntentEntry) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{7}
+	return file_order_service_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *OrderIntentEntry) GetTime() *timestamppb.Timestamp {
@@ -981,7 +1318,7 @@ type QueryOrderAttemptsRequest struct {
 
 func (x *QueryOrderAttemptsRequest) Reset() {
 	*x = QueryOrderAttemptsRequest{}
-	mi := &file_order_service_proto_msgTypes[8]
+	mi := &file_order_service_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -993,7 +1330,7 @@ func (x *QueryOrderAttemptsRequest) String() string {
 func (*QueryOrderAttemptsRequest) ProtoMessage() {}
 
 func (x *QueryOrderAttemptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[8]
+	mi := &file_order_service_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1006,7 +1343,7 @@ func (x *QueryOrderAttemptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryOrderAttemptsRequest.ProtoReflect.Descriptor instead.
 func (*QueryOrderAttemptsRequest) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{8}
+	return file_order_service_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *QueryOrderAttemptsRequest) GetPortfolioId() int64 {
@@ -1068,7 +1405,7 @@ type QueryOrderAttemptsResponse struct {
 
 func (x *QueryOrderAttemptsResponse) Reset() {
 	*x = QueryOrderAttemptsResponse{}
-	mi := &file_order_service_proto_msgTypes[9]
+	mi := &file_order_service_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1080,7 +1417,7 @@ func (x *QueryOrderAttemptsResponse) String() string {
 func (*QueryOrderAttemptsResponse) ProtoMessage() {}
 
 func (x *QueryOrderAttemptsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[9]
+	mi := &file_order_service_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1093,7 +1430,7 @@ func (x *QueryOrderAttemptsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryOrderAttemptsResponse.ProtoReflect.Descriptor instead.
 func (*QueryOrderAttemptsResponse) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{9}
+	return file_order_service_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *QueryOrderAttemptsResponse) GetAttempts() []*OrderAttemptEntry {
@@ -1126,7 +1463,7 @@ type QueryOrdersRequest struct {
 
 func (x *QueryOrdersRequest) Reset() {
 	*x = QueryOrdersRequest{}
-	mi := &file_order_service_proto_msgTypes[10]
+	mi := &file_order_service_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1138,7 +1475,7 @@ func (x *QueryOrdersRequest) String() string {
 func (*QueryOrdersRequest) ProtoMessage() {}
 
 func (x *QueryOrdersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[10]
+	mi := &file_order_service_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1151,7 +1488,7 @@ func (x *QueryOrdersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryOrdersRequest.ProtoReflect.Descriptor instead.
 func (*QueryOrdersRequest) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{10}
+	return file_order_service_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *QueryOrdersRequest) GetPortfolioId() int64 {
@@ -1220,7 +1557,7 @@ type QueryOrdersResponse struct {
 
 func (x *QueryOrdersResponse) Reset() {
 	*x = QueryOrdersResponse{}
-	mi := &file_order_service_proto_msgTypes[11]
+	mi := &file_order_service_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1232,7 +1569,7 @@ func (x *QueryOrdersResponse) String() string {
 func (*QueryOrdersResponse) ProtoMessage() {}
 
 func (x *QueryOrdersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[11]
+	mi := &file_order_service_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1245,7 +1582,7 @@ func (x *QueryOrdersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryOrdersResponse.ProtoReflect.Descriptor instead.
 func (*QueryOrdersResponse) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{11}
+	return file_order_service_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *QueryOrdersResponse) GetOrders() []*ExchangeOrderEntry {
@@ -1279,7 +1616,7 @@ type QueryOrderFillsRequest struct {
 
 func (x *QueryOrderFillsRequest) Reset() {
 	*x = QueryOrderFillsRequest{}
-	mi := &file_order_service_proto_msgTypes[12]
+	mi := &file_order_service_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1291,7 +1628,7 @@ func (x *QueryOrderFillsRequest) String() string {
 func (*QueryOrderFillsRequest) ProtoMessage() {}
 
 func (x *QueryOrderFillsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[12]
+	mi := &file_order_service_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1304,7 +1641,7 @@ func (x *QueryOrderFillsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryOrderFillsRequest.ProtoReflect.Descriptor instead.
 func (*QueryOrderFillsRequest) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{12}
+	return file_order_service_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *QueryOrderFillsRequest) GetPortfolioId() int64 {
@@ -1380,7 +1717,7 @@ type QueryOrderFillsResponse struct {
 
 func (x *QueryOrderFillsResponse) Reset() {
 	*x = QueryOrderFillsResponse{}
-	mi := &file_order_service_proto_msgTypes[13]
+	mi := &file_order_service_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1392,7 +1729,7 @@ func (x *QueryOrderFillsResponse) String() string {
 func (*QueryOrderFillsResponse) ProtoMessage() {}
 
 func (x *QueryOrderFillsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[13]
+	mi := &file_order_service_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1405,7 +1742,7 @@ func (x *QueryOrderFillsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryOrderFillsResponse.ProtoReflect.Descriptor instead.
 func (*QueryOrderFillsResponse) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{13}
+	return file_order_service_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *QueryOrderFillsResponse) GetFills() []*OrderFillEntry {
@@ -1460,7 +1797,7 @@ type OrderAttemptEntry struct {
 
 func (x *OrderAttemptEntry) Reset() {
 	*x = OrderAttemptEntry{}
-	mi := &file_order_service_proto_msgTypes[14]
+	mi := &file_order_service_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1472,7 +1809,7 @@ func (x *OrderAttemptEntry) String() string {
 func (*OrderAttemptEntry) ProtoMessage() {}
 
 func (x *OrderAttemptEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[14]
+	mi := &file_order_service_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1485,7 +1822,7 @@ func (x *OrderAttemptEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderAttemptEntry.ProtoReflect.Descriptor instead.
 func (*OrderAttemptEntry) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{14}
+	return file_order_service_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *OrderAttemptEntry) GetTime() *timestamppb.Timestamp {
@@ -1743,7 +2080,7 @@ type ExchangeOrderEntry struct {
 
 func (x *ExchangeOrderEntry) Reset() {
 	*x = ExchangeOrderEntry{}
-	mi := &file_order_service_proto_msgTypes[15]
+	mi := &file_order_service_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1755,7 +2092,7 @@ func (x *ExchangeOrderEntry) String() string {
 func (*ExchangeOrderEntry) ProtoMessage() {}
 
 func (x *ExchangeOrderEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[15]
+	mi := &file_order_service_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1768,7 +2105,7 @@ func (x *ExchangeOrderEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExchangeOrderEntry.ProtoReflect.Descriptor instead.
 func (*ExchangeOrderEntry) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{15}
+	return file_order_service_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ExchangeOrderEntry) GetTime() *timestamppb.Timestamp {
@@ -2064,7 +2401,7 @@ type OrderFillEntry struct {
 
 func (x *OrderFillEntry) Reset() {
 	*x = OrderFillEntry{}
-	mi := &file_order_service_proto_msgTypes[16]
+	mi := &file_order_service_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2076,7 +2413,7 @@ func (x *OrderFillEntry) String() string {
 func (*OrderFillEntry) ProtoMessage() {}
 
 func (x *OrderFillEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[16]
+	mi := &file_order_service_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2089,7 +2426,7 @@ func (x *OrderFillEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderFillEntry.ProtoReflect.Descriptor instead.
 func (*OrderFillEntry) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{16}
+	return file_order_service_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *OrderFillEntry) GetTime() *timestamppb.Timestamp {
@@ -2285,7 +2622,7 @@ type ListOrderLifecycleEventsRequest struct {
 
 func (x *ListOrderLifecycleEventsRequest) Reset() {
 	*x = ListOrderLifecycleEventsRequest{}
-	mi := &file_order_service_proto_msgTypes[17]
+	mi := &file_order_service_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2297,7 +2634,7 @@ func (x *ListOrderLifecycleEventsRequest) String() string {
 func (*ListOrderLifecycleEventsRequest) ProtoMessage() {}
 
 func (x *ListOrderLifecycleEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[17]
+	mi := &file_order_service_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2310,7 +2647,7 @@ func (x *ListOrderLifecycleEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOrderLifecycleEventsRequest.ProtoReflect.Descriptor instead.
 func (*ListOrderLifecycleEventsRequest) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{17}
+	return file_order_service_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListOrderLifecycleEventsRequest) GetSessionId() string {
@@ -2343,7 +2680,7 @@ type ListOrderLifecycleEventsResponse struct {
 
 func (x *ListOrderLifecycleEventsResponse) Reset() {
 	*x = ListOrderLifecycleEventsResponse{}
-	mi := &file_order_service_proto_msgTypes[18]
+	mi := &file_order_service_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2355,7 +2692,7 @@ func (x *ListOrderLifecycleEventsResponse) String() string {
 func (*ListOrderLifecycleEventsResponse) ProtoMessage() {}
 
 func (x *ListOrderLifecycleEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[18]
+	mi := &file_order_service_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2368,7 +2705,7 @@ func (x *ListOrderLifecycleEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOrderLifecycleEventsResponse.ProtoReflect.Descriptor instead.
 func (*ListOrderLifecycleEventsResponse) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{18}
+	return file_order_service_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListOrderLifecycleEventsResponse) GetEvents() []*OrderLifecycleEventEntry {
@@ -2407,7 +2744,7 @@ type OrderLifecycleEventEntry struct {
 
 func (x *OrderLifecycleEventEntry) Reset() {
 	*x = OrderLifecycleEventEntry{}
-	mi := &file_order_service_proto_msgTypes[19]
+	mi := &file_order_service_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2419,7 +2756,7 @@ func (x *OrderLifecycleEventEntry) String() string {
 func (*OrderLifecycleEventEntry) ProtoMessage() {}
 
 func (x *OrderLifecycleEventEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[19]
+	mi := &file_order_service_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2432,7 +2769,7 @@ func (x *OrderLifecycleEventEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderLifecycleEventEntry.ProtoReflect.Descriptor instead.
 func (*OrderLifecycleEventEntry) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{19}
+	return file_order_service_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *OrderLifecycleEventEntry) GetEventId() int64 {
@@ -2603,7 +2940,7 @@ type FillDeltaEntry struct {
 
 func (x *FillDeltaEntry) Reset() {
 	*x = FillDeltaEntry{}
-	mi := &file_order_service_proto_msgTypes[20]
+	mi := &file_order_service_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2615,7 +2952,7 @@ func (x *FillDeltaEntry) String() string {
 func (*FillDeltaEntry) ProtoMessage() {}
 
 func (x *FillDeltaEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[20]
+	mi := &file_order_service_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2628,7 +2965,7 @@ func (x *FillDeltaEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FillDeltaEntry.ProtoReflect.Descriptor instead.
 func (*FillDeltaEntry) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{20}
+	return file_order_service_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *FillDeltaEntry) GetExchangeTradeId() string {
@@ -2745,7 +3082,7 @@ type OrderStateEntry struct {
 
 func (x *OrderStateEntry) Reset() {
 	*x = OrderStateEntry{}
-	mi := &file_order_service_proto_msgTypes[21]
+	mi := &file_order_service_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2757,7 +3094,7 @@ func (x *OrderStateEntry) String() string {
 func (*OrderStateEntry) ProtoMessage() {}
 
 func (x *OrderStateEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_order_service_proto_msgTypes[21]
+	mi := &file_order_service_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2770,7 +3107,7 @@ func (x *OrderStateEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrderStateEntry.ProtoReflect.Descriptor instead.
 func (*OrderStateEntry) Descriptor() ([]byte, []int) {
-	return file_order_service_proto_rawDescGZIP(), []int{21}
+	return file_order_service_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *OrderStateEntry) GetExchangeOrderId() string {
@@ -2882,7 +3219,38 @@ var File_order_service_proto protoreflect.FileDescriptor
 
 const file_order_service_proto_rawDesc = "" +
 	"\n" +
-	"\x13order_service.proto\x12\border.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x06\n" +
+	"\x13order_service.proto\x12\border.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17portfolio_service.proto\"x\n" +
+	"\x0fSpotCloseTarget\x12\x19\n" +
+	"\bvenue_id\x18\x01 \x01(\x03R\avenueId\x12\x1a\n" +
+	"\bexchange\x18\x02 \x01(\x05R\bexchange\x12\x16\n" +
+	"\x06market\x18\x03 \x01(\x05R\x06market\x12\x16\n" +
+	"\x06symbol\x18\x04 \x01(\tR\x06symbol\"\xed\x01\n" +
+	"\x17CloseSpotTargetsRequest\x12!\n" +
+	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x1f\n" +
+	"\vstrategy_id\x18\x02 \x01(\x03R\n" +
+	"strategyId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\x123\n" +
+	"\atargets\x18\x04 \x03(\v2\x19.order.v1.SpotCloseTargetR\atargets\x12!\n" +
+	"\foperation_id\x18\x05 \x01(\tR\voperationId\x12\x17\n" +
+	"\auser_id\x18d \x01(\x03R\x06userId\"\xfa\x01\n" +
+	"\x15SpotCloseTargetResult\x121\n" +
+	"\x06target\x18\x01 \x01(\v2\x19.order.v1.SpotCloseTargetR\x06target\x12\x1d\n" +
+	"\n" +
+	"base_asset\x18\x02 \x01(\tR\tbaseAsset\x12.\n" +
+	"\x13planned_qty_decimal\x18\x03 \x01(\tR\x11plannedQtyDecimal\x12\x19\n" +
+	"\border_id\x18\x04 \x01(\tR\aorderId\x12\x16\n" +
+	"\x06status\x18\x05 \x01(\tR\x06status\x12\x12\n" +
+	"\x04code\x18\x06 \x01(\tR\x04code\x12\x18\n" +
+	"\amessage\x18\a \x01(\tR\amessage\"\xd7\x02\n" +
+	"\x18CloseSpotTargetsResponse\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\tR\x06status\x12\x12\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\x129\n" +
+	"\aresults\x18\x03 \x03(\v2\x1f.order.v1.SpotCloseTargetResultR\aresults\x12D\n" +
+	"\x0ffinal_snapshots\x18\x04 \x03(\v2\x1b.portfolio.v1.VenueSnapshotR\x0efinalSnapshots\x122\n" +
+	"\x15reconciliation_run_id\x18\x05 \x01(\tR\x13reconciliationRunId\x127\n" +
+	"\x17reconciliation_required\x18\x06 \x01(\bR\x16reconciliationRequired\x12!\n" +
+	"\foperation_id\x18\a \x01(\tR\voperationId\"\xac\x06\n" +
 	"\x11PlaceOrderRequest\x12!\n" +
 	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x12\n" +
@@ -3234,7 +3602,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\x11avg_price_decimal\x18\r \x01(\tR\x0favgPriceDecimal\x12(\n" +
 	"\rprice_decimal\x18\x0e \x01(\tH\x00R\fpriceDecimal\x88\x01\x01\x12?\n" +
 	"\x1ccumulative_quote_qty_decimal\x18\x0f \x01(\tR\x19cumulativeQuoteQtyDecimalB\x10\n" +
-	"\x0e_price_decimal2\x91\x05\n" +
+	"\x0e_price_decimal2\xec\x05\n" +
 	"\fOrderService\x12G\n" +
 	"\n" +
 	"PlaceOrder\x12\x1b.order.v1.PlaceOrderRequest\x1a\x1c.order.v1.PlaceOrderResponse\x12\\\n" +
@@ -3243,7 +3611,8 @@ const file_order_service_proto_rawDesc = "" +
 	"\vQueryOrders\x12\x1c.order.v1.QueryOrdersRequest\x1a\x1d.order.v1.QueryOrdersResponse\x12V\n" +
 	"\x0fQueryOrderFills\x12 .order.v1.QueryOrderFillsRequest\x1a!.order.v1.QueryOrderFillsResponse\x12b\n" +
 	"\x13ResolveOrderAttempt\x12$.order.v1.ResolveOrderAttemptRequest\x1a%.order.v1.ResolveOrderAttemptResponse\x12q\n" +
-	"\x18ListOrderLifecycleEvents\x12).order.v1.ListOrderLifecycleEventsRequest\x1a*.order.v1.ListOrderLifecycleEventsResponseB:Z8github.com/hushine-tech/core-service/gen/orderv1;orderv1b\x06proto3"
+	"\x18ListOrderLifecycleEvents\x12).order.v1.ListOrderLifecycleEventsRequest\x1a*.order.v1.ListOrderLifecycleEventsResponse\x12Y\n" +
+	"\x10CloseSpotTargets\x12!.order.v1.CloseSpotTargetsRequest\x1a\".order.v1.CloseSpotTargetsResponseB:Z8github.com/hushine-tech/core-service/gen/orderv1;orderv1b\x06proto3"
 
 var (
 	file_order_service_proto_rawDescOnce sync.Once
@@ -3257,81 +3626,92 @@ func file_order_service_proto_rawDescGZIP() []byte {
 	return file_order_service_proto_rawDescData
 }
 
-var file_order_service_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_order_service_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_order_service_proto_goTypes = []any{
-	(*PlaceOrderRequest)(nil),                // 0: order.v1.PlaceOrderRequest
-	(*PlaceOrderResponse)(nil),               // 1: order.v1.PlaceOrderResponse
-	(*ResolveOrderAttemptRequest)(nil),       // 2: order.v1.ResolveOrderAttemptRequest
-	(*ResolveOrderAttemptResponse)(nil),      // 3: order.v1.ResolveOrderAttemptResponse
-	(*OrderErrorDetail)(nil),                 // 4: order.v1.OrderErrorDetail
-	(*QueryOrderIntentsRequest)(nil),         // 5: order.v1.QueryOrderIntentsRequest
-	(*QueryOrderIntentsResponse)(nil),        // 6: order.v1.QueryOrderIntentsResponse
-	(*OrderIntentEntry)(nil),                 // 7: order.v1.OrderIntentEntry
-	(*QueryOrderAttemptsRequest)(nil),        // 8: order.v1.QueryOrderAttemptsRequest
-	(*QueryOrderAttemptsResponse)(nil),       // 9: order.v1.QueryOrderAttemptsResponse
-	(*QueryOrdersRequest)(nil),               // 10: order.v1.QueryOrdersRequest
-	(*QueryOrdersResponse)(nil),              // 11: order.v1.QueryOrdersResponse
-	(*QueryOrderFillsRequest)(nil),           // 12: order.v1.QueryOrderFillsRequest
-	(*QueryOrderFillsResponse)(nil),          // 13: order.v1.QueryOrderFillsResponse
-	(*OrderAttemptEntry)(nil),                // 14: order.v1.OrderAttemptEntry
-	(*ExchangeOrderEntry)(nil),               // 15: order.v1.ExchangeOrderEntry
-	(*OrderFillEntry)(nil),                   // 16: order.v1.OrderFillEntry
-	(*ListOrderLifecycleEventsRequest)(nil),  // 17: order.v1.ListOrderLifecycleEventsRequest
-	(*ListOrderLifecycleEventsResponse)(nil), // 18: order.v1.ListOrderLifecycleEventsResponse
-	(*OrderLifecycleEventEntry)(nil),         // 19: order.v1.OrderLifecycleEventEntry
-	(*FillDeltaEntry)(nil),                   // 20: order.v1.FillDeltaEntry
-	(*OrderStateEntry)(nil),                  // 21: order.v1.OrderStateEntry
-	(*timestamppb.Timestamp)(nil),            // 22: google.protobuf.Timestamp
+	(*SpotCloseTarget)(nil),                  // 0: order.v1.SpotCloseTarget
+	(*CloseSpotTargetsRequest)(nil),          // 1: order.v1.CloseSpotTargetsRequest
+	(*SpotCloseTargetResult)(nil),            // 2: order.v1.SpotCloseTargetResult
+	(*CloseSpotTargetsResponse)(nil),         // 3: order.v1.CloseSpotTargetsResponse
+	(*PlaceOrderRequest)(nil),                // 4: order.v1.PlaceOrderRequest
+	(*PlaceOrderResponse)(nil),               // 5: order.v1.PlaceOrderResponse
+	(*ResolveOrderAttemptRequest)(nil),       // 6: order.v1.ResolveOrderAttemptRequest
+	(*ResolveOrderAttemptResponse)(nil),      // 7: order.v1.ResolveOrderAttemptResponse
+	(*OrderErrorDetail)(nil),                 // 8: order.v1.OrderErrorDetail
+	(*QueryOrderIntentsRequest)(nil),         // 9: order.v1.QueryOrderIntentsRequest
+	(*QueryOrderIntentsResponse)(nil),        // 10: order.v1.QueryOrderIntentsResponse
+	(*OrderIntentEntry)(nil),                 // 11: order.v1.OrderIntentEntry
+	(*QueryOrderAttemptsRequest)(nil),        // 12: order.v1.QueryOrderAttemptsRequest
+	(*QueryOrderAttemptsResponse)(nil),       // 13: order.v1.QueryOrderAttemptsResponse
+	(*QueryOrdersRequest)(nil),               // 14: order.v1.QueryOrdersRequest
+	(*QueryOrdersResponse)(nil),              // 15: order.v1.QueryOrdersResponse
+	(*QueryOrderFillsRequest)(nil),           // 16: order.v1.QueryOrderFillsRequest
+	(*QueryOrderFillsResponse)(nil),          // 17: order.v1.QueryOrderFillsResponse
+	(*OrderAttemptEntry)(nil),                // 18: order.v1.OrderAttemptEntry
+	(*ExchangeOrderEntry)(nil),               // 19: order.v1.ExchangeOrderEntry
+	(*OrderFillEntry)(nil),                   // 20: order.v1.OrderFillEntry
+	(*ListOrderLifecycleEventsRequest)(nil),  // 21: order.v1.ListOrderLifecycleEventsRequest
+	(*ListOrderLifecycleEventsResponse)(nil), // 22: order.v1.ListOrderLifecycleEventsResponse
+	(*OrderLifecycleEventEntry)(nil),         // 23: order.v1.OrderLifecycleEventEntry
+	(*FillDeltaEntry)(nil),                   // 24: order.v1.FillDeltaEntry
+	(*OrderStateEntry)(nil),                  // 25: order.v1.OrderStateEntry
+	(*portfoliov1.VenueSnapshot)(nil),        // 26: portfolio.v1.VenueSnapshot
+	(*timestamppb.Timestamp)(nil),            // 27: google.protobuf.Timestamp
 }
 var file_order_service_proto_depIdxs = []int32{
-	22, // 0: order.v1.PlaceOrderRequest.market_time:type_name -> google.protobuf.Timestamp
-	22, // 1: order.v1.PlaceOrderRequest.good_till_date:type_name -> google.protobuf.Timestamp
-	15, // 2: order.v1.PlaceOrderResponse.order:type_name -> order.v1.ExchangeOrderEntry
-	16, // 3: order.v1.PlaceOrderResponse.fill_deltas:type_name -> order.v1.OrderFillEntry
-	4,  // 4: order.v1.PlaceOrderResponse.error:type_name -> order.v1.OrderErrorDetail
-	15, // 5: order.v1.ResolveOrderAttemptResponse.order:type_name -> order.v1.ExchangeOrderEntry
-	16, // 6: order.v1.ResolveOrderAttemptResponse.fill_deltas:type_name -> order.v1.OrderFillEntry
-	4,  // 7: order.v1.ResolveOrderAttemptResponse.error:type_name -> order.v1.OrderErrorDetail
-	7,  // 8: order.v1.QueryOrderIntentsResponse.intents:type_name -> order.v1.OrderIntentEntry
-	22, // 9: order.v1.OrderIntentEntry.time:type_name -> google.protobuf.Timestamp
-	22, // 10: order.v1.OrderIntentEntry.good_till_date:type_name -> google.protobuf.Timestamp
-	14, // 11: order.v1.QueryOrderAttemptsResponse.attempts:type_name -> order.v1.OrderAttemptEntry
-	15, // 12: order.v1.QueryOrdersResponse.orders:type_name -> order.v1.ExchangeOrderEntry
-	16, // 13: order.v1.QueryOrderFillsResponse.fills:type_name -> order.v1.OrderFillEntry
-	22, // 14: order.v1.OrderAttemptEntry.time:type_name -> google.protobuf.Timestamp
-	22, // 15: order.v1.OrderAttemptEntry.good_till_date:type_name -> google.protobuf.Timestamp
-	22, // 16: order.v1.ExchangeOrderEntry.time:type_name -> google.protobuf.Timestamp
-	22, // 17: order.v1.ExchangeOrderEntry.good_till_date:type_name -> google.protobuf.Timestamp
-	22, // 18: order.v1.ExchangeOrderEntry.next_check_at:type_name -> google.protobuf.Timestamp
-	22, // 19: order.v1.ExchangeOrderEntry.recovery_deadline_at:type_name -> google.protobuf.Timestamp
-	22, // 20: order.v1.ExchangeOrderEntry.force_closed_at:type_name -> google.protobuf.Timestamp
-	22, // 21: order.v1.OrderFillEntry.time:type_name -> google.protobuf.Timestamp
-	19, // 22: order.v1.ListOrderLifecycleEventsResponse.events:type_name -> order.v1.OrderLifecycleEventEntry
-	20, // 23: order.v1.OrderLifecycleEventEntry.fill_delta:type_name -> order.v1.FillDeltaEntry
-	21, // 24: order.v1.OrderLifecycleEventEntry.order_state:type_name -> order.v1.OrderStateEntry
-	22, // 25: order.v1.OrderLifecycleEventEntry.occurred_at:type_name -> google.protobuf.Timestamp
-	22, // 26: order.v1.OrderLifecycleEventEntry.created_at:type_name -> google.protobuf.Timestamp
-	22, // 27: order.v1.FillDeltaEntry.trade_time:type_name -> google.protobuf.Timestamp
-	22, // 28: order.v1.OrderStateEntry.updated_at:type_name -> google.protobuf.Timestamp
-	0,  // 29: order.v1.OrderService.PlaceOrder:input_type -> order.v1.PlaceOrderRequest
-	5,  // 30: order.v1.OrderService.QueryOrderIntents:input_type -> order.v1.QueryOrderIntentsRequest
-	8,  // 31: order.v1.OrderService.QueryOrderAttempts:input_type -> order.v1.QueryOrderAttemptsRequest
-	10, // 32: order.v1.OrderService.QueryOrders:input_type -> order.v1.QueryOrdersRequest
-	12, // 33: order.v1.OrderService.QueryOrderFills:input_type -> order.v1.QueryOrderFillsRequest
-	2,  // 34: order.v1.OrderService.ResolveOrderAttempt:input_type -> order.v1.ResolveOrderAttemptRequest
-	17, // 35: order.v1.OrderService.ListOrderLifecycleEvents:input_type -> order.v1.ListOrderLifecycleEventsRequest
-	1,  // 36: order.v1.OrderService.PlaceOrder:output_type -> order.v1.PlaceOrderResponse
-	6,  // 37: order.v1.OrderService.QueryOrderIntents:output_type -> order.v1.QueryOrderIntentsResponse
-	9,  // 38: order.v1.OrderService.QueryOrderAttempts:output_type -> order.v1.QueryOrderAttemptsResponse
-	11, // 39: order.v1.OrderService.QueryOrders:output_type -> order.v1.QueryOrdersResponse
-	13, // 40: order.v1.OrderService.QueryOrderFills:output_type -> order.v1.QueryOrderFillsResponse
-	3,  // 41: order.v1.OrderService.ResolveOrderAttempt:output_type -> order.v1.ResolveOrderAttemptResponse
-	18, // 42: order.v1.OrderService.ListOrderLifecycleEvents:output_type -> order.v1.ListOrderLifecycleEventsResponse
-	36, // [36:43] is the sub-list for method output_type
-	29, // [29:36] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	0,  // 0: order.v1.CloseSpotTargetsRequest.targets:type_name -> order.v1.SpotCloseTarget
+	0,  // 1: order.v1.SpotCloseTargetResult.target:type_name -> order.v1.SpotCloseTarget
+	2,  // 2: order.v1.CloseSpotTargetsResponse.results:type_name -> order.v1.SpotCloseTargetResult
+	26, // 3: order.v1.CloseSpotTargetsResponse.final_snapshots:type_name -> portfolio.v1.VenueSnapshot
+	27, // 4: order.v1.PlaceOrderRequest.market_time:type_name -> google.protobuf.Timestamp
+	27, // 5: order.v1.PlaceOrderRequest.good_till_date:type_name -> google.protobuf.Timestamp
+	19, // 6: order.v1.PlaceOrderResponse.order:type_name -> order.v1.ExchangeOrderEntry
+	20, // 7: order.v1.PlaceOrderResponse.fill_deltas:type_name -> order.v1.OrderFillEntry
+	8,  // 8: order.v1.PlaceOrderResponse.error:type_name -> order.v1.OrderErrorDetail
+	19, // 9: order.v1.ResolveOrderAttemptResponse.order:type_name -> order.v1.ExchangeOrderEntry
+	20, // 10: order.v1.ResolveOrderAttemptResponse.fill_deltas:type_name -> order.v1.OrderFillEntry
+	8,  // 11: order.v1.ResolveOrderAttemptResponse.error:type_name -> order.v1.OrderErrorDetail
+	11, // 12: order.v1.QueryOrderIntentsResponse.intents:type_name -> order.v1.OrderIntentEntry
+	27, // 13: order.v1.OrderIntentEntry.time:type_name -> google.protobuf.Timestamp
+	27, // 14: order.v1.OrderIntentEntry.good_till_date:type_name -> google.protobuf.Timestamp
+	18, // 15: order.v1.QueryOrderAttemptsResponse.attempts:type_name -> order.v1.OrderAttemptEntry
+	19, // 16: order.v1.QueryOrdersResponse.orders:type_name -> order.v1.ExchangeOrderEntry
+	20, // 17: order.v1.QueryOrderFillsResponse.fills:type_name -> order.v1.OrderFillEntry
+	27, // 18: order.v1.OrderAttemptEntry.time:type_name -> google.protobuf.Timestamp
+	27, // 19: order.v1.OrderAttemptEntry.good_till_date:type_name -> google.protobuf.Timestamp
+	27, // 20: order.v1.ExchangeOrderEntry.time:type_name -> google.protobuf.Timestamp
+	27, // 21: order.v1.ExchangeOrderEntry.good_till_date:type_name -> google.protobuf.Timestamp
+	27, // 22: order.v1.ExchangeOrderEntry.next_check_at:type_name -> google.protobuf.Timestamp
+	27, // 23: order.v1.ExchangeOrderEntry.recovery_deadline_at:type_name -> google.protobuf.Timestamp
+	27, // 24: order.v1.ExchangeOrderEntry.force_closed_at:type_name -> google.protobuf.Timestamp
+	27, // 25: order.v1.OrderFillEntry.time:type_name -> google.protobuf.Timestamp
+	23, // 26: order.v1.ListOrderLifecycleEventsResponse.events:type_name -> order.v1.OrderLifecycleEventEntry
+	24, // 27: order.v1.OrderLifecycleEventEntry.fill_delta:type_name -> order.v1.FillDeltaEntry
+	25, // 28: order.v1.OrderLifecycleEventEntry.order_state:type_name -> order.v1.OrderStateEntry
+	27, // 29: order.v1.OrderLifecycleEventEntry.occurred_at:type_name -> google.protobuf.Timestamp
+	27, // 30: order.v1.OrderLifecycleEventEntry.created_at:type_name -> google.protobuf.Timestamp
+	27, // 31: order.v1.FillDeltaEntry.trade_time:type_name -> google.protobuf.Timestamp
+	27, // 32: order.v1.OrderStateEntry.updated_at:type_name -> google.protobuf.Timestamp
+	4,  // 33: order.v1.OrderService.PlaceOrder:input_type -> order.v1.PlaceOrderRequest
+	9,  // 34: order.v1.OrderService.QueryOrderIntents:input_type -> order.v1.QueryOrderIntentsRequest
+	12, // 35: order.v1.OrderService.QueryOrderAttempts:input_type -> order.v1.QueryOrderAttemptsRequest
+	14, // 36: order.v1.OrderService.QueryOrders:input_type -> order.v1.QueryOrdersRequest
+	16, // 37: order.v1.OrderService.QueryOrderFills:input_type -> order.v1.QueryOrderFillsRequest
+	6,  // 38: order.v1.OrderService.ResolveOrderAttempt:input_type -> order.v1.ResolveOrderAttemptRequest
+	21, // 39: order.v1.OrderService.ListOrderLifecycleEvents:input_type -> order.v1.ListOrderLifecycleEventsRequest
+	1,  // 40: order.v1.OrderService.CloseSpotTargets:input_type -> order.v1.CloseSpotTargetsRequest
+	5,  // 41: order.v1.OrderService.PlaceOrder:output_type -> order.v1.PlaceOrderResponse
+	10, // 42: order.v1.OrderService.QueryOrderIntents:output_type -> order.v1.QueryOrderIntentsResponse
+	13, // 43: order.v1.OrderService.QueryOrderAttempts:output_type -> order.v1.QueryOrderAttemptsResponse
+	15, // 44: order.v1.OrderService.QueryOrders:output_type -> order.v1.QueryOrdersResponse
+	17, // 45: order.v1.OrderService.QueryOrderFills:output_type -> order.v1.QueryOrderFillsResponse
+	7,  // 46: order.v1.OrderService.ResolveOrderAttempt:output_type -> order.v1.ResolveOrderAttemptResponse
+	22, // 47: order.v1.OrderService.ListOrderLifecycleEvents:output_type -> order.v1.ListOrderLifecycleEventsResponse
+	3,  // 48: order.v1.OrderService.CloseSpotTargets:output_type -> order.v1.CloseSpotTargetsResponse
+	41, // [41:49] is the sub-list for method output_type
+	33, // [33:41] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_order_service_proto_init() }
@@ -3339,18 +3719,18 @@ func file_order_service_proto_init() {
 	if File_order_service_proto != nil {
 		return
 	}
-	file_order_service_proto_msgTypes[0].OneofWrappers = []any{}
-	file_order_service_proto_msgTypes[7].OneofWrappers = []any{}
-	file_order_service_proto_msgTypes[14].OneofWrappers = []any{}
-	file_order_service_proto_msgTypes[15].OneofWrappers = []any{}
-	file_order_service_proto_msgTypes[21].OneofWrappers = []any{}
+	file_order_service_proto_msgTypes[4].OneofWrappers = []any{}
+	file_order_service_proto_msgTypes[11].OneofWrappers = []any{}
+	file_order_service_proto_msgTypes[18].OneofWrappers = []any{}
+	file_order_service_proto_msgTypes[19].OneofWrappers = []any{}
+	file_order_service_proto_msgTypes[25].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_order_service_proto_rawDesc), len(file_order_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

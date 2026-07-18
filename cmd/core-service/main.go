@@ -205,15 +205,16 @@ func main() {
 	orderMetaGetter := orderportfoliometa.NewAdapter(repo, credentialManager)
 	orderService := ordersvc.NewOrderGRPCService(orderMetaGetter, orderRouter, orderRepository, orderPublisher)
 	orderService.SetProductCapabilityPolicy(productCapabilityPolicy)
+	spotFactsReader := orderrisk.NewRoutedSpotFactsReader(
+		orderrisk.NewAdapterSpotFactsReader(exchangeRegistry),
+		orderrisk.NewBacktestSpotFactsReader(repo, time.Now, 24*time.Hour),
+	)
 	orderService.SetRiskGate(orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
-		CapabilityReader:  orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
-		SnapshotReader:    orderrisk.NewVenueWalletSnapshotReader(repo),
-		PendingReader:     orderrisk.NewOpenOrderPendingReader(orderRepository),
-		SymbolRulesReader: orderrisk.NewAdapterSymbolRulesReader(exchangeRegistry),
-		SpotFactsReader: orderrisk.NewRoutedSpotFactsReader(
-			orderrisk.NewAdapterSpotFactsReader(exchangeRegistry),
-			orderrisk.NewBacktestSpotFactsReader(repo, time.Now, 24*time.Hour),
-		),
+		CapabilityReader:    orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
+		SnapshotReader:      orderrisk.NewVenueWalletSnapshotReader(repo),
+		PendingReader:       orderrisk.NewOpenOrderPendingReader(orderRepository),
+		SymbolRulesReader:   orderrisk.NewAdapterSymbolRulesReader(exchangeRegistry),
+		SpotFactsReader:     spotFactsReader,
 		SessionConfigReader: orderrisk.NewStrategySessionConfigReader(repo),
 	}))
 	orderRecoveryClient := orderexecutor.NewAdapterRecoveryClient(exchangeRegistry, orderMetaGetter)
@@ -228,6 +229,16 @@ func main() {
 		reconciliation.NewThresholds(cfg.Exchange.Reconciliation.Thresholds),
 	)
 	spotReconnectRepairer.coordinator = spotRepairCoordinator
+	spotCloseReconciler, err := newSpotCloseReconciler(repo, spotRepairCoordinator)
+	if err != nil {
+		log.Fatalf("init Spot close reconciler: %v", err)
+	}
+	if err := configureProductionSpotClose(
+		orderService, orderMetaGetter, repo, productCapabilityPolicy,
+		exchangeRegistry, spotFactsReader, orderRepository, spotCloseReconciler,
+	); err != nil {
+		log.Fatalf("init Spot close planner: %v", err)
+	}
 	backgroundWG.Add(1)
 	go func() {
 		defer backgroundWG.Done()

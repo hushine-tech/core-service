@@ -9,6 +9,14 @@ import (
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 )
 
+// ReviewSpotFacts evaluates one already-resolved Spot request against an
+// immutable account snapshot and a freshly captured Binance risk-fact set.
+// It is exported for the atomic stop-close planner so planning and ordinary
+// PlaceOrder admission share the exact same filter implementation.
+func ReviewSpotFacts(req ReviewRequest, snapshot Snapshot, facts SpotRiskFacts) Violation {
+	return validateSpotRisk(req, snapshot, facts)
+}
+
 func validateSpotRisk(req ReviewRequest, snapshot Snapshot, facts SpotRiskFacts) Violation {
 	metadata := facts.Metadata
 	if !strings.EqualFold(strings.TrimSpace(metadata.Symbol), req.Symbol) || strings.TrimSpace(metadata.BaseAsset) == "" || strings.TrimSpace(metadata.QuoteAsset) == "" {

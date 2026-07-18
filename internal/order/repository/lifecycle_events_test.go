@@ -18,7 +18,7 @@ func lifecycleTestRepo(t *testing.T) (*TimescaleRepository, context.Context) {
 	}
 	repo, err := NewTimescaleRepository(dsn, nil)
 	if err != nil {
-		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set TIMESCALEDB_DSN or ensure DB is up.", err)
+		t.Fatalf("TIMESCALEDB_DSN is set but order database is unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = repo.Close() })
 	return repo, context.Background()
@@ -28,7 +28,7 @@ func lifecycleTestEvent(sessionID string, seq int) lifecycle.Event {
 	now := time.Now().UTC().Add(time.Duration(seq) * time.Millisecond)
 	return lifecycle.Event{
 		SessionID:       sessionID,
-		PortfolioID:       100 + int64(seq),
+		PortfolioID:     100 + int64(seq),
 		VenueID:         200,
 		Environment:     2,
 		Exchange:        1,
@@ -71,7 +71,7 @@ func lifecycleTestStateEvent(sessionID string, seq int) lifecycle.Event {
 	now := time.Now().UTC().Truncate(time.Microsecond).Add(time.Duration(seq) * time.Millisecond)
 	return lifecycle.Event{
 		SessionID:       sessionID,
-		PortfolioID:       100 + int64(seq),
+		PortfolioID:     100 + int64(seq),
 		VenueID:         200,
 		Environment:     2,
 		Exchange:        1,
@@ -172,49 +172,54 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	baseTime := time.Date(2026, 6, 13, 12, 30, 0, 0, time.UTC)
 
 	intent := OrderIntent{
-		IntentID:       intentID,
-		Time:           baseTime,
-		PortfolioID:      1001,
-		VenueID:        2001,
-		UserID:         3001,
-		StrategyID:     4001,
-		SessionID:      sessionID,
-		Environment:    2,
-		Exchange:       1,
-		Market:         2,
-		PositionSide:   0,
-		OrderType:      2,
-		Symbol:         "ETHUSDT",
-		Side:           "BUY",
-		RequestedQty:   0.5,
-		RequestedPrice: 3000,
-		Status:         "REQUESTED",
+		IntentID:              intentID,
+		Time:                  baseTime,
+		PortfolioID:           1001,
+		VenueID:               2001,
+		UserID:                3001,
+		StrategyID:            4001,
+		SessionID:             sessionID,
+		Environment:           2,
+		Exchange:              1,
+		Market:                2,
+		PositionSide:          0,
+		OrderType:             2,
+		Symbol:                "ETHUSDT",
+		Side:                  "BUY",
+		RequestedQty:          0.5,
+		RequestedQtyDecimal:   "0.5",
+		RequestedPrice:        3000,
+		RequestedPriceDecimal: cloneDecimalString("3000"),
+		Status:                "REQUESTED",
 	}
 	if err := repo.UpsertOrderIntent(ctx, intent); err != nil {
 		t.Fatalf("UpsertOrderIntent: %v", err)
 	}
 
 	attempt := OrderAttempt{
-		AttemptID:      attemptID,
-		IntentID:       intentID,
-		Time:           baseTime.Add(time.Second),
-		PortfolioID:      intent.PortfolioID,
-		VenueID:        intent.VenueID,
-		UserID:         intent.UserID,
-		StrategyID:     intent.StrategyID,
-		SessionID:      sessionID,
-		Environment:    intent.Environment,
-		Exchange:       intent.Exchange,
-		Market:         intent.Market,
-		PositionSide:   intent.PositionSide,
-		OrderType:      intent.OrderType,
-		Symbol:         intent.Symbol,
-		Side:           intent.Side,
-		RequestedQty:   intent.RequestedQty,
-		RequestedPrice: intent.RequestedPrice,
-		MarkPrice:      3000,
-		Status:         "PENDING",
-		ClientOrderID:  fmt.Sprintf("client-%d", seed),
+		AttemptID:             attemptID,
+		IntentID:              intentID,
+		Time:                  baseTime.Add(time.Second),
+		PortfolioID:           intent.PortfolioID,
+		VenueID:               intent.VenueID,
+		UserID:                intent.UserID,
+		StrategyID:            intent.StrategyID,
+		SessionID:             sessionID,
+		Environment:           intent.Environment,
+		Exchange:              intent.Exchange,
+		Market:                intent.Market,
+		PositionSide:          intent.PositionSide,
+		OrderType:             intent.OrderType,
+		Symbol:                intent.Symbol,
+		Side:                  intent.Side,
+		RequestedQty:          intent.RequestedQty,
+		RequestedQtyDecimal:   intent.RequestedQtyDecimal,
+		RequestedPrice:        intent.RequestedPrice,
+		RequestedPriceDecimal: cloneDecimalString("3000"),
+		MarkPrice:             3000,
+		MarkPriceDecimal:      "3000",
+		Status:                "PENDING",
+		ClientOrderID:         fmt.Sprintf("client-%d", seed),
 	}
 	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
 		t.Fatalf("CreateOrderAttempt: %v", err)
@@ -230,7 +235,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 		AttemptID:       attemptID,
 		IntentID:        intentID,
 		Time:            baseTime.Add(2 * time.Second),
-		PortfolioID:       intent.PortfolioID,
+		PortfolioID:     intent.PortfolioID,
 		VenueID:         intent.VenueID,
 		UserID:          intent.UserID,
 		StrategyID:      intent.StrategyID,
@@ -255,7 +260,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 
 	event := lifecycle.Event{
 		SessionID:       sessionID,
-		PortfolioID:       intent.PortfolioID,
+		PortfolioID:     intent.PortfolioID,
 		VenueID:         intent.VenueID,
 		Environment:     intent.Environment,
 		Exchange:        intent.Exchange,

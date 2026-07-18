@@ -92,6 +92,51 @@ func TestBinanceSpotPostOnlyMapsToLimitMaker(t *testing.T) {
 	}
 }
 
+func TestBinanceSpotOrderUsesExactDecimalParameters(t *testing.T) {
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		got, err = url.ParseQuery(string(body))
+		if err != nil {
+			t.Fatalf("parse query: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"symbol":"BTCUSDT","orderId":1010,"clientOrderId":"exact-order","price":"0.00000001","origQty":"9007199254740993.00000000","executedQty":"0","status":"NEW","type":"LIMIT","side":"BUY"}`))
+	}))
+	defer srv.Close()
+
+	priceDisplay := 0.00000001
+	priceExact := "0.00000001"
+	exec := newTestSpotOrderExecutor(srv)
+	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
+		Market:           domain.MarketSpot,
+		Symbol:           "BTCUSDT",
+		Side:             "BUY",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTC",
+		Qty:              9007199254740992,
+		QtyDecimal:       "9007199254740993.00000000",
+		Price:            &priceDisplay,
+		PriceDecimal:     &priceExact,
+		MarkPrice:        priceDisplay,
+		MarkPriceDecimal: priceExact,
+		Credential:       testParsedCredential(),
+		ClientOrderID:    "exact-order",
+	})
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if result.Status != "NEW" {
+		t.Fatalf("result=%+v", result)
+	}
+	if got.Get("quantity") != "9007199254740993.00000000" || got.Get("price") != "0.00000001" {
+		t.Fatalf("exact params quantity=%q price=%q", got.Get("quantity"), got.Get("price"))
+	}
+}
+
 func TestBinanceSpotGTDRejectedBeforeHTTP(t *testing.T) {
 	hit := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

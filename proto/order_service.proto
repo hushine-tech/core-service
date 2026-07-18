@@ -49,6 +49,10 @@ message PlaceOrderRequest {
   bool post_only = 16;       // platform semantic; adapter maps to LIMIT_MAKER or GTX
   google.protobuf.Timestamp good_till_date = 17; // required for GTD
   bool reduce_only = 18;     // platform semantic; spot enforced by RiskGate, futures mapped to exchange
+  string qty_decimal = 19;
+  optional string price_decimal = 20;
+  string mark_price_decimal = 21;
+  string spot_risk_snapshot_id = 22;
 }
 
 message PlaceOrderResponse {
@@ -59,6 +63,7 @@ message PlaceOrderResponse {
   ExchangeOrderEntry order = 5;
   repeated OrderFillEntry fill_deltas = 6;
   string client_order_id = 7;
+  OrderErrorDetail error = 8;
 }
 
 message ResolveOrderAttemptRequest {
@@ -76,6 +81,20 @@ message ResolveOrderAttemptResponse {
   ExchangeOrderEntry order = 5;
   repeated OrderFillEntry fill_deltas = 6;
   string client_order_id = 7;
+  OrderErrorDetail error = 8;
+}
+
+message OrderErrorDetail {
+  string code = 1;
+  string message = 2;
+  int64 venue_id = 3;
+  int32 exchange = 4;
+  int32 market = 5;
+  string symbol = 6;
+  string filter_type = 7;
+  int32 environment = 8;
+  bool retryable = 9;
+  string source = 10;
 }
 
 message QueryOrderIntentsRequest {
@@ -113,6 +132,8 @@ message OrderIntentEntry {
   bool post_only = 18;
   google.protobuf.Timestamp good_till_date = 19;
   bool reduce_only = 20;
+  string requested_qty_decimal = 21;
+  optional string requested_price_decimal = 22;
 }
 
 message QueryOrderAttemptsRequest {
@@ -191,6 +212,9 @@ message OrderAttemptEntry {
   bool post_only = 25;
   google.protobuf.Timestamp good_till_date = 26;
   bool reduce_only = 27;
+  string requested_qty_decimal = 28;
+  optional string requested_price_decimal = 29;
+  string mark_price_decimal = 30;
 }
 
 message ExchangeOrderEntry {

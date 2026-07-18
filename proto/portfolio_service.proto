@@ -394,6 +394,7 @@ message PreflightStrategySessionResponse {
   bool ok = 1;
   repeated PreflightIssue issues = 2;
   repeated VenueEntry resolved_venues = 3;
+  repeated SpotRiskFactSnapshot spot_risk_snapshots = 4;
 }
 
 message ProductCapabilityState {
@@ -478,6 +479,7 @@ message VenueSnapshot {
   PortfolioWalletState wallet = 11;
   repeated SpotSymbolMetadata spot_symbols = 12;
   SpotAccountCapability spot_account = 13;
+  SpotRiskFactSnapshot spot_risk_snapshot = 14;
 }
 
 message BalanceEntry {
@@ -660,6 +662,29 @@ message SpotSymbolFilter {
   int64 max_num_iceberg_orders = 25;
   int64 max_num_order_amends = 26;
   int64 max_num_order_lists = 27;
+}
+
+message SpotAssetFilter {
+  string filter_type = 1;
+  string asset = 2;
+  string limit = 3;
+}
+
+message SpotRiskFactSnapshot {
+  string snapshot_id = 1;
+  int64 venue_id = 2;
+  int32 exchange = 3;
+  int32 environment = 4;
+  int32 market = 5;
+  string symbol = 6;
+  google.protobuf.Timestamp captured_at = 7;
+  SpotSymbolMetadata metadata = 8;
+  repeated SpotSymbolFilter exchange_filters = 9;
+  repeated SpotSymbolFilter symbol_filters = 10;
+  repeated SpotAssetFilter asset_filters = 11;
+  string reference_price_decimal = 12;
+  string average_price_decimal = 13;
+  int32 average_price_mins = 14;
 }
 
 message SpotAccountCapability {

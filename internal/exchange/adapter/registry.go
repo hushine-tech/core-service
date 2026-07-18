@@ -157,6 +157,35 @@ func spotSnapshotHasIdentity(snapshot SpotSymbolRulesSnapshot) bool {
 	return len(snapshot.RulesBySymbol) > 0 || snapshot.Endpoint != "" || !snapshot.ReadAt.IsZero()
 }
 
+func (r *Registry) SpotRiskFactsReader(route Route) (SpotRiskFactsReader, error) {
+	factory, err := r.factory(route)
+	if err != nil {
+		return nil, err
+	}
+	spotFactory, ok := factory.(SpotRiskFactsReaderFactory)
+	if !ok {
+		return nil, CapabilityUnsupported("spot_risk_facts_reader")
+	}
+	reader, err := spotFactory.SpotRiskFactsReader()
+	if err != nil {
+		return nil, err
+	}
+	return boundSpotRiskFactsReader{route: route, reader: reader}, nil
+}
+
+type boundSpotRiskFactsReader struct {
+	route  Route
+	reader SpotRiskFactsReader
+}
+
+func (r boundSpotRiskFactsReader) ReadSpotRiskFacts(ctx context.Context, req SpotRiskFactsRequest) (SpotRiskFactsSnapshot, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
+		return SpotRiskFactsSnapshot{}, err
+	}
+	return r.reader.ReadSpotRiskFacts(ctx, req)
+}
+
 type boundSymbolRulesReader struct {
 	route  Route
 	reader SymbolRulesReader

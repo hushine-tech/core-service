@@ -188,6 +188,7 @@ type binanceOrderContract struct {
 	OrderType      string
 	TimeInForce    string
 	Price          *float64
+	PriceDecimal   *string
 	GoodTillDateMS string
 	ReduceOnly     bool
 }
@@ -244,16 +245,18 @@ func normalizeBinanceOrderContract(req adapter.OrderRequest, market domain.Marke
 			}
 			if market == domain.MarketSpot {
 				return binanceOrderContract{
-					OrderType:  "LIMIT_MAKER",
-					Price:      req.Price,
-					ReduceOnly: false,
+					OrderType:    "LIMIT_MAKER",
+					Price:        req.Price,
+					PriceDecimal: req.PriceDecimal,
+					ReduceOnly:   false,
 				}, nil
 			}
 			return binanceOrderContract{
-				OrderType:   "LIMIT",
-				TimeInForce: "GTX",
-				Price:       req.Price,
-				ReduceOnly:  market == domain.MarketPerpetualFutures && req.ReduceOnly,
+				OrderType:    "LIMIT",
+				TimeInForce:  "GTX",
+				Price:        req.Price,
+				PriceDecimal: req.PriceDecimal,
+				ReduceOnly:   market == domain.MarketPerpetualFutures && req.ReduceOnly,
 			}, nil
 		}
 		if req.GoodTillDate != nil && tif != "GTD" {
@@ -262,10 +265,11 @@ func normalizeBinanceOrderContract(req adapter.OrderRequest, market domain.Marke
 		switch tif {
 		case "GTC", "IOC", "FOK":
 			return binanceOrderContract{
-				OrderType:   "LIMIT",
-				TimeInForce: tif,
-				Price:       req.Price,
-				ReduceOnly:  market == domain.MarketPerpetualFutures && req.ReduceOnly,
+				OrderType:    "LIMIT",
+				TimeInForce:  tif,
+				Price:        req.Price,
+				PriceDecimal: req.PriceDecimal,
+				ReduceOnly:   market == domain.MarketPerpetualFutures && req.ReduceOnly,
 			}, nil
 		case "GTD":
 			if market == domain.MarketSpot || !supportsGTD {
@@ -281,6 +285,7 @@ func normalizeBinanceOrderContract(req adapter.OrderRequest, market domain.Marke
 				OrderType:      "LIMIT",
 				TimeInForce:    "GTD",
 				Price:          req.Price,
+				PriceDecimal:   req.PriceDecimal,
 				GoodTillDateMS: strconv.FormatInt(req.GoodTillDate.UTC().UnixMilli(), 10),
 				ReduceOnly:     req.ReduceOnly,
 			}, nil
@@ -361,12 +366,16 @@ func (e orderExecutor) placeSpotOrder(ctx context.Context, req adapter.OrderRequ
 	params.Set("symbol", strings.ToUpper(strings.TrimSpace(req.Symbol)))
 	params.Set("side", side)
 	params.Set("type", contract.OrderType)
-	params.Set("quantity", strconv.FormatFloat(math.Abs(req.Qty), 'f', -1, 64))
+	params.Set("quantity", exactOrderParameter(req.QtyDecimal, math.Abs(req.Qty)))
 	if contract.TimeInForce != "" {
 		params.Set("timeInForce", contract.TimeInForce)
 	}
 	if contract.Price != nil {
-		params.Set("price", strconv.FormatFloat(*contract.Price, 'f', -1, 64))
+		priceDecimal := ""
+		if contract.PriceDecimal != nil {
+			priceDecimal = *contract.PriceDecimal
+		}
+		params.Set("price", exactOrderParameter(priceDecimal, *contract.Price))
 	}
 	if clientOrderID := strings.TrimSpace(req.ClientOrderID); clientOrderID != "" {
 		params.Set("newClientOrderId", clientOrderID)
@@ -390,6 +399,13 @@ func (e orderExecutor) placeSpotOrder(ctx context.Context, req adapter.OrderRequ
 		return failedAdapterOrder(req, binanceStatusError(http.MethodPost, "/api/v3/order", http.StatusOK, body, req.Credential).Error()), nil
 	}
 	return spotOrderResultFromResponse(req, raw), nil
+}
+
+func exactOrderParameter(exact string, compatibility float64) string {
+	if exact != "" {
+		return exact
+	}
+	return strconv.FormatFloat(compatibility, 'f', -1, 64)
 }
 
 func (e orderExecutor) signedRequest(ctx context.Context, method, path string, params url.Values, credential adapter.ParsedCredential) ([]byte, int, error) {
@@ -627,21 +643,24 @@ func normalizeOrderSide(side string) (string, error) {
 
 func toLegacyOrderRequest(req adapter.OrderRequest) orderexecutor.OrderRequest {
 	return orderexecutor.OrderRequest{
-		PortfolioID:   req.PortfolioID,
-		Exchange:      int32(req.Exchange),
-		Market:        int32(req.Market),
-		Symbol:        req.Symbol,
-		Side:          req.Side,
-		PositionSide:  positionSideCode(req.PositionSide),
-		OrderType:     req.OrderType,
-		TimeInForce:   req.TimeInForce,
-		PostOnly:      req.PostOnly,
-		GoodTillDate:  req.GoodTillDate,
-		ReduceOnly:    req.ReduceOnly,
-		Qty:           req.Qty,
-		Price:         req.Price,
-		MarkPrice:     req.MarkPrice,
-		ClientOrderID: req.ClientOrderID,
+		PortfolioID:      req.PortfolioID,
+		Exchange:         int32(req.Exchange),
+		Market:           int32(req.Market),
+		Symbol:           req.Symbol,
+		Side:             req.Side,
+		PositionSide:     positionSideCode(req.PositionSide),
+		OrderType:        req.OrderType,
+		TimeInForce:      req.TimeInForce,
+		PostOnly:         req.PostOnly,
+		GoodTillDate:     req.GoodTillDate,
+		ReduceOnly:       req.ReduceOnly,
+		Qty:              req.Qty,
+		QtyDecimal:       req.QtyDecimal,
+		Price:            req.Price,
+		PriceDecimal:     req.PriceDecimal,
+		MarkPrice:        req.MarkPrice,
+		MarkPriceDecimal: req.MarkPriceDecimal,
+		ClientOrderID:    req.ClientOrderID,
 	}
 }
 

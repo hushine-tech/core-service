@@ -108,6 +108,19 @@ func (f *Factory) SpotSymbolRulesSnapshotReader() (adapter.SpotSymbolRulesSnapsh
 	return f.spotMetadata, nil
 }
 
+func (f *Factory) SpotRiskFactsReader() (adapter.SpotRiskFactsReader, error) {
+	if f.route.Market != domain.MarketSpot || f.route.Environment == domain.EnvironmentBacktest || f.spotMetadata == nil {
+		return nil, adapter.CapabilityUnsupported("spot_risk_facts_reader")
+	}
+	return spotRiskFactsReader{
+		route:          f.route,
+		baseURL:        f.spotBaseURL(),
+		httpClient:     &http.Client{Timeout: 10 * time.Second},
+		metadataReader: f.spotMetadata,
+		now:            time.Now,
+	}, nil
+}
+
 func (f *Factory) FuturesLeverageManager() (adapter.FuturesLeverageManager, error) {
 	if err := f.requirePerpetualFutures("futures_leverage_manager"); err != nil {
 		return nil, err

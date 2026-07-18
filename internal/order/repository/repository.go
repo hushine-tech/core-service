@@ -11,60 +11,65 @@ import (
 var ErrNotFound = errors.New("not found")
 
 type OrderIntent struct {
-	IntentID       string
-	Time           time.Time
-	PortfolioID      int64
-	VenueID        int64
-	UserID         int64
-	StrategyID     int64
-	SessionID      string
-	Environment    int32
-	Exchange       int32
-	Market         int32
-	PositionSide   int32
-	OrderType      int32
-	Symbol         string
-	Side           string
-	RequestedQty   float64
-	RequestedPrice float64
-	PostOnly       bool
-	GoodTillDate   *time.Time
-	ReduceOnly     bool
-	Status         string
-	RejectCode     string
-	RejectMessage  string
+	IntentID              string
+	Time                  time.Time
+	PortfolioID           int64
+	VenueID               int64
+	UserID                int64
+	StrategyID            int64
+	SessionID             string
+	Environment           int32
+	Exchange              int32
+	Market                int32
+	PositionSide          int32
+	OrderType             int32
+	Symbol                string
+	Side                  string
+	RequestedQty          float64
+	RequestedQtyDecimal   string
+	RequestedPrice        float64
+	RequestedPriceDecimal *string
+	PostOnly              bool
+	GoodTillDate          *time.Time
+	ReduceOnly            bool
+	Status                string
+	RejectCode            string
+	RejectMessage         string
 }
 
 type OrderAttempt struct {
-	AttemptID       string
-	IntentID        string
-	Time            time.Time
-	PortfolioID       int64
-	VenueID         int64
-	UserID          int64
-	StrategyID      int64
-	SessionID       string
-	Environment     int32
-	Exchange        int32
-	Market          int32
-	PositionSide    int32
-	OrderType       int32
-	Symbol          string
-	Side            string
-	RequestedQty    float64
-	RequestedPrice  float64
-	PostOnly        bool
-	GoodTillDate    *time.Time
-	ReduceOnly      bool
-	MarkPrice       float64
-	Status          string // "PENDING" / "FAILED" / "ACCEPTED" / "UNKNOWN" / ...
-	ErrorMessage    string
-	ClientOrderID   string
-	RecoveryError   string
-	RiskStatus      string
-	RiskReasonsJSON string
-	OrderID         string
-	ExchangeOrderID string
+	AttemptID             string
+	IntentID              string
+	Time                  time.Time
+	PortfolioID           int64
+	VenueID               int64
+	UserID                int64
+	StrategyID            int64
+	SessionID             string
+	Environment           int32
+	Exchange              int32
+	Market                int32
+	PositionSide          int32
+	OrderType             int32
+	Symbol                string
+	Side                  string
+	RequestedQty          float64
+	RequestedQtyDecimal   string
+	RequestedPrice        float64
+	RequestedPriceDecimal *string
+	PostOnly              bool
+	GoodTillDate          *time.Time
+	ReduceOnly            bool
+	MarkPrice             float64
+	MarkPriceDecimal      string
+	Status                string // "PENDING" / "FAILED" / "ACCEPTED" / "UNKNOWN" / ...
+	ErrorMessage          string
+	ClientOrderID         string
+	RecoveryError         string
+	RiskStatus            string
+	RiskReasonsJSON       string
+	OrderID               string
+	ExchangeOrderID       string
 }
 
 type Order struct {
@@ -74,7 +79,7 @@ type Order struct {
 	AttemptID          string
 	IntentID           string
 	Time               time.Time
-	PortfolioID          int64
+	PortfolioID        int64
 	VenueID            int64
 	UserID             int64
 	StrategyID         int64
@@ -111,7 +116,7 @@ type OrderFill struct {
 	AttemptID       string
 	IntentID        string
 	Time            time.Time
-	PortfolioID       int64
+	PortfolioID     int64
 	VenueID         int64
 	UserID          int64
 	Symbol          string

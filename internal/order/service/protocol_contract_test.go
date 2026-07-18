@@ -1,0 +1,68 @@
+package service
+
+import (
+	"testing"
+
+	"github.com/hushine-tech/core-service/gen/orderv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
+	"google.golang.org/protobuf/reflect/protoreflect"
+)
+
+func TestSpotOrderExactDecimalDescriptorFieldNumbers(t *testing.T) {
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("PlaceOrderRequest"), map[string]protoreflect.FieldNumber{
+		"portfolio_id": 1, "symbol": 2, "qty": 4, "price": 5, "mark_price": 6,
+		"qty_decimal": 19, "price_decimal": 20, "mark_price_decimal": 21, "spot_risk_snapshot_id": 22,
+	})
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("OrderIntentEntry"), map[string]protoreflect.FieldNumber{
+		"requested_qty": 6, "requested_price": 7, "requested_qty_decimal": 21, "requested_price_decimal": 22,
+	})
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("OrderAttemptEntry"), map[string]protoreflect.FieldNumber{
+		"requested_qty": 9, "requested_price": 10, "mark_price": 11,
+		"requested_qty_decimal": 28, "requested_price_decimal": 29, "mark_price_decimal": 30,
+	})
+}
+
+func TestOrderErrorDetailDescriptorFieldNumbers(t *testing.T) {
+	assertMessageFieldNumbers(t, orderv1.File_order_service_proto.Messages().ByName("OrderErrorDetail"), map[string]protoreflect.FieldNumber{
+		"code": 1, "message": 2, "venue_id": 3, "exchange": 4, "market": 5,
+		"symbol": 6, "filter_type": 7, "environment": 8, "retryable": 9, "source": 10,
+	})
+	for _, messageName := range []protoreflect.Name{"PlaceOrderResponse", "ResolveOrderAttemptResponse"} {
+		message := orderv1.File_order_service_proto.Messages().ByName(messageName)
+		field := message.Fields().ByName("error")
+		if field == nil || field.Number() != 8 || field.Message() == nil || field.Message().Name() != "OrderErrorDetail" {
+			t.Fatalf("%s.error=%v, want OrderErrorDetail field 8", messageName, field)
+		}
+	}
+}
+
+func TestSpotRiskFactSnapshotDescriptorFieldNumbers(t *testing.T) {
+	assertMessageFieldNumbers(t, portfoliov1.File_portfolio_service_proto.Messages().ByName("SpotRiskFactSnapshot"), map[string]protoreflect.FieldNumber{
+		"snapshot_id": 1, "venue_id": 2, "exchange": 3, "environment": 4, "market": 5,
+		"symbol": 6, "captured_at": 7, "metadata": 8, "exchange_filters": 9,
+		"symbol_filters": 10, "asset_filters": 11, "reference_price_decimal": 12,
+		"average_price_decimal": 13, "average_price_mins": 14,
+	})
+	assertMessageFieldNumbers(t, portfoliov1.File_portfolio_service_proto.Messages().ByName("SpotAssetFilter"), map[string]protoreflect.FieldNumber{
+		"filter_type": 1, "asset": 2, "limit": 3,
+	})
+	assertMessageFieldNumbers(t, portfoliov1.File_portfolio_service_proto.Messages().ByName("PreflightStrategySessionResponse"), map[string]protoreflect.FieldNumber{
+		"ok": 1, "issues": 2, "resolved_venues": 3, "spot_risk_snapshots": 4,
+	})
+	assertMessageFieldNumbers(t, portfoliov1.File_portfolio_service_proto.Messages().ByName("VenueSnapshot"), map[string]protoreflect.FieldNumber{
+		"spot_symbols": 12, "spot_account": 13, "spot_risk_snapshot": 14,
+	})
+}
+
+func assertMessageFieldNumbers(t *testing.T, message protoreflect.MessageDescriptor, want map[string]protoreflect.FieldNumber) {
+	t.Helper()
+	if message == nil {
+		t.Fatal("message descriptor is missing")
+	}
+	for name, number := range want {
+		field := message.Fields().ByName(protoreflect.Name(name))
+		if field == nil || field.Number() != number {
+			t.Fatalf("%s.%s=%v, want field %d", message.Name(), name, field, number)
+		}
+	}
+}

@@ -10,25 +10,28 @@ import (
 
 // OrderRequest is the normalised order payload passed to all executors.
 type OrderRequest struct {
-	PortfolioID     int64
-	Exchange      int32
-	Market        int32
-	Symbol        string
-	Side          string // "BUY" / "SELL"
-	PositionSide  int32  // 0=BOTH/none, 1=LONG, 2=SHORT
-	OrderType     string // "MARKET" / "LIMIT"
-	TimeInForce   string // LIMIT default is GTC
-	PostOnly      bool
-	GoodTillDate  *time.Time
-	ReduceOnly    bool
-	Qty           float64
-	Price         *float64 // nil = market order
-	MarkPrice     float64  // current mark price (used by mock executor)
-	ClientOrderID string
+	PortfolioID      int64
+	Exchange         int32
+	Market           int32
+	Symbol           string
+	Side             string // "BUY" / "SELL"
+	PositionSide     int32  // 0=BOTH/none, 1=LONG, 2=SHORT
+	OrderType        string // "MARKET" / "LIMIT"
+	TimeInForce      string // LIMIT default is GTC
+	PostOnly         bool
+	GoodTillDate     *time.Time
+	ReduceOnly       bool
+	Qty              float64
+	QtyDecimal       string
+	Price            *float64 // nil = market order
+	PriceDecimal     *string
+	MarkPrice        float64 // current mark price (used by mock executor)
+	MarkPriceDecimal string
+	ClientOrderID    string
 }
 
 type RecoveryRequest struct {
-	PortfolioID       int64
+	PortfolioID     int64
 	Symbol          string
 	ClientOrderID   string
 	ExchangeOrderID string

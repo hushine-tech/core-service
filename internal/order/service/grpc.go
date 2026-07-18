@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -11,7 +13,10 @@ import (
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
 	"github.com/hushine-tech/core-service/internal/capability"
+	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/logger"
+	ordermetrics "github.com/hushine-tech/core-service/internal/order"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	ordernotify "github.com/hushine-tech/core-service/internal/order/notification"
@@ -110,6 +115,9 @@ func (s *OrderGRPCService) SetProductCapabilityPolicy(policy *capability.Policy)
 }
 
 func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRequest) (*orderv1.PlaceOrderResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request is required")
+	}
 	portfolioID := req.GetPortfolioId()
 	if portfolioID == 0 {
 		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
@@ -117,7 +125,16 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	if req.GetSymbol() == "" {
 		return nil, status.Error(codes.InvalidArgument, "symbol is required")
 	}
-	if req.GetQty() == 0 {
+	decimalResponse, err := normalizeOrderRequestDecimals(req)
+	if err != nil {
+		return nil, err
+	}
+	if decimalResponse != nil {
+		emitSpotRejectedResponse(ctx, decimalResponse)
+		return decimalResponse, nil
+	}
+	qtyIsZero, err := orderrisk.DecimalIsZero(req.GetQtyDecimal())
+	if err != nil || qtyIsZero {
 		return nil, status.Error(codes.InvalidArgument, "qty must be non-zero")
 	}
 	if err := validateRouteRequest(req.GetExchange(), req.GetMarket(), req.GetPositionSide()); err != nil {
@@ -125,17 +142,6 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	}
 	side, err := normalizeOrderSide(req.GetSide())
 	if err != nil {
-		return nil, err
-	}
-	orderTypeCode, orderTypeText, timeInForce, err := normalizeOrderContract(req)
-	if err != nil {
-		if isAuditableOrderContractError(err) {
-			resp, recordErr := s.recordOrderContractFailure(ctx, req, side, err)
-			if recordErr != nil {
-				return nil, recordErr
-			}
-			return resp, nil
-		}
 		return nil, err
 	}
 
@@ -146,7 +152,26 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	if err := validatePositionSide(meta, req.GetPositionSide()); err != nil {
 		return nil, err
 	}
+	if meta.Market == marketSpot {
+		decision := s.spotPolicy.Check(domain.Environment(meta.Environment), capability.SpotActionOrder, strings.TrimSpace(req.GetSessionId()) != "")
+		if !decision.Effective {
+			return rejectSpotOrder(ctx, req, meta, orderErrorSpec{
+				code: decision.Code, message: "spot order capability is not enabled", source: "preflight",
+			}), nil
+		}
+	}
 	if err := s.metaGetter.ValidateActiveSession(ctx, meta, req.GetStrategyId(), req.GetSessionId()); err != nil {
+		return nil, err
+	}
+	orderTypeCode, orderTypeText, timeInForce, err := normalizeOrderContract(req)
+	if err != nil {
+		if isAuditableOrderContractError(err) {
+			resp, recordErr := s.recordOrderContractFailure(ctx, req, side, meta, err)
+			if recordErr != nil {
+				return nil, recordErr
+			}
+			return resp, nil
+		}
 		return nil, err
 	}
 
@@ -160,6 +185,20 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		t := req.GetGoodTillDate().AsTime().UTC()
 		goodTillDate = &t
 	}
+	var spotRiskDecision *orderrisk.Decision
+	if meta.Market == marketSpot {
+		decision, reviewErr := s.reviewRisk(ctx, req, meta, side, orderTypeText, timeInForce, price, goodTillDate)
+		if reviewErr != nil {
+			return rejectSpotOrder(ctx, req, meta, classifySpotRiskError(reviewErr)), nil
+		}
+		spotRiskDecision = &decision
+		if decision.Status == orderrisk.DecisionReject {
+			code := nonEmpty(decision.ReasonCode, "SPOT_RISK_REJECTED")
+			return rejectSpotOrder(ctx, req, meta, orderErrorSpec{
+				code: code, message: riskRejectMessage(decision), filterType: spotFilterType(code), source: "risk",
+			}), nil
+		}
+	}
 
 	now := time.Now().UTC()
 	eventTime := marketTimeOrNow(req.GetMarketTime(), now)
@@ -172,88 +211,102 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	market := meta.Market
 
 	intent := repository.OrderIntent{
-		IntentID:       intentID,
-		Time:           eventTime,
-		PortfolioID:    portfolioID,
-		VenueID:        meta.VenueID,
-		UserID:         meta.UserID,
-		StrategyID:     req.GetStrategyId(),
-		SessionID:      req.GetSessionId(),
-		Environment:    meta.Environment,
-		Exchange:       meta.Exchange,
-		Market:         market,
-		PositionSide:   req.GetPositionSide(),
-		OrderType:      orderTypeCode,
-		Symbol:         req.GetSymbol(),
-		Side:           side,
-		RequestedQty:   req.GetQty(),
-		RequestedPrice: req.GetPrice(),
-		PostOnly:       req.GetPostOnly(),
-		GoodTillDate:   goodTillDate,
-		ReduceOnly:     req.GetReduceOnly(),
-		Status:         "REQUESTED",
+		IntentID:              intentID,
+		Time:                  eventTime,
+		PortfolioID:           portfolioID,
+		VenueID:               meta.VenueID,
+		UserID:                meta.UserID,
+		StrategyID:            req.GetStrategyId(),
+		SessionID:             req.GetSessionId(),
+		Environment:           meta.Environment,
+		Exchange:              meta.Exchange,
+		Market:                market,
+		PositionSide:          req.GetPositionSide(),
+		OrderType:             orderTypeCode,
+		Symbol:                req.GetSymbol(),
+		Side:                  side,
+		RequestedQty:          req.GetQty(),
+		RequestedQtyDecimal:   req.GetQtyDecimal(),
+		RequestedPrice:        req.GetPrice(),
+		RequestedPriceDecimal: cloneStringPtr(req.PriceDecimal),
+		PostOnly:              req.GetPostOnly(),
+		GoodTillDate:          goodTillDate,
+		ReduceOnly:            req.GetReduceOnly(),
+		Status:                "REQUESTED",
 	}
 	if err := s.repo.UpsertOrderIntent(ctx, intent); err != nil {
 		return nil, status.Errorf(codes.Internal, "upsert order intent: %v", err)
 	}
 
 	attempt := repository.OrderAttempt{
-		AttemptID:      attemptID,
-		IntentID:       intentID,
-		Time:           eventTime,
-		PortfolioID:    portfolioID,
-		VenueID:        meta.VenueID,
-		UserID:         meta.UserID,
-		StrategyID:     req.GetStrategyId(),
-		SessionID:      req.GetSessionId(),
-		Environment:    meta.Environment,
-		Exchange:       meta.Exchange,
-		Market:         market,
-		PositionSide:   req.GetPositionSide(),
-		OrderType:      orderTypeCode,
-		Symbol:         req.GetSymbol(),
-		Side:           side,
-		RequestedQty:   req.GetQty(),
-		RequestedPrice: req.GetPrice(),
-		PostOnly:       req.GetPostOnly(),
-		GoodTillDate:   goodTillDate,
-		ReduceOnly:     req.GetReduceOnly(),
-		MarkPrice:      req.GetMarkPrice(),
-		Status:         attemptStatusPending,
-		ClientOrderID:  clientOrderID,
+		AttemptID:             attemptID,
+		IntentID:              intentID,
+		Time:                  eventTime,
+		PortfolioID:           portfolioID,
+		VenueID:               meta.VenueID,
+		UserID:                meta.UserID,
+		StrategyID:            req.GetStrategyId(),
+		SessionID:             req.GetSessionId(),
+		Environment:           meta.Environment,
+		Exchange:              meta.Exchange,
+		Market:                market,
+		PositionSide:          req.GetPositionSide(),
+		OrderType:             orderTypeCode,
+		Symbol:                req.GetSymbol(),
+		Side:                  side,
+		RequestedQty:          req.GetQty(),
+		RequestedQtyDecimal:   req.GetQtyDecimal(),
+		RequestedPrice:        req.GetPrice(),
+		RequestedPriceDecimal: cloneStringPtr(req.PriceDecimal),
+		PostOnly:              req.GetPostOnly(),
+		GoodTillDate:          goodTillDate,
+		ReduceOnly:            req.GetReduceOnly(),
+		MarkPrice:             req.GetMarkPrice(),
+		MarkPriceDecimal:      req.GetMarkPriceDecimal(),
+		Status:                attemptStatusPending,
+		ClientOrderID:         clientOrderID,
 	}
 	if err := s.repo.CreateOrderAttempt(ctx, attempt); err != nil {
 		return nil, status.Errorf(codes.Internal, "create order attempt: %v", err)
 	}
 
 	orderReq := executor.OrderRequest{
-		PortfolioID:   portfolioID,
-		Symbol:        req.GetSymbol(),
-		Side:          side,
-		Qty:           req.GetQty(),
-		Price:         price,
-		MarkPrice:     req.GetMarkPrice(),
-		ClientOrderID: clientOrderID,
-		Exchange:      meta.Exchange,
-		Market:        meta.Market,
-		PositionSide:  req.GetPositionSide(),
-		OrderType:     orderTypeText,
-		TimeInForce:   timeInForce,
-		PostOnly:      req.GetPostOnly(),
-		GoodTillDate:  goodTillDate,
-		ReduceOnly:    req.GetReduceOnly(),
+		PortfolioID:      portfolioID,
+		Symbol:           req.GetSymbol(),
+		Side:             side,
+		Qty:              req.GetQty(),
+		QtyDecimal:       req.GetQtyDecimal(),
+		Price:            price,
+		PriceDecimal:     cloneStringPtr(req.PriceDecimal),
+		MarkPrice:        req.GetMarkPrice(),
+		MarkPriceDecimal: req.GetMarkPriceDecimal(),
+		ClientOrderID:    clientOrderID,
+		Exchange:         meta.Exchange,
+		Market:           meta.Market,
+		PositionSide:     req.GetPositionSide(),
+		OrderType:        orderTypeText,
+		TimeInForce:      timeInForce,
+		PostOnly:         req.GetPostOnly(),
+		GoodTillDate:     goodTillDate,
+		ReduceOnly:       req.GetReduceOnly(),
 	}
 
-	riskDecision, riskErr := s.reviewRisk(ctx, req, meta, side, orderTypeText, timeInForce, price, goodTillDate)
-	if riskErr != nil {
-		riskDecision = orderrisk.Decision{
-			Status:     orderrisk.DecisionReject,
-			ReasonCode: "RISK_REVIEW_ERROR",
-			Violations: []orderrisk.Violation{{
-				Code:    "RISK_REVIEW_ERROR",
-				Message: riskErr.Error(),
-			}},
-			ReviewedAt: time.Now().UTC(),
+	riskDecision := orderrisk.Decision{}
+	if spotRiskDecision != nil {
+		riskDecision = *spotRiskDecision
+	} else {
+		var riskErr error
+		riskDecision, riskErr = s.reviewRisk(ctx, req, meta, side, orderTypeText, timeInForce, price, goodTillDate)
+		if riskErr != nil {
+			riskDecision = orderrisk.Decision{
+				Status:     orderrisk.DecisionReject,
+				ReasonCode: "RISK_REVIEW_ERROR",
+				Violations: []orderrisk.Violation{{
+					Code:    "RISK_REVIEW_ERROR",
+					Message: riskErr.Error(),
+				}},
+				ReviewedAt: time.Now().UTC(),
+			}
 		}
 	}
 	attempt.RiskStatus = string(riskDecision.Status)
@@ -281,7 +334,9 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		if err := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); err != nil {
 			logger.Error(ctx, "system", fmt.Sprintf("record unknown attempt failed: attempt_id=%s err=%v", attemptID, err))
 		}
-		return s.resolveAttempt(ctx, meta, attempt, req.GetStrategyId(), req.GetSessionId(), market)
+		resp, resolveErr := s.resolveAttempt(ctx, meta, attempt, req.GetStrategyId(), req.GetSessionId(), market)
+		emitSpotRejectedResponse(ctx, resp)
+		return resp, resolveErr
 	}
 
 	var persistedOrder *repository.Order
@@ -322,14 +377,18 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 			if markErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); markErr != nil {
 				logger.Error(ctx, "system", fmt.Sprintf("mark unknown after finalize failure failed: attempt_id=%s err=%v", attemptID, markErr))
 			}
-			return s.resolveAttempt(ctx, meta, attempt, req.GetStrategyId(), req.GetSessionId(), market)
+			resp, resolveErr := s.resolveAttempt(ctx, meta, attempt, req.GetStrategyId(), req.GetSessionId(), market)
+			emitSpotRejectedResponse(ctx, resp)
+			return resp, resolveErr
 		}
 		return nil, status.Errorf(codes.Internal, "finalize order attempt: %v", err)
 	}
 
 	s.emitLifecycleEvents(ctx, persistedOrder, persistedFills)
 	s.publishOrderNotification(ctx, attempt, persistedOrder)
-	return buildPlaceOrderResponse(attempt, persistedOrder, persistedFills), nil
+	resp := buildPlaceOrderResponse(attempt, persistedOrder, persistedFills)
+	emitSpotRejectedResponse(ctx, resp)
+	return resp, nil
 }
 
 func (s *OrderGRPCService) QueryOrderIntents(ctx context.Context, req *orderv1.QueryOrderIntentsRequest) (*orderv1.QueryOrderIntentsResponse, error) {
@@ -428,25 +487,42 @@ func (s *OrderGRPCService) reviewRisk(
 		gate = orderrisk.AllowGate{}
 	}
 	return gate.Review(ctx, orderrisk.ReviewRequest{
-		PortfolioID:  req.GetPortfolioId(),
-		VenueID:      meta.VenueID,
-		UserID:       meta.UserID,
-		SessionID:    req.GetSessionId(),
-		Environment:  meta.Environment,
-		Exchange:     meta.Exchange,
-		Market:       meta.Market,
-		PositionSide: req.GetPositionSide(),
-		Symbol:       req.GetSymbol(),
-		Side:         side,
-		Qty:          req.GetQty(),
-		Price:        price,
-		MarkPrice:    req.GetMarkPrice(),
-		OrderType:    orderType,
-		TimeInForce:  timeInForce,
-		PostOnly:     req.GetPostOnly(),
-		GoodTillDate: goodTillDate,
-		ReduceOnly:   req.GetReduceOnly(),
+		PortfolioID:        req.GetPortfolioId(),
+		VenueID:            meta.VenueID,
+		UserID:             meta.UserID,
+		SessionID:          req.GetSessionId(),
+		Environment:        meta.Environment,
+		Exchange:           meta.Exchange,
+		Market:             meta.Market,
+		PositionSide:       req.GetPositionSide(),
+		Symbol:             req.GetSymbol(),
+		Side:               side,
+		Qty:                req.GetQty(),
+		QtyDecimal:         req.GetQtyDecimal(),
+		Price:              price,
+		PriceDecimal:       cloneStringPtr(req.PriceDecimal),
+		MarkPrice:          req.GetMarkPrice(),
+		MarkPriceDecimal:   req.GetMarkPriceDecimal(),
+		SpotRiskSnapshotID: req.GetSpotRiskSnapshotId(),
+		Credential:         adapterCredentialFromMeta(meta),
+		OrderType:          orderType,
+		TimeInForce:        timeInForce,
+		PostOnly:           req.GetPostOnly(),
+		GoodTillDate:       goodTillDate,
+		ReduceOnly:         req.GetReduceOnly(),
 	})
+}
+
+func adapterCredentialFromMeta(meta portfoliometa.Meta) adapter.ParsedCredential {
+	return adapter.ParsedCredential{
+		Exchange:    domain.Exchange(meta.Exchange),
+		Environment: domain.Environment(meta.Environment),
+		Raw:         json.RawMessage(meta.CredentialJSON),
+		Metadata: map[string]string{
+			"api_key":    meta.APIKey,
+			"api_secret": meta.APISecret,
+		},
+	}
 }
 
 type riskRejectedAttemptFinalizer interface {
@@ -467,19 +543,9 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 	ctx context.Context,
 	req *orderv1.PlaceOrderRequest,
 	side string,
+	meta portfoliometa.Meta,
 	contractErr error,
 ) (*orderv1.PlaceOrderResponse, error) {
-	meta, err := s.metaGetter.Get(ctx, req.GetPortfolioId(), req.GetExchange(), req.GetMarket())
-	if err != nil {
-		return nil, contractErr
-	}
-	if err := validatePositionSide(meta, req.GetPositionSide()); err != nil {
-		return nil, contractErr
-	}
-	if err := s.metaGetter.ValidateActiveSession(ctx, meta, req.GetStrategyId(), req.GetSessionId()); err != nil {
-		return nil, err
-	}
-
 	now := time.Now().UTC()
 	eventTime := marketTimeOrNow(req.GetMarketTime(), now)
 	intentID := strings.TrimSpace(req.GetIntentId())
@@ -505,56 +571,61 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 		ReviewedAt: now,
 	}
 	intent := repository.OrderIntent{
-		IntentID:       intentID,
-		Time:           eventTime,
-		PortfolioID:    req.GetPortfolioId(),
-		VenueID:        meta.VenueID,
-		UserID:         meta.UserID,
-		StrategyID:     req.GetStrategyId(),
-		SessionID:      req.GetSessionId(),
-		Environment:    meta.Environment,
-		Exchange:       meta.Exchange,
-		Market:         meta.Market,
-		PositionSide:   req.GetPositionSide(),
-		OrderType:      orderTypeCode,
-		Symbol:         req.GetSymbol(),
-		Side:           side,
-		RequestedQty:   req.GetQty(),
-		RequestedPrice: req.GetPrice(),
-		PostOnly:       req.GetPostOnly(),
-		GoodTillDate:   goodTillDate,
-		ReduceOnly:     req.GetReduceOnly(),
-		Status:         "REJECTED",
-		RejectCode:     "ORDER_CONTRACT_INVALID",
-		RejectMessage:  message,
+		IntentID:              intentID,
+		Time:                  eventTime,
+		PortfolioID:           req.GetPortfolioId(),
+		VenueID:               meta.VenueID,
+		UserID:                meta.UserID,
+		StrategyID:            req.GetStrategyId(),
+		SessionID:             req.GetSessionId(),
+		Environment:           meta.Environment,
+		Exchange:              meta.Exchange,
+		Market:                meta.Market,
+		PositionSide:          req.GetPositionSide(),
+		OrderType:             orderTypeCode,
+		Symbol:                req.GetSymbol(),
+		Side:                  side,
+		RequestedQty:          req.GetQty(),
+		RequestedQtyDecimal:   req.GetQtyDecimal(),
+		RequestedPrice:        req.GetPrice(),
+		RequestedPriceDecimal: cloneStringPtr(req.PriceDecimal),
+		PostOnly:              req.GetPostOnly(),
+		GoodTillDate:          goodTillDate,
+		ReduceOnly:            req.GetReduceOnly(),
+		Status:                "REJECTED",
+		RejectCode:            "ORDER_CONTRACT_INVALID",
+		RejectMessage:         message,
 	}
 	attempt := repository.OrderAttempt{
-		AttemptID:       attemptID,
-		IntentID:        intentID,
-		Time:            eventTime,
-		PortfolioID:     req.GetPortfolioId(),
-		VenueID:         meta.VenueID,
-		UserID:          meta.UserID,
-		StrategyID:      req.GetStrategyId(),
-		SessionID:       req.GetSessionId(),
-		Environment:     meta.Environment,
-		Exchange:        meta.Exchange,
-		Market:          meta.Market,
-		PositionSide:    req.GetPositionSide(),
-		OrderType:       orderTypeCode,
-		Symbol:          req.GetSymbol(),
-		Side:            side,
-		RequestedQty:    req.GetQty(),
-		RequestedPrice:  req.GetPrice(),
-		PostOnly:        req.GetPostOnly(),
-		GoodTillDate:    goodTillDate,
-		ReduceOnly:      req.GetReduceOnly(),
-		MarkPrice:       req.GetMarkPrice(),
-		Status:          attemptStatusFailed,
-		ErrorMessage:    message,
-		ClientOrderID:   clientOrderID,
-		RiskStatus:      string(orderrisk.DecisionReject),
-		RiskReasonsJSON: marshalRiskReasons(decision),
+		AttemptID:             attemptID,
+		IntentID:              intentID,
+		Time:                  eventTime,
+		PortfolioID:           req.GetPortfolioId(),
+		VenueID:               meta.VenueID,
+		UserID:                meta.UserID,
+		StrategyID:            req.GetStrategyId(),
+		SessionID:             req.GetSessionId(),
+		Environment:           meta.Environment,
+		Exchange:              meta.Exchange,
+		Market:                meta.Market,
+		PositionSide:          req.GetPositionSide(),
+		OrderType:             orderTypeCode,
+		Symbol:                req.GetSymbol(),
+		Side:                  side,
+		RequestedQty:          req.GetQty(),
+		RequestedQtyDecimal:   req.GetQtyDecimal(),
+		RequestedPrice:        req.GetPrice(),
+		RequestedPriceDecimal: cloneStringPtr(req.PriceDecimal),
+		PostOnly:              req.GetPostOnly(),
+		GoodTillDate:          goodTillDate,
+		ReduceOnly:            req.GetReduceOnly(),
+		MarkPrice:             req.GetMarkPrice(),
+		MarkPriceDecimal:      req.GetMarkPriceDecimal(),
+		Status:                attemptStatusFailed,
+		ErrorMessage:          message,
+		ClientOrderID:         clientOrderID,
+		RiskStatus:            string(orderrisk.DecisionReject),
+		RiskReasonsJSON:       marshalRiskReasons(decision),
 	}
 	if err := s.repo.UpsertOrderIntent(ctx, intent); err != nil {
 		return nil, status.Errorf(codes.Internal, "upsert rejected order intent: %v", err)
@@ -563,7 +634,9 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 		return nil, status.Errorf(codes.Internal, "create rejected order attempt: %v", err)
 	}
 	s.publishOrderNotification(ctx, attempt, nil)
-	return buildPlaceOrderResponse(attempt, nil, nil), nil
+	resp := buildPlaceOrderResponse(attempt, nil, nil)
+	emitSpotRejectedResponse(ctx, resp)
+	return resp, nil
 }
 
 func marshalRiskReasons(decision orderrisk.Decision) string {
@@ -621,6 +694,7 @@ func (s *OrderGRPCService) ResolveOrderAttempt(ctx context.Context, req *orderv1
 			Order:         resp.GetOrder(),
 			FillDeltas:    resp.GetFillDeltas(),
 			ClientOrderId: resp.GetClientOrderId(),
+			Error:         resp.GetError(),
 		}, nil
 	}
 
@@ -641,6 +715,7 @@ func (s *OrderGRPCService) ResolveOrderAttempt(ctx context.Context, req *orderv1
 		Order:         resp.GetOrder(),
 		FillDeltas:    resp.GetFillDeltas(),
 		ClientOrderId: resp.GetClientOrderId(),
+		Error:         resp.GetError(),
 	}, nil
 }
 
@@ -1066,6 +1141,7 @@ func buildPlaceOrderResponse(attempt repository.OrderAttempt, order *repository.
 		ErrorMessage:  nonEmpty(attempt.ErrorMessage, attempt.RecoveryError),
 		ClientOrderId: attempt.ClientOrderID,
 	}
+	resp.Error = structuredAttemptError(attempt)
 	if order != nil {
 		resp.Order = toProtoOrder(*order)
 	}
@@ -1076,6 +1152,98 @@ func buildPlaceOrderResponse(attempt repository.OrderAttempt, order *repository.
 		}
 	}
 	return resp
+}
+
+func structuredAttemptError(attempt repository.OrderAttempt) *orderv1.OrderErrorDetail {
+	message := strings.TrimSpace(nonEmpty(attempt.ErrorMessage, attempt.RecoveryError))
+	if message == "" {
+		return nil
+	}
+	spec := orderErrorSpec{message: message, source: "adapter"}
+	switch attempt.Status {
+	case attemptStatusRiskRejected:
+		spec.code = nonEmpty(stableErrorCode(message), "SPOT_RISK_REJECTED")
+		spec.filterType = spotFilterType(spec.code)
+		spec.source = "risk"
+	case attemptStatusUnknown, attemptStatusRecovering, attemptStatusRecoveryFailed:
+		spec.code = "ORDER_ACCEPTANCE_RECOVERY_REQUIRED"
+		spec.source = "reconciliation"
+		spec.retryable = true
+	default:
+		spec.code = nonEmpty(stableErrorCode(message), "ORDER_ATTEMPT_FAILED")
+		classifyPersistedAdapterFailure(&spec, message)
+	}
+	return &orderv1.OrderErrorDetail{
+		Code:        spec.code,
+		Message:     spec.message,
+		VenueId:     attempt.VenueID,
+		Exchange:    attempt.Exchange,
+		Market:      attempt.Market,
+		Symbol:      strings.ToUpper(strings.TrimSpace(attempt.Symbol)),
+		FilterType:  spec.filterType,
+		Environment: attempt.Environment,
+		Retryable:   spec.retryable,
+		Source:      spec.source,
+	}
+}
+
+func classifyPersistedAdapterFailure(spec *orderErrorSpec, message string) {
+	if spec == nil {
+		return
+	}
+	switch spec.code {
+	case "BINANCE_NETWORK":
+		spec.source = "adapter"
+		spec.retryable = true
+	case "BINANCE_HTTP":
+		spec.source = "exchange"
+		statusCode := httpStatusFromErrorMessage(message)
+		spec.retryable = statusCode == 429 || statusCode >= 500
+	case adapter.CodeSpotAccountPermission, adapter.CodeSpotAccountSignature, adapter.CodeSpotAccountTradingDisabled:
+		spec.source = "exchange"
+	case "BINANCE_RESPONSE_SCHEMA", adapter.CodeSpotAccountSchema:
+		spec.source = "adapter"
+	}
+}
+
+func stableErrorCode(message string) string {
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return ""
+	}
+	end := len(message)
+	for i, r := range message {
+		if r == ':' || r == ' ' {
+			end = i
+			break
+		}
+		if !(r == '_' || r == '-' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return ""
+		}
+	}
+	code := message[:end]
+	if code == "" || strings.ToUpper(code) != code {
+		return ""
+	}
+	return code
+}
+
+func httpStatusFromErrorMessage(message string) int {
+	const marker = "status="
+	index := strings.Index(message, marker)
+	if index < 0 {
+		return 0
+	}
+	value := message[index+len(marker):]
+	end := 0
+	for end < len(value) && value[end] >= '0' && value[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0
+	}
+	statusCode, _ := strconv.Atoi(value[:end])
+	return statusCode
 }
 
 func buildRecoveryFailedResponse(attempt repository.OrderAttempt, recoveryErr string) *orderv1.PlaceOrderResponse {
@@ -1099,61 +1267,266 @@ func buildClientOrderID(intentID, attemptID string) string {
 	return fmt.Sprintf("h-%s-%s", intentPart, attemptPart)
 }
 
-func toProtoIntent(item repository.OrderIntent) *orderv1.OrderIntentEntry {
-	return &orderv1.OrderIntentEntry{
-		Time:           timestamppb.New(item.Time),
-		IntentId:       item.IntentID,
-		PortfolioId:    item.PortfolioID,
-		VenueId:        item.VenueID,
-		Symbol:         item.Symbol,
-		Side:           item.Side,
-		RequestedQty:   item.RequestedQty,
-		RequestedPrice: item.RequestedPrice,
-		StrategyId:     item.StrategyID,
-		Environment:    item.Environment,
-		Exchange:       item.Exchange,
-		Market:         item.Market,
-		PositionSide:   item.PositionSide,
-		SessionId:      item.SessionID,
-		Status:         item.Status,
-		RejectCode:     item.RejectCode,
-		RejectMessage:  item.RejectMessage,
-		PostOnly:       item.PostOnly,
-		GoodTillDate:   timestampPtrOrNil(item.GoodTillDate),
-		ReduceOnly:     item.ReduceOnly,
+func normalizeOrderRequestDecimals(req *orderv1.PlaceOrderRequest) (*orderv1.PlaceOrderResponse, error) {
+	qtyExact := req.GetQtyDecimal()
+	qtyExactPresent := qtyExact != ""
+	qty, qtyDisplay, err := orderrisk.NormalizeAuthoritativeDecimal(
+		qtyExact,
+		qtyExactPresent,
+		req.GetQty(),
+		!qtyExactPresent || req.GetQty() != 0,
+	)
+	if err != nil {
+		return decimalRejection(req, "quantity", err), nil
+	}
+
+	var price *string
+	var priceDisplay *float64
+	priceExactPresent := req.PriceDecimal != nil
+	priceLegacyPresent := req.Price != nil
+	if priceExactPresent || priceLegacyPresent {
+		raw := req.GetPriceDecimal()
+		legacy := req.GetPrice()
+		compareLegacy := priceLegacyPresent
+		if priceExactPresent && legacy == 0 {
+			compareLegacy = false
+		}
+		normalized, display, normalizeErr := orderrisk.NormalizeAuthoritativeDecimal(raw, priceExactPresent, legacy, compareLegacy)
+		if normalizeErr != nil {
+			return decimalRejection(req, "price", normalizeErr), nil
+		}
+		price = &normalized
+		priceDisplay = &display
+	}
+
+	markExact := req.GetMarkPriceDecimal()
+	markExactPresent := markExact != ""
+	mark, markDisplay, err := orderrisk.NormalizeAuthoritativeDecimal(
+		markExact,
+		markExactPresent,
+		req.GetMarkPrice(),
+		!markExactPresent || req.GetMarkPrice() != 0,
+	)
+	if err != nil {
+		return decimalRejection(req, "mark_price", err), nil
+	}
+
+	req.QtyDecimal = qty
+	req.Qty = qtyDisplay
+	req.PriceDecimal = price
+	req.Price = priceDisplay
+	req.MarkPriceDecimal = mark
+	req.MarkPrice = markDisplay
+	return nil, nil
+}
+
+func decimalRejection(req *orderv1.PlaceOrderRequest, field string, err error) *orderv1.PlaceOrderResponse {
+	code := "ORDER_DECIMAL_OUT_OF_RANGE"
+	if errors.Is(err, orderrisk.ErrDecimalConflict) {
+		code = "ORDER_DECIMAL_CONFLICT"
+	}
+	return &orderv1.PlaceOrderResponse{
+		AttemptStatus: "REJECTED",
+		ErrorMessage:  fmt.Sprintf("%s: %s %v", code, field, err),
+		Error: &orderv1.OrderErrorDetail{
+			Code:        code,
+			Message:     fmt.Sprintf("%s %v", field, err),
+			Exchange:    req.GetExchange(),
+			Market:      req.GetMarket(),
+			Symbol:      strings.ToUpper(strings.TrimSpace(req.GetSymbol())),
+			Environment: -1,
+			Retryable:   false,
+			Source:      "preflight",
+		},
 	}
 }
 
-func toProtoAttempt(item repository.OrderAttempt) *orderv1.OrderAttemptEntry {
-	return &orderv1.OrderAttemptEntry{
-		Time:            timestamppb.New(item.Time),
-		AttemptId:       item.AttemptID,
-		IntentId:        item.IntentID,
-		OrderId:         item.OrderID,
-		ExchangeOrderId: item.ExchangeOrderID,
-		PortfolioId:     item.PortfolioID,
-		Symbol:          item.Symbol,
-		Side:            item.Side,
-		RequestedQty:    item.RequestedQty,
-		RequestedPrice:  item.RequestedPrice,
-		MarkPrice:       item.MarkPrice,
-		Status:          item.Status,
-		Environment:     item.Environment,
-		ErrorMessage:    item.ErrorMessage,
-		StrategyId:      item.StrategyID,
-		Market:          item.Market,
-		SessionId:       item.SessionID,
-		ClientOrderId:   item.ClientOrderID,
-		RecoveryError:   item.RecoveryError,
-		VenueId:         item.VenueID,
-		Exchange:        item.Exchange,
-		PositionSide:    item.PositionSide,
-		RiskStatus:      item.RiskStatus,
-		RiskReasonsJson: item.RiskReasonsJSON,
-		PostOnly:        item.PostOnly,
-		GoodTillDate:    timestampPtrOrNil(item.GoodTillDate),
-		ReduceOnly:      item.ReduceOnly,
+func emitSpotRejectedResponse(ctx context.Context, response *orderv1.PlaceOrderResponse) {
+	if response == nil || response.GetError() == nil || response.GetError().GetMarket() != marketSpot {
+		return
 	}
+	switch response.GetAttemptStatus() {
+	case "REJECTED", attemptStatusFailed, attemptStatusRiskRejected, attemptStatusRecoveryFailed:
+	default:
+		return
+	}
+	detail := response.GetError()
+	ordermetrics.EmitSpotOrderRejected(ctx, ordermetrics.SpotRejectionLabels{
+		Exchange:    detail.GetExchange(),
+		Market:      detail.GetMarket(),
+		Environment: detail.GetEnvironment(),
+		Code:        detail.GetCode(),
+		Source:      detail.GetSource(),
+		Retryable:   detail.GetRetryable(),
+	})
+}
+
+type orderErrorSpec struct {
+	code       string
+	message    string
+	filterType string
+	retryable  bool
+	source     string
+}
+
+func rejectSpotOrder(ctx context.Context, req *orderv1.PlaceOrderRequest, meta portfoliometa.Meta, spec orderErrorSpec) *orderv1.PlaceOrderResponse {
+	response := &orderv1.PlaceOrderResponse{
+		AttemptStatus: "REJECTED",
+		ErrorMessage:  spec.code + ": " + spec.message,
+		Error: &orderv1.OrderErrorDetail{
+			Code:        spec.code,
+			Message:     spec.message,
+			VenueId:     meta.VenueID,
+			Exchange:    meta.Exchange,
+			Market:      meta.Market,
+			Symbol:      strings.ToUpper(strings.TrimSpace(req.GetSymbol())),
+			FilterType:  spec.filterType,
+			Environment: meta.Environment,
+			Retryable:   spec.retryable,
+			Source:      spec.source,
+		},
+	}
+	ordermetrics.EmitSpotOrderRejected(ctx, ordermetrics.SpotRejectionLabels{
+		Exchange:    meta.Exchange,
+		Market:      meta.Market,
+		Environment: meta.Environment,
+		Code:        spec.code,
+		Source:      spec.source,
+		Retryable:   spec.retryable,
+	})
+	return response
+}
+
+func classifySpotRiskError(err error) orderErrorSpec {
+	spec := orderErrorSpec{
+		code: "SPOT_RISK_FACTS_UNAVAILABLE", message: err.Error(), source: "adapter",
+	}
+	var adapterErr adapter.Error
+	if errors.As(err, &adapterErr) {
+		spec.code = nonEmpty(adapterErr.Code, spec.code)
+		spec.retryable = adapterErr.Retryable
+		if adapterErr.HTTPStatus != 0 {
+			spec.source = "exchange"
+		}
+		return spec
+	}
+	var metadataErr adapter.SpotMetadataError
+	if errors.As(err, &metadataErr) {
+		spec.code = nonEmpty(metadataErr.Code, spec.code)
+		return spec
+	}
+	if errors.Is(err, orderrisk.ErrSpotBacktestFactsUnavailable) {
+		spec.code = "SPOT_BACKTEST_FACTS_UNAVAILABLE"
+		spec.source = "risk"
+	}
+	return spec
+}
+
+func spotFilterType(code string) string {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if strings.HasPrefix(code, "SPOT_FILTER_UNSUPPORTED:") {
+		return strings.TrimPrefix(code, "SPOT_FILTER_UNSUPPORTED:")
+	}
+	switch code {
+	case "SPOT_PRICE_FILTER":
+		return "PRICE_FILTER"
+	case "SPOT_LOT_SIZE":
+		return "LOT_SIZE"
+	case "SPOT_MARKET_LOT_SIZE":
+		return "MARKET_LOT_SIZE"
+	case "SPOT_MIN_NOTIONAL":
+		return "MIN_NOTIONAL"
+	case "SPOT_NOTIONAL":
+		return "NOTIONAL"
+	case "SPOT_PERCENT_PRICE":
+		return "PERCENT_PRICE"
+	case "SPOT_PERCENT_PRICE_BY_SIDE":
+		return "PERCENT_PRICE_BY_SIDE"
+	case "SPOT_MAX_POSITION":
+		return "MAX_POSITION"
+	case "SPOT_MAX_ASSET":
+		return "MAX_ASSET"
+	case "SPOT_MAX_NUM_ORDERS":
+		return "MAX_NUM_ORDERS"
+	default:
+		return ""
+	}
+}
+
+func cloneStringPtr(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	copyValue := *value
+	return &copyValue
+}
+
+func toProtoIntent(item repository.OrderIntent) *orderv1.OrderIntentEntry {
+	out := &orderv1.OrderIntentEntry{
+		Time:                timestamppb.New(item.Time),
+		IntentId:            item.IntentID,
+		PortfolioId:         item.PortfolioID,
+		VenueId:             item.VenueID,
+		Symbol:              item.Symbol,
+		Side:                item.Side,
+		RequestedQty:        item.RequestedQty,
+		RequestedPrice:      item.RequestedPrice,
+		StrategyId:          item.StrategyID,
+		Environment:         item.Environment,
+		Exchange:            item.Exchange,
+		Market:              item.Market,
+		PositionSide:        item.PositionSide,
+		SessionId:           item.SessionID,
+		Status:              item.Status,
+		RejectCode:          item.RejectCode,
+		RejectMessage:       item.RejectMessage,
+		PostOnly:            item.PostOnly,
+		GoodTillDate:        timestampPtrOrNil(item.GoodTillDate),
+		ReduceOnly:          item.ReduceOnly,
+		RequestedQtyDecimal: item.RequestedQtyDecimal,
+	}
+	if item.RequestedPriceDecimal != nil {
+		out.RequestedPriceDecimal = cloneStringPtr(item.RequestedPriceDecimal)
+	}
+	return out
+}
+
+func toProtoAttempt(item repository.OrderAttempt) *orderv1.OrderAttemptEntry {
+	out := &orderv1.OrderAttemptEntry{
+		Time:                timestamppb.New(item.Time),
+		AttemptId:           item.AttemptID,
+		IntentId:            item.IntentID,
+		OrderId:             item.OrderID,
+		ExchangeOrderId:     item.ExchangeOrderID,
+		PortfolioId:         item.PortfolioID,
+		Symbol:              item.Symbol,
+		Side:                item.Side,
+		RequestedQty:        item.RequestedQty,
+		RequestedPrice:      item.RequestedPrice,
+		MarkPrice:           item.MarkPrice,
+		Status:              item.Status,
+		Environment:         item.Environment,
+		ErrorMessage:        item.ErrorMessage,
+		StrategyId:          item.StrategyID,
+		Market:              item.Market,
+		SessionId:           item.SessionID,
+		ClientOrderId:       item.ClientOrderID,
+		RecoveryError:       item.RecoveryError,
+		VenueId:             item.VenueID,
+		Exchange:            item.Exchange,
+		PositionSide:        item.PositionSide,
+		RiskStatus:          item.RiskStatus,
+		RiskReasonsJson:     item.RiskReasonsJSON,
+		PostOnly:            item.PostOnly,
+		GoodTillDate:        timestampPtrOrNil(item.GoodTillDate),
+		ReduceOnly:          item.ReduceOnly,
+		RequestedQtyDecimal: item.RequestedQtyDecimal,
+		MarkPriceDecimal:    item.MarkPriceDecimal,
+	}
+	if item.RequestedPriceDecimal != nil {
+		out.RequestedPriceDecimal = cloneStringPtr(item.RequestedPriceDecimal)
+	}
+	return out
 }
 
 func toProtoOrder(item repository.Order) *orderv1.ExchangeOrderEntry {

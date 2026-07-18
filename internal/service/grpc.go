@@ -19,6 +19,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/exchange"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/notification"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/core-service/internal/reconciliation"
 	"github.com/hushine-tech/core-service/internal/repository"
 	"github.com/hushine-tech/core-service/internal/venuekeys"
@@ -1210,6 +1211,7 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 	}
 	spotRouteMeta := make(map[adapter.ImplementationRoute]domain.VenueRouteMeta, len(spotRequirements))
 	spotRouteBlocked := make(map[adapter.ImplementationRoute]bool, len(spotRequirements))
+	spotRiskFacts := make([]orderrisk.StoredSpotRiskFact, 0)
 
 	resolved := make([]*portfoliov1.VenueEntry, 0, len(req.GetRequiredRoutes()))
 	resolvedVenueIDs := make(map[adapter.ImplementationRoute]int64, len(req.GetRequiredRoutes()))
@@ -1343,7 +1345,7 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			resolvedVenueIDs[requirement.Route] = meta.VenueID
 			spotRouteMeta[requirement.Route] = meta
 		}
-		issues = append(issues, s.preflightSpotRoute(ctx, portfolio, requirement, meta)...)
+		issues = append(issues, s.preflightSpotRoute(ctx, portfolio, requirement, meta, req.GetSessionId(), &spotRiskFacts)...)
 	}
 	leverageChecked := make(map[string]struct{})
 	for _, sym := range req.GetRequiredSymbols() {
@@ -1443,10 +1445,32 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			return nil, err
 		}
 	}
+	if len(issues) == 0 && strings.TrimSpace(req.GetSessionId()) != "" {
+		if store, ok := s.repo.(orderrisk.SpotRiskFactStore); ok {
+			for index, record := range spotRiskFacts {
+				if domain.Environment(record.Environment) != domain.EnvironmentBacktest {
+					continue
+				}
+				if err := store.SaveSpotRiskFact(ctx, record); err != nil {
+					return nil, status.Errorf(codes.Internal, "persist Backtest Spot risk facts: %v", err)
+				}
+				persisted, err := store.LoadSpotRiskFact(ctx, record.SnapshotID)
+				if err != nil {
+					return nil, status.Errorf(codes.Internal, "reload Backtest Spot risk facts: %v", err)
+				}
+				spotRiskFacts[index] = persisted
+			}
+		}
+	}
+	spotRiskSnapshots := make([]*portfoliov1.SpotRiskFactSnapshot, 0, len(spotRiskFacts))
+	for _, record := range spotRiskFacts {
+		spotRiskSnapshots = append(spotRiskSnapshots, toProtoSpotRiskFact(record))
+	}
 	return &portfoliov1.PreflightStrategySessionResponse{
-		Ok:             len(issues) == 0,
-		Issues:         issues,
-		ResolvedVenues: resolved,
+		Ok:                len(issues) == 0,
+		Issues:            issues,
+		ResolvedVenues:    resolved,
+		SpotRiskSnapshots: spotRiskSnapshots,
 	}, nil
 }
 
@@ -2897,6 +2921,57 @@ func toProtoSpotSymbolMetadata(metadata adapter.SpotSymbolMetadata) *portfoliov1
 		})
 	}
 	return out
+}
+
+func toProtoSpotRiskFact(record orderrisk.StoredSpotRiskFact) *portfoliov1.SpotRiskFactSnapshot {
+	facts := record.Facts
+	metadata := facts.Metadata
+	out := &portfoliov1.SpotRiskFactSnapshot{
+		SnapshotId:  record.SnapshotID,
+		VenueId:     record.VenueID,
+		Exchange:    record.Exchange,
+		Environment: record.Environment,
+		Market:      record.Market,
+		Symbol:      record.Symbol,
+		CapturedAt:  timestamppb.New(record.CapturedAt),
+		Metadata: toProtoSpotSymbolMetadata(adapter.SpotSymbolMetadata{
+			Symbol: metadata.Symbol, Status: metadata.Status, BaseAsset: metadata.BaseAsset, QuoteAsset: metadata.QuoteAsset,
+			BaseAssetPrecision: metadata.BaseAssetPrecision, QuoteAssetPrecision: metadata.QuoteAssetPrecision,
+			SpotTradingAllowed: metadata.SpotTradingAllowed, PermissionSets: metadata.PermissionSets,
+			OrderTypes: metadata.OrderTypes, Filters: metadata.Filters, SnapshotTime: record.CapturedAt,
+		}),
+		ReferencePriceDecimal: facts.ReferencePriceDecimal,
+		AveragePriceDecimal:   facts.AveragePriceDecimal,
+		AveragePriceMins:      facts.AveragePriceMins,
+	}
+	for _, filter := range facts.ExchangeFilters {
+		out.ExchangeFilters = append(out.ExchangeFilters, toProtoSpotFilter(filter))
+	}
+	for _, filter := range facts.SymbolFilters {
+		out.SymbolFilters = append(out.SymbolFilters, toProtoSpotFilter(filter))
+	}
+	for _, filter := range facts.AssetFilters {
+		out.AssetFilters = append(out.AssetFilters, &portfoliov1.SpotAssetFilter{
+			FilterType: filter.FilterType, Asset: filter.Asset, Limit: filter.Limit,
+		})
+	}
+	return out
+}
+
+func toProtoSpotFilter(filter adapter.SymbolFilter) *portfoliov1.SpotSymbolFilter {
+	return &portfoliov1.SpotSymbolFilter{
+		FilterType: filter.FilterType, MinPrice: filter.MinPrice, MaxPrice: filter.MaxPrice, TickSize: filter.TickSize,
+		MinQty: filter.MinQty, MaxQty: filter.MaxQty, StepSize: filter.StepSize,
+		MinNotional: filter.MinNotional, MaxNotional: filter.MaxNotional,
+		ApplyToMarket: filter.ApplyToMarket, ApplyMinToMarket: filter.ApplyMinToMarket, ApplyMaxToMarket: filter.ApplyMaxToMarket,
+		AvgPriceMins: filter.AvgPriceMins, Limit: filter.Limit,
+		MultiplierUp: filter.MultiplierUp, MultiplierDown: filter.MultiplierDown,
+		BidMultiplierUp: filter.BidMultiplierUp, BidMultiplierDown: filter.BidMultiplierDown,
+		AskMultiplierUp: filter.AskMultiplierUp, AskMultiplierDown: filter.AskMultiplierDown,
+		RawJson: filter.RawJSON, MaxPosition: filter.MaxPosition, MaxNumOrders: filter.MaxNumOrders,
+		MaxNumAlgoOrders: filter.MaxNumAlgoOrders, MaxNumIcebergOrders: filter.MaxNumIcebergOrders,
+		MaxNumOrderAmends: filter.MaxNumOrderAmends, MaxNumOrderLists: filter.MaxNumOrderLists,
+	}
 }
 
 func toProtoPortfolioWalletState(info domain.OnlinePortfolioInfo) *portfoliov1.PortfolioWalletState {

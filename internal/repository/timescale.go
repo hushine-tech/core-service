@@ -15,6 +15,7 @@ import (
 	_ "github.com/lib/pq"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/golang-lib/middleware/sqlmiddleware"
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
 )
@@ -23,6 +24,58 @@ import (
 type TimescaleRepository struct {
 	db      *sql.DB
 	sqlExec *sqlmiddleware.Middleware
+}
+
+func (r *TimescaleRepository) SaveSpotRiskFact(ctx context.Context, record orderrisk.StoredSpotRiskFact) error {
+	if strings.TrimSpace(record.SnapshotID) == "" || strings.TrimSpace(record.SessionID) == "" ||
+		record.PortfolioID <= 0 || record.VenueID <= 0 || record.UserID <= 0 || strings.TrimSpace(record.Symbol) == "" {
+		return fmt.Errorf("invalid Spot risk fact identity")
+	}
+	factsJSON, err := json.Marshal(record.Facts)
+	if err != nil {
+		return fmt.Errorf("encode Spot risk facts: %w", err)
+	}
+	_, err = r.sqlExec.ExecContext(ctx, `
+		INSERT INTO spot_session_risk_facts (
+			snapshot_id, session_id, portfolio_id, venue_id, user_id,
+			exchange, environment, market, symbol, captured_at, facts_json
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
+		ON CONFLICT DO NOTHING`,
+		record.SnapshotID, record.SessionID, record.PortfolioID, record.VenueID, record.UserID,
+		int16(record.Exchange), int16(record.Environment), int16(record.Market),
+		strings.ToUpper(strings.TrimSpace(record.Symbol)), record.CapturedAt.UTC(), string(factsJSON),
+	)
+	if err != nil {
+		return fmt.Errorf("save Spot risk facts: %w", err)
+	}
+	return nil
+}
+
+func (r *TimescaleRepository) LoadSpotRiskFact(ctx context.Context, snapshotID string) (orderrisk.StoredSpotRiskFact, error) {
+	var record orderrisk.StoredSpotRiskFact
+	var exchange, environment, market int16
+	var factsJSON []byte
+	err := r.db.QueryRowContext(ctx, `
+		SELECT snapshot_id, session_id, portfolio_id, venue_id, user_id,
+		       exchange, environment, market, symbol, captured_at, facts_json
+		FROM spot_session_risk_facts
+		WHERE snapshot_id = $1`, strings.TrimSpace(snapshotID)).Scan(
+		&record.SnapshotID, &record.SessionID, &record.PortfolioID, &record.VenueID, &record.UserID,
+		&exchange, &environment, &market, &record.Symbol, &record.CapturedAt, &factsJSON,
+	)
+	if err == sql.ErrNoRows {
+		return orderrisk.StoredSpotRiskFact{}, orderrisk.ErrSpotRiskFactNotFound
+	}
+	if err != nil {
+		return orderrisk.StoredSpotRiskFact{}, fmt.Errorf("load Spot risk facts: %w", err)
+	}
+	record.Exchange = int32(exchange)
+	record.Environment = int32(environment)
+	record.Market = int32(market)
+	if err := json.Unmarshal(factsJSON, &record.Facts); err != nil {
+		return orderrisk.StoredSpotRiskFact{}, fmt.Errorf("decode Spot risk facts: %w", err)
+	}
+	return record, nil
 }
 
 // NewTimescaleRepository opens a connection to TimescaleDB, runs migrations, and returns the repo.

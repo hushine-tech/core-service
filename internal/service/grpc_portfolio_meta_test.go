@@ -13,6 +13,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/credential"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/core-service/internal/repository"
 	"github.com/hushine-tech/core-service/internal/venuekeys"
 	"google.golang.org/grpc/codes"
@@ -53,20 +54,74 @@ type stubRepo struct {
 	lastSnapshotsLimit       int
 	lastSnapshotsOffset      int
 
-	err   error
-	users map[string]domain.User
+	err       error
+	users     map[string]domain.User
+	spotFacts map[string]orderrisk.StoredSpotRiskFact
 }
 
 type preflightSessionRepo struct {
 	stubRepo
-	sessions map[string]domain.StrategySession
+	sessions  map[string]domain.StrategySession
+	spotFacts map[string]orderrisk.StoredSpotRiskFact
 }
 
 func newPreflightSessionRepo(portfolio domain.Portfolio) *preflightSessionRepo {
 	return &preflightSessionRepo{
-		stubRepo: stubRepo{portfolio: portfolio},
-		sessions: make(map[string]domain.StrategySession),
+		stubRepo:  stubRepo{portfolio: portfolio},
+		sessions:  make(map[string]domain.StrategySession),
+		spotFacts: make(map[string]orderrisk.StoredSpotRiskFact),
 	}
+}
+
+func (r *preflightSessionRepo) SaveSpotRiskFact(_ context.Context, record orderrisk.StoredSpotRiskFact) error {
+	if _, exists := r.spotFacts[record.SnapshotID]; exists {
+		return nil
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	var clone orderrisk.StoredSpotRiskFact
+	if err := json.Unmarshal(raw, &clone); err != nil {
+		return err
+	}
+	r.spotFacts[record.SnapshotID] = clone
+	return nil
+}
+
+func (r *preflightSessionRepo) LoadSpotRiskFact(_ context.Context, snapshotID string) (orderrisk.StoredSpotRiskFact, error) {
+	record, ok := r.spotFacts[snapshotID]
+	if !ok {
+		return orderrisk.StoredSpotRiskFact{}, orderrisk.ErrSpotRiskFactNotFound
+	}
+	return record, nil
+}
+
+func (s *stubRepo) SaveSpotRiskFact(_ context.Context, record orderrisk.StoredSpotRiskFact) error {
+	if s.spotFacts == nil {
+		s.spotFacts = make(map[string]orderrisk.StoredSpotRiskFact)
+	}
+	if _, exists := s.spotFacts[record.SnapshotID]; exists {
+		return nil
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	var clone orderrisk.StoredSpotRiskFact
+	if err := json.Unmarshal(raw, &clone); err != nil {
+		return err
+	}
+	s.spotFacts[record.SnapshotID] = clone
+	return nil
+}
+
+func (s *stubRepo) LoadSpotRiskFact(_ context.Context, snapshotID string) (orderrisk.StoredSpotRiskFact, error) {
+	record, ok := s.spotFacts[snapshotID]
+	if !ok {
+		return orderrisk.StoredSpotRiskFact{}, orderrisk.ErrSpotRiskFactNotFound
+	}
+	return record, nil
 }
 
 func (r *preflightSessionRepo) SaveSession(_ context.Context, s domain.StrategySession) error {

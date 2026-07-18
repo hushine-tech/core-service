@@ -14,6 +14,7 @@ type DefaultGateConfig struct {
 	SnapshotReader      SnapshotReader
 	PendingReader       PendingReader
 	SymbolRulesReader   SymbolRulesReader
+	SpotFactsReader     SpotFactsReader
 	SessionConfigReader SessionConfigReader
 	Now                 func() time.Time
 }
@@ -23,6 +24,7 @@ type DefaultGate struct {
 	snapshotReader      SnapshotReader
 	pendingReader       PendingReader
 	symbolRulesReader   SymbolRulesReader
+	spotFactsReader     SpotFactsReader
 	sessionConfigReader SessionConfigReader
 	now                 func() time.Time
 }
@@ -37,6 +39,7 @@ func NewDefaultGate(cfg DefaultGateConfig) *DefaultGate {
 		snapshotReader:      cfg.SnapshotReader,
 		pendingReader:       cfg.PendingReader,
 		symbolRulesReader:   cfg.SymbolRulesReader,
+		spotFactsReader:     cfg.SpotFactsReader,
 		sessionConfigReader: cfg.SessionConfigReader,
 		now:                 now,
 	}
@@ -98,6 +101,15 @@ func (g *DefaultGate) Review(ctx context.Context, req ReviewRequest) (Decision, 
 		}
 		snapshot.FuturesRiskMetadata = mergeRiskMetadata(snapshot.FuturesRiskMetadata, rules)
 	}
+	shouldLoadSpotFacts := domain.Market(req.Market) == domain.MarketSpot && g.spotFactsReader != nil &&
+		(req.SpotFacts == nil || domain.Environment(req.Environment) == domain.EnvironmentBacktest)
+	if shouldLoadSpotFacts {
+		facts, err := g.spotFactsReader.ReadSpotRiskFacts(ctx, req)
+		if err != nil {
+			return Decision{}, err
+		}
+		req.SpotFacts = &facts
+	}
 	if domain.Market(req.Market) == domain.MarketPerpetualFutures && needsSessionLeverage(snapshot, req.Symbol) && g.sessionConfigReader != nil && strings.TrimSpace(req.SessionID) != "" {
 		config, err := g.sessionConfigReader.ReadSessionConfig(ctx, SessionConfigRequest{
 			RouteKey:  routeKey(req),
@@ -111,6 +123,12 @@ func (g *DefaultGate) Review(ctx context.Context, req ReviewRequest) (Decision, 
 
 	switch domain.Market(req.Market) {
 	case domain.MarketSpot:
+		if req.SpotFacts != nil {
+			if violation := validateSpotRisk(req, snapshot, *req.SpotFacts); violation.Code != "" {
+				return rejectViolation(reviewedAt, violation), nil
+			}
+			break
+		}
 		if violation := validateSpotBalance(req, snapshot); violation.Code != "" {
 			return rejectViolation(reviewedAt, violation), nil
 		}
@@ -138,7 +156,7 @@ func (AllowGate) Review(_ context.Context, _ ReviewRequest) (Decision, error) {
 
 func routeKey(req ReviewRequest) RouteKey {
 	return RouteKey{
-		PortfolioID:   req.PortfolioID,
+		PortfolioID: req.PortfolioID,
 		VenueID:     req.VenueID,
 		UserID:      req.UserID,
 		Environment: req.Environment,
@@ -149,7 +167,7 @@ func routeKey(req ReviewRequest) RouteKey {
 
 func pendingKey(req ReviewRequest) PendingRouteKey {
 	return PendingRouteKey{
-		PortfolioID:    req.PortfolioID,
+		PortfolioID:  req.PortfolioID,
 		VenueID:      req.VenueID,
 		Environment:  req.Environment,
 		Exchange:     req.Exchange,

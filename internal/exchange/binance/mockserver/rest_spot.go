@@ -16,6 +16,96 @@ func (s *Server) registerSpotRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v3/userDataStream", s.handleSpotUserDataStream)
 	mux.HandleFunc("/api/v3/account", s.handleSpotAccount)
 	mux.HandleFunc("/api/v3/ticker/price", s.handleSpotTickerPrice)
+	mux.HandleFunc("/api/v3/myFilters", s.handleSpotMyFilters)
+	mux.HandleFunc("/api/v3/openOrders", s.handleSpotOpenOrders)
+	mux.HandleFunc("/api/v3/referencePrice", s.handleSpotReferencePrice)
+	mux.HandleFunc("/api/v3/avgPrice", s.handleSpotAveragePrice)
+}
+
+func (s *Server) handleSpotMyFilters(w http.ResponseWriter, r *http.Request) {
+	params, err := s.requestParams(r)
+	if err != nil {
+		writeBinanceError(w, http.StatusBadRequest, -1100, "Illegal characters found in parameter.")
+		return
+	}
+	s.recordRequest(r, params)
+	if r.Method != http.MethodGet || !s.requireSigned(w, r, params) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"exchangeFilters": []any{map[string]any{"filterType": "EXCHANGE_MAX_NUM_ORDERS", "maxNumOrders": 1000}},
+		"symbolFilters":   []any{map[string]any{"filterType": "MAX_NUM_ORDERS", "maxNumOrders": 200}},
+		"assetFilters":    []any{},
+	})
+}
+
+func (s *Server) handleSpotOpenOrders(w http.ResponseWriter, r *http.Request) {
+	params, err := s.requestParams(r)
+	if err != nil {
+		writeBinanceError(w, http.StatusBadRequest, -1100, "Illegal characters found in parameter.")
+		return
+	}
+	s.recordRequest(r, params)
+	if r.Method != http.MethodGet || !s.requireSigned(w, r, params) {
+		return
+	}
+	s.mu.Lock()
+	orders := make([]map[string]any, 0)
+	for _, order := range s.orders {
+		if order.Market != domain.MarketSpot || isTerminalOrderStatus(order.Status) {
+			continue
+		}
+		orders = append(orders, map[string]any{
+			"symbol": order.Symbol, "side": order.Side,
+			"origQty": formatFloat(order.OrigQty), "executedQty": formatFloat(order.ExecutedQty),
+		})
+	}
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, orders)
+}
+
+func (s *Server) handleSpotReferencePrice(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		unsupportedMethod(w, r.Method)
+		return
+	}
+	params := r.URL.Query()
+	s.recordRequest(r, params)
+	symbol := strings.ToUpper(strings.TrimSpace(params.Get("symbol")))
+	writeJSON(w, http.StatusOK, map[string]any{"symbol": symbol, "referencePrice": mockSpotReferencePrice(symbol)})
+}
+
+func (s *Server) handleSpotAveragePrice(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		unsupportedMethod(w, r.Method)
+		return
+	}
+	params := r.URL.Query()
+	s.recordRequest(r, params)
+	symbol := strings.ToUpper(strings.TrimSpace(params.Get("symbol")))
+	writeJSON(w, http.StatusOK, map[string]any{"mins": 5, "price": mockSpotReferencePrice(symbol)})
+}
+
+func mockSpotReferencePrice(symbol string) string {
+	switch strings.ToUpper(strings.TrimSpace(symbol)) {
+	case "BTCUSDT":
+		return "50000.00000000"
+	case "ETHUSDT":
+		return "2500.00000000"
+	case "ZECUSDT":
+		return "25.00000000"
+	default:
+		return "1.00000000"
+	}
+}
+
+func isTerminalOrderStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "FILLED", "CANCELED", "EXPIRED", "REJECTED", "FAILED":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) handleSpotExchangeInfo(w http.ResponseWriter, r *http.Request) {

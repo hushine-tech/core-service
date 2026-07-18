@@ -12,6 +12,90 @@ import (
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 )
 
+func TestOrderRepositoryExactDecimalRoundTrip(t *testing.T) {
+	repo, ctx := lifecycleTestRepo(t)
+	seed := time.Now().UnixNano()
+	portfolioID := int64(951000000000 + seed%100000000)
+	userID := int64(952000000000 + seed%100000000)
+	venueID := int64(953000000000 + seed%100000000)
+	sessionID := fmt.Sprintf("exact-decimal-%d", seed)
+	price := "0.00000001"
+	mark := "99999999999999999999.999999999999999999"
+
+	intent := OrderIntent{
+		IntentID:              fmt.Sprintf("exact-intent-%d", seed),
+		Time:                  time.Now().UTC(),
+		PortfolioID:           portfolioID,
+		VenueID:               venueID,
+		UserID:                userID,
+		SessionID:             sessionID,
+		Environment:           0,
+		Exchange:              1,
+		Market:                1,
+		OrderType:             2,
+		Symbol:                "BTCUSDT",
+		Side:                  "BUY",
+		RequestedQtyDecimal:   "9007199254740993.00000000",
+		RequestedPriceDecimal: &price,
+		Status:                "REQUESTED",
+	}
+	if err := repo.UpsertOrderIntent(ctx, intent); err != nil {
+		t.Fatalf("UpsertOrderIntent: %v", err)
+	}
+	attempt := OrderAttempt{
+		AttemptID:             fmt.Sprintf("exact-attempt-%d", seed),
+		IntentID:              intent.IntentID,
+		Time:                  intent.Time,
+		PortfolioID:           portfolioID,
+		VenueID:               venueID,
+		UserID:                userID,
+		SessionID:             sessionID,
+		Environment:           0,
+		Exchange:              1,
+		Market:                1,
+		OrderType:             2,
+		Symbol:                "BTCUSDT",
+		Side:                  "BUY",
+		RequestedQtyDecimal:   intent.RequestedQtyDecimal,
+		RequestedPriceDecimal: &price,
+		MarkPriceDecimal:      mark,
+		Status:                "PENDING",
+	}
+	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
+		t.Fatalf("CreateOrderAttempt: %v", err)
+	}
+
+	got, err := repo.FindOrderAttempt(ctx, userID, portfolioID, "", attempt.AttemptID, "")
+	if err != nil {
+		t.Fatalf("FindOrderAttempt: %v", err)
+	}
+	if got.RequestedQtyDecimal != intent.RequestedQtyDecimal || got.RequestedPriceDecimal == nil || *got.RequestedPriceDecimal != price || got.MarkPriceDecimal != mark {
+		t.Fatalf("exact attempt round trip=%+v", got)
+	}
+
+	nullIntent := intent
+	nullIntent.IntentID = fmt.Sprintf("exact-null-intent-%d", seed)
+	nullIntent.RequestedPriceDecimal = nil
+	nullIntent.OrderType = 1
+	if err := repo.UpsertOrderIntent(ctx, nullIntent); err != nil {
+		t.Fatalf("UpsertOrderIntent(null price): %v", err)
+	}
+	nullAttempt := attempt
+	nullAttempt.AttemptID = fmt.Sprintf("exact-null-attempt-%d", seed)
+	nullAttempt.IntentID = nullIntent.IntentID
+	nullAttempt.RequestedPriceDecimal = nil
+	if err := repo.CreateOrderAttempt(ctx, nullAttempt); err != nil {
+		t.Fatalf("CreateOrderAttempt(null price): %v", err)
+	}
+	gotNull, err := repo.FindOrderAttempt(ctx, userID, portfolioID, "", nullAttempt.AttemptID, "")
+	if err != nil {
+		t.Fatalf("FindOrderAttempt(null price): %v", err)
+	}
+	if gotNull.RequestedPriceDecimal != nil || gotNull.RequestedPrice != 0 {
+		t.Fatalf("nullable price round trip=%+v", gotNull)
+	}
+}
+
 func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 
@@ -37,57 +121,62 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 	forceClosedAt := baseTime.Add(48 * time.Hour)
 
 	intent := OrderIntent{
-		IntentID:       intentID,
-		Time:           baseTime,
-		PortfolioID:      portfolioID,
-		VenueID:        venueID,
-		UserID:         userID,
-		StrategyID:     strategyID,
-		SessionID:      sessionID,
-		Environment:    2,
-		Exchange:       1,
-		Market:         2,
-		PositionSide:   0,
-		OrderType:      1,
-		Symbol:         "ETHUSDT",
-		Side:           "BUY",
-		RequestedQty:   0.5,
-		RequestedPrice: 3000,
-		PostOnly:       true,
-		GoodTillDate:   &intentGoodTillDate,
-		ReduceOnly:     true,
-		Status:         "REQUESTED",
+		IntentID:              intentID,
+		Time:                  baseTime,
+		PortfolioID:           portfolioID,
+		VenueID:               venueID,
+		UserID:                userID,
+		StrategyID:            strategyID,
+		SessionID:             sessionID,
+		Environment:           2,
+		Exchange:              1,
+		Market:                2,
+		PositionSide:          0,
+		OrderType:             1,
+		Symbol:                "ETHUSDT",
+		Side:                  "BUY",
+		RequestedQty:          0.5,
+		RequestedQtyDecimal:   "0.5",
+		RequestedPrice:        3000,
+		RequestedPriceDecimal: cloneDecimalString("3000"),
+		PostOnly:              true,
+		GoodTillDate:          &intentGoodTillDate,
+		ReduceOnly:            true,
+		Status:                "REQUESTED",
 	}
 	if err := repo.UpsertOrderIntent(ctx, intent); err != nil {
 		t.Fatalf("UpsertOrderIntent: %v", err)
 	}
 
 	attempt := OrderAttempt{
-		AttemptID:       attemptID,
-		IntentID:        intentID,
-		Time:            baseTime.Add(time.Second),
-		PortfolioID:       portfolioID,
-		VenueID:         venueID,
-		UserID:          userID,
-		StrategyID:      strategyID,
-		SessionID:       sessionID,
-		Environment:     2,
-		Exchange:        1,
-		Market:          2,
-		PositionSide:    0,
-		OrderType:       1,
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		RequestedQty:    0.5,
-		RequestedPrice:  3000,
-		PostOnly:        true,
-		GoodTillDate:    &attemptGoodTillDate,
-		ReduceOnly:      true,
-		MarkPrice:       3010,
-		Status:          "PENDING",
-		ClientOrderID:   clientOrderID,
-		RiskStatus:      "APPROVED",
-		RiskReasonsJSON: `["balance_ok","leverage_ok"]`,
+		AttemptID:             attemptID,
+		IntentID:              intentID,
+		Time:                  baseTime.Add(time.Second),
+		PortfolioID:           portfolioID,
+		VenueID:               venueID,
+		UserID:                userID,
+		StrategyID:            strategyID,
+		SessionID:             sessionID,
+		Environment:           2,
+		Exchange:              1,
+		Market:                2,
+		PositionSide:          0,
+		OrderType:             1,
+		Symbol:                "ETHUSDT",
+		Side:                  "BUY",
+		RequestedQty:          0.5,
+		RequestedQtyDecimal:   "0.5",
+		RequestedPrice:        3000,
+		RequestedPriceDecimal: cloneDecimalString("3000"),
+		PostOnly:              true,
+		GoodTillDate:          &attemptGoodTillDate,
+		ReduceOnly:            true,
+		MarkPrice:             3010,
+		MarkPriceDecimal:      "3010",
+		Status:                "PENDING",
+		ClientOrderID:         clientOrderID,
+		RiskStatus:            "APPROVED",
+		RiskReasonsJSON:       `["balance_ok","leverage_ok"]`,
 	}
 	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
 		t.Fatalf("CreateOrderAttempt: %v", err)
@@ -103,7 +192,7 @@ func TestOrderRepositoryPersistsRiskRecoveryContract(t *testing.T) {
 		AttemptID:          attemptID,
 		IntentID:           intentID,
 		Time:               baseTime.Add(2 * time.Second),
-		PortfolioID:          portfolioID,
+		PortfolioID:        portfolioID,
 		VenueID:            venueID,
 		UserID:             userID,
 		StrategyID:         strategyID,
@@ -187,47 +276,52 @@ func TestOrderRepositoryPersistsRiskRejectedAttempt(t *testing.T) {
 	baseTime := time.Date(2026, 6, 7, 13, 0, 0, 0, time.UTC)
 
 	intent := OrderIntent{
-		IntentID:       intentID,
-		Time:           baseTime,
-		PortfolioID:      portfolioID,
-		VenueID:        venueID,
-		UserID:         userID,
-		SessionID:      sessionID,
-		Environment:    2,
-		Exchange:       1,
-		Market:         2,
-		PositionSide:   0,
-		OrderType:      1,
-		Symbol:         "ETHUSDT",
-		Side:           "BUY",
-		RequestedQty:   0.5,
-		RequestedPrice: 3000,
-		Status:         "REQUESTED",
+		IntentID:              intentID,
+		Time:                  baseTime,
+		PortfolioID:           portfolioID,
+		VenueID:               venueID,
+		UserID:                userID,
+		SessionID:             sessionID,
+		Environment:           2,
+		Exchange:              1,
+		Market:                2,
+		PositionSide:          0,
+		OrderType:             1,
+		Symbol:                "ETHUSDT",
+		Side:                  "BUY",
+		RequestedQty:          0.5,
+		RequestedQtyDecimal:   "0.5",
+		RequestedPrice:        3000,
+		RequestedPriceDecimal: cloneDecimalString("3000"),
+		Status:                "REQUESTED",
 	}
 	if err := repo.UpsertOrderIntent(ctx, intent); err != nil {
 		t.Fatalf("UpsertOrderIntent: %v", err)
 	}
 
 	attempt := OrderAttempt{
-		AttemptID:      attemptID,
-		IntentID:       intentID,
-		Time:           baseTime.Add(time.Second),
-		PortfolioID:      portfolioID,
-		VenueID:        venueID,
-		UserID:         userID,
-		SessionID:      sessionID,
-		Environment:    2,
-		Exchange:       1,
-		Market:         2,
-		PositionSide:   0,
-		OrderType:      1,
-		Symbol:         "ETHUSDT",
-		Side:           "BUY",
-		RequestedQty:   0.5,
-		RequestedPrice: 3000,
-		MarkPrice:      3000,
-		Status:         "PENDING",
-		ClientOrderID:  fmt.Sprintf("risk-client-%d", seed),
+		AttemptID:             attemptID,
+		IntentID:              intentID,
+		Time:                  baseTime.Add(time.Second),
+		PortfolioID:           portfolioID,
+		VenueID:               venueID,
+		UserID:                userID,
+		SessionID:             sessionID,
+		Environment:           2,
+		Exchange:              1,
+		Market:                2,
+		PositionSide:          0,
+		OrderType:             1,
+		Symbol:                "ETHUSDT",
+		Side:                  "BUY",
+		RequestedQty:          0.5,
+		RequestedQtyDecimal:   "0.5",
+		RequestedPrice:        3000,
+		RequestedPriceDecimal: cloneDecimalString("3000"),
+		MarkPrice:             3000,
+		MarkPriceDecimal:      "3000",
+		Status:                "PENDING",
+		ClientOrderID:         fmt.Sprintf("risk-client-%d", seed),
 	}
 	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
 		t.Fatalf("CreateOrderAttempt: %v", err)
@@ -287,47 +381,50 @@ func TestListOpenOrdersReturnsDueRecoveryFields(t *testing.T) {
 	recoveryDeadlineAt := now.Add(13 * 24 * time.Hour)
 
 	intent := OrderIntent{
-		IntentID:     intentID,
-		Time:         now.Add(-2 * time.Hour),
-		PortfolioID:    portfolioID,
-		VenueID:      venueID,
-		UserID:       userID,
-		StrategyID:   strategyID,
-		SessionID:    sessionID,
-		Environment:  2,
-		Exchange:     1,
-		Market:       2,
-		PositionSide: 0,
-		OrderType:    1,
-		Symbol:       "ETHUSDT",
-		Side:         "BUY",
-		RequestedQty: 0.5,
-		Status:       "REQUESTED",
+		IntentID:            intentID,
+		Time:                now.Add(-2 * time.Hour),
+		PortfolioID:         portfolioID,
+		VenueID:             venueID,
+		UserID:              userID,
+		StrategyID:          strategyID,
+		SessionID:           sessionID,
+		Environment:         2,
+		Exchange:            1,
+		Market:              2,
+		PositionSide:        0,
+		OrderType:           1,
+		Symbol:              "ETHUSDT",
+		Side:                "BUY",
+		RequestedQty:        0.5,
+		RequestedQtyDecimal: "0.5",
+		Status:              "REQUESTED",
 	}
 	if err := repo.UpsertOrderIntent(ctx, intent); err != nil {
 		t.Fatalf("UpsertOrderIntent: %v", err)
 	}
 	attempt := OrderAttempt{
-		AttemptID:       attemptID,
-		IntentID:        intentID,
-		Time:            now.Add(-90 * time.Minute),
-		PortfolioID:       portfolioID,
-		VenueID:         venueID,
-		UserID:          userID,
-		StrategyID:      strategyID,
-		SessionID:       sessionID,
-		Environment:     2,
-		Exchange:        1,
-		Market:          2,
-		PositionSide:    0,
-		OrderType:       1,
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		RequestedQty:    0.5,
-		Status:          "PENDING",
-		ClientOrderID:   clientOrderID,
-		OrderID:         orderID,
-		ExchangeOrderID: exchangeOrderID,
+		AttemptID:           attemptID,
+		IntentID:            intentID,
+		Time:                now.Add(-90 * time.Minute),
+		PortfolioID:         portfolioID,
+		VenueID:             venueID,
+		UserID:              userID,
+		StrategyID:          strategyID,
+		SessionID:           sessionID,
+		Environment:         2,
+		Exchange:            1,
+		Market:              2,
+		PositionSide:        0,
+		OrderType:           1,
+		Symbol:              "ETHUSDT",
+		Side:                "BUY",
+		RequestedQty:        0.5,
+		RequestedQtyDecimal: "0.5",
+		MarkPriceDecimal:    "0",
+		Status:              "PENDING",
+		ClientOrderID:       clientOrderID,
+		OrderID:             orderID,
+		ExchangeOrderID:     exchangeOrderID,
 	}
 	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
 		t.Fatalf("CreateOrderAttempt: %v", err)
@@ -340,7 +437,7 @@ func TestListOpenOrdersReturnsDueRecoveryFields(t *testing.T) {
 		AttemptID:          attemptID,
 		IntentID:           intentID,
 		Time:               now.Add(-time.Hour),
-		PortfolioID:          portfolioID,
+		PortfolioID:        portfolioID,
 		VenueID:            venueID,
 		UserID:             userID,
 		StrategyID:         strategyID,
@@ -421,46 +518,49 @@ func TestResolveOpenOrderByExchangeRef(t *testing.T) {
 	recoveryDeadlineAt := now.Add(14 * 24 * time.Hour)
 
 	if err := repo.UpsertOrderIntent(ctx, OrderIntent{
-		IntentID:     intentID,
-		Time:         now.Add(-2 * time.Hour),
-		PortfolioID:    portfolioID,
-		VenueID:      venueID,
-		UserID:       userID,
-		StrategyID:   strategyID,
-		SessionID:    sessionID,
-		Environment:  2,
-		Exchange:     1,
-		Market:       2,
-		PositionSide: 1,
-		OrderType:    2,
-		Symbol:       "ETHUSDT",
-		Side:         "BUY",
-		RequestedQty: 0.5,
-		Status:       "REQUESTED",
+		IntentID:            intentID,
+		Time:                now.Add(-2 * time.Hour),
+		PortfolioID:         portfolioID,
+		VenueID:             venueID,
+		UserID:              userID,
+		StrategyID:          strategyID,
+		SessionID:           sessionID,
+		Environment:         2,
+		Exchange:            1,
+		Market:              2,
+		PositionSide:        1,
+		OrderType:           2,
+		Symbol:              "ETHUSDT",
+		Side:                "BUY",
+		RequestedQty:        0.5,
+		RequestedQtyDecimal: "0.5",
+		Status:              "REQUESTED",
 	}); err != nil {
 		t.Fatalf("UpsertOrderIntent: %v", err)
 	}
 	attempt := OrderAttempt{
-		AttemptID:       attemptID,
-		IntentID:        intentID,
-		Time:            now.Add(-90 * time.Minute),
-		PortfolioID:       portfolioID,
-		VenueID:         venueID,
-		UserID:          userID,
-		StrategyID:      strategyID,
-		SessionID:       sessionID,
-		Environment:     2,
-		Exchange:        1,
-		Market:          2,
-		PositionSide:    1,
-		OrderType:       2,
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		RequestedQty:    0.5,
-		Status:          "PENDING",
-		ClientOrderID:   clientOrderID,
-		OrderID:         orderID,
-		ExchangeOrderID: exchangeOrderID,
+		AttemptID:           attemptID,
+		IntentID:            intentID,
+		Time:                now.Add(-90 * time.Minute),
+		PortfolioID:         portfolioID,
+		VenueID:             venueID,
+		UserID:              userID,
+		StrategyID:          strategyID,
+		SessionID:           sessionID,
+		Environment:         2,
+		Exchange:            1,
+		Market:              2,
+		PositionSide:        1,
+		OrderType:           2,
+		Symbol:              "ETHUSDT",
+		Side:                "BUY",
+		RequestedQty:        0.5,
+		RequestedQtyDecimal: "0.5",
+		MarkPriceDecimal:    "0",
+		Status:              "PENDING",
+		ClientOrderID:       clientOrderID,
+		OrderID:             orderID,
+		ExchangeOrderID:     exchangeOrderID,
 	}
 	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
 		t.Fatalf("CreateOrderAttempt: %v", err)
@@ -473,7 +573,7 @@ func TestResolveOpenOrderByExchangeRef(t *testing.T) {
 		AttemptID:          attemptID,
 		IntentID:           intentID,
 		Time:               now.Add(-time.Hour),
-		PortfolioID:          portfolioID,
+		PortfolioID:        portfolioID,
 		VenueID:            venueID,
 		UserID:             userID,
 		StrategyID:         strategyID,
@@ -536,46 +636,49 @@ func TestMarkRecoveryResolvedClearsDueOpenOrder(t *testing.T) {
 	recoveryDeadlineAt := now.Add(13 * 24 * time.Hour)
 
 	if err := repo.UpsertOrderIntent(ctx, OrderIntent{
-		IntentID:     intentID,
-		Time:         now.Add(-2 * time.Hour),
-		PortfolioID:    portfolioID,
-		VenueID:      venueID,
-		UserID:       userID,
-		StrategyID:   strategyID,
-		SessionID:    sessionID,
-		Environment:  2,
-		Exchange:     1,
-		Market:       2,
-		PositionSide: 0,
-		OrderType:    1,
-		Symbol:       "ETHUSDT",
-		Side:         "BUY",
-		RequestedQty: 0.5,
-		Status:       "REQUESTED",
+		IntentID:            intentID,
+		Time:                now.Add(-2 * time.Hour),
+		PortfolioID:         portfolioID,
+		VenueID:             venueID,
+		UserID:              userID,
+		StrategyID:          strategyID,
+		SessionID:           sessionID,
+		Environment:         2,
+		Exchange:            1,
+		Market:              2,
+		PositionSide:        0,
+		OrderType:           1,
+		Symbol:              "ETHUSDT",
+		Side:                "BUY",
+		RequestedQty:        0.5,
+		RequestedQtyDecimal: "0.5",
+		Status:              "REQUESTED",
 	}); err != nil {
 		t.Fatalf("UpsertOrderIntent: %v", err)
 	}
 	attempt := OrderAttempt{
-		AttemptID:       attemptID,
-		IntentID:        intentID,
-		Time:            now.Add(-90 * time.Minute),
-		PortfolioID:       portfolioID,
-		VenueID:         venueID,
-		UserID:          userID,
-		StrategyID:      strategyID,
-		SessionID:       sessionID,
-		Environment:     2,
-		Exchange:        1,
-		Market:          2,
-		PositionSide:    0,
-		OrderType:       1,
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		RequestedQty:    0.5,
-		Status:          "PENDING",
-		ClientOrderID:   clientOrderID,
-		OrderID:         orderID,
-		ExchangeOrderID: exchangeOrderID,
+		AttemptID:           attemptID,
+		IntentID:            intentID,
+		Time:                now.Add(-90 * time.Minute),
+		PortfolioID:         portfolioID,
+		VenueID:             venueID,
+		UserID:              userID,
+		StrategyID:          strategyID,
+		SessionID:           sessionID,
+		Environment:         2,
+		Exchange:            1,
+		Market:              2,
+		PositionSide:        0,
+		OrderType:           1,
+		Symbol:              "ETHUSDT",
+		Side:                "BUY",
+		RequestedQty:        0.5,
+		RequestedQtyDecimal: "0.5",
+		MarkPriceDecimal:    "0",
+		Status:              "PENDING",
+		ClientOrderID:       clientOrderID,
+		OrderID:             orderID,
+		ExchangeOrderID:     exchangeOrderID,
 	}
 	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
 		t.Fatalf("CreateOrderAttempt: %v", err)
@@ -588,7 +691,7 @@ func TestMarkRecoveryResolvedClearsDueOpenOrder(t *testing.T) {
 		AttemptID:          attemptID,
 		IntentID:           intentID,
 		Time:               now.Add(-time.Hour),
-		PortfolioID:          portfolioID,
+		PortfolioID:        portfolioID,
 		VenueID:            venueID,
 		UserID:             userID,
 		StrategyID:         strategyID,

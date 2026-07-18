@@ -39,7 +39,8 @@ func (a *Adapter) Get(ctx context.Context, portfolioID int64, exchange int32, ma
 
 	credentialJSON := ""
 	apiSecret := ""
-	if meta.Environment != portfoliodomain.EnvironmentBacktest {
+	guardedLiveSpot := meta.Environment == portfoliodomain.EnvironmentLive && meta.Market == portfoliodomain.MarketSpot
+	if meta.Environment != portfoliodomain.EnvironmentBacktest && !guardedLiveSpot {
 		if a.creds == nil {
 			return Meta{}, status.Error(codes.FailedPrecondition, "credential manager is not configured")
 		}
@@ -57,7 +58,7 @@ func (a *Adapter) Get(ctx context.Context, portfolioID int64, exchange int32, ma
 	}
 
 	return Meta{
-		PortfolioID:      meta.PortfolioID,
+		PortfolioID:    meta.PortfolioID,
 		VenueID:        meta.VenueID,
 		UserID:         meta.UserID,
 		Environment:    int32(meta.Environment),

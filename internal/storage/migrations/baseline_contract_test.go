@@ -20,7 +20,7 @@ func TestCurrentPortfolioMigrationSetIsBaselineOnly(t *testing.T) {
 		}
 	}
 	sort.Strings(got)
-	want := []string{"0000_create_schema_migrations.sql", "0001_current_schema_baseline.sql"}
+	want := []string{"0000_create_schema_migrations.sql", "0001_current_schema_baseline.sql", "0002_spot_risk_facts.sql"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("portfolio migration set = %v, want %v", got, want)
 	}

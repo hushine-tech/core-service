@@ -28,7 +28,7 @@ type Decision struct {
 }
 
 type RouteKey struct {
-	PortfolioID   int64
+	PortfolioID int64
 	VenueID     int64
 	UserID      int64
 	Environment int32
@@ -37,7 +37,7 @@ type RouteKey struct {
 }
 
 type PendingRouteKey struct {
-	PortfolioID    int64
+	PortfolioID  int64
 	VenueID      int64
 	Environment  int32
 	Exchange     int32
@@ -61,30 +61,58 @@ type SessionConfig struct {
 }
 
 type ReviewRequest struct {
-	PortfolioID    int64
-	VenueID      int64
-	UserID       int64
-	SessionID    string
-	Environment  int32
-	Exchange     int32
-	Market       int32
-	PositionSide int32
-	Symbol       string
-	Side         string
-	Qty          float64
-	Price        *float64
-	MarkPrice    float64
-	OrderType    string
-	TimeInForce  string
-	PostOnly     bool
-	GoodTillDate *time.Time
-	ReduceOnly   bool
+	PortfolioID        int64
+	VenueID            int64
+	UserID             int64
+	SessionID          string
+	Environment        int32
+	Exchange           int32
+	Market             int32
+	PositionSide       int32
+	Symbol             string
+	Side               string
+	Qty                float64
+	QtyDecimal         string
+	Price              *float64
+	PriceDecimal       *string
+	MarkPrice          float64
+	MarkPriceDecimal   string
+	SpotRiskSnapshotID string
+	SpotFacts          *SpotRiskFacts
+	Credential         adapter.ParsedCredential
+	OrderType          string
+	TimeInForce        string
+	PostOnly           bool
+	GoodTillDate       *time.Time
+	ReduceOnly         bool
 }
 
 type Balance struct {
-	Asset     string
-	Available float64
-	Locked    float64
+	Asset            string
+	Available        float64
+	Locked           float64
+	AvailableDecimal string
+	LockedDecimal    string
+}
+
+type SpotOpenOrder struct {
+	Symbol             string
+	Side               string
+	OrigQtyDecimal     string
+	ExecutedQtyDecimal string
+}
+
+type SpotRiskFacts struct {
+	SnapshotID            string
+	CapturedAt            time.Time
+	Metadata              adapter.SpotSymbolRule
+	ExchangeFilters       []adapter.SymbolFilter
+	SymbolFilters         []adapter.SymbolFilter
+	AssetFilters          []adapter.AssetFilter
+	ReferencePriceDecimal string
+	AveragePriceDecimal   string
+	AveragePriceMins      int32
+	OpenOrders            []SpotOpenOrder
 }
 
 type Position struct {
@@ -127,6 +155,10 @@ type PendingReader interface {
 
 type SymbolRulesReader interface {
 	ReadSymbolRules(ctx context.Context, req SnapshotRequest) ([]FuturesRiskMetadata, error)
+}
+
+type SpotFactsReader interface {
+	ReadSpotRiskFacts(ctx context.Context, req ReviewRequest) (SpotRiskFacts, error)
 }
 
 type SessionConfigReader interface {

@@ -16,17 +16,17 @@ import (
 const testCredentialKey = "0123456789abcdef0123456789abcdef"
 
 type fakePortfolioRepository struct {
-	route         portfoliodomain.VenueRouteMeta
-	routeErr      error
-	routeCalls    int
-	routePortfolio  int64
-	routeExchange portfoliodomain.Exchange
-	routeMarket   portfoliodomain.Market
-	session       portfoliodomain.StrategySession
-	sessionErr    error
-	sessionCalls  int
-	sessionID     string
-	sessionUserID int64
+	route          portfoliodomain.VenueRouteMeta
+	routeErr       error
+	routeCalls     int
+	routePortfolio int64
+	routeExchange  portfoliodomain.Exchange
+	routeMarket    portfoliodomain.Market
+	session        portfoliodomain.StrategySession
+	sessionErr     error
+	sessionCalls   int
+	sessionID      string
+	sessionUserID  int64
 }
 
 func (f *fakePortfolioRepository) ResolveVenueRouteMeta(_ context.Context, portfolioID int64, exchange portfoliodomain.Exchange, market portfoliodomain.Market) (portfoliodomain.VenueRouteMeta, error) {
@@ -150,6 +150,23 @@ func TestAdapterGetExchangeRouteRequiresCredentialManager(t *testing.T) {
 	}
 }
 
+func TestAdapterGetLiveSpotReturnsRouteBeforeCredentialDecryption(t *testing.T) {
+	repo := &fakePortfolioRepository{route: portfoliodomain.VenueRouteMeta{
+		VenueID: 88, UserID: 42, Environment: portfoliodomain.EnvironmentLive,
+		APIKey: "must-not-be-used", CredentialInfo: "malformed-ciphertext",
+	}}
+	meta, err := NewAdapter(repo, nil).Get(context.Background(), 7, int32(portfoliodomain.ExchangeBinance), int32(portfoliodomain.MarketSpot))
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if meta.Environment != int32(portfoliodomain.EnvironmentLive) || meta.Market != int32(portfoliodomain.MarketSpot) {
+		t.Fatalf("meta=%+v", meta)
+	}
+	if meta.APISecret != "" || meta.CredentialJSON != "" {
+		t.Fatalf("guarded Live Spot loaded credentials: %+v", meta)
+	}
+}
+
 func TestAdapterGetRouteMissingIsFailedPrecondition(t *testing.T) {
 	repo := &fakePortfolioRepository{routeErr: repository.ErrNotFound}
 
@@ -175,10 +192,10 @@ func TestValidateActiveSessionEmptySessionIDSkipsLookup(t *testing.T) {
 func TestValidateActiveSessionAllowsActiveStatus(t *testing.T) {
 	repo := &fakePortfolioRepository{
 		session: portfoliodomain.StrategySession{
-			PortfolioID:  7,
-			UserID:     42,
-			StrategyID: 99,
-			Status:     " StOpPiNg ",
+			PortfolioID: 7,
+			UserID:      42,
+			StrategyID:  99,
+			Status:      " StOpPiNg ",
 		},
 	}
 	meta := Meta{PortfolioID: 7, UserID: 42}
@@ -192,10 +209,10 @@ func TestValidateActiveSessionAllowsActiveStatus(t *testing.T) {
 func TestValidateActiveSessionPortfolioMismatch(t *testing.T) {
 	repo := &fakePortfolioRepository{
 		session: portfoliodomain.StrategySession{
-			PortfolioID:  8,
-			UserID:     42,
-			StrategyID: 99,
-			Status:     "running",
+			PortfolioID: 8,
+			UserID:      42,
+			StrategyID:  99,
+			Status:      "running",
 		},
 	}
 	meta := Meta{PortfolioID: 7, UserID: 42}
@@ -212,10 +229,10 @@ func TestValidateActiveSessionPortfolioMismatch(t *testing.T) {
 func TestValidateActiveSessionStrategyMismatch(t *testing.T) {
 	repo := &fakePortfolioRepository{
 		session: portfoliodomain.StrategySession{
-			PortfolioID:  7,
-			UserID:     42,
-			StrategyID: 100,
-			Status:     "stopping",
+			PortfolioID: 7,
+			UserID:      42,
+			StrategyID:  100,
+			Status:      "stopping",
 		},
 	}
 	meta := Meta{PortfolioID: 7, UserID: 42}
@@ -229,11 +246,11 @@ func TestValidateActiveSessionStrategyMismatch(t *testing.T) {
 func TestValidateActiveSessionNonActiveStatus(t *testing.T) {
 	repo := &fakePortfolioRepository{
 		session: portfoliodomain.StrategySession{
-			SessionID:  "session-1",
-			PortfolioID:  7,
-			UserID:     42,
-			StrategyID: 99,
-			Status:     " finished ",
+			SessionID:   "session-1",
+			PortfolioID: 7,
+			UserID:      42,
+			StrategyID:  99,
+			Status:      " finished ",
 		},
 	}
 	meta := Meta{PortfolioID: 7, UserID: 42}

@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
 
 func (s *PortfolioGRPCService) spotPreflightDecision(environment domain.Environment) capability.Decision {
@@ -56,6 +59,8 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 	portfolio domain.Portfolio,
 	requirement spotPreflightRouteRequirement,
 	meta domain.VenueRouteMeta,
+	sessionID string,
+	factSink *[]orderrisk.StoredSpotRiskFact,
 ) []*portfoliov1.PreflightIssue {
 	issues := make([]*portfoliov1.PreflightIssue, 0)
 	symbols := make([]string, 0, len(requirement.Symbols))
@@ -157,6 +162,7 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 			issues = append(issues, newSpotPreflightIssue(requirement.Route, meta.VenueID, required.Symbol, "SPOT_SYMBOL_MISSING", "Spot symbol metadata is missing."))
 			continue
 		}
+		issueStart := len(issues)
 		if !strings.EqualFold(strings.TrimSpace(rule.QuoteAsset), "USDT") {
 			issues = append(issues, newSpotPreflightIssue(requirement.Route, meta.VenueID, required.Symbol, "SPOT_QUOTE_UNSUPPORTED", "Only USDT-quoted Spot symbols are supported."))
 		}
@@ -177,8 +183,35 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 				issues = append(issues, newSpotPreflightIssue(requirement.Route, meta.VenueID, required.Symbol, "SPOT_ORDER_TYPE_UNSUPPORTED", fmt.Sprintf("Spot order type %s is unsupported for this symbol.", orderType)))
 			}
 		}
+		if len(issues) == issueStart && factSink != nil {
+			capturedAt := snapshot.ReadAt.UTC()
+			if capturedAt.IsZero() {
+				capturedAt = time.Now().UTC()
+			}
+			snapshotID := spotRiskSnapshotID(sessionID, meta, required.Symbol)
+			facts := orderrisk.SpotRiskFacts{
+				SnapshotID: snapshotID, CapturedAt: capturedAt, Metadata: rule,
+				ExchangeFilters: append([]adapter.SymbolFilter(nil), snapshot.AccountFilters.ExchangeFilters...),
+				SymbolFilters:   append([]adapter.SymbolFilter(nil), snapshot.AccountFilters.SymbolFilters...),
+				AssetFilters:    append([]adapter.AssetFilter(nil), snapshot.AccountFilters.AssetFilters...),
+			}
+			*factSink = append(*factSink, orderrisk.StoredSpotRiskFact{
+				SnapshotID: snapshotID, SessionID: strings.TrimSpace(sessionID),
+				PortfolioID: portfolio.PortfolioID, VenueID: meta.VenueID, UserID: portfolio.UserID,
+				Exchange: int32(meta.Exchange), Environment: int32(meta.Environment), Market: int32(meta.Market),
+				Symbol: required.Symbol, CapturedAt: capturedAt, Facts: facts,
+			})
+		}
 	}
 	return issues
+}
+
+func spotRiskSnapshotID(sessionID string, meta domain.VenueRouteMeta, symbol string) string {
+	identity := fmt.Sprintf("%s:%d:%d:%d:%s", strings.TrimSpace(sessionID), meta.VenueID, meta.Exchange, meta.Market, strings.ToUpper(strings.TrimSpace(symbol)))
+	if strings.TrimSpace(sessionID) == "" {
+		identity = uuid.NewString() + ":" + identity
+	}
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(identity)).String()
 }
 
 func spotAccountPreflightCode(err error) string {

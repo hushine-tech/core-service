@@ -1,0 +1,256 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/hushine-tech/core-service/gen/orderv1"
+	"github.com/hushine-tech/core-service/internal/capability"
+	"github.com/hushine-tech/core-service/internal/config"
+	"github.com/hushine-tech/core-service/internal/order/executor"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
+)
+
+func TestSpotOrderUsesExactDecimalEndToEnd(t *testing.T) {
+	meta := testOrderMeta(environmentBacktest)
+	meta.Market = marketPerpetualFutures
+	metaGetter := &stubMetaGetter{meta: meta}
+	router := &stubRouterExec{result: executor.OrderResult{
+		ExchangeOrderID: "exact-1",
+		Symbol:          "BTCUSDT",
+		Side:            "BUY",
+		Status:          "NEW",
+	}}
+	repo := &stubRepo{}
+	svc := NewOrderGRPCService(metaGetter, router, repo)
+	priceDecimal := "49999.990000000000000000"
+	req := &orderv1.PlaceOrderRequest{
+		PortfolioId:      1,
+		Exchange:         exchangeBinance,
+		Market:           marketPerpetualFutures,
+		Symbol:           "BTCUSDT",
+		Side:             "BUY",
+		OrderType:        "LIMIT",
+		QtyDecimal:       "9007199254740993.00000000",
+		PriceDecimal:     &priceDecimal,
+		MarkPriceDecimal: "50000.000000000000000000",
+	}
+
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if resp.GetError() != nil {
+		t.Fatalf("response error = %+v", resp.GetError())
+	}
+	if router.executeCalls != 1 {
+		t.Fatalf("execute calls=%d, want 1", router.executeCalls)
+	}
+	if router.lastReq.QtyDecimal != req.GetQtyDecimal() || router.lastReq.PriceDecimal == nil || *router.lastReq.PriceDecimal != priceDecimal || router.lastReq.MarkPriceDecimal != req.GetMarkPriceDecimal() {
+		t.Fatalf("executor exact decimals=%+v", router.lastReq)
+	}
+	if len(repo.intents) != 1 || repo.intents[0].RequestedQtyDecimal != req.GetQtyDecimal() || repo.intents[0].RequestedPriceDecimal == nil || *repo.intents[0].RequestedPriceDecimal != priceDecimal {
+		t.Fatalf("intent exact decimals=%+v", repo.intents)
+	}
+	if len(repo.attempts) != 1 || repo.attempts[0].RequestedQtyDecimal != req.GetQtyDecimal() || repo.attempts[0].MarkPriceDecimal != req.GetMarkPriceDecimal() {
+		t.Fatalf("attempt exact decimals=%+v", repo.attempts)
+	}
+}
+
+func TestPlaceOrderRejectsLiveSpotBeforeRiskAuditOrExecution(t *testing.T) {
+	meta := testOrderMeta(environmentLive)
+	meta.Market = marketSpot
+	metaGetter := &stubMetaGetter{meta: meta}
+	router := &stubRouterExec{}
+	repo := &stubRepo{}
+	gate := &stubRiskGate{decision: orderrisk.Decision{Status: orderrisk.DecisionAllow}}
+	svc := NewOrderGRPCService(metaGetter, router, repo)
+	svc.SetRiskGate(gate)
+	svc.SetProductCapabilityPolicy(capability.NewPolicy(config.SpotUSDTFlags{Live: true}))
+	req := testPlaceOrderRequest()
+	req.Market = marketSpot
+
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if resp.GetError().GetCode() != capability.CodeSpotLiveRolloutGuard || resp.GetError().GetEnvironment() != environmentLive || resp.GetError().GetSource() != "preflight" {
+		t.Fatalf("error=%+v", resp.GetError())
+	}
+	if metaGetter.getCalls != 1 || len(metaGetter.validatedSessions) != 0 || gate.calls != 0 || router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
+		t.Fatalf("side effects: meta=%d sessions=%d risk=%d execute=%d intents=%d attempts=%d", metaGetter.getCalls, len(metaGetter.validatedSessions), gate.calls, router.executeCalls, len(repo.intents), len(repo.attempts))
+	}
+}
+
+func TestPlaceOrderCapabilityPolicyAndFuturesIsolation(t *testing.T) {
+	t.Run("demo spot disabled for running session", func(t *testing.T) {
+		meta := testOrderMeta(environmentDemo)
+		meta.Market = marketSpot
+		metaGetter := &stubMetaGetter{meta: meta}
+		router := &stubRouterExec{}
+		repo := &stubRepo{}
+		svc := NewOrderGRPCService(metaGetter, router, repo)
+		req := testPlaceOrderRequest()
+		req.Market = marketSpot
+		req.SessionId = "still-running"
+
+		resp, err := svc.PlaceOrder(context.Background(), req)
+		if err != nil {
+			t.Fatalf("PlaceOrder: %v", err)
+		}
+		if resp.GetError().GetCode() != capability.CodeSpotCapabilityDisabled {
+			t.Fatalf("error=%+v", resp.GetError())
+		}
+		if len(metaGetter.validatedSessions) != 0 || router.executeCalls != 0 || len(repo.intents) != 0 {
+			t.Fatalf("disabled order had side effects")
+		}
+	})
+
+	t.Run("live futures remains admitted", func(t *testing.T) {
+		metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentLive)}
+		router := &stubRouterExec{result: executor.OrderResult{ExchangeOrderID: "f-live", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW"}}
+		repo := &stubRepo{}
+		svc := NewOrderGRPCService(metaGetter, router, repo)
+
+		resp, err := svc.PlaceOrder(context.Background(), testPlaceOrderRequest())
+		if err != nil {
+			t.Fatalf("PlaceOrder: %v", err)
+		}
+		if resp.GetError() != nil || router.executeCalls != 1 || len(repo.intents) != 1 {
+			t.Fatalf("response=%+v execute=%d intents=%d", resp, router.executeCalls, len(repo.intents))
+		}
+	})
+}
+
+func TestSpotCapabilityGuardPrecedesAuditableContractFailure(t *testing.T) {
+	for _, environment := range []int32{environmentDemo, environmentLive} {
+		t.Run(fmt.Sprintf("environment_%d", environment), func(t *testing.T) {
+			meta := testOrderMeta(environment)
+			meta.Market = marketSpot
+			metaGetter := &stubMetaGetter{meta: meta}
+			router := &stubRouterExec{}
+			repo := &stubRepo{}
+			svc := NewOrderGRPCService(metaGetter, router, repo)
+			if environment == environmentLive {
+				svc.SetProductCapabilityPolicy(capability.NewPolicy(config.SpotUSDTFlags{Live: true}))
+			}
+			req := testPlaceOrderRequest()
+			req.Market = marketSpot
+			req.OrderType = "LIMIT"
+			req.TimeInForce = "GTX"
+			price := 2500.0
+			req.Price = &price
+
+			resp, err := svc.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			wantCode := capability.CodeSpotCapabilityDisabled
+			if environment == environmentLive {
+				wantCode = capability.CodeSpotLiveRolloutGuard
+			}
+			if resp.GetError().GetCode() != wantCode {
+				t.Fatalf("error = %#v, want %s", resp.GetError(), wantCode)
+			}
+			if router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
+				t.Fatalf("guard side effects: execute=%d intents=%d attempts=%d", router.executeCalls, len(repo.intents), len(repo.attempts))
+			}
+		})
+	}
+}
+
+func TestPlaceOrderRejectsSpotRiskBeforeOrderAudit(t *testing.T) {
+	meta := testOrderMeta(environmentDemo)
+	meta.Market = marketSpot
+	metaGetter := &stubMetaGetter{meta: meta}
+	router := &stubRouterExec{}
+	repo := &stubRepo{}
+	gate := &stubRiskGate{decision: orderrisk.Decision{
+		Status: orderrisk.DecisionReject, ReasonCode: "SPOT_LOT_SIZE",
+		Violations: []orderrisk.Violation{{Code: "SPOT_LOT_SIZE", Message: "quantity is not aligned"}},
+	}}
+	svc := NewOrderGRPCService(metaGetter, router, repo)
+	svc.SetRiskGate(gate)
+	svc.SetProductCapabilityPolicy(capability.NewPolicy(config.SpotUSDTFlags{Demo: true}))
+	req := testPlaceOrderRequest()
+	req.Market = marketSpot
+
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if resp.GetError().GetCode() != "SPOT_LOT_SIZE" || resp.GetError().GetSource() != "risk" {
+		t.Fatalf("response=%+v", resp)
+	}
+	if gate.calls != 1 || router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
+		t.Fatalf("risk=%d execute=%d intents=%d attempts=%d", gate.calls, router.executeCalls, len(repo.intents), len(repo.attempts))
+	}
+}
+
+func TestPlaceOrderRejectsDecimalConflictBeforeSideEffects(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*orderv1.PlaceOrderRequest)
+		code   string
+	}{
+		{name: "quantity conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
+			req.QtyDecimal = "1.25"
+			req.Qty = 1.5
+		}, code: "ORDER_DECIMAL_CONFLICT"},
+		{name: "price conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
+			exact := "100.00"
+			legacy := 101.0
+			req.OrderType = "LIMIT"
+			req.PriceDecimal = &exact
+			req.Price = &legacy
+		}, code: "ORDER_DECIMAL_CONFLICT"},
+		{name: "mark conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
+			req.MarkPriceDecimal = "2500.00"
+			req.MarkPrice = 2501
+		}, code: "ORDER_DECIMAL_CONFLICT"},
+		{name: "numeric 38 18 overflow", mutate: func(req *orderv1.PlaceOrderRequest) {
+			req.Qty = 0
+			req.QtyDecimal = "999999999999999999999"
+		}, code: "ORDER_DECIMAL_OUT_OF_RANGE"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentBacktest)}
+			router := &stubRouterExec{}
+			repo := &stubRepo{}
+			svc := NewOrderGRPCService(metaGetter, router, repo)
+			req := testPlaceOrderRequest()
+			tc.mutate(req)
+
+			resp, err := svc.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			if resp.GetError().GetCode() != tc.code {
+				t.Fatalf("error=%+v, want code %s", resp.GetError(), tc.code)
+			}
+			if metaGetter.getCalls != 0 || len(metaGetter.validatedSessions) != 0 || router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
+				t.Fatalf("side effects: meta=%d sessions=%d execute=%d intents=%d attempts=%d", metaGetter.getCalls, len(metaGetter.validatedSessions), router.executeCalls, len(repo.intents), len(repo.attempts))
+			}
+		})
+	}
+}
+
+func TestPlaceOrderLegacyDecimalsAreConvertedOnce(t *testing.T) {
+	metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentBacktest)}
+	router := &stubRouterExec{result: executor.OrderResult{ExchangeOrderID: "legacy-1", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW"}}
+	repo := &stubRepo{}
+	svc := NewOrderGRPCService(metaGetter, router, repo)
+	req := testPlaceOrderRequest()
+
+	if _, err := svc.PlaceOrder(context.Background(), req); err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if router.lastReq.QtyDecimal != "1" || router.lastReq.MarkPriceDecimal != "2500" {
+		t.Fatalf("executor decimals=%+v", router.lastReq)
+	}
+	if repo.intents[0].RequestedQtyDecimal != "1" || repo.attempts[0].MarkPriceDecimal != "2500" {
+		t.Fatalf("repository decimals intent=%+v attempt=%+v", repo.intents[0], repo.attempts[0])
+	}
+}

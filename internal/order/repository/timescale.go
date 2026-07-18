@@ -196,6 +196,10 @@ func (r *TimescaleRepository) UpsertOrderIntent(ctx context.Context, intent Orde
 		orderType = orderTypeMarket
 	}
 	statusCode := intentStatusCode(intent.Status)
+	decimalBinds, err := orderIntentDecimalBinds(intent)
+	if err != nil {
+		return err
+	}
 	_, err = r.sqlExec.ExecContext(ctx, `
 		INSERT INTO order_intents (
 			intent_id, time, updated_at, portfolio_id, venue_id, user_id, strategy_id, session_id,
@@ -228,21 +232,25 @@ func (r *TimescaleRepository) UpsertOrderIntent(ctx context.Context, intent Orde
 		intent.IntentID, intent.Time, intent.Time, intent.PortfolioID, intent.VenueID, intent.UserID, nullableInt64(intent.StrategyID),
 		nullableString(intent.SessionID), int16(intent.Environment), int16(intent.Exchange), int16(intent.Market),
 		intent.Symbol, sideCode, int16(intent.PositionSide), orderType,
-		intent.RequestedQty, nullableFloat64(intent.RequestedPrice), intent.PostOnly, nullableTimePtr(intent.GoodTillDate), intent.ReduceOnly, statusCode,
+		decimalBinds[0], decimalBinds[1], intent.PostOnly, nullableTimePtr(intent.GoodTillDate), intent.ReduceOnly, statusCode,
 		intent.RejectCode, intent.RejectMessage,
 	)
 	return err
 }
 
 func (r *TimescaleRepository) CreateOrderAttempt(ctx context.Context, attempt OrderAttempt) error {
-	_, err := r.sqlExec.ExecContext(ctx, `
+	decimalBinds, err := orderAttemptDecimalBinds(attempt)
+	if err != nil {
+		return err
+	}
+	_, err = r.sqlExec.ExecContext(ctx, `
 			INSERT INTO order_attempts (
 				attempt_id, intent_id, time, updated_at, mark_price, client_order_id, status,
 				error_message, exchange_order_id, recovery_error, post_only, good_till_date,
 				reduce_only, risk_status, risk_reasons_json
 			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb)`,
 		attempt.AttemptID, attempt.IntentID, attempt.Time, attempt.Time,
-		nullableFloat64(attempt.MarkPrice), nullableString(attempt.ClientOrderID),
+		decimalBinds[2], nullableString(attempt.ClientOrderID),
 		attemptStatusCode(attempt.Status), attempt.ErrorMessage,
 		nullableString(attempt.ExchangeOrderID), attempt.RecoveryError,
 		attempt.PostOnly, nullableTimePtr(attempt.GoodTillDate), attempt.ReduceOnly,
@@ -404,8 +412,8 @@ func (r *TimescaleRepository) FinalizeRiskRejectedAttempt(ctx context.Context, i
 func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, portfolioID int64, intentID, attemptID, clientOrderID string) (OrderAttempt, error) {
 	base := `
 		SELECT a.time, a.attempt_id, a.intent_id, i.portfolio_id, i.venue_id, i.user_id,
-		       i.symbol, i.side, i.requested_qty, COALESCE(i.requested_price, 0),
-		       COALESCE(a.mark_price, 0), a.status, a.error_message,
+		       i.symbol, i.side, i.requested_qty::text, i.requested_price::text,
+		       COALESCE(a.mark_price::text, '0'), a.status, a.error_message,
 		       COALESCE(i.strategy_id, 0), COALESCE(i.session_id, ''),
 		       COALESCE(a.client_order_id, ''), COALESCE(a.recovery_error, ''),
 		       COALESCE(o.order_id, ''), COALESCE(a.exchange_order_id, ''),
@@ -437,9 +445,11 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, port
 	var item OrderAttempt
 	var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
 	var goodTillDate sql.NullTime
+	var requestedQtyDecimal, markPriceDecimal string
+	var requestedPriceDecimal sql.NullString
 	err := r.db.QueryRowContext(ctx, base, args...).Scan(
 		&item.Time, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
-		&item.RequestedQty, &item.RequestedPrice, &item.MarkPrice, &statusCode, &item.ErrorMessage,
+		&requestedQtyDecimal, &requestedPriceDecimal, &markPriceDecimal, &statusCode, &item.ErrorMessage,
 		&item.StrategyID, &item.SessionID, &item.ClientOrderID, &item.RecoveryError, &item.OrderID, &item.ExchangeOrderID,
 		&env, &exchange, &market, &positionSide, &orderType,
 		&item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RiskStatus, &item.RiskReasonsJSON,
@@ -449,6 +459,9 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, port
 	}
 	if err != nil {
 		return OrderAttempt{}, fmt.Errorf("find order attempt: %w", err)
+	}
+	if err := assignAttemptDecimals(&item, requestedQtyDecimal, requestedPriceDecimal, markPriceDecimal); err != nil {
+		return OrderAttempt{}, fmt.Errorf("find order attempt decimals: %w", err)
 	}
 	item.Side = orderSideText(sideCode)
 	item.Status = attemptStatusText(statusCode)
@@ -614,7 +627,7 @@ func (r *TimescaleRepository) QueryOrderIntentsPaginated(ctx context.Context, us
 	query := `
 		SELECT time, intent_id, portfolio_id, venue_id, user_id, COALESCE(strategy_id, 0),
 		       COALESCE(session_id, ''), environment, exchange, market, symbol, side,
-		       position_side, order_type, requested_qty, COALESCE(requested_price, 0),
+		       position_side, order_type, requested_qty::text, requested_price::text,
 		       post_only, good_till_date, reduce_only, status, reject_code, reject_message
 		FROM order_intents ` + where + " ORDER BY time DESC, intent_id DESC"
 	query, pageArgs := applyLimitOffset(query, args, limit, offset)
@@ -629,13 +642,18 @@ func (r *TimescaleRepository) QueryOrderIntentsPaginated(ctx context.Context, us
 		var item OrderIntent
 		var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
 		var goodTillDate sql.NullTime
+		var requestedQtyDecimal string
+		var requestedPriceDecimal sql.NullString
 		if err := rows.Scan(
 			&item.Time, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.StrategyID,
 			&item.SessionID, &env, &exchange, &market, &item.Symbol, &sideCode,
-			&positionSide, &orderType, &item.RequestedQty, &item.RequestedPrice,
+			&positionSide, &orderType, &requestedQtyDecimal, &requestedPriceDecimal,
 			&item.PostOnly, &goodTillDate, &item.ReduceOnly, &statusCode, &item.RejectCode, &item.RejectMessage,
 		); err != nil {
 			return nil, 0, err
+		}
+		if err := assignIntentDecimals(&item, requestedQtyDecimal, requestedPriceDecimal); err != nil {
+			return nil, 0, fmt.Errorf("scan order_intent decimals: %w", err)
 		}
 		item.Environment = int32(env)
 		item.Exchange = int32(exchange)
@@ -663,8 +681,8 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 		return nil, 0, fmt.Errorf("count order_attempts: %w", err)
 	}
 	query := `
-		SELECT a.time, a.attempt_id, a.intent_id, i.portfolio_id, i.venue_id, i.user_id, i.symbol, i.side, i.requested_qty,
-		       COALESCE(i.requested_price, 0), COALESCE(a.mark_price, 0), a.status, a.error_message,
+		SELECT a.time, a.attempt_id, a.intent_id, i.portfolio_id, i.venue_id, i.user_id, i.symbol, i.side, i.requested_qty::text,
+		       i.requested_price::text, COALESCE(a.mark_price::text, '0'), a.status, a.error_message,
 		       COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market, i.position_side, i.order_type,
 		       COALESCE(i.session_id, ''), COALESCE(a.client_order_id, ''), COALESCE(a.recovery_error, ''),
 		       COALESCE(o.order_id, ''), COALESCE(a.exchange_order_id, ''),
@@ -684,14 +702,19 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 		var item OrderAttempt
 		var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
 		var goodTillDate sql.NullTime
+		var requestedQtyDecimal, markPriceDecimal string
+		var requestedPriceDecimal sql.NullString
 		if err := rows.Scan(
 			&item.Time, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
-			&item.RequestedQty, &item.RequestedPrice, &item.MarkPrice, &statusCode, &item.ErrorMessage,
+			&requestedQtyDecimal, &requestedPriceDecimal, &markPriceDecimal, &statusCode, &item.ErrorMessage,
 			&item.StrategyID, &env, &exchange, &market, &positionSide, &orderType,
 			&item.SessionID, &item.ClientOrderID, &item.RecoveryError, &item.OrderID, &item.ExchangeOrderID,
 			&item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RiskStatus, &item.RiskReasonsJSON,
 		); err != nil {
 			return nil, 0, err
+		}
+		if err := assignAttemptDecimals(&item, requestedQtyDecimal, requestedPriceDecimal, markPriceDecimal); err != nil {
+			return nil, 0, fmt.Errorf("scan order_attempt decimals: %w", err)
 		}
 		item.Side = orderSideText(sideCode)
 		item.Status = attemptStatusText(statusCode)

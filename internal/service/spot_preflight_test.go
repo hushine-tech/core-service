@@ -274,6 +274,39 @@ func TestPreflightSpotCapabilityMatrixRunsBeforeAdapterIO(t *testing.T) {
 	}
 }
 
+func TestPreflightBacktestSpotReturnsAndPersistsImmutableRiskFacts(t *testing.T) {
+	rule := validSpotRule("BTCUSDT", "BTC")
+	rule.Filters = []adapter.SymbolFilter{
+		{FilterType: "LOT_SIZE", MinQty: "0.00001000", MaxQty: "9000", StepSize: "0.00001000"},
+		{FilterType: "MIN_NOTIONAL", MinNotional: "5", ApplyToMarket: true},
+	}
+	harness := newSpotPreflightHarness(t, domain.EnvironmentBacktest, config.SpotUSDTFlags{Backtest: true}, validSpotRulesSnapshot(
+		domain.EnvironmentBacktest, rule,
+	), nil)
+	req := spotPreflightRequest(requiredSpotTarget("BTCUSDT", "MARKET"))
+	req.SessionId = "session-risk-facts"
+
+	resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	if !resp.GetOk() || len(resp.GetSpotRiskSnapshots()) != 1 {
+		t.Fatalf("response=%+v", resp)
+	}
+	snapshot := resp.GetSpotRiskSnapshots()[0]
+	if snapshot.GetSnapshotId() == "" || snapshot.GetVenueId() != 22 || snapshot.GetSymbol() != "BTCUSDT" || len(snapshot.GetMetadata().GetFilters()) != 2 {
+		t.Fatalf("snapshot=%+v", snapshot)
+	}
+	stored, ok := harness.repo.spotFacts[snapshot.GetSnapshotId()]
+	if !ok || stored.SessionID != req.GetSessionId() || stored.Facts.Metadata.BaseAsset != "BTC" || len(stored.Facts.Metadata.Filters) != 2 {
+		t.Fatalf("stored=%+v ok=%v", stored, ok)
+	}
+	snapshot.Metadata.Filters = nil
+	if len(harness.repo.spotFacts[stored.SnapshotID].Facts.Metadata.Filters) != 2 {
+		t.Fatal("mutating wire response changed persisted risk facts")
+	}
+}
+
 func TestPreflightSpotUnavailablePolicyDefaultsFailClosed(t *testing.T) {
 	harness := newSpotPreflightHarness(t, domain.EnvironmentBacktest, config.SpotUSDTFlags{Backtest: true}, validSpotRulesSnapshot(
 		domain.EnvironmentBacktest, validSpotRule("BTCUSDT", "BTC"),

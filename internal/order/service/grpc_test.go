@@ -25,10 +25,12 @@ type stubMetaGetter struct {
 	meta              portfoliometa.Meta
 	err               error
 	validateErr       error
+	getCalls          int
 	validatedSessions []string
 }
 
 func (s *stubMetaGetter) Get(_ context.Context, _ int64, _ int32, _ int32) (portfoliometa.Meta, error) {
+	s.getCalls++
 	return s.meta, s.err
 }
 

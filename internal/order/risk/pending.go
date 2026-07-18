@@ -38,6 +38,50 @@ func NewAdapterSymbolRulesReader(registry *adapter.Registry) AdapterSymbolRulesR
 	return AdapterSymbolRulesReader{registry: registry}
 }
 
+type AdapterSpotFactsReader struct {
+	registry *adapter.Registry
+}
+
+func NewAdapterSpotFactsReader(registry *adapter.Registry) AdapterSpotFactsReader {
+	return AdapterSpotFactsReader{registry: registry}
+}
+
+func (r AdapterSpotFactsReader) ReadSpotRiskFacts(ctx context.Context, req ReviewRequest) (SpotRiskFacts, error) {
+	route := adapter.Route{
+		VenueID: req.VenueID, Exchange: domain.Exchange(req.Exchange),
+		Environment: domain.Environment(req.Environment), Market: domain.Market(req.Market),
+	}
+	reader, err := r.registry.SpotRiskFactsReader(route)
+	if err != nil {
+		return SpotRiskFacts{}, err
+	}
+	snapshot, err := reader.ReadSpotRiskFacts(ctx, adapter.SpotRiskFactsRequest{
+		VenueID: req.VenueID, Exchange: route.Exchange, Environment: route.Environment,
+		Market: route.Market, Symbol: req.Symbol, Credential: req.Credential,
+	})
+	if err != nil {
+		return SpotRiskFacts{}, err
+	}
+	openOrders := make([]SpotOpenOrder, 0, len(snapshot.OpenOrders))
+	for _, order := range snapshot.OpenOrders {
+		openOrders = append(openOrders, SpotOpenOrder{
+			Symbol: order.Symbol, Side: order.Side,
+			OrigQtyDecimal: order.OrigQtyDecimal, ExecutedQtyDecimal: order.ExecutedQtyDecimal,
+		})
+	}
+	return SpotRiskFacts{
+		CapturedAt:            snapshot.ReadAt,
+		Metadata:              snapshot.Rule,
+		ExchangeFilters:       append([]adapter.SymbolFilter(nil), snapshot.AccountFilters.ExchangeFilters...),
+		SymbolFilters:         append([]adapter.SymbolFilter(nil), snapshot.AccountFilters.SymbolFilters...),
+		AssetFilters:          append([]adapter.AssetFilter(nil), snapshot.AccountFilters.AssetFilters...),
+		ReferencePriceDecimal: snapshot.ReferencePriceDecimal,
+		AveragePriceDecimal:   snapshot.AveragePriceDecimal,
+		AveragePriceMins:      snapshot.AveragePriceMins,
+		OpenOrders:            openOrders,
+	}, nil
+}
+
 func (r AdapterSymbolRulesReader) ReadSymbolRules(ctx context.Context, req SnapshotRequest) ([]FuturesRiskMetadata, error) {
 	reader, err := r.registry.SymbolRulesReader(adapter.Route{
 		VenueID:     req.VenueID,
@@ -120,10 +164,18 @@ func snapshotFromOnlineInfo(info domain.OnlinePortfolioInfo) Snapshot {
 		out.AvailableBalance = info.Futures.AvailableBalance
 	}
 	for _, asset := range info.Spot.Assets {
+		assetCode := strings.ToUpper(strings.TrimSpace(asset.Asset))
+		available := asset.Free
+		if assetCode == "" {
+			assetCode = strings.ToUpper(strings.TrimSpace(asset.Symbol))
+			available = asset.Qty - asset.Locked
+		}
 		out.Balances = append(out.Balances, Balance{
-			Asset:     asset.Symbol,
-			Available: asset.Qty - asset.Locked,
-			Locked:    asset.Locked,
+			Asset:            assetCode,
+			Available:        available,
+			Locked:           asset.Locked,
+			AvailableDecimal: strings.TrimSpace(asset.FreeDecimal),
+			LockedDecimal:    strings.TrimSpace(asset.LockedDecimal),
 		})
 	}
 	for _, pos := range info.Futures.Positions {

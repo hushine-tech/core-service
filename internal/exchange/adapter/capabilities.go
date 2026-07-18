@@ -207,6 +207,32 @@ type SpotSymbolRulesSnapshot struct {
 	Environment    domain.Environment
 }
 
+type SpotOpenOrderFact struct {
+	Symbol             string
+	Side               string
+	OrigQtyDecimal     string
+	ExecutedQtyDecimal string
+}
+
+type SpotRiskFactsRequest struct {
+	VenueID     int64
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	Symbol      string
+	Credential  ParsedCredential
+}
+
+type SpotRiskFactsSnapshot struct {
+	Rule                  SpotSymbolRule
+	AccountFilters        AccountFilterSnapshot
+	ReferencePriceDecimal string
+	AveragePriceDecimal   string
+	AveragePriceMins      int32
+	OpenOrders            []SpotOpenOrderFact
+	ReadAt                time.Time
+}
+
 type FuturesLeverageRequest struct {
 	UserID      int64
 	PortfolioID int64
@@ -226,29 +252,32 @@ type FuturesLeverageState struct {
 }
 
 type OrderRequest struct {
-	UserID         int64
-	PortfolioID    int64
-	VenueID        int64
-	Exchange       domain.Exchange
-	Environment    domain.Environment
-	Market         domain.Market
-	Symbol         string
-	Side           string
-	PositionSide   string
-	MarginMode     domain.MarginMode
-	PositionMode   domain.PositionMode
-	OrderType      string
-	TimeInForce    string
-	PostOnly       bool
-	GoodTillDate   *time.Time
-	ReduceOnly     bool
-	Qty            float64
-	Price          *float64
-	MarkPrice      float64
-	DefaultFeeRate float64
-	SlippageBps    float64
-	ClientOrderID  string
-	Credential     ParsedCredential
+	UserID           int64
+	PortfolioID      int64
+	VenueID          int64
+	Exchange         domain.Exchange
+	Environment      domain.Environment
+	Market           domain.Market
+	Symbol           string
+	Side             string
+	PositionSide     string
+	MarginMode       domain.MarginMode
+	PositionMode     domain.PositionMode
+	OrderType        string
+	TimeInForce      string
+	PostOnly         bool
+	GoodTillDate     *time.Time
+	ReduceOnly       bool
+	Qty              float64
+	QtyDecimal       string
+	Price            *float64
+	PriceDecimal     *string
+	MarkPrice        float64
+	MarkPriceDecimal string
+	DefaultFeeRate   float64
+	SlippageBps      float64
+	ClientOrderID    string
+	Credential       ParsedCredential
 }
 
 type OrderCapability struct {
@@ -394,6 +423,10 @@ type SpotSymbolRulesSnapshotReader interface {
 	ReadSpotSymbolRulesSnapshot(ctx context.Context, req SpotSymbolRulesSnapshotRequest) (SpotSymbolRulesSnapshot, error)
 }
 
+type SpotRiskFactsReader interface {
+	ReadSpotRiskFacts(ctx context.Context, req SpotRiskFactsRequest) (SpotRiskFactsSnapshot, error)
+}
+
 type FuturesLeverageManager interface {
 	GetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error)
 	SetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error)
@@ -430,4 +463,8 @@ type FuturesLeverageManagerFactory interface {
 
 type SpotSymbolRulesSnapshotReaderFactory interface {
 	SpotSymbolRulesSnapshotReader() (SpotSymbolRulesSnapshotReader, error)
+}
+
+type SpotRiskFactsReaderFactory interface {
+	SpotRiskFactsReader() (SpotRiskFactsReader, error)
 }

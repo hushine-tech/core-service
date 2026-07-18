@@ -2,6 +2,7 @@ package binance
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +173,40 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 				t.Fatalf("goodTillDate missing; params=%v", record.Params)
 			}
 		})
+	}
+}
+
+func TestBinanceFactoryReadsCompleteSpotRiskFactsFromMock(t *testing.T) {
+	mock := mockserver.New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+	route := adapter.Route{VenueID: 2, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
+	factory := NewFactoryWithEndpoints(route, logger.Instance(), Endpoints{RESTBaseURL: server.URL})
+	reader, err := factory.SpotRiskFactsReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := adapter.ParsedCredential{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo,
+		Metadata: map[string]string{"api_key": "key", "api_secret": "secret"},
+	}
+	facts, err := reader.ReadSpotRiskFacts(context.Background(), adapter.SpotRiskFactsRequest{
+		VenueID: 2, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo,
+		Market: domain.MarketSpot, Symbol: "BTCUSDT", Credential: credential,
+	})
+	if err != nil {
+		t.Fatalf("ReadSpotRiskFacts: %v", err)
+	}
+	if facts.Rule.BaseAsset != "BTC" || facts.Rule.QuoteAsset != "USDT" || facts.ReferencePriceDecimal != "50000.00000000" {
+		t.Fatalf("facts=%+v", facts)
+	}
+	if len(facts.AccountFilters.ExchangeFilters) != 1 || len(facts.AccountFilters.SymbolFilters) != 1 {
+		t.Fatalf("account filters=%+v", facts.AccountFilters)
+	}
+	for _, path := range []string{"/api/v3/exchangeInfo", "/api/v3/myFilters", "/api/v3/openOrders", "/api/v3/referencePrice"} {
+		if mock.Count(http.MethodGet, path) != 1 {
+			t.Fatalf("%s calls=%d, want 1", path, mock.Count(http.MethodGet, path))
+		}
 	}
 }
 

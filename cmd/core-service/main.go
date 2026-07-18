@@ -206,10 +206,14 @@ func main() {
 	orderService := ordersvc.NewOrderGRPCService(orderMetaGetter, orderRouter, orderRepository, orderPublisher)
 	orderService.SetProductCapabilityPolicy(productCapabilityPolicy)
 	orderService.SetRiskGate(orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
-		CapabilityReader:    orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
-		SnapshotReader:      orderrisk.NewVenueWalletSnapshotReader(repo),
-		PendingReader:       orderrisk.NewOpenOrderPendingReader(orderRepository),
-		SymbolRulesReader:   orderrisk.NewAdapterSymbolRulesReader(exchangeRegistry),
+		CapabilityReader:  orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
+		SnapshotReader:    orderrisk.NewVenueWalletSnapshotReader(repo),
+		PendingReader:     orderrisk.NewOpenOrderPendingReader(orderRepository),
+		SymbolRulesReader: orderrisk.NewAdapterSymbolRulesReader(exchangeRegistry),
+		SpotFactsReader: orderrisk.NewRoutedSpotFactsReader(
+			orderrisk.NewAdapterSpotFactsReader(exchangeRegistry),
+			orderrisk.NewBacktestSpotFactsReader(repo, time.Now, 24*time.Hour),
+		),
 		SessionConfigReader: orderrisk.NewStrategySessionConfigReader(repo),
 	}))
 	orderRecoveryClient := orderexecutor.NewAdapterRecoveryClient(exchangeRegistry, orderMetaGetter)

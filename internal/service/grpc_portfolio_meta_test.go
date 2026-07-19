@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -970,7 +971,7 @@ func TestCreateBoundBacktestVenueInitializesWalletState(t *testing.T) {
 	}
 }
 
-func TestCreateBacktestVenueUsesBootstrapWalletState(t *testing.T) {
+func TestCreateBacktestFuturesVenueUsesOnlyFuturesBootstrapWalletState(t *testing.T) {
 	repo := &stubRepo{}
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
@@ -981,7 +982,7 @@ func TestCreateBacktestVenueUsesBootstrapWalletState(t *testing.T) {
 		Market:           int32(domain.MarketPerpetualFutures),
 		MarginMode:       int32(domain.MarginModeCross),
 		PositionMode:     int32(domain.PositionModeOneWay),
-		TotalValue:       1750,
+		TotalValue:       1500,
 		WalletBalance:    1500,
 		AvailableBalance: 1400,
 		Futures: &portfoliov1.FuturesWallet{
@@ -999,33 +1000,100 @@ func TestCreateBacktestVenueUsesBootstrapWalletState(t *testing.T) {
 				FeeRate:        0.0004,
 			}},
 		},
-		Spot: &portfoliov1.SpotWallet{
-			Assets: []*portfoliov1.SpotAsset{{
-				Asset:         "USDT",
-				Free:          250,
-				FreeDecimal:   "250.00000000",
-				LockedDecimal: "0.00000000",
-			}, {
-				Asset:         "BTC",
-				Free:          0.01,
-				FreeDecimal:   "0.01000000",
-				LockedDecimal: "0.00000000",
-				AvgEntryPrice: 25000,
-			}},
-		},
 	})
 	if err != nil {
 		t.Fatalf("CreateVenue: %v", err)
 	}
 	state := repo.venueStates[resp.GetVenue().GetVenueId()]
-	if state.TotalValue != 1750 || state.WalletBalance != 1500 || state.AvailableBalance != 1400 {
+	if state.TotalValue != 1500 || state.WalletBalance != 1500 || state.AvailableBalance != 1400 {
 		t.Fatalf("state totals = %+v, want bootstrap totals", state)
 	}
 	if state.Futures.InitialBalance != 1500 || len(state.Futures.Positions) != 1 || state.Futures.Positions[0].Symbol != "ETHUSDT" {
 		t.Fatalf("futures state = %+v, want bootstrap futures", state.Futures)
 	}
-	if state.Spot.Free != 250 || len(state.Spot.Assets) != 2 || state.Spot.Assets[0].Asset != "USDT" || state.Spot.Assets[1].Asset != "BTC" {
-		t.Fatalf("spot state = %+v, want bootstrap spot", state.Spot)
+	if state.Spot.Free != 0 || state.Spot.Locked != 0 || len(state.Spot.Assets) != 0 {
+		t.Fatalf("Spot wallet leaked into Futures venue state: %+v", state.Spot)
+	}
+}
+
+func TestCreateBacktestSpotVenueUsesOnlyCanonicalSpotBootstrapWalletState(t *testing.T) {
+	repo := &stubRepo{}
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	resp, err := svc.CreateVenue(context.Background(), &portfoliov1.CreateVenueRequest{
+		UserId:           serviceTestUserID,
+		Environment:      int32(domain.EnvironmentBacktest),
+		Exchange:         int32(domain.ExchangeBinance),
+		Market:           int32(domain.MarketSpot),
+		TotalValue:       600,
+		WalletBalance:    600,
+		AvailableBalance: 100,
+		Spot: &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{
+			{Asset: "USDT", Free: 100, FreeDecimal: "100.00000000", LockedDecimal: "0.00000000"},
+			{Asset: "BTC", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0.00000000", AvgEntryPrice: 50000},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("CreateVenue: %v", err)
+	}
+	state := repo.venueStates[resp.GetVenue().GetVenueId()]
+	if state.TotalValue != 600 || state.AvailableBalance != 100 || len(state.Spot.Assets) != 2 || state.Spot.Assets[0].Asset != "USDT" || state.Spot.Assets[1].Asset != "BTC" {
+		t.Fatalf("Spot bootstrap state = %+v", state)
+	}
+	if state.Futures.InitialBalance != 0 || len(state.Futures.Positions) != 0 {
+		t.Fatalf("Futures wallet leaked into Spot venue state: %+v", state.Futures)
+	}
+}
+
+func TestCreateBacktestVenueRejectsCrossMarketWalletPayload(t *testing.T) {
+	tests := []struct {
+		name    string
+		market  domain.Market
+		futures *portfoliov1.FuturesWallet
+		spot    *portfoliov1.SpotWallet
+	}{
+		{
+			name:    "Futures venue rejects Spot wallet",
+			market:  domain.MarketPerpetualFutures,
+			futures: &portfoliov1.FuturesWallet{InitialBalance: 1000},
+			spot:    &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{{Asset: "USDT", FreeDecimal: "100.00000000"}}},
+		},
+		{
+			name:    "Spot venue rejects Futures wallet",
+			market:  domain.MarketSpot,
+			futures: &portfoliov1.FuturesWallet{InitialBalance: 1000},
+			spot:    &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{{Asset: "USDT", FreeDecimal: "100.00000000"}}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &stubRepo{}
+			svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+			marginMode := int32(0)
+			positionMode := int32(0)
+			if tc.market != domain.MarketSpot {
+				marginMode = int32(domain.MarginModeCross)
+				positionMode = int32(domain.PositionModeOneWay)
+			}
+
+			_, err := svc.CreateVenue(context.Background(), &portfoliov1.CreateVenueRequest{
+				UserId:       serviceTestUserID,
+				Environment:  int32(domain.EnvironmentBacktest),
+				Exchange:     int32(domain.ExchangeBinance),
+				Market:       int32(tc.market),
+				MarginMode:   marginMode,
+				PositionMode: positionMode,
+				Futures:      tc.futures,
+				Spot:         tc.spot,
+			})
+
+			if status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("CreateVenue error=%v, want InvalidArgument", err)
+			}
+			if len(repo.createdVenues) != 0 || len(repo.venueStates) != 0 {
+				t.Fatalf("cross-market wallet mutated state: venues=%+v wallet_states=%+v", repo.createdVenues, repo.venueStates)
+			}
+		})
 	}
 }
 
@@ -1293,6 +1361,11 @@ func TestPreflightStrategySessionReportsMissingVenue(t *testing.T) {
 	if len(resp.GetIssues()) != 1 || resp.GetIssues()[0].GetCode() != "VENUE_MISSING" {
 		t.Fatalf("issues = %+v", resp.GetIssues())
 	}
+	issue := resp.GetIssues()[0]
+	if issue.GetExchange() != int32(domain.ExchangeBinance) || issue.GetMarket() != int32(domain.MarketPerpetualFutures) ||
+		issue.GetEnvironment() != int32(domain.EnvironmentDemo) || issue.GetRetryable() || issue.GetSource() != "preflight" {
+		t.Fatalf("structured issue facts = %+v", issue)
+	}
 }
 
 func TestRequiredSymbolDescriptorFieldNumbers(t *testing.T) {
@@ -1312,11 +1385,27 @@ func TestRequiredSymbolDescriptorFieldNumbers(t *testing.T) {
 	}
 }
 
+func TestDecoratePreflightIssuesAddsEnvironmentAndPreservesCreationPointClassification(t *testing.T) {
+	issues := []*portfoliov1.PreflightIssue{
+		{Code: "SPOT_METADATA_UNAVAILABLE", Message: "metadata refresh failed", Source: "adapter", Retryable: true},
+		{Code: "SPOT_MIN_NOTIONAL", Message: "below minimum"},
+	}
+
+	decoratePreflightIssues(issues, domain.EnvironmentDemo)
+
+	if issues[0].GetEnvironment() != int32(domain.EnvironmentDemo) || issues[0].GetSource() != "adapter" || !issues[0].GetRetryable() {
+		t.Fatalf("transient issue=%#v", issues[0])
+	}
+	if issues[1].GetEnvironment() != int32(domain.EnvironmentDemo) || issues[1].GetSource() != "preflight" || issues[1].GetRetryable() {
+		t.Fatalf("deterministic issue=%#v", issues[1])
+	}
+}
+
 func TestPreflightIssueDescriptorFieldNumbers(t *testing.T) {
 	fields := (&portfoliov1.PreflightIssue{}).ProtoReflect().Descriptor().Fields()
 	want := map[string]protoreflect.FieldNumber{
 		"code": 1, "message": 2, "exchange": 3, "market": 4, "symbol": 5,
-		"venue_id": 6, "filter_type": 7,
+		"venue_id": 6, "filter_type": 7, "environment": 8, "retryable": 9, "source": 10,
 	}
 	for name, number := range want {
 		field := fields.ByName(protoreflect.Name(name))
@@ -1366,7 +1455,10 @@ func TestPreflightStrategySessionPersistsFailedSession(t *testing.T) {
 	if sess.GetErrorCode() != "VENUE_MISSING" || sess.GetErrorMessage() != "active venue is missing" {
 		t.Fatalf("unexpected structured error fields: %+v", sess)
 	}
-	if !strings.Contains(sess.GetErrorDetailJson(), `"code":"VENUE_MISSING"`) {
+	if !strings.Contains(sess.GetErrorDetailJson(), `"code":"VENUE_MISSING"`) ||
+		!strings.Contains(sess.GetErrorDetailJson(), `"environment":1`) ||
+		!strings.Contains(sess.GetErrorDetailJson(), `"retryable":false`) ||
+		!strings.Contains(sess.GetErrorDetailJson(), `"source":"preflight"`) {
 		t.Fatalf("error_detail_json = %q, want issue payload", sess.GetErrorDetailJson())
 	}
 }
@@ -1537,7 +1629,10 @@ func TestPreflightStrategySessionReportsLeverageSetFailure(t *testing.T) {
 			CredentialInfo: encrypted,
 		}},
 	}
-	leverage := &preflightLeverageManager{currentLeverage: 5, setErr: errors.New("binance rejected leverage")}
+	leverage := &preflightLeverageManager{currentLeverage: 5, setErr: adapter.Error{
+		Code: "BINANCE_HTTP", HTTPStatus: http.StatusBadRequest, BinanceCode: -4003,
+		Message: "binance rejected leverage", Retryable: false,
+	}}
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
@@ -1575,6 +1670,31 @@ func TestPreflightStrategySessionReportsLeverageSetFailure(t *testing.T) {
 	if !strings.Contains(issue.GetMessage(), "Failed to set ETHUSDT leverage to 1x") {
 		t.Fatalf("leverage issue message = %q", issue.GetMessage())
 	}
+	if issue.GetSource() != "adapter" || issue.GetRetryable() {
+		t.Fatalf("leverage issue classification = source:%q retryable:%t, want adapter/false", issue.GetSource(), issue.GetRetryable())
+	}
+}
+
+func TestLeverageIssueForErrorPreservesTypedAdapterRetryability(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		err           error
+		wantRetryable bool
+	}{
+		{name: "Binance 4xx", err: adapter.Error{Code: "BINANCE_HTTP", HTTPStatus: http.StatusBadRequest, Retryable: false}},
+		{name: "network", err: adapter.Error{Code: "BINANCE_NETWORK", Retryable: true}, wantRetryable: true},
+		{name: "deterministic generic", err: errors.New("invalid leverage")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := leverageIssueForError(
+				"LEVERAGE_SET_FAILED", domain.ExchangeBinance, domain.MarketPerpetualFutures,
+				"BTCUSDT", tc.err, "set leverage: %v", tc.err,
+			)
+			if issue.GetSource() != "adapter" || issue.GetRetryable() != tc.wantRetryable {
+				t.Fatalf("classification = source:%q retryable:%t, want adapter/%t", issue.GetSource(), issue.GetRetryable(), tc.wantRetryable)
+			}
+		})
+	}
 }
 
 func TestPreflightStrategySessionReportsMissingSymbolRulesWithNilRegistry(t *testing.T) {
@@ -1606,6 +1726,9 @@ func TestPreflightStrategySessionReportsMissingSymbolRulesWithNilRegistry(t *tes
 	if issue.GetSymbol() != "ETHUSDT" {
 		t.Fatalf("symbol issue symbol = %q, want ETHUSDT", issue.GetSymbol())
 	}
+	if issue.GetSource() != "adapter" || !issue.GetRetryable() {
+		t.Fatalf("registry-unavailable issue source/retryable = %q/%v, want adapter/true", issue.GetSource(), issue.GetRetryable())
+	}
 }
 
 func TestPreflightStrategySessionReportsMissingSymbolRulesForEmptySymbol(t *testing.T) {
@@ -1636,6 +1759,9 @@ func TestPreflightStrategySessionReportsMissingSymbolRulesForEmptySymbol(t *test
 	}
 	if issue.GetMessage() == "" {
 		t.Fatalf("symbol_rules_missing message is empty: %+v", issue)
+	}
+	if issue.GetSource() != "preflight" || issue.GetRetryable() {
+		t.Fatalf("invalid-request issue source/retryable = %q/%v, want preflight/false", issue.GetSource(), issue.GetRetryable())
 	}
 }
 

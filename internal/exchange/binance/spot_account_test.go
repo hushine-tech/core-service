@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"sync"
 	"testing"
 
@@ -117,6 +118,131 @@ func TestSpotSnapshotRetainsZeroUSDTAnchor(t *testing.T) {
 	}
 	if snapshot.OnlineInfo.Spot.Assets[0].FreeDecimal != "0.00000000" || snapshot.OnlineInfo.Spot.Assets[0].LockedDecimal != "0.00000000" {
 		t.Fatalf("zero USDT exact balance = %+v", snapshot.OnlineInfo.Spot.Assets[0])
+	}
+}
+
+func TestSpotSnapshotValuesRequestedSymbolThroughMetadataBaseAssetMapping(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{"canTrade":true,"accountType":"SPOT","permissions":["SPOT"],"balances":[{"asset":"USDT","free":"100.00000000","locked":"0.00000000"},{"asset":"BTC","free":"0.10000000","locked":"0.00000000"}]}`))
+		case "/api/v3/exchangeInfo":
+			_, _ = w.Write([]byte(officialSpotExchangeInfoJSON("BTCUSDT")))
+		case "/api/v3/ticker/price":
+			if r.URL.Query().Get("symbol") != "BTCUSDT" {
+				t.Fatalf("ticker symbol=%q, want BTCUSDT", r.URL.Query().Get("symbol"))
+			}
+			_, _ = w.Write([]byte(`{"symbol":"BTCUSDT","price":"50000.00000000"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	reader := newSpotAccountReaderForTest(t, server.URL)
+	request := spotAccountSnapshotRequest()
+	request.Symbols = []string{"BTCUSDT"}
+
+	snapshot, err := reader.ReadPortfolioSnapshot(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.TotalValue != 5100 || snapshot.WalletBalance != 5100 || snapshot.AvailableBalance != 100 {
+		t.Fatalf("valued totals=%v/%v/%v, want 5100/5100/100", snapshot.TotalValue, snapshot.WalletBalance, snapshot.AvailableBalance)
+	}
+	if snapshot.OnlineInfo == nil || len(snapshot.OnlineInfo.Spot.Assets) != 2 || snapshot.OnlineInfo.Spot.Assets[1].Asset != "BTC" ||
+		snapshot.OnlineInfo.Spot.Assets[1].Price == nil || *snapshot.OnlineInfo.Spot.Assets[1].Price != 50000 {
+		t.Fatalf("metadata-valued wallet=%+v", snapshot.OnlineInfo)
+	}
+	if len(snapshot.Balances) != 2 || snapshot.Balances[1].Asset != "BTC" || snapshot.Balances[1].ValueUSDT != 5000 {
+		t.Fatalf("valued balances=%+v", snapshot.Balances)
+	}
+	mu.Lock()
+	gotPaths := append([]string(nil), paths...)
+	mu.Unlock()
+	wantPaths := []string{"/api/v3/account", "/api/v3/exchangeInfo", "/api/v3/ticker/price"}
+	if !reflect.DeepEqual(gotPaths, wantPaths) {
+		t.Fatalf("requests=%v, want %v", gotPaths, wantPaths)
+	}
+}
+
+func TestSpotSnapshotBatchesRequestedTickerPrices(t *testing.T) {
+	var mu sync.Mutex
+	tickerCalls := 0
+	tickerQueries := make([]url.Values, 0)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{"canTrade":true,"accountType":"SPOT","permissions":["SPOT"],"balances":[{"asset":"USDT","free":"100.00000000","locked":"0.00000000"},{"asset":"BTC","free":"0.10000000","locked":"0.00000000"},{"asset":"ETH","free":"2.00000000","locked":"0.00000000"}]}`))
+		case "/api/v3/exchangeInfo":
+			_, _ = w.Write([]byte(`{"symbols":[` + officialSpotSymbolJSON("BTCUSDT") + `,` + officialSpotSymbolJSON("ETHUSDT") + `]}`))
+		case "/api/v3/ticker/price":
+			mu.Lock()
+			tickerCalls++
+			tickerQueries = append(tickerQueries, r.URL.Query())
+			mu.Unlock()
+			if r.URL.Query().Get("symbols") != "" {
+				_, _ = w.Write([]byte(`[{"symbol":"BTCUSDT","price":"50000.00000000"},{"symbol":"ETHUSDT","price":"3000.00000000"}]`))
+				return
+			}
+			if r.URL.Query().Get("symbol") == "BTCUSDT" {
+				_, _ = w.Write([]byte(`{"symbol":"BTCUSDT","price":"50000.00000000"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"symbol":"ETHUSDT","price":"3000.00000000"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	reader := newSpotAccountReaderForTest(t, server.URL)
+	request := spotAccountSnapshotRequest()
+	request.Symbols = []string{"BTCUSDT", "ETHUSDT"}
+
+	snapshot, err := reader.ReadPortfolioSnapshot(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.TotalValue != 11100 || len(snapshot.SpotSymbols) != 2 {
+		t.Fatalf("snapshot total/metadata=%v/%d, want 11100/2", snapshot.TotalValue, len(snapshot.SpotSymbols))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if tickerCalls != 1 {
+		t.Fatalf("ticker calls=%d queries=%v, want one batch request", tickerCalls, tickerQueries)
+	}
+	if got := tickerQueries[0].Get("symbols"); got != `["BTCUSDT","ETHUSDT"]` {
+		t.Fatalf("ticker symbols=%q, want exact Binance JSON array", got)
+	}
+}
+
+func TestSpotTickerSchemaErrorReportsTickerEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/ticker/price" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"symbol":"BTCUSDT","price":"not-a-decimal"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := readSpotTickerPrices(context.Background(), server.URL, server.Client(), []string{"BTCUSDT"})
+	if err == nil {
+		t.Fatal("readSpotTickerPrices() error = nil, want schema error")
+	}
+	var typed adapter.Error
+	if !errors.As(err, &typed) {
+		t.Fatalf("readSpotTickerPrices() error = %T %v, want adapter.Error", err, err)
+	}
+	if typed.Endpoint != "/api/v3/ticker/price" {
+		t.Fatalf("ticker error endpoint = %q, want /api/v3/ticker/price", typed.Endpoint)
 	}
 }
 

@@ -378,6 +378,9 @@ message PreflightIssue {
   string symbol = 5;
   int64 venue_id = 6;
   string filter_type = 7;
+  int32 environment = 8;
+  bool retryable = 9;
+  string source = 10;
 }
 
 message PreflightStrategySessionRequest {
@@ -388,6 +391,9 @@ message PreflightStrategySessionRequest {
   string session_id = 5;
   int64 strategy_id = 6;
   double leverage = 7;
+  // Requests side-effect-free immutable facts for an offline debug package.
+  // Spot admission uses offline_spot_usdt instead of Session start capability.
+  bool debug_package = 8;
 }
 
 message PreflightStrategySessionResponse {

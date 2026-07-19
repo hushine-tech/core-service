@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/credential"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/exchange/binance"
 )
 
 type countingSpotRulesReader struct {
@@ -274,6 +278,57 @@ func TestPreflightSpotCapabilityMatrixRunsBeforeAdapterIO(t *testing.T) {
 	}
 }
 
+func TestPreflightSpotDebugPackageUsesOfflineCapabilityIndependently(t *testing.T) {
+	tests := []struct {
+		name     string
+		flags    config.SpotUSDTFlags
+		wantOK   bool
+		wantCode string
+	}{
+		{
+			name:   "offline admits debug facts while backtest is disabled",
+			flags:  config.SpotUSDTFlags{Offline: true},
+			wantOK: true,
+		},
+		{
+			name:     "backtest does not substitute for offline",
+			flags:    config.SpotUSDTFlags{Backtest: true},
+			wantCode: capability.CodeSpotCapabilityDisabled,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newSpotPreflightHarness(
+				t,
+				domain.EnvironmentBacktest,
+				tc.flags,
+				validSpotRulesSnapshot(domain.EnvironmentBacktest, validSpotRule("BTCUSDT", "BTC")),
+				nil,
+			)
+			req := spotPreflightRequest(requiredSpotTarget("BTCUSDT", "MARKET"))
+			req.DebugPackage = true
+
+			resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.GetOk() != tc.wantOK {
+				t.Fatalf("ok=%v issues=%+v, want %v", resp.GetOk(), resp.GetIssues(), tc.wantOK)
+			}
+			if tc.wantCode != "" {
+				requireSpotPreflightIssue(t, resp.GetIssues(), "BTCUSDT", tc.wantCode)
+				if harness.rules.calls != 0 {
+					t.Fatalf("disabled offline debug performed metadata I/O: %d", harness.rules.calls)
+				}
+				return
+			}
+			if harness.rules.calls != 1 {
+				t.Fatalf("offline debug metadata calls=%d, want 1", harness.rules.calls)
+			}
+		})
+	}
+}
+
 func TestPreflightBacktestSpotReturnsAndPersistsImmutableRiskFacts(t *testing.T) {
 	rule := validSpotRule("BTCUSDT", "BTC")
 	rule.Filters = []adapter.SymbolFilter{
@@ -465,7 +520,10 @@ func TestPreflightSpotValidatesMetadataAccountAndOfficialPermissionSets(t *testi
 				}
 				return
 			}
-			requireSpotPreflightIssue(t, resp.GetIssues(), "BTCUSDT", tc.wantCode)
+			issue := requireSpotPreflightIssue(t, resp.GetIssues(), "BTCUSDT", tc.wantCode)
+			if tc.wantCode == "SPOT_ACCOUNT_PERMISSION" && (issue.GetSource() != "preflight" || issue.GetRetryable()) {
+				t.Fatalf("deterministic permission issue source/retryable=%q/%v, want preflight/false", issue.GetSource(), issue.GetRetryable())
+			}
 		})
 	}
 }
@@ -479,7 +537,33 @@ func TestPreflightSpotMetadataUnavailableIsStructured(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireSpotPreflightIssue(t, resp.GetIssues(), "BTCUSDT", "SPOT_METADATA_UNAVAILABLE")
+	issue := requireSpotPreflightIssue(t, resp.GetIssues(), "BTCUSDT", "SPOT_METADATA_UNAVAILABLE")
+	if issue.GetSource() != "adapter" || !issue.GetRetryable() {
+		t.Fatalf("metadata adapter issue source/retryable=%q/%v, want adapter/true", issue.GetSource(), issue.GetRetryable())
+	}
+}
+
+func TestPreflightSpotUnavailableCredentialValidatorIsRetryableAdapterFailure(t *testing.T) {
+	harness := newSpotPreflightHarness(t, domain.EnvironmentDemo, config.SpotUSDTFlags{Demo: true}, validSpotRulesSnapshot(
+		domain.EnvironmentDemo, validSpotRule("BTCUSDT", "BTC"),
+	), nil)
+	registry := adapter.NewRegistry()
+	registry.Register(adapter.ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+	}, preflightFactory{
+		portfolioSnapshotReader: harness.account,
+		spotRulesSnapshotReader: harness.rules,
+	})
+	harness.service.registry = registry
+
+	resp, err := harness.service.PreflightStrategySession(context.Background(), spotPreflightRequest(requiredSpotTarget("BTCUSDT", "MARKET")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := requireSpotPreflightIssue(t, resp.GetIssues(), "BTCUSDT", "SPOT_ACCOUNT_PERMISSION")
+	if issue.GetSource() != "adapter" || !issue.GetRetryable() {
+		t.Fatalf("validator-unavailable issue source/retryable=%q/%v, want adapter/true", issue.GetSource(), issue.GetRetryable())
+	}
 }
 
 func TestPreflightSpotMissingSymbolKeepsValidatingPartialSnapshot(t *testing.T) {
@@ -617,5 +701,75 @@ func TestPortfolioSnapshotUsesOneSpotMetadataSnapshotAndAttachesIt(t *testing.T)
 	sort.Strings(gotRequestSymbols)
 	if !reflect.DeepEqual(gotRequestSymbols, wantRequestSymbols) {
 		t.Fatalf("metadata request=%v, want %v", gotRequestSymbols, wantRequestSymbols)
+	}
+}
+
+func TestPortfolioSnapshotWithBinanceFactoryUsesOneMetadataSnapshot(t *testing.T) {
+	var mu sync.Mutex
+	calls := make(map[string]int)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls[r.URL.Path]++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/account":
+			_, _ = w.Write([]byte(`{"canTrade":true,"accountType":"SPOT","permissions":["SPOT"],"balances":[{"asset":"USDT","free":"100.00000000","locked":"0.00000000"},{"asset":"BTC","free":"0.10000000","locked":"0.00000000"}]}`))
+		case "/api/v3/exchangeInfo":
+			_, _ = w.Write([]byte(`{"symbols":[{"symbol":"BTCUSDT","status":"TRADING","baseAsset":"BTC","baseAssetPrecision":8,"quoteAsset":"USDT","quoteAssetPrecision":8,"orderTypes":["LIMIT","MARKET"],"isSpotTradingAllowed":true,"permissions":[],"permissionSets":[["SPOT"]],"filters":[]}]}`))
+		case "/api/v3/ticker/price":
+			_, _ = w.Write([]byte(`{"symbol":"BTCUSDT","price":"50000.00000000"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	portfolioID := int64(11)
+	creds, err := credential.NewManager("12345678901234567890123456789012", "test-v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := creds.Encrypt(`{"api_secret":"spot-secret"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := adapter.Route{
+		VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot,
+	}
+	repo := &stubRepo{
+		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo, Status: domain.PortfolioStatusActive},
+		venues: []domain.Venue{{
+			VenueID: route.VenueID, UserID: serviceTestUserID, PortfolioID: &portfolioID,
+			Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+			Status: domain.VenueStatusActive, APIKey: "spot-key", CredentialInfo: encrypted,
+		}},
+	}
+	registry := adapter.NewRegistry()
+	registry.Register(route.Implementation(), binance.NewFactoryWithEndpoints(route, nil, binance.Endpoints{RESTBaseURL: server.URL}))
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, WithCredentialManager(creds), WithExchangeRegistry(registry))
+
+	resp, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		UserId: serviceTestUserID, PortfolioId: portfolioID,
+		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
+			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot), Symbol: "BTCUSDT",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	venues := resp.GetSnapshot().GetVenues()
+	if len(venues) != 1 || len(venues[0].GetSpotSymbols()) != 1 || venues[0].GetSpotSymbols()[0].GetSymbol() != "BTCUSDT" {
+		t.Fatalf("Spot metadata=%+v", venues)
+	}
+	if venues[0].GetTotalValue() != 5100 {
+		t.Fatalf("total value=%v, want 5100", venues[0].GetTotalValue())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, path := range []string{"/api/v3/account", "/api/v3/exchangeInfo", "/api/v3/ticker/price"} {
+		if calls[path] != 1 {
+			t.Fatalf("%s calls=%d, want 1 (all calls=%v)", path, calls[path], calls)
+		}
 	}
 }

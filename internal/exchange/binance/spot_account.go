@@ -18,10 +18,11 @@ import (
 )
 
 type spotAccountReader struct {
-	route      adapter.Route
-	baseURL    string
-	httpClient *http.Client
-	now        func() time.Time
+	route          adapter.Route
+	baseURL        string
+	httpClient     *http.Client
+	metadataReader adapter.SpotSymbolRulesSnapshotReader
+	now            func() time.Time
 }
 
 type spotAccountResponse struct {
@@ -115,7 +116,12 @@ func (r spotAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapte
 		if assetCode == "USDT" {
 			usdtFree = freeDisplay
 			usdtWallet = walletDisplay
+			balances[len(balances)-1].ValueUSDT = walletDisplay
 		}
+	}
+	spotSymbols, totalValue, err := r.valueRequestedSpotAssets(ctx, req, assets, balances, usdtWallet)
+	if err != nil {
+		return adapter.PortfolioSnapshot{}, err
 	}
 
 	readAt := time.Now().UTC()
@@ -126,8 +132,8 @@ func (r spotAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapte
 		PortfolioID:      req.PortfolioID,
 		Environment:      r.route.Environment,
 		Spot:             domain.SpotWallet{Assets: assets},
-		TotalValue:       usdtWallet,
-		WalletBalance:    usdtWallet,
+		TotalValue:       totalValue,
+		WalletBalance:    totalValue,
 		AvailableBalance: usdtFree,
 		UpdatedAt:        readAt,
 	}
@@ -138,10 +144,11 @@ func (r spotAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapte
 		Exchange:         r.route.Exchange,
 		Environment:      r.route.Environment,
 		Market:           r.route.Market,
-		TotalValue:       usdtWallet,
-		WalletBalance:    usdtWallet,
+		TotalValue:       totalValue,
+		WalletBalance:    totalValue,
 		AvailableBalance: usdtFree,
 		Balances:         balances,
+		SpotSymbols:      spotSymbols,
 		SpotAccount: &adapter.SpotAccountCapability{
 			CanTrade:    raw.CanTrade,
 			AccountType: strings.TrimSpace(raw.AccountType),
@@ -151,6 +158,176 @@ func (r spotAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapte
 		UpdatedAt:  readAt,
 		RawPayload: append(json.RawMessage(nil), body...),
 	}, nil
+}
+
+func (r spotAccountReader) valueRequestedSpotAssets(
+	ctx context.Context,
+	req adapter.PortfolioSnapshotRequest,
+	assets []domain.SpotAsset,
+	balances []adapter.BalanceEntry,
+	usdtValue float64,
+) ([]adapter.SpotSymbolMetadata, float64, error) {
+	if len(req.Symbols) == 0 {
+		return nil, usdtValue, nil
+	}
+	if r.metadataReader == nil {
+		return nil, 0, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, "Spot metadata reader is unavailable for valuation")
+	}
+	metadataSnapshot, err := r.metadataReader.ReadSpotSymbolRulesSnapshot(ctx, adapter.SpotSymbolRulesSnapshotRequest{
+		VenueID: req.VenueID, Exchange: r.route.Exchange, Environment: r.route.Environment, Market: r.route.Market,
+		Credential: req.Credential, Symbols: append([]string(nil), req.Symbols...),
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	assetIndexes := make(map[string]int, len(assets))
+	balanceIndexes := make(map[string]int, len(balances))
+	for index := range assets {
+		assetIndexes[strings.ToUpper(strings.TrimSpace(assets[index].Asset))] = index
+	}
+	for index := range balances {
+		balanceIndexes[strings.ToUpper(strings.TrimSpace(balances[index].Asset))] = index
+	}
+	metadata := make([]adapter.SpotSymbolMetadata, 0, len(req.Symbols))
+	valuedAssets := make(map[string]struct{})
+	type valuationTarget struct {
+		symbol     string
+		baseAsset  string
+		assetIndex int
+	}
+	targets := make([]valuationTarget, 0, len(req.Symbols))
+	total := usdtValue
+	for _, symbol := range normalizeRequestedSpotSymbols(req.Symbols) {
+		rule, ok := metadataSnapshot.RulesBySymbol[symbol]
+		if !ok || !strings.EqualFold(strings.TrimSpace(rule.Symbol), symbol) {
+			return nil, 0, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, "Spot metadata omitted requested symbol")
+		}
+		metadata = append(metadata, spotMetadataFromRule(rule, metadataSnapshot.ReadAt))
+		baseAsset := strings.ToUpper(strings.TrimSpace(rule.BaseAsset))
+		if !strings.EqualFold(strings.TrimSpace(rule.QuoteAsset), "USDT") || baseAsset == "" {
+			return nil, 0, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, "Spot valuation requires a USDT symbol with base asset metadata")
+		}
+		assetIndex, held := assetIndexes[baseAsset]
+		if !held || baseAsset == "USDT" {
+			continue
+		}
+		if _, duplicate := valuedAssets[baseAsset]; duplicate {
+			return nil, 0, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, "multiple requested symbols map to one Spot base asset")
+		}
+		valuedAssets[baseAsset] = struct{}{}
+		targets = append(targets, valuationTarget{symbol: symbol, baseAsset: baseAsset, assetIndex: assetIndex})
+	}
+	priceSymbols := make([]string, 0, len(targets))
+	for _, target := range targets {
+		priceSymbols = append(priceSymbols, target.symbol)
+	}
+	prices, err := readSpotTickerPrices(ctx, r.baseURL, r.httpClient, priceSymbols)
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, target := range targets {
+		price, ok := prices[target.symbol]
+		if !ok {
+			return nil, 0, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "Spot ticker price omitted requested symbol")
+		}
+		priceCopy := price
+		assets[target.assetIndex].Price = &priceCopy
+		quantity := assets[target.assetIndex].Free + assets[target.assetIndex].Locked
+		value := quantity * price
+		total += value
+		if balanceIndex, ok := balanceIndexes[target.baseAsset]; ok {
+			balances[balanceIndex].ValueUSDT = value
+		}
+	}
+	return metadata, total, nil
+}
+
+func normalizeRequestedSpotSymbols(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.ToUpper(strings.TrimSpace(value))
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	return out
+}
+
+func spotMetadataFromRule(rule adapter.SpotSymbolRule, readAt time.Time) adapter.SpotSymbolMetadata {
+	permissionSets := make([][]string, len(rule.PermissionSets))
+	for index := range rule.PermissionSets {
+		permissionSets[index] = append([]string(nil), rule.PermissionSets[index]...)
+	}
+	return adapter.SpotSymbolMetadata{
+		Symbol: rule.Symbol, Status: rule.Status, BaseAsset: rule.BaseAsset, QuoteAsset: rule.QuoteAsset,
+		BaseAssetPrecision: rule.BaseAssetPrecision, QuoteAssetPrecision: rule.QuoteAssetPrecision,
+		SpotTradingAllowed: rule.SpotTradingAllowed, PermissionSets: permissionSets,
+		OrderTypes: append([]string(nil), rule.OrderTypes...), Filters: append([]adapter.SymbolFilter(nil), rule.Filters...), SnapshotTime: readAt,
+	}
+}
+
+func readSpotTickerPrices(ctx context.Context, baseURL string, client *http.Client, symbols []string) (map[string]float64, error) {
+	requested := normalizeRequestedSpotSymbols(symbols)
+	if len(requested) == 0 {
+		return map[string]float64{}, nil
+	}
+	params := url.Values{}
+	if len(requested) == 1 {
+		params.Set("symbol", requested[0])
+	} else {
+		encoded, err := json.Marshal(requested)
+		if err != nil {
+			return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "encode Spot ticker symbols")
+		}
+		params.Set("symbols", string(encoded))
+	}
+	body, err := readSpotPublicJSON(ctx, baseURL, client, "/api/v3/ticker/price", params)
+	if err != nil {
+		return nil, err
+	}
+	type tickerPrice struct {
+		Symbol string `json:"symbol"`
+		Price  string `json:"price"`
+	}
+	rows := make([]tickerPrice, 0, len(requested))
+	if len(requested) == 1 {
+		var row tickerPrice
+		if err := json.Unmarshal(body, &row); err != nil {
+			return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "invalid Spot ticker price response")
+		}
+		rows = append(rows, row)
+	} else if err := json.Unmarshal(body, &rows); err != nil {
+		return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "invalid Spot ticker price response")
+	}
+	wanted := make(map[string]struct{}, len(requested))
+	for _, symbol := range requested {
+		wanted[symbol] = struct{}{}
+	}
+	prices := make(map[string]float64, len(requested))
+	for _, row := range rows {
+		symbol := strings.ToUpper(strings.TrimSpace(row.Symbol))
+		if _, ok := wanted[symbol]; !ok {
+			return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "Spot ticker price returned an unrequested symbol")
+		}
+		if _, duplicate := prices[symbol]; duplicate {
+			return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "Spot ticker price returned a duplicate symbol")
+		}
+		priceRat, price, _, err := parseSpotAccountDecimal(row.Price)
+		if err != nil || priceRat.Sign() <= 0 {
+			return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "invalid Spot ticker price")
+		}
+		prices[symbol] = price
+	}
+	if len(prices) != len(wanted) {
+		return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "Spot ticker price omitted requested symbol")
+	}
+	return prices, nil
 }
 
 func (r spotAccountReader) readAccount(ctx context.Context, credential adapter.ParsedCredential) ([]byte, int, error) {
@@ -212,6 +389,14 @@ func classifySpotAccountStatus(statusCode int, body []byte, credential adapter.P
 }
 
 func spotAccountError(code string, statusCode, binanceCode int, message string, credentials ...adapter.ParsedCredential) adapter.Error {
+	return spotEndpointError("/api/v3/account", code, statusCode, binanceCode, message, credentials...)
+}
+
+func spotTickerError(code string, statusCode, binanceCode int, message string, credentials ...adapter.ParsedCredential) adapter.Error {
+	return spotEndpointError("/api/v3/ticker/price", code, statusCode, binanceCode, message, credentials...)
+}
+
+func spotEndpointError(endpoint, code string, statusCode, binanceCode int, message string, credentials ...adapter.ParsedCredential) adapter.Error {
 	credential := adapter.ParsedCredential{}
 	if len(credentials) > 0 {
 		credential = credentials[0]
@@ -219,7 +404,7 @@ func spotAccountError(code string, statusCode, binanceCode int, message string, 
 	return adapter.Error{
 		Code:        code,
 		Method:      http.MethodGet,
-		Endpoint:    "/api/v3/account",
+		Endpoint:    endpoint,
 		HTTPStatus:  statusCode,
 		BinanceCode: binanceCode,
 		Message:     sanitizeBinanceText(message, credential),

@@ -2046,6 +2046,9 @@ type PreflightIssue struct {
 	Symbol        string                 `protobuf:"bytes,5,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	VenueId       int64                  `protobuf:"varint,6,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
 	FilterType    string                 `protobuf:"bytes,7,opt,name=filter_type,json=filterType,proto3" json:"filter_type,omitempty"`
+	Environment   int32                  `protobuf:"varint,8,opt,name=environment,proto3" json:"environment,omitempty"`
+	Retryable     bool                   `protobuf:"varint,9,opt,name=retryable,proto3" json:"retryable,omitempty"`
+	Source        string                 `protobuf:"bytes,10,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2129,6 +2132,27 @@ func (x *PreflightIssue) GetFilterType() string {
 	return ""
 }
 
+func (x *PreflightIssue) GetEnvironment() int32 {
+	if x != nil {
+		return x.Environment
+	}
+	return 0
+}
+
+func (x *PreflightIssue) GetRetryable() bool {
+	if x != nil {
+		return x.Retryable
+	}
+	return false
+}
+
+func (x *PreflightIssue) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
 type PreflightStrategySessionRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	UserId          int64                  `protobuf:"varint,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
@@ -2138,8 +2162,11 @@ type PreflightStrategySessionRequest struct {
 	SessionId       string                 `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	StrategyId      int64                  `protobuf:"varint,6,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
 	Leverage        float64                `protobuf:"fixed64,7,opt,name=leverage,proto3" json:"leverage,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Requests side-effect-free immutable facts for an offline debug package.
+	// Spot admission uses offline_spot_usdt instead of Session start capability.
+	DebugPackage  bool `protobuf:"varint,8,opt,name=debug_package,json=debugPackage,proto3" json:"debug_package,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PreflightStrategySessionRequest) Reset() {
@@ -2219,6 +2246,13 @@ func (x *PreflightStrategySessionRequest) GetLeverage() float64 {
 		return x.Leverage
 	}
 	return 0
+}
+
+func (x *PreflightStrategySessionRequest) GetDebugPackage() bool {
+	if x != nil {
+		return x.DebugPackage
+	}
+	return false
 }
 
 type PreflightStrategySessionResponse struct {
@@ -9721,7 +9755,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x06market\x18\x02 \x01(\x05R\x06market\x12\x16\n" +
 	"\x06symbol\x18\x03 \x01(\tR\x06symbol\x12!\n" +
 	"\forder_target\x18\x04 \x01(\bR\vorderTarget\x120\n" +
-	"\x14required_order_types\x18\x05 \x03(\tR\x12requiredOrderTypes\"\xc6\x01\n" +
+	"\x14required_order_types\x18\x05 \x03(\tR\x12requiredOrderTypes\"\x9e\x02\n" +
 	"\x0ePreflightIssue\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1a\n" +
@@ -9730,7 +9764,11 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x06symbol\x18\x05 \x01(\tR\x06symbol\x12\x19\n" +
 	"\bvenue_id\x18\x06 \x01(\x03R\avenueId\x12\x1f\n" +
 	"\vfilter_type\x18\a \x01(\tR\n" +
-	"filterType\"\xc8\x02\n" +
+	"filterType\x12 \n" +
+	"\venvironment\x18\b \x01(\x05R\venvironment\x12\x1c\n" +
+	"\tretryable\x18\t \x01(\bR\tretryable\x12\x16\n" +
+	"\x06source\x18\n" +
+	" \x01(\tR\x06source\"\xed\x02\n" +
 	"\x1fPreflightStrategySessionRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12!\n" +
 	"\fportfolio_id\x18\x02 \x01(\x03R\vportfolioId\x12D\n" +
@@ -9740,7 +9778,8 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"session_id\x18\x05 \x01(\tR\tsessionId\x12\x1f\n" +
 	"\vstrategy_id\x18\x06 \x01(\x03R\n" +
 	"strategyId\x12\x1a\n" +
-	"\bleverage\x18\a \x01(\x01R\bleverage\"\xff\x01\n" +
+	"\bleverage\x18\a \x01(\x01R\bleverage\x12#\n" +
+	"\rdebug_package\x18\b \x01(\bR\fdebugPackage\"\xff\x01\n" +
 	" PreflightStrategySessionResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x124\n" +
 	"\x06issues\x18\x02 \x03(\v2\x1c.portfolio.v1.PreflightIssueR\x06issues\x12A\n" +

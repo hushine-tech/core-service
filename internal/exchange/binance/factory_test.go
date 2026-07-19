@@ -106,6 +106,27 @@ func TestBinanceSpotFactoryProvidesOrderExecutorAndCapabilityProvider(t *testing
 	assertContains(t, capability.TimeInForce, "FOK")
 }
 
+func TestBinanceSpotSnapshotReaderWiresMetadataInDemoAndLive(t *testing.T) {
+	for _, environment := range []domain.Environment{domain.EnvironmentDemo, domain.EnvironmentLive} {
+		t.Run(environment.String(), func(t *testing.T) {
+			factory := NewFactoryWithEndpoints(adapter.Route{
+				Exchange: domain.ExchangeBinance, Environment: environment, Market: domain.MarketSpot,
+			}, nil, Endpoints{RESTBaseURL: "http://spot.example"})
+			reader, err := factory.PortfolioSnapshotReader()
+			if err != nil {
+				t.Fatalf("PortfolioSnapshotReader() error = %v", err)
+			}
+			accountReader, ok := reader.(spotAccountReader)
+			if !ok {
+				t.Fatalf("PortfolioSnapshotReader() = %T, want spotAccountReader", reader)
+			}
+			if accountReader.metadataReader == nil {
+				t.Fatal("spotAccountReader metadataReader = nil")
+			}
+		})
+	}
+}
+
 func TestSpotOnlyCredentialUsesOnlyOfficialSpotAccountAndMetadataEndpoints(t *testing.T) {
 	mock := mockserver.New()
 	server := mock.StartHTTP(t)

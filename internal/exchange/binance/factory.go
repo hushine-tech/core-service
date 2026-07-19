@@ -53,9 +53,8 @@ func (f *Factory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, er
 	case domain.EnvironmentDemo:
 		if f.route.Market == domain.MarketSpot {
 			return spotAccountReader{
-				route:      f.route,
-				baseURL:    f.spotBaseURL(),
-				httpClient: &http.Client{Timeout: 10 * time.Second},
+				route: f.route, baseURL: f.spotBaseURL(),
+				httpClient: &http.Client{Timeout: 10 * time.Second}, metadataReader: f.spotMetadata,
 			}, nil
 		}
 		if err := f.requirePerpetualFutures("portfolio_snapshot_reader"); err != nil {
@@ -68,9 +67,10 @@ func (f *Factory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, er
 	case domain.EnvironmentLive:
 		if f.route.Market == domain.MarketSpot {
 			return spotAccountReader{
-				route:      f.route,
-				baseURL:    f.spotBaseURL(),
-				httpClient: &http.Client{Timeout: 10 * time.Second},
+				route:          f.route,
+				baseURL:        f.spotBaseURL(),
+				httpClient:     &http.Client{Timeout: 10 * time.Second},
+				metadataReader: f.spotMetadata,
 			}, nil
 		}
 		if err := f.requirePerpetualFutures("portfolio_snapshot_reader"); err != nil {

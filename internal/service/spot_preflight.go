@@ -16,12 +16,26 @@ import (
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
 
-func (s *PortfolioGRPCService) spotPreflightDecision(environment domain.Environment) capability.Decision {
+func (s *PortfolioGRPCService) spotPreflightDecision(environment domain.Environment, action capability.SpotAction) capability.Decision {
 	policy := s.spotPolicy
 	if policy == nil {
 		policy = capability.NewDisabledPolicy()
 	}
-	return policy.Check(environment, capability.SpotActionStart, false)
+	return policy.Check(environment, action, false)
+}
+
+func spotPreflightAction(req *portfoliov1.PreflightStrategySessionRequest) capability.SpotAction {
+	if req.GetDebugPackage() {
+		return capability.SpotActionDebug
+	}
+	return capability.SpotActionStart
+}
+
+func spotPreflightCapabilityMessage(action capability.SpotAction) string {
+	if action == capability.SpotActionDebug {
+		return "Offline Spot debug packages are disabled by product capability policy."
+	}
+	return "Spot session start is disabled by product capability policy."
 }
 
 func (s *PortfolioGRPCService) spotCapabilityVenueID(ctx context.Context, portfolioID int64, route adapter.ImplementationRoute) int64 {
@@ -43,6 +57,15 @@ func spotPreflightIssues(requirement spotPreflightRouteRequirement, venueID int6
 	return issues
 }
 
+func adapterSpotPreflightIssues(requirement spotPreflightRouteRequirement, venueID int64, code, message string, retryable bool) []*portfoliov1.PreflightIssue {
+	issues := spotPreflightIssues(requirement, venueID, code, message)
+	for _, issue := range issues {
+		issue.Source = "adapter"
+		issue.Retryable = retryable
+	}
+	return issues
+}
+
 func newSpotPreflightIssue(route adapter.ImplementationRoute, venueID int64, symbol, code, message string) *portfoliov1.PreflightIssue {
 	return &portfoliov1.PreflightIssue{
 		Code:     code,
@@ -51,6 +74,7 @@ func newSpotPreflightIssue(route adapter.ImplementationRoute, venueID int64, sym
 		Market:   int32(route.Market),
 		Symbol:   symbol,
 		VenueId:  venueID,
+		Source:   "preflight",
 	}
 }
 
@@ -76,16 +100,16 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 	credential := adapter.ParsedCredential{}
 	if requirement.Route.Environment != domain.EnvironmentBacktest {
 		if s.registry == nil {
-			return append(issues, spotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot account capability registry is unavailable.")...)
+			return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot account capability registry is unavailable.", true)...)
 		}
 		route := requirement.Route.Bind(meta.VenueID)
 		validator, err := s.registry.CredentialValidator(route)
 		if err != nil || validator == nil {
-			return append(issues, spotPreflightIssues(requirement, meta.VenueID, "SPOT_ACCOUNT_PERMISSION", "Spot credential validator is unavailable.")...)
+			return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_ACCOUNT_PERMISSION", "Spot credential validator is unavailable.", true)...)
 		}
 		reader, err := s.registry.PortfolioSnapshotReader(route)
 		if err != nil || reader == nil {
-			return append(issues, spotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot account reader is unavailable.")...)
+			return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot account reader is unavailable.", true)...)
 		}
 		portfolioID := meta.PortfolioID
 		if portfolioID == 0 {
@@ -106,11 +130,11 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 			Exchange: meta.Exchange, Environment: meta.Environment, Market: meta.Market, Credential: credential,
 		})
 		if err != nil {
-			code := spotAccountPreflightCode(err)
-			return append(issues, spotPreflightIssues(requirement, meta.VenueID, code, "Spot account capability could not be validated.")...)
+			code, retryable := spotAccountPreflightClassification(err)
+			return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, code, "Spot account capability could not be validated.", retryable)...)
 		}
 		if accountSnapshot.SpotAccount == nil {
-			return append(issues, spotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot account capability is missing.")...)
+			return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot account capability is missing.", false)...)
 		}
 		account = accountSnapshot.SpotAccount
 	}
@@ -121,12 +145,12 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 		return issues
 	}
 	if s.registry == nil {
-		return append(issues, spotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata registry is unavailable.")...)
+		return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata registry is unavailable.", true)...)
 	}
 	route := requirement.Route.Bind(meta.VenueID)
 	reader, err := s.registry.SpotSymbolRulesSnapshotReader(route)
 	if err != nil || reader == nil {
-		return append(issues, spotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata reader is unavailable.")...)
+		return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata reader is unavailable.", true)...)
 	}
 	snapshot, err := reader.ReadSpotSymbolRulesSnapshot(ctx, adapter.SpotSymbolRulesSnapshotRequest{
 		VenueID: meta.VenueID, Exchange: meta.Exchange, Environment: meta.Environment, Market: meta.Market,
@@ -136,7 +160,7 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 	if err != nil {
 		var metadataErr adapter.SpotMetadataError
 		if !errors.As(err, &metadataErr) || metadataErr.Code != adapter.CodeSpotSymbolMissing || len(metadataErr.Symbols) == 0 {
-			return append(issues, spotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata snapshot is unavailable.")...)
+			return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata snapshot is unavailable.", true)...)
 		}
 		for _, symbol := range metadataErr.Symbols {
 			symbol = strings.ToUpper(strings.TrimSpace(symbol))
@@ -147,7 +171,7 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 			issues = append(issues, newSpotPreflightIssue(requirement.Route, meta.VenueID, symbol, adapter.CodeSpotSymbolMissing, "Spot symbol metadata is missing."))
 		}
 		if len(missingSymbols) == 0 {
-			return append(issues, spotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata snapshot is unavailable.")...)
+			return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata snapshot is unavailable.", true)...)
 		}
 	}
 	for _, required := range requirement.Symbols {
@@ -214,17 +238,18 @@ func spotRiskSnapshotID(sessionID string, meta domain.VenueRouteMeta, symbol str
 	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(identity)).String()
 }
 
-func spotAccountPreflightCode(err error) string {
+func spotAccountPreflightClassification(err error) (string, bool) {
 	var typed adapter.Error
 	if errors.As(err, &typed) {
 		switch typed.Code {
 		case adapter.CodeSpotAccountTradingDisabled:
-			return "SPOT_TRADING_DISABLED"
+			return "SPOT_TRADING_DISABLED", false
 		case adapter.CodeSpotAccountPermission, adapter.CodeSpotAccountSignature:
-			return "SPOT_ACCOUNT_PERMISSION"
+			return "SPOT_ACCOUNT_PERMISSION", false
 		}
+		return "SPOT_METADATA_UNAVAILABLE", typed.Retryable
 	}
-	return "SPOT_METADATA_UNAVAILABLE"
+	return "SPOT_METADATA_UNAVAILABLE", true
 }
 
 func spotAccountSatisfiesPermissionSets(accountPermissions []string, permissionSets [][]string) bool {

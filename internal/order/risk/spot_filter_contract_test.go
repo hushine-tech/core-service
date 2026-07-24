@@ -12,7 +12,7 @@ import (
 	filtercontract "github.com/hushine-tech/core-service/internal/order/risk/contract"
 )
 
-func TestSpotFilterContractV1(t *testing.T) {
+func TestSpotFilterContract(t *testing.T) {
 	payload, err := os.ReadFile("testdata/spot_filter_contract_v1.json")
 	if err != nil {
 		t.Fatalf("read contract: %v", err)

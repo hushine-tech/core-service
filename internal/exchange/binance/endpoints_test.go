@@ -25,9 +25,14 @@ func TestEndpointsFromEnvUsesMarketSpecificOverrides(t *testing.T) {
 }
 
 func TestEndpointsFromEnvFallsBackToBinanceDefaults(t *testing.T) {
+	t.Setenv("BINANCE_SPOT_REST_BASE_URL", "")
+	t.Setenv("BINANCE_SPOT_WS_BASE_URL", "")
+	t.Setenv("BINANCE_FUTURES_REST_BASE_URL", "")
+	t.Setenv("BINANCE_FUTURES_WS_BASE_URL", "")
+
 	spot := EndpointsFromEnv(adapter.Route{Market: domain.MarketSpot, Environment: domain.EnvironmentDemo})
-	if spot.RESTBaseURL == "" || spot.WSBaseURL == "" {
-		t.Fatalf("spot default endpoints must be populated: %+v", spot)
+	if spot.RESTBaseURL != "https://demo-api.binance.com" || spot.WSBaseURL != "wss://demo-ws-api.binance.com/ws-api/v3" {
+		t.Fatalf("Spot Demo endpoints = %+v", spot)
 	}
 	futures := EndpointsFromEnv(adapter.Route{Market: domain.MarketPerpetualFutures, Environment: domain.EnvironmentDemo})
 	if futures.RESTBaseURL == "" || futures.WSBaseURL == "" {

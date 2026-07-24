@@ -49,14 +49,15 @@ func TestSpotClosePendingReconciliationMigrationContract(t *testing.T) {
 	sqlText := strings.ToLower(string(raw))
 	for _, required := range []string{
 		"repair_status in ('compare_only', 'pending', 'succeeded', 'failed')",
-		"idx_reconciliation_runs_pending_run_id",
+		"create index if not exists idx_reconciliation_runs_pending_run_id",
+		"on reconciliation_runs (run_id, \"time\" desc)",
 		"where repair_status = 'pending'",
 	} {
 		if !strings.Contains(sqlText, required) {
 			t.Fatalf("0004 missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"drop table", "drop column", "alter column run_id"} {
+	for _, forbidden := range []string{"drop table", "drop column", "alter column run_id", "create unique index"} {
 		if strings.Contains(sqlText, forbidden) {
 			t.Fatalf("0004 contains destructive operation %q", forbidden)
 		}
@@ -106,5 +107,15 @@ func assertSpotRepairColumns(t *testing.T, db *sql.DB) {
 		)`, column).Scan(&exists); err != nil || !exists {
 			t.Fatalf("column %s exists=%t err=%v", column, exists, err)
 		}
+	}
+	var isUnique bool
+	if err := db.QueryRow(`SELECT i.indisunique
+		FROM pg_index i
+		JOIN pg_class c ON c.oid=i.indexrelid
+		WHERE c.relname='idx_reconciliation_runs_pending_run_id'`).Scan(&isUnique); err != nil {
+		t.Fatalf("pending reconciliation index: %v", err)
+	}
+	if isUnique {
+		t.Fatal("pending reconciliation index cannot be unique without the hypertable time partition")
 	}
 }

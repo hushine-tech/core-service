@@ -208,12 +208,36 @@ func seedSecondRouteWithSameExchangeIDs(t *testing.T, db *sql.DB) {
 }
 
 func orderMigrationDatabaseDSN(adminDSN, databaseName string) (string, error) {
+	if !strings.Contains(adminDSN, "://") {
+		return strings.TrimSpace(adminDSN) + " dbname=" + databaseName, nil
+	}
 	parsed, err := url.Parse(adminDSN)
 	if err != nil {
 		return "", err
 	}
 	parsed.Path = "/" + databaseName
 	return parsed.String(), nil
+}
+
+func TestOrderMigrationDatabaseDSNSupportsURLAndKeywordForms(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		admin string
+		want  string
+	}{
+		{name: "url", admin: "postgres://postgres@127.0.0.1/postgres?sslmode=disable", want: "postgres://postgres@127.0.0.1/hushine_test?sslmode=disable"},
+		{name: "keyword", admin: "host=127.0.0.1 user=postgres dbname=postgres sslmode=disable", want: "host=127.0.0.1 user=postgres dbname=postgres sslmode=disable dbname=hushine_test"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := orderMigrationDatabaseDSN(test.admin, "hushine_test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("database DSN = %q, want %q", got, test.want)
+			}
+		})
+	}
 }
 
 func quoteOrderMigrationIdentifier(value string) string {

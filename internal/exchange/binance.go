@@ -29,7 +29,7 @@ const (
 	// keys created under the current demo flow with -1022 invalid signature.
 	BinanceTestnetBaseURL = "https://demo-fapi.binance.com"
 	BinanceSpotBaseURL    = "https://api.binance.com"
-	BinanceSpotTestnetURL = "https://demo-api.binance.com"
+	BinanceSpotDemoURL    = "https://demo-api.binance.com"
 )
 
 const maxTargetedMetadataSymbols = 3
@@ -65,7 +65,7 @@ func NewBinanceLiveAdapter(logger elog.Logger) *BinanceAdapter {
 
 // NewBinanceTestnetAdapter is a convenience constructor for the testnet environment.
 func NewBinanceTestnetAdapter(logger elog.Logger) *BinanceAdapter {
-	return NewBinanceAdapter(EnvDemo, BinanceTestnetBaseURL, BinanceSpotTestnetURL, logger, "binance_demo")
+	return NewBinanceAdapter(EnvDemo, BinanceTestnetBaseURL, BinanceSpotDemoURL, logger, "binance_demo")
 }
 
 // FetchOnlinePortfolioInfo implements OnlineInfoFetcher.

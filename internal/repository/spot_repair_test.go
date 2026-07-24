@@ -63,7 +63,9 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 	if err := repo.BeginSpotRepair(ctx, pendingReq); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.BeginSpotRepair(ctx, pendingReq); err != nil {
+	pendingRetry := pendingReq
+	pendingRetry.TriggeredAt = pendingReq.TriggeredAt.Add(time.Second)
+	if err := repo.BeginSpotRepair(ctx, pendingRetry); err != nil {
 		t.Fatalf("idempotent pending insert: %v", err)
 	}
 	var pendingCount int

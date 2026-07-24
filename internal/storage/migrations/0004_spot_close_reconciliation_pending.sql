@@ -10,6 +10,6 @@ ALTER TABLE reconciliation_runs
     CHECK (repair_status IN ('compare_only', 'pending', 'succeeded', 'failed'))
     NOT VALID;
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_reconciliation_runs_pending_run_id
-    ON reconciliation_runs (run_id)
+CREATE INDEX IF NOT EXISTS idx_reconciliation_runs_pending_run_id
+    ON reconciliation_runs (run_id, "time" DESC)
     WHERE repair_status = 'pending';

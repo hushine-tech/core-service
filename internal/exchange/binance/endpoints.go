@@ -11,7 +11,7 @@ import (
 
 const (
 	binanceSpotLiveWSBaseURL       = "wss://ws-api.binance.com:443/ws-api/v3"
-	binanceSpotTestnetWSBaseURL    = "wss://ws-api.testnet.binance.vision/ws-api/v3"
+	binanceSpotDemoWSBaseURL       = "wss://demo-ws-api.binance.com/ws-api/v3"
 	binanceFuturesLiveWSBaseURL    = "wss://fstream.binance.com"
 	binanceFuturesTestnetWSBaseURL = "wss://stream.binancefuture.com"
 )
@@ -44,8 +44,8 @@ func defaultEndpoints(route adapter.Route) Endpoints {
 	case domain.MarketSpot:
 		if route.Environment == domain.EnvironmentDemo {
 			return Endpoints{
-				RESTBaseURL: legacyexchange.BinanceSpotTestnetURL,
-				WSBaseURL:   binanceSpotTestnetWSBaseURL,
+				RESTBaseURL: legacyexchange.BinanceSpotDemoURL,
+				WSBaseURL:   binanceSpotDemoWSBaseURL,
 			}
 		}
 		return Endpoints{

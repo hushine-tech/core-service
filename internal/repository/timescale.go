@@ -2146,13 +2146,57 @@ func (r *TimescaleRepository) BeginSpotRepair(ctx context.Context, req reconcili
 	if err != nil {
 		return fmt.Errorf("encode pending Spot repair route: %w", err)
 	}
-	if _, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin pending Spot repair: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, strings.TrimSpace(req.RunID)); err != nil {
+		return fmt.Errorf("lock pending Spot repair run: %w", err)
+	}
+
+	verifyPending := func() (bool, error) {
+		var portfolioID, userID int64
+		var sessionID, source, status string
+		var strategyID sql.NullInt64
+		var environment int16
+		err := tx.QueryRowContext(ctx, `
+			SELECT portfolio_id, user_id, session_id, strategy_id, environment, repair_source, repair_status
+			FROM reconciliation_runs
+			WHERE run_id=$1 AND repair_status='pending'
+			ORDER BY time DESC LIMIT 1`, strings.TrimSpace(req.RunID)).Scan(
+			&portfolioID, &userID, &sessionID, &strategyID, &environment, &source, &status,
+		)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("verify pending Spot repair: %w", err)
+		}
+		if portfolioID != req.PortfolioID || userID != req.UserID || sessionID != strings.TrimSpace(req.SessionID) ||
+			domain.Environment(environment) != req.Environment || source != string(req.RepairSource) || status != "pending" ||
+			(strategyID.Valid != (req.StrategyID > 0)) || (strategyID.Valid && strategyID.Int64 != req.StrategyID) {
+			return false, errors.New("pending Spot repair run_id conflicts with existing ownership facts")
+		}
+		return true, nil
+	}
+
+	if found, err := verifyPending(); err != nil {
+		return err
+	} else if found {
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit existing pending Spot repair: %w", err)
+		}
+		return nil
+	}
+
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO reconciliation_runs (
 			time, run_id, portfolio_id, user_id, session_id, strategy_id, environment,
 			snapshot_reason, run_type, hard_pass, soft_pass, portfolio_diff_json,
 			venue_diffs_json, repair_source, repair_status, repaired_identities_json
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,false,'{}'::jsonb,$10::jsonb,$11,'pending','[]'::jsonb)
-		ON CONFLICT DO NOTHING`,
+		`,
 		runTime.UTC(), strings.TrimSpace(req.RunID), req.PortfolioID, req.UserID,
 		strings.TrimSpace(req.SessionID), nullableRepairStrategyID(req.StrategyID), int16(req.Environment),
 		int16(domain.SnapshotReasonRestartRecovery), string(domain.ReconciliationRunEvent),
@@ -2160,23 +2204,13 @@ func (r *TimescaleRepository) BeginSpotRepair(ctx context.Context, req reconcili
 	); err != nil {
 		return fmt.Errorf("insert pending Spot repair: %w", err)
 	}
-	var portfolioID, userID int64
-	var sessionID, source, status string
-	var strategyID sql.NullInt64
-	var environment int16
-	if err := r.db.QueryRowContext(ctx, `
-		SELECT portfolio_id, user_id, session_id, strategy_id, environment, repair_source, repair_status
-		FROM reconciliation_runs
-		WHERE run_id=$1 AND repair_status='pending'
-		ORDER BY time DESC LIMIT 1`, strings.TrimSpace(req.RunID)).Scan(
-		&portfolioID, &userID, &sessionID, &strategyID, &environment, &source, &status,
-	); err != nil {
-		return fmt.Errorf("verify pending Spot repair: %w", err)
+	if found, err := verifyPending(); err != nil {
+		return err
+	} else if !found {
+		return errors.New("pending Spot repair was not persisted")
 	}
-	if portfolioID != req.PortfolioID || userID != req.UserID || sessionID != strings.TrimSpace(req.SessionID) ||
-		domain.Environment(environment) != req.Environment || source != string(req.RepairSource) || status != "pending" ||
-		(strategyID.Valid != (req.StrategyID > 0)) || (strategyID.Valid && strategyID.Int64 != req.StrategyID) {
-		return errors.New("pending Spot repair run_id conflicts with existing ownership facts")
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit pending Spot repair: %w", err)
 	}
 	return nil
 }

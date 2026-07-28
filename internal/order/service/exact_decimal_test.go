@@ -10,6 +10,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/domain"
+	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	"github.com/hushine-tech/core-service/internal/order/repository"
@@ -247,6 +248,79 @@ func TestPlaceOrderRejectsSpotRiskBeforeOrderAudit(t *testing.T) {
 	if gate.calls != 1 || router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
 		t.Fatalf("risk=%d execute=%d intents=%d attempts=%d", gate.calls, router.executeCalls, len(repo.intents), len(repo.attempts))
 	}
+}
+
+func TestPlaceOrderRejectsNonUSDTSpotMetadataBeforeOrderAudit(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		environment int32
+		flags       config.SpotUSDTFlags
+	}{
+		{name: "backtest", environment: environmentBacktest, flags: config.SpotUSDTFlags{Backtest: true}},
+		{name: "demo", environment: environmentDemo, flags: config.SpotUSDTFlags{Demo: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := testOrderMeta(tc.environment)
+			meta.Market = marketSpot
+			metaGetter := &stubMetaGetter{meta: meta}
+			router := &stubRouterExec{}
+			repo := &stubRepo{}
+			gate := orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
+				SnapshotReader: orderSnapshotReader{snapshot: orderrisk.Snapshot{
+					Balances: []orderrisk.Balance{{Asset: "USDC", AvailableDecimal: "10000"}},
+				}},
+				SpotFactsReader: orderSpotFactsReader{facts: orderrisk.SpotRiskFacts{
+					Metadata: exchangeadapter.SpotSymbolRule{
+						Symbol: "BTCUSDC", Status: "TRADING", BaseAsset: "BTC", QuoteAsset: "USDC",
+						BaseAssetPrecision: 8, QuoteAssetPrecision: 8, SpotTradingAllowed: true,
+						OrderTypes: []string{"MARKET"},
+						Filters: []exchangeadapter.SymbolFilter{
+							{FilterType: "LOT_SIZE", MinQty: "0.00001", MaxQty: "9000", StepSize: "0.00001"},
+							{FilterType: "MIN_NOTIONAL", MinNotional: "5", ApplyToMarket: true},
+						},
+					},
+					ReferencePriceDecimal: "50000",
+				}},
+			})
+			svc := NewOrderGRPCService(metaGetter, router, repo)
+			svc.SetRiskGate(gate)
+			svc.SetProductCapabilityPolicy(capability.NewPolicy(tc.flags))
+			req := testPlaceOrderRequest()
+			req.Market = marketSpot
+			req.Symbol = "BTCUSDC"
+			req.Qty = 0.001
+			req.QtyDecimal = "0.001"
+			req.MarkPrice = 50000
+			req.MarkPriceDecimal = "50000"
+
+			resp, err := svc.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			if resp.GetError().GetCode() != "SPOT_QUOTE_UNSUPPORTED" || resp.GetError().GetSource() != "risk" {
+				t.Fatalf("response error=%+v, want SPOT_QUOTE_UNSUPPORTED from risk", resp.GetError())
+			}
+			if router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
+				t.Fatalf("non-USDT order side effects: execute=%d intents=%d attempts=%d", router.executeCalls, len(repo.intents), len(repo.attempts))
+			}
+		})
+	}
+}
+
+type orderSnapshotReader struct {
+	snapshot orderrisk.Snapshot
+}
+
+func (r orderSnapshotReader) ReadSnapshot(context.Context, orderrisk.SnapshotRequest) (orderrisk.Snapshot, error) {
+	return r.snapshot, nil
+}
+
+type orderSpotFactsReader struct {
+	facts orderrisk.SpotRiskFacts
+}
+
+func (r orderSpotFactsReader) ReadSpotRiskFacts(context.Context, orderrisk.ReviewRequest) (orderrisk.SpotRiskFacts, error) {
+	return r.facts, nil
 }
 
 func TestPlaceOrderRejectsDecimalConflictBeforeSideEffects(t *testing.T) {

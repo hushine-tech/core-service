@@ -22,6 +22,9 @@ func validateSpotRisk(req ReviewRequest, snapshot Snapshot, facts SpotRiskFacts)
 	if !strings.EqualFold(strings.TrimSpace(metadata.Symbol), req.Symbol) || strings.TrimSpace(metadata.BaseAsset) == "" || strings.TrimSpace(metadata.QuoteAsset) == "" {
 		return spotViolation("SPOT_RISK_FACTS_UNAVAILABLE", "trusted Spot symbol metadata is missing or mismatched")
 	}
+	if !strings.EqualFold(strings.TrimSpace(metadata.QuoteAsset), "USDT") {
+		return spotViolation("SPOT_QUOTE_UNSUPPORTED", "only USDT-quoted Spot symbols are supported")
+	}
 	if req.QtyDecimal == "" {
 		return spotViolation("ORDER_DECIMAL_OUT_OF_RANGE", "exact quantity is required")
 	}

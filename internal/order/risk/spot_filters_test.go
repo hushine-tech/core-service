@@ -46,6 +46,12 @@ func TestSpotRiskUsesMetadataAssetsAndExactFilters(t *testing.T) {
 		{name: "buy insufficient usdt", mutate: func(_ *ReviewRequest, snapshot *Snapshot, _ *SpotRiskFacts) {
 			snapshot.Balances = []Balance{{Asset: "USDT", AvailableDecimal: "9.99"}}
 		}, wantCode: "INSUFFICIENT_QUOTE_BALANCE"},
+		{name: "non usdt quote rejected", mutate: func(req *ReviewRequest, snapshot *Snapshot, facts *SpotRiskFacts) {
+			req.Symbol = "BTCUSDC"
+			facts.Metadata.Symbol = "BTCUSDC"
+			facts.Metadata.QuoteAsset = "USDC"
+			snapshot.Balances = []Balance{{Asset: "USDC", AvailableDecimal: "100.00"}}
+		}, wantCode: "SPOT_QUOTE_UNSUPPORTED"},
 		{name: "sell uses base metadata", mutate: func(req *ReviewRequest, snapshot *Snapshot, _ *SpotRiskFacts) {
 			req.Side = "SELL"
 			snapshot.Balances = []Balance{{Asset: "BTC", AvailableDecimal: "0.0002"}, {Asset: "BTCUSDT", AvailableDecimal: "999"}}

@@ -17,13 +17,13 @@ type mockRepo struct {
 	nextID               int64
 	nextUserID           int64
 	nextStrategyID       int64
-	portfolios             map[int64]domain.Portfolio
+	portfolios           map[int64]domain.Portfolio
 	venues               map[int64]domain.Venue
 	states               map[int64]domain.OnlinePortfolioInfo
 	venueStates          map[int64]domain.OnlinePortfolioInfo
 	snapshots            []domain.SnapshotReason // log of reasons written
 	strategies           map[int64]domain.Strategy
-	portfolioStrategies    map[int64]map[int64]domain.PortfolioStrategy
+	portfolioStrategies  map[int64]map[int64]domain.PortfolioStrategy
 	sessions             map[string]domain.StrategySession
 	users                map[string]domain.User
 	reconMu              sync.Mutex                 // guards reconRuns (written from async compare goroutine)
@@ -54,12 +54,12 @@ func newMockRepo() *mockRepo {
 		nextID:               1,
 		nextUserID:           1,
 		nextStrategyID:       1,
-		portfolios:             make(map[int64]domain.Portfolio),
+		portfolios:           make(map[int64]domain.Portfolio),
 		venues:               make(map[int64]domain.Venue),
 		states:               make(map[int64]domain.OnlinePortfolioInfo),
 		venueStates:          make(map[int64]domain.OnlinePortfolioInfo),
 		strategies:           make(map[int64]domain.Strategy),
-		portfolioStrategies:    make(map[int64]map[int64]domain.PortfolioStrategy),
+		portfolioStrategies:  make(map[int64]map[int64]domain.PortfolioStrategy),
 		sessions:             make(map[string]domain.StrategySession),
 		users:                make(map[string]domain.User),
 		notificationSettings: make(map[int64]domain.NotificationSettings),
@@ -230,7 +230,7 @@ func (m *mockRepo) ReleaseVenue(_ context.Context, userID, venueID int64, _ stri
 	}
 	if venue.PortfolioID != nil {
 		for _, session := range m.sessions {
-				if session.UserID == userID && session.PortfolioID == *venue.PortfolioID && (session.Status == "running" || session.Status == "stopping") {
+			if session.UserID == userID && session.PortfolioID == *venue.PortfolioID && (session.Status == "running" || session.Status == "stopping") {
 				return domain.Venue{}, repository.ErrConflict
 			}
 		}
@@ -248,7 +248,7 @@ func (m *mockRepo) ArchiveVenue(_ context.Context, userID, venueID int64, reason
 	}
 	if venue.PortfolioID != nil {
 		for _, session := range m.sessions {
-				if session.UserID == userID && session.PortfolioID == *venue.PortfolioID && (session.Status == "running" || session.Status == "stopping") {
+			if session.UserID == userID && session.PortfolioID == *venue.PortfolioID && (session.Status == "running" || session.Status == "stopping") {
 				return repository.ErrConflict
 			}
 		}
@@ -291,7 +291,7 @@ func (m *mockRepo) ResolveVenueRouteMeta(_ context.Context, portfolioID int64, e
 			continue
 		}
 		return domain.VenueRouteMeta{
-			PortfolioID:      portfolioID,
+			PortfolioID:    portfolioID,
 			VenueID:        venue.VenueID,
 			UserID:         venue.UserID,
 			Environment:    venue.Environment,
@@ -436,6 +436,33 @@ func (m *mockRepo) UpdateSession(_ context.Context, sessionID string, status str
 	return nil
 }
 
+func (m *mockRepo) UpdateSessionWithIndicatorFinalization(
+	ctx context.Context,
+	sessionID string,
+	status string,
+	barsProcessed int,
+	errMsg string,
+	runtimeID string,
+	indicatorFinalizationPending *bool,
+) error {
+	if err := m.UpdateSession(
+		ctx,
+		sessionID,
+		status,
+		barsProcessed,
+		errMsg,
+		runtimeID,
+	); err != nil {
+		return err
+	}
+	if indicatorFinalizationPending != nil {
+		session := m.sessions[sessionID]
+		session.IndicatorFinalizationPending = *indicatorFinalizationPending
+		m.sessions[sessionID] = session
+	}
+	return nil
+}
+
 func (m *mockRepo) GetSession(_ context.Context, sessionID string, userID int64) (domain.StrategySession, error) {
 	s, ok := m.sessions[sessionID]
 	if !ok {
@@ -540,6 +567,22 @@ func (m *mockRepo) ListStrategyIndicatorChunks(_ context.Context, _ repository.S
 	return []domain.StrategyIndicatorChunk{}, nil
 }
 
+func (m *mockRepo) SaveStrategyIndicatorsV2(_ context.Context, _ string, defs []domain.StrategyIndicatorDefinitionV2, chunks []domain.StrategyIndicatorChunkV2) (int, int, error) {
+	return len(defs), len(chunks), nil
+}
+
+func (m *mockRepo) FinalizeStrategyIndicatorChunksV2(_ context.Context, _ string, chunks []domain.StrategyIndicatorChunkFinalizationV2) (int, error) {
+	return len(chunks), nil
+}
+
+func (m *mockRepo) ListStrategyIndicatorDefinitionsV2(_ context.Context, _, _ string) ([]domain.StrategyIndicatorDefinitionV2, error) {
+	return nil, nil
+}
+
+func (m *mockRepo) ListStrategyIndicatorChunksV2(_ context.Context, _ repository.StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunkV2, error) {
+	return nil, nil
+}
+
 func (m *mockRepo) ListSessionSnapshots(_ context.Context, _ string, _ int64, _, _ int) ([]domain.SnapshotRow, int64, bool, error) {
 	return []domain.SnapshotRow{}, 0, false, nil
 }
@@ -569,11 +612,11 @@ func (m *mockRepo) MountStrategy(_ context.Context, portfolioID, strategyID int6
 		m.portfolioStrategies[portfolioID] = mm
 	}
 	mm[strategyID] = domain.PortfolioStrategy{
-		PortfolioID:  portfolioID,
-		StrategyID: strategyID,
-		Active:     false,
-		MountedAt:  time.Now(),
-		Strategy:   s,
+		PortfolioID: portfolioID,
+		StrategyID:  strategyID,
+		Active:      false,
+		MountedAt:   time.Now(),
+		Strategy:    s,
 	}
 	return nil
 }
@@ -675,7 +718,7 @@ func TestMockRepoUpdateAndGetState(t *testing.T) {
 	}
 
 	info := domain.OnlinePortfolioInfo{
-		PortfolioID:     id,
+		PortfolioID:   id,
 		Environment:   domain.EnvironmentBacktest,
 		WalletBalance: 10000,
 		UpdatedAt:     time.Now(),

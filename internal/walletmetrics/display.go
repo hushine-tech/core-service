@@ -12,11 +12,26 @@ const qtyEps = 1e-12
 // SpotEstimatedExchangeAligned matches exchange.binance spotEstimatedValue: free+locked USDT shell
 // plus (qty+locked)*mark for assets that have a mark price set.
 func SpotEstimatedExchangeAligned(sw domain.SpotWallet) float64 {
-	total := sw.Free + sw.Locked
+	total := 0.0
+	hasUSDT := false
 	for _, a := range sw.Assets {
-		if a.Price != nil {
-			total += (a.Qty + a.Locked) * (*a.Price)
+		assetCode := strings.ToUpper(strings.TrimSpace(a.Asset))
+		free := a.Free
+		if assetCode == "" {
+			assetCode = strings.ToUpper(strings.TrimSpace(a.Symbol))
+			free = a.Qty
 		}
+		if assetCode == "USDT" {
+			hasUSDT = true
+			total += free + a.Locked
+			continue
+		}
+		if a.Price != nil {
+			total += (free + a.Locked) * (*a.Price)
+		}
+	}
+	if !hasUSDT {
+		total += sw.Free + sw.Locked
 	}
 	return total
 }

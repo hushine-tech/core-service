@@ -9,13 +9,15 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
@@ -1323,7 +1325,7 @@ const sessionSelectColumns = `
 	session_id, portfolio_id, user_id, strategy_id, environment, status, interval,
 	start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
 	runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name,
-	leverage, started_at, completed_at, created_at`
+	leverage, indicator_finalization_pending, started_at, completed_at, created_at`
 
 func normalizeSessionLeverage(leverage float64) float64 {
 	if leverage <= 0 {
@@ -1365,18 +1367,19 @@ func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.Strategy
 		INSERT INTO strategy_sessions (
 			session_id, portfolio_id, user_id, strategy_id, environment, status, interval,
 			start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
-			runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name, leverage, started_at, completed_at
+			runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name,
+			leverage, indicator_finalization_pending, started_at, completed_at
 		)
-		SELECT $1, a.portfolio_id, a.user_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20, $21
+		SELECT $1, a.portfolio_id, a.user_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
 		FROM portfolios a
-		WHERE a.portfolio_id = $22
+		WHERE a.portfolio_id = $23
 		  AND a.environment = $3`,
 		s.SessionID, strategyID, int16(env), statusCode, s.Interval,
 		s.StartTimeMs, s.EndTimeMs, s.BarsProcessed, s.Error,
 		s.ErrorCode, s.ErrorMessage, errorDetailJSON,
 		s.RuntimeID, s.RuntimeSource, s.RuntimeName,
 		normalizeSessionType(env, s.SessionType), normalizeRuntimeVersion(s.RuntimeVersion), s.SessionName,
-		leverage, startedAt, completedAt, s.PortfolioID)
+		leverage, s.IndicatorFinalizationPending, startedAt, completedAt, s.PortfolioID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ErrConflict
@@ -1398,21 +1401,53 @@ func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.Strategy
 }
 
 func (r *TimescaleRepository) UpdateSession(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string) error {
+	return r.UpdateSessionWithIndicatorFinalization(
+		ctx,
+		sessionID,
+		status,
+		barsProcessed,
+		errMsg,
+		runtimeID,
+		nil,
+	)
+}
+
+func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
+	ctx context.Context,
+	sessionID string,
+	status string,
+	barsProcessed int,
+	errMsg string,
+	runtimeID string,
+	indicatorFinalizationPending *bool,
+) error {
 	statusCode := sessionStatusCode(status)
 	query := `
 			UPDATE strategy_sessions
 			SET status = $1::smallint, bars_processed = $2, error = $3,
-			    completed_at = CASE WHEN $1::smallint NOT IN (1::smallint, 3::smallint, 4::smallint) THEN NOW() ELSE completed_at END
-			WHERE session_id = $4
+			    indicator_finalization_pending =
+			        COALESCE($4::boolean, indicator_finalization_pending),
+			    completed_at = CASE
+			        WHEN $1::smallint NOT IN (1::smallint, 3::smallint, 4::smallint)
+			            THEN COALESCE(completed_at, NOW())
+			        ELSE completed_at
+			    END
+			WHERE session_id = $5
 			  AND (
 			    (status IN (3::smallint, 4::smallint) AND $1::smallint <> 1::smallint)
 			    OR status = $1::smallint
 			    OR (status = 1::smallint AND $1::smallint IN (3::smallint, 8::smallint))
 			  )`
-	args := []any{statusCode, barsProcessed, errMsg, sessionID}
+	args := []any{
+		statusCode,
+		barsProcessed,
+		errMsg,
+		indicatorFinalizationPending,
+		sessionID,
+	}
 	if runtimeID != "" {
 		args = append(args, runtimeID)
-		query += " AND runtime_id = $5"
+		query += " AND runtime_id = $6"
 	}
 	res, err := r.sqlExec.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -1741,6 +1776,636 @@ WHERE session_id = $1 AND stream_key = $2 AND end_time_ms >= $3 AND start_time_m
 	return out, rows.Err()
 }
 
+func (r *TimescaleRepository) SaveStrategyIndicatorsV2(
+	ctx context.Context,
+	sessionID string,
+	definitions []domain.StrategyIndicatorDefinitionV2,
+	chunks []domain.StrategyIndicatorChunkV2,
+) (int, int, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return 0, 0, fmt.Errorf("%w: indicator session_id is required", ErrConflict)
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	definitionsSaved := 0
+	for _, definition := range definitions {
+		payloadSessionID := strings.TrimSpace(definition.SessionID)
+		if payloadSessionID != "" && payloadSessionID != sessionID {
+			return 0, 0, fmt.Errorf(
+				"%w: indicator definition session_id does not match request",
+				ErrConflict,
+			)
+		}
+		definition.SessionID = sessionID
+		if definition.ConfigJSON == "" {
+			definition.ConfigJSON = "{}"
+		}
+		result, err := tx.ExecContext(ctx, `
+INSERT INTO strategy_indicator_definitions
+(session_id, strategy_id, stream_key, indicator_key, name, type, pane, color,
+ unit, description, config_json, protocol_version, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,NOW())
+ON CONFLICT (session_id, stream_key, indicator_key) DO NOTHING`,
+			definition.SessionID,
+			definition.StrategyID,
+			definition.StreamKey,
+			definition.IndicatorKey,
+			definition.Name,
+			definition.Type,
+			definition.Pane,
+			definition.Color,
+			definition.Unit,
+			definition.Description,
+			definition.ConfigJSON,
+			definition.ProtocolVersion,
+		)
+		if err != nil {
+			return 0, 0, err
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return 0, 0, err
+		}
+		if rowsAffected > 0 {
+			definitionsSaved++
+			continue
+		}
+		var (
+			existing    domain.StrategyIndicatorDefinitionV2
+			configEqual bool
+		)
+		if err := tx.QueryRowContext(ctx, `
+SELECT session_id, strategy_id, stream_key, indicator_key, name, type, pane,
+       color, unit, description, config_json::text, protocol_version,
+       config_json = $4::jsonb
+FROM strategy_indicator_definitions
+WHERE session_id=$1 AND stream_key=$2 AND indicator_key=$3
+FOR UPDATE`,
+			definition.SessionID,
+			definition.StreamKey,
+			definition.IndicatorKey,
+			definition.ConfigJSON,
+		).Scan(
+			&existing.SessionID,
+			&existing.StrategyID,
+			&existing.StreamKey,
+			&existing.IndicatorKey,
+			&existing.Name,
+			&existing.Type,
+			&existing.Pane,
+			&existing.Color,
+			&existing.Unit,
+			&existing.Description,
+			&existing.ConfigJSON,
+			&existing.ProtocolVersion,
+			&configEqual,
+		); err != nil {
+			return 0, 0, err
+		}
+		if !configEqual ||
+			!sameStrategyIndicatorDefinitionV2Metadata(existing, definition) {
+			return 0, 0, fmt.Errorf(
+				"%w: indicator definition changed for %s/%s",
+				ErrConflict,
+				definition.StreamKey,
+				definition.IndicatorKey,
+			)
+		}
+	}
+
+	chunksSaved := 0
+	for _, chunk := range chunks {
+		payloadSessionID := strings.TrimSpace(chunk.SessionID)
+		if payloadSessionID != "" && payloadSessionID != sessionID {
+			return 0, 0, fmt.Errorf(
+				"%w: indicator chunk session_id does not match request",
+				ErrConflict,
+			)
+		}
+		chunk.SessionID = sessionID
+		if chunk.Finalized {
+			return 0, 0, fmt.Errorf(
+				"%w: save cannot finalize an indicator chunk",
+				ErrConflict,
+			)
+		}
+		existing, found, err := loadStrategyIndicatorChunkV2ForUpdate(
+			ctx,
+			tx,
+			chunk.SessionID,
+			chunk.StreamKey,
+			chunk.IndicatorKey,
+			chunk.ChunkIndex,
+		)
+		if err != nil {
+			return 0, 0, err
+		}
+		if !found {
+			inserted, err := insertStrategyIndicatorChunkV2(ctx, tx, chunk)
+			if err != nil {
+				return 0, 0, err
+			}
+			if inserted {
+				chunksSaved++
+				continue
+			}
+			existing, found, err = loadStrategyIndicatorChunkV2ForUpdate(
+				ctx,
+				tx,
+				chunk.SessionID,
+				chunk.StreamKey,
+				chunk.IndicatorKey,
+				chunk.ChunkIndex,
+			)
+			if err != nil {
+				return 0, 0, err
+			}
+			if !found {
+				return 0, 0, fmt.Errorf(
+					"%w: indicator chunk disappeared after insert conflict",
+					ErrConflict,
+				)
+			}
+		}
+		if sameStrategyIndicatorChunkV2(existing, chunk) {
+			continue
+		}
+		if err := validateStrategyIndicatorChunkV2Append(existing, chunk); err != nil {
+			return 0, 0, err
+		}
+		markersJSON, err := marshalStrategyIndicatorMarkersV2(chunk.Markers)
+		if err != nil {
+			return 0, 0, err
+		}
+		result, err := tx.ExecContext(ctx, `
+UPDATE strategy_indicator_chunks
+SET end_sequence=$6,
+    end_time_ms=$7,
+    count=$8,
+    times_ms=$9,
+    scalar_values=$10,
+    markers_json=$11::jsonb,
+    revision=$12,
+    protocol_version=$13,
+    updated_at=NOW()
+WHERE session_id=$1 AND stream_key=$2 AND indicator_key=$3
+  AND chunk_index=$4 AND finalized=FALSE AND revision=$5`,
+			chunk.SessionID,
+			chunk.StreamKey,
+			chunk.IndicatorKey,
+			chunk.ChunkIndex,
+			existing.Revision,
+			chunk.EndSequence,
+			chunk.EndTimeMS,
+			chunk.Count,
+			pq.Array(chunk.TimesMS),
+			pq.Array(nullableFloat64Values(chunk.ScalarValues)),
+			string(markersJSON),
+			chunk.Revision,
+			chunk.ProtocolVersion,
+		)
+		if err != nil {
+			return 0, 0, err
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return 0, 0, err
+		}
+		if rowsAffected != 1 {
+			return 0, 0, fmt.Errorf(
+				"%w: indicator chunk changed concurrently",
+				ErrConflict,
+			)
+		}
+		chunksSaved++
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return definitionsSaved, chunksSaved, nil
+}
+
+func (r *TimescaleRepository) FinalizeStrategyIndicatorChunksV2(
+	ctx context.Context,
+	sessionID string,
+	chunks []domain.StrategyIndicatorChunkFinalizationV2,
+) (int, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	finalized := 0
+	for _, chunk := range chunks {
+		result, err := tx.ExecContext(ctx, `
+UPDATE strategy_indicator_chunks
+SET finalized=TRUE, updated_at=NOW()
+WHERE session_id=$1 AND stream_key=$2 AND indicator_key=$3
+  AND chunk_index=$4 AND revision=$5 AND finalized=FALSE`,
+			sessionID,
+			chunk.StreamKey,
+			chunk.IndicatorKey,
+			chunk.ChunkIndex,
+			chunk.ExpectedRevision,
+		)
+		if err != nil {
+			return 0, err
+		}
+		rowsAffected, err := result.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		if rowsAffected == 1 {
+			finalized++
+			continue
+		}
+		var revision uint64
+		var alreadyFinalized bool
+		err = tx.QueryRowContext(ctx, `
+SELECT revision, finalized
+FROM strategy_indicator_chunks
+WHERE session_id=$1 AND stream_key=$2 AND indicator_key=$3 AND chunk_index=$4
+FOR UPDATE`,
+			sessionID,
+			chunk.StreamKey,
+			chunk.IndicatorKey,
+			chunk.ChunkIndex,
+		).Scan(&revision, &alreadyFinalized)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		if err != nil {
+			return 0, err
+		}
+		if revision != chunk.ExpectedRevision || !alreadyFinalized {
+			return 0, fmt.Errorf(
+				"%w: indicator finalization revision mismatch",
+				ErrConflict,
+			)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return finalized, nil
+}
+
+func (r *TimescaleRepository) ListStrategyIndicatorDefinitionsV2(
+	ctx context.Context,
+	sessionID string,
+	streamKey string,
+) ([]domain.StrategyIndicatorDefinitionV2, error) {
+	query := `
+SELECT session_id, strategy_id, stream_key, indicator_key, name, type, pane,
+       color, unit, description, config_json::text, protocol_version
+FROM strategy_indicator_definitions
+WHERE session_id=$1`
+	args := []any{sessionID}
+	if strings.TrimSpace(streamKey) != "" {
+		args = append(args, strings.TrimSpace(streamKey))
+		query += fmt.Sprintf(" AND stream_key=$%d", len(args))
+	}
+	query += " ORDER BY stream_key, indicator_key"
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.StrategyIndicatorDefinitionV2
+	for rows.Next() {
+		var definition domain.StrategyIndicatorDefinitionV2
+		if err := rows.Scan(
+			&definition.SessionID,
+			&definition.StrategyID,
+			&definition.StreamKey,
+			&definition.IndicatorKey,
+			&definition.Name,
+			&definition.Type,
+			&definition.Pane,
+			&definition.Color,
+			&definition.Unit,
+			&definition.Description,
+			&definition.ConfigJSON,
+			&definition.ProtocolVersion,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, definition)
+	}
+	return out, rows.Err()
+}
+
+func (r *TimescaleRepository) ListStrategyIndicatorChunksV2(
+	ctx context.Context,
+	filter StrategyIndicatorChunkFilter,
+) ([]domain.StrategyIndicatorChunkV2, error) {
+	query := `
+SELECT session_id, stream_key, indicator_key, chunk_index, start_sequence,
+       end_sequence, start_time_ms, end_time_ms, interval_ms, count, times_ms,
+       scalar_values, markers_json::text, revision, finalized, protocol_version
+FROM strategy_indicator_chunks
+WHERE session_id=$1 AND stream_key=$2
+  AND end_time_ms >= $3 AND start_time_ms <= $4`
+	args := []any{
+		filter.SessionID,
+		filter.StreamKey,
+		filter.StartTimeMS,
+		filter.EndTimeMS,
+	}
+	keys := trimRepositoryStrings(filter.IndicatorKeys)
+	if len(keys) > 0 {
+		placeholders := make([]string, 0, len(keys))
+		for _, key := range keys {
+			args = append(args, key)
+			placeholders = append(
+				placeholders,
+				fmt.Sprintf("$%d", len(args)),
+			)
+		}
+		query += " AND indicator_key IN (" +
+			strings.Join(placeholders, ",") + ")"
+	}
+	query += " ORDER BY indicator_key, chunk_index"
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.StrategyIndicatorChunkV2
+	for rows.Next() {
+		chunk, err := scanStrategyIndicatorChunkV2(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, chunk)
+	}
+	return out, rows.Err()
+}
+
+type strategyIndicatorChunkV2Scanner interface {
+	Scan(dest ...any) error
+}
+
+func loadStrategyIndicatorChunkV2ForUpdate(
+	ctx context.Context,
+	tx *sql.Tx,
+	sessionID string,
+	streamKey string,
+	indicatorKey string,
+	chunkIndex uint32,
+) (domain.StrategyIndicatorChunkV2, bool, error) {
+	chunk, err := scanStrategyIndicatorChunkV2(tx.QueryRowContext(ctx, `
+SELECT session_id, stream_key, indicator_key, chunk_index, start_sequence,
+       end_sequence, start_time_ms, end_time_ms, interval_ms, count, times_ms,
+       scalar_values, markers_json::text, revision, finalized, protocol_version
+FROM strategy_indicator_chunks
+WHERE session_id=$1 AND stream_key=$2 AND indicator_key=$3 AND chunk_index=$4
+FOR UPDATE`,
+		sessionID,
+		streamKey,
+		indicatorKey,
+		chunkIndex,
+	))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.StrategyIndicatorChunkV2{}, false, nil
+	}
+	return chunk, err == nil, err
+}
+
+func scanStrategyIndicatorChunkV2(
+	scanner strategyIndicatorChunkV2Scanner,
+) (domain.StrategyIndicatorChunkV2, error) {
+	var chunk domain.StrategyIndicatorChunkV2
+	var times pq.Int64Array
+	var scalars []sql.NullFloat64
+	var markersJSON string
+	if err := scanner.Scan(
+		&chunk.SessionID,
+		&chunk.StreamKey,
+		&chunk.IndicatorKey,
+		&chunk.ChunkIndex,
+		&chunk.StartSequence,
+		&chunk.EndSequence,
+		&chunk.StartTimeMS,
+		&chunk.EndTimeMS,
+		&chunk.IntervalMS,
+		&chunk.Count,
+		&times,
+		pq.Array(&scalars),
+		&markersJSON,
+		&chunk.Revision,
+		&chunk.Finalized,
+		&chunk.ProtocolVersion,
+	); err != nil {
+		return domain.StrategyIndicatorChunkV2{}, err
+	}
+	chunk.TimesMS = append([]int64(nil), times...)
+	chunk.ScalarValues = make([]*float64, len(scalars))
+	for index, scalar := range scalars {
+		if scalar.Valid {
+			value := scalar.Float64
+			chunk.ScalarValues[index] = &value
+		}
+	}
+	if err := json.Unmarshal([]byte(markersJSON), &chunk.Markers); err != nil {
+		return domain.StrategyIndicatorChunkV2{}, err
+	}
+	return chunk, nil
+}
+
+func insertStrategyIndicatorChunkV2(
+	ctx context.Context,
+	tx *sql.Tx,
+	chunk domain.StrategyIndicatorChunkV2,
+) (bool, error) {
+	markersJSON, err := marshalStrategyIndicatorMarkersV2(chunk.Markers)
+	if err != nil {
+		return false, err
+	}
+	result, err := tx.ExecContext(ctx, `
+INSERT INTO strategy_indicator_chunks
+(session_id, stream_key, indicator_key, chunk_index, start_sequence,
+ end_sequence, start_time_ms, end_time_ms, interval_ms, count, times_ms,
+ scalar_values, markers_json, revision, finalized, protocol_version, updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,$14,FALSE,$15,NOW())
+ON CONFLICT (session_id, stream_key, indicator_key, chunk_index) DO NOTHING`,
+		chunk.SessionID,
+		chunk.StreamKey,
+		chunk.IndicatorKey,
+		chunk.ChunkIndex,
+		chunk.StartSequence,
+		chunk.EndSequence,
+		chunk.StartTimeMS,
+		chunk.EndTimeMS,
+		chunk.IntervalMS,
+		chunk.Count,
+		pq.Array(chunk.TimesMS),
+		pq.Array(nullableFloat64Values(chunk.ScalarValues)),
+		string(markersJSON),
+		chunk.Revision,
+		chunk.ProtocolVersion,
+	)
+	if err != nil {
+		return false, err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return rowsAffected == 1, nil
+}
+
+func nullableFloat64Values(values []*float64) []sql.NullFloat64 {
+	out := make([]sql.NullFloat64, len(values))
+	for index, value := range values {
+		if value != nil {
+			out[index] = sql.NullFloat64{Float64: *value, Valid: true}
+		}
+	}
+	return out
+}
+
+func marshalStrategyIndicatorMarkersV2(
+	markers []domain.StrategyIndicatorMarkerV2,
+) ([]byte, error) {
+	if markers == nil {
+		return []byte("[]"), nil
+	}
+	return json.Marshal(markers)
+}
+
+func sameStrategyIndicatorDefinitionV2Metadata(
+	left domain.StrategyIndicatorDefinitionV2,
+	right domain.StrategyIndicatorDefinitionV2,
+) bool {
+	left.ConfigJSON = ""
+	right.ConfigJSON = ""
+	return left == right
+}
+
+func sameStrategyIndicatorChunkV2(
+	left domain.StrategyIndicatorChunkV2,
+	right domain.StrategyIndicatorChunkV2,
+) bool {
+	return left.SessionID == right.SessionID &&
+		left.StreamKey == right.StreamKey &&
+		left.IndicatorKey == right.IndicatorKey &&
+		left.ChunkIndex == right.ChunkIndex &&
+		left.StartSequence == right.StartSequence &&
+		left.EndSequence == right.EndSequence &&
+		left.StartTimeMS == right.StartTimeMS &&
+		left.EndTimeMS == right.EndTimeMS &&
+		left.IntervalMS == right.IntervalMS &&
+		left.Count == right.Count &&
+		slices.Equal(left.TimesMS, right.TimesMS) &&
+		nullableFloat64SlicesEqual(left.ScalarValues, right.ScalarValues) &&
+		strategyIndicatorMarkersV2Equal(left.Markers, right.Markers) &&
+		left.Revision == right.Revision &&
+		left.Finalized == right.Finalized &&
+		left.ProtocolVersion == right.ProtocolVersion
+}
+
+func validateStrategyIndicatorChunkV2Append(
+	existing domain.StrategyIndicatorChunkV2,
+	next domain.StrategyIndicatorChunkV2,
+) error {
+	conflict := func(reason string) error {
+		return fmt.Errorf("%w: indicator chunk %s", ErrConflict, reason)
+	}
+	if existing.Finalized {
+		return conflict("is finalized")
+	}
+	if next.Finalized {
+		return conflict("save cannot finalize a chunk")
+	}
+	if next.Revision <= existing.Revision ||
+		next.Count <= existing.Count {
+		return conflict("revision/count did not advance")
+	}
+	if existing.SessionID != next.SessionID ||
+		existing.StreamKey != next.StreamKey ||
+		existing.IndicatorKey != next.IndicatorKey ||
+		existing.ChunkIndex != next.ChunkIndex ||
+		existing.StartSequence != next.StartSequence ||
+		existing.StartTimeMS != next.StartTimeMS ||
+		existing.IntervalMS != next.IntervalMS ||
+		existing.ProtocolVersion != next.ProtocolVersion {
+		return conflict("immutable fields changed")
+	}
+	if len(next.TimesMS) < len(existing.TimesMS) ||
+		!slices.Equal(existing.TimesMS, next.TimesMS[:len(existing.TimesMS)]) {
+		return conflict("time prefix changed")
+	}
+	if len(next.ScalarValues) < len(existing.ScalarValues) ||
+		!nullableFloat64SlicesEqual(
+			existing.ScalarValues,
+			next.ScalarValues[:len(existing.ScalarValues)],
+		) {
+		return conflict("scalar prefix changed")
+	}
+	if len(next.Markers) < len(existing.Markers) ||
+		!strategyIndicatorMarkersV2Equal(
+			existing.Markers,
+			next.Markers[:len(existing.Markers)],
+		) {
+		return conflict("marker prefix changed")
+	}
+	for _, marker := range next.Markers[len(existing.Markers):] {
+		if marker.Sequence <= existing.EndSequence {
+			return conflict("new marker does not belong to appended range")
+		}
+	}
+	return nil
+}
+
+func strategyIndicatorMarkersV2Equal(
+	left []domain.StrategyIndicatorMarkerV2,
+	right []domain.StrategyIndicatorMarkerV2,
+) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	if len(left) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(left, right)
+}
+
+func nullableFloat64SlicesEqual(left []*float64, right []*float64) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] == nil || right[index] == nil {
+			if left[index] != nil || right[index] != nil {
+				return false
+			}
+			continue
+		}
+		if *left[index] != *right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func trimRepositoryStrings(values []string) []string {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
 func (r *TimescaleRepository) ListSessionSnapshots(
 	ctx context.Context,
 	sessionID string,
@@ -1822,7 +2487,8 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 		&sess.SessionID, &sess.PortfolioID, &sess.UserID, &strategyID, &env, &statusCode, &sess.Interval,
 		&startMs, &endMs, &sess.BarsProcessed, &sess.Error, &errorCode, &errorMessage, &errorDetailJSON,
 		&runtimeID, &runtimeSource, &runtimeName, &sessionType, &runtimeVersion, &sessionName,
-		&sess.Leverage, &startedAt, &completedAt, &sess.CreatedAt,
+		&sess.Leverage, &sess.IndicatorFinalizationPending,
+		&startedAt, &completedAt, &sess.CreatedAt,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.StrategySession{}, ErrNotFound

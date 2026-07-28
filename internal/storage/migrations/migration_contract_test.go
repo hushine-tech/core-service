@@ -52,6 +52,16 @@ func TestCurrentPortfolioBaselineContainsFinalContracts(t *testing.T) {
 		"finalized boolean default false not null",
 		"error_code text default ''::text not null",
 		"leverage double precision default 1 not null",
+		"indicator_finalization_pending boolean default false not null",
+		"protocol_version smallint default 2 not null",
+		"times_ms bigint[] not null",
+		"scalar_values double precision[]",
+		"markers_json jsonb",
+		"revision bigint not null",
+		"start_sequence bigint not null",
+		"end_sequence bigint not null",
+		"strategy_indicator_chunks_v2_validate",
+		"strategy_indicator_chunks_definition_fkey",
 	} {
 		if !strings.Contains(sql, required) {
 			t.Fatalf("current baseline missing final contract %q", required)

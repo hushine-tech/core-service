@@ -1,6 +1,7 @@
 package walletmetrics
 
 import (
+	"math"
 	"testing"
 
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -15,6 +16,18 @@ func TestSpotEstimatedExchangeAligned_pricedAsset(t *testing.T) {
 	want := 11 + (0.5+0.1)*2 // 12.2
 	if got != want {
 		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestSpotEstimatedExchangeAlignedCanonicalAssets(t *testing.T) {
+	price := 50_000.0
+	wallet := domain.SpotWallet{Assets: []domain.SpotAsset{
+		{Asset: "USDT", Free: 100, Locked: 5},
+		{Asset: "BTC", Free: 0.2, Locked: 0.1, Price: &price},
+	}}
+
+	if got := SpotEstimatedExchangeAligned(wallet); math.Abs(got-15_105) > 1e-9 {
+		t.Fatalf("SpotEstimatedExchangeAligned() = %v, want 15105", got)
 	}
 }
 

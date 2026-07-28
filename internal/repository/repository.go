@@ -22,7 +22,7 @@ type PageMeta struct {
 }
 
 type SessionListFilter struct {
-	PortfolioID         int64
+	PortfolioID       int64
 	UserID            int64
 	RuntimeID         string
 	StrategyID        int64
@@ -87,6 +87,7 @@ type Repository interface {
 	// Strategy session management
 	SaveSession(ctx context.Context, s domain.StrategySession) error
 	UpdateSession(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string) error
+	UpdateSessionWithIndicatorFinalization(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string, indicatorFinalizationPending *bool) error
 	GetSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, error)
 	ListSessions(ctx context.Context, portfolioID, userID int64, limit, offset int) ([]domain.StrategySession, error)
 	ListSessionsPage(ctx context.Context, filter SessionListFilter) ([]domain.StrategySession, PageMeta, error)
@@ -95,6 +96,10 @@ type Repository interface {
 	SaveStrategyIndicators(ctx context.Context, sessionID string, defs []domain.StrategyIndicatorDefinition, chunks []domain.StrategyIndicatorChunk) (int, int, error)
 	ListStrategyIndicatorDefinitions(ctx context.Context, sessionID, streamKey string) ([]domain.StrategyIndicatorDefinition, error)
 	ListStrategyIndicatorChunks(ctx context.Context, filter StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error)
+	SaveStrategyIndicatorsV2(ctx context.Context, sessionID string, defs []domain.StrategyIndicatorDefinitionV2, chunks []domain.StrategyIndicatorChunkV2) (int, int, error)
+	FinalizeStrategyIndicatorChunksV2(ctx context.Context, sessionID string, chunks []domain.StrategyIndicatorChunkFinalizationV2) (int, error)
+	ListStrategyIndicatorDefinitionsV2(ctx context.Context, sessionID, streamKey string) ([]domain.StrategyIndicatorDefinitionV2, error)
+	ListStrategyIndicatorChunksV2(ctx context.Context, filter StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunkV2, error)
 	// ListSessionSnapshots returns up to ``limit`` snapshots for a session,
 	// ordered ``time DESC`` (newest first). ``offset`` supports offset-based
 	// paging. See ``paginate-session-detail-lists`` — repository fetches

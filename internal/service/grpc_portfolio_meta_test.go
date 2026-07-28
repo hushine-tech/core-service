@@ -26,26 +26,28 @@ const serviceTestUserID int64 = 7
 
 // stubRepo is a minimal Repository stub for unit tests.
 type stubRepo struct {
-	portfolio            domain.Portfolio
-	createdPortfolio     domain.Portfolio
-	createPortfolioErr   error
-	venues               []domain.Venue
-	createdVenues        []domain.Venue
-	routeMeta            domain.VenueRouteMeta
-	activeSessionCount   int64
-	state                domain.OnlinePortfolioInfo
-	stateErr             error
-	venueStates          map[int64]domain.OnlinePortfolioInfo
-	reconciliationRuns   []domain.ReconciliationRun
-	sessionSnapshots     []domain.SnapshotRow
-	indicatorDefinitions []domain.StrategyIndicatorDefinition
-	indicatorChunks      []domain.StrategyIndicatorChunk
-	notificationSettings domain.NotificationSettings
-	notificationChannel  domain.NotificationChannel
-	notificationPlan     domain.NotificationPlan
-	deliveryStatus       string
-	deliveryError        string
-	snapshotTimes        []time.Time
+	portfolio              domain.Portfolio
+	createdPortfolio       domain.Portfolio
+	createPortfolioErr     error
+	venues                 []domain.Venue
+	createdVenues          []domain.Venue
+	routeMeta              domain.VenueRouteMeta
+	activeSessionCount     int64
+	state                  domain.OnlinePortfolioInfo
+	stateErr               error
+	venueStates            map[int64]domain.OnlinePortfolioInfo
+	reconciliationRuns     []domain.ReconciliationRun
+	sessionSnapshots       []domain.SnapshotRow
+	indicatorDefinitions   []domain.StrategyIndicatorDefinition
+	indicatorChunks        []domain.StrategyIndicatorChunk
+	indicatorDefinitionsV2 []domain.StrategyIndicatorDefinitionV2
+	indicatorChunksV2      []domain.StrategyIndicatorChunkV2
+	notificationSettings   domain.NotificationSettings
+	notificationChannel    domain.NotificationChannel
+	notificationPlan       domain.NotificationPlan
+	deliveryStatus         string
+	deliveryError          string
+	snapshotTimes          []time.Time
 
 	// Captures last paging args seen on the two paginated list methods so
 	// tests can assert that the gRPC handlers forwarded limit/offset
@@ -513,6 +515,9 @@ func (s *stubRepo) SaveSession(_ context.Context, _ domain.StrategySession) erro
 func (s *stubRepo) UpdateSession(_ context.Context, _ string, _ string, _ int, _ string, _ string) error {
 	return errors.New("not implemented")
 }
+func (s *stubRepo) UpdateSessionWithIndicatorFinalization(_ context.Context, _ string, _ string, _ int, _ string, _ string, _ *bool) error {
+	return errors.New("not implemented")
+}
 func (s *stubRepo) GetSession(_ context.Context, _ string, _ int64) (domain.StrategySession, error) {
 	return domain.StrategySession{}, errors.New("not implemented")
 }
@@ -608,6 +613,52 @@ func (s *stubRepo) ListStrategyIndicatorChunks(_ context.Context, filter reposit
 			if !matched {
 				continue
 			}
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+func (s *stubRepo) SaveStrategyIndicatorsV2(_ context.Context, _ string, defs []domain.StrategyIndicatorDefinitionV2, chunks []domain.StrategyIndicatorChunkV2) (int, int, error) {
+	s.indicatorDefinitionsV2 = append([]domain.StrategyIndicatorDefinitionV2(nil), defs...)
+	s.indicatorChunksV2 = append([]domain.StrategyIndicatorChunkV2(nil), chunks...)
+	return len(defs), len(chunks), nil
+}
+
+func (s *stubRepo) FinalizeStrategyIndicatorChunksV2(_ context.Context, _ string, chunks []domain.StrategyIndicatorChunkFinalizationV2) (int, error) {
+	for _, finalization := range chunks {
+		for index := range s.indicatorChunksV2 {
+			chunk := &s.indicatorChunksV2[index]
+			if chunk.StreamKey == finalization.StreamKey &&
+				chunk.IndicatorKey == finalization.IndicatorKey &&
+				chunk.ChunkIndex == finalization.ChunkIndex &&
+				chunk.Revision == finalization.ExpectedRevision {
+				chunk.Finalized = true
+			}
+		}
+	}
+	return len(chunks), nil
+}
+
+func (s *stubRepo) ListStrategyIndicatorDefinitionsV2(_ context.Context, _, streamKey string) ([]domain.StrategyIndicatorDefinitionV2, error) {
+	var out []domain.StrategyIndicatorDefinitionV2
+	for _, item := range s.indicatorDefinitionsV2 {
+		if streamKey == "" || item.StreamKey == streamKey {
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+func (s *stubRepo) ListStrategyIndicatorChunksV2(_ context.Context, filter repository.StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunkV2, error) {
+	var out []domain.StrategyIndicatorChunkV2
+	for _, item := range s.indicatorChunksV2 {
+		if filter.StreamKey != "" && item.StreamKey != filter.StreamKey {
+			continue
+		}
+		if item.EndTimeMS < filter.StartTimeMS ||
+			item.StartTimeMS > filter.EndTimeMS {
+			continue
 		}
 		out = append(out, item)
 	}

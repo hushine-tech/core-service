@@ -65,61 +65,12 @@ func (e simulatedOrderExecutor) PlaceOrder(_ context.Context, req adapter.OrderR
 	if strings.EqualFold(orderType, "LIMIT") {
 		return placeSimulatedLimitOrder(req, orderType)
 	}
-	if market == domain.MarketSpot {
-		return placeSimulatedSpotMarketOrder(req, orderType)
-	}
-
-	price := req.MarkPrice
-	if req.Price != nil {
-		price = *req.Price
-	}
-	if price <= 0 {
-		return adapter.OrderResult{}, fmt.Errorf("simulated order requires positive mark or limit price")
-	}
-	qty := math.Abs(req.Qty)
-	slippageFactor := req.SlippageBps / 10000.0
-	side, err := normalizeOrderSide(req.Side)
-	if err != nil {
-		return adapter.OrderResult{}, err
-	}
-	fillPrice := price
-	if side == "BUY" {
-		fillPrice = price * (1 + slippageFactor)
-	} else {
-		fillPrice = price * (1 - slippageFactor)
-	}
-	fillPrice = math.Round(fillPrice*1e8) / 1e8
-	fee := qty * fillPrice * req.DefaultFeeRate
-	return adapter.OrderResult{
-		ExchangeOrderID: fmt.Sprintf("sim-%d", time.Now().UnixNano()),
-		ClientOrderID:   strings.TrimSpace(req.ClientOrderID),
-		Symbol:          strings.ToUpper(strings.TrimSpace(req.Symbol)),
-		Side:            side,
-		PositionSide:    req.PositionSide,
-		OrderType:       orderType,
-		TimeInForce:     req.TimeInForce,
-		Status:          "FILLED",
-		OrigQty:         qty,
-		ExecutedQty:     qty,
-		RemainingQty:    0,
-		AvgPrice:        fillPrice,
-		Price:           price,
-		Fills: []adapter.FillDelta{
-			{
-				ExchangeTradeID: fmt.Sprintf("sim-trade-%d", time.Now().UnixNano()),
-				Symbol:          strings.ToUpper(strings.TrimSpace(req.Symbol)),
-				Qty:             qty,
-				FillPrice:       fillPrice,
-				Fee:             fee,
-				TradeTime:       time.Now().UTC(),
-			},
-		},
-	}, nil
+	return placeSimulatedMarketOrder(req, orderType)
 }
 
-func placeSimulatedSpotMarketOrder(req adapter.OrderRequest, orderType string) (adapter.OrderResult, error) {
+func placeSimulatedMarketOrder(req adapter.OrderRequest, orderType string) (adapter.OrderResult, error) {
 	qtySource := spotDecimalSource(req.QtyDecimal, "", math.Abs(req.Qty))
-	qtyDecimal, qty, qtyRat, err := parseExactBinanceDecimal(qtySource, "simulated spot quantity", true)
+	qtyDecimal, qty, qtyRat, err := parseExactBinanceDecimal(qtySource, "simulated quantity", true)
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
@@ -132,7 +83,7 @@ func placeSimulatedSpotMarketOrder(req adapter.OrderRequest, orderType string) (
 	if priceSource == "" {
 		priceSource = strconv.FormatFloat(priceDisplay, 'f', -1, 64)
 	}
-	_, referencePrice, _, err := parseExactBinanceDecimal(priceSource, "simulated spot price", true)
+	priceDecimal, referencePrice, referencePriceRat, err := parseExactBinanceDecimal(priceSource, "simulated price", true)
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
@@ -140,33 +91,42 @@ func placeSimulatedSpotMarketOrder(req adapter.OrderRequest, orderType string) (
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
-	slippageFactor := req.SlippageBps / 10000.0
-	fillPrice := referencePrice
-	if side == "BUY" {
-		fillPrice = referencePrice * (1 + slippageFactor)
-	} else {
-		fillPrice = referencePrice * (1 - slippageFactor)
+	slippageBps, ok := new(big.Rat).SetString(strconv.FormatFloat(req.SlippageBps, 'f', -1, 64))
+	if !ok || slippageBps.Sign() < 0 {
+		return adapter.OrderResult{}, fmt.Errorf("invalid simulated slippage bps")
 	}
-	fillPrice = math.Round(fillPrice*1e8) / 1e8
-	fillPriceSource := strconv.FormatFloat(fillPrice, 'f', 8, 64)
-	fillPriceDecimal, fillPriceDisplay, fillPriceRat, err := parseExactBinanceDecimal(fillPriceSource, "simulated spot fill price", true)
+	fillFactor := new(big.Rat).SetInt64(10_000)
+	if side == "BUY" {
+		fillFactor.Add(fillFactor, slippageBps)
+	} else {
+		fillFactor.Sub(fillFactor, slippageBps)
+	}
+	if fillFactor.Sign() <= 0 {
+		return adapter.OrderResult{}, fmt.Errorf("invalid simulated slippage bps")
+	}
+	fillPriceRat := new(big.Rat).Mul(
+		referencePriceRat,
+		new(big.Rat).Quo(fillFactor, new(big.Rat).SetInt64(10_000)),
+	)
+	fillPriceSource := fillPriceRat.FloatString(8)
+	fillPriceDecimal, fillPriceDisplay, fillPriceRat, err := parseExactBinanceDecimal(fillPriceSource, "simulated fill price", true)
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
-	quoteDecimal, quote, err := exactDecimalMultiply(qtyRat, fillPriceRat, "simulated spot quote quantity")
+	quoteDecimal, quote, err := exactDecimalMultiply(qtyRat, fillPriceRat, "simulated quote quantity")
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
 	feeRateSource := strconv.FormatFloat(req.DefaultFeeRate, 'f', -1, 64)
-	_, _, feeRateRat, err := parseExactBinanceDecimal(feeRateSource, "simulated spot fee rate", false)
+	_, _, feeRateRat, err := parseExactBinanceDecimal(feeRateSource, "simulated fee rate", false)
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
 	quoteRat, ok := new(big.Rat).SetString(quoteDecimal)
 	if !ok {
-		return adapter.OrderResult{}, fmt.Errorf("invalid simulated spot quote quantity")
+		return adapter.OrderResult{}, fmt.Errorf("invalid simulated quote quantity")
 	}
-	feeDecimal, fee, err := exactDecimalMultiply(quoteRat, feeRateRat, "simulated spot fee")
+	feeDecimal, fee, err := exactDecimalMultiply(quoteRat, feeRateRat, "simulated fee")
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
@@ -192,7 +152,7 @@ func placeSimulatedSpotMarketOrder(req adapter.OrderRequest, orderType string) (
 		AvgPrice:                  fillPriceDisplay,
 		AvgPriceDecimal:           fillPriceDecimal,
 		Price:                     referencePrice,
-		PriceDecimal:              stringPointer(priceSource),
+		PriceDecimal:              stringPointer(priceDecimal),
 		CumulativeQuoteQtyDecimal: quoteDecimal,
 		Fills: []adapter.FillDelta{{
 			ExchangeTradeID:  tradeID,
@@ -217,12 +177,29 @@ func placeSimulatedLimitOrder(req adapter.OrderRequest, orderType string) (adapt
 	if err != nil {
 		return adapter.OrderResult{}, err
 	}
-	limitPrice := 0.0
-	if req.Price != nil {
-		limitPrice = *req.Price
+	qtySource := spotDecimalSource(req.QtyDecimal, "", math.Abs(req.Qty))
+	qtyDecimal, qty, qtyRat, err := parseExactBinanceDecimal(
+		qtySource,
+		"simulated quantity",
+		true,
+	)
+	if err != nil {
+		return adapter.OrderResult{}, err
 	}
-	if limitPrice <= 0 {
+	priceSource := stringPointerValue(req.PriceDecimal)
+	if priceSource == "" && req.Price != nil {
+		priceSource = strconv.FormatFloat(*req.Price, 'f', -1, 64)
+	}
+	if priceSource == "" {
 		return adapter.OrderResult{}, fmt.Errorf("simulated limit order requires positive limit price")
+	}
+	priceDecimal, limitPrice, priceRat, err := parseExactBinanceDecimal(
+		priceSource,
+		"simulated limit price",
+		true,
+	)
+	if err != nil {
+		return adapter.OrderResult{}, err
 	}
 
 	exchangeOrderID := fmt.Sprintf("sim-%d", time.Now().UnixNano())
@@ -239,7 +216,7 @@ func placeSimulatedLimitOrder(req adapter.OrderRequest, orderType string) (adapt
 		ClientOrderID:   strings.TrimSpace(req.ClientOrderID),
 		Symbol:          strings.ToUpper(strings.TrimSpace(req.Symbol)),
 		Side:            side,
-		Qty:             req.Qty,
+		Qty:             qty,
 		LimitPrice:      limitPrice,
 		FeeRate:         req.DefaultFeeRate,
 	}, lifecycle.BacktestBar{
@@ -252,29 +229,70 @@ func placeSimulatedLimitOrder(req adapter.OrderRequest, orderType string) (adapt
 	})
 
 	out := adapter.OrderResult{
-		ExchangeOrderID: exchangeOrderID,
-		ClientOrderID:   strings.TrimSpace(req.ClientOrderID),
-		Symbol:          match.State.Symbol,
-		Side:            side,
-		PositionSide:    req.PositionSide,
-		OrderType:       orderType,
-		TimeInForce:     timeInForce,
-		Status:          match.State.Status,
-		OrigQty:         match.State.OrigQty,
-		ExecutedQty:     match.State.ExecutedQty,
-		RemainingQty:    match.State.RemainingQty,
-		AvgPrice:        match.State.AvgPrice,
-		Price:           limitPrice,
+		ExchangeOrderID:           exchangeOrderID,
+		ClientOrderID:             strings.TrimSpace(req.ClientOrderID),
+		Symbol:                    match.State.Symbol,
+		Side:                      side,
+		PositionSide:              req.PositionSide,
+		OrderType:                 orderType,
+		TimeInForce:               timeInForce,
+		Status:                    match.State.Status,
+		OrigQty:                   match.State.OrigQty,
+		OrigQtyDecimal:            qtyDecimal,
+		ExecutedQty:               match.State.ExecutedQty,
+		ExecutedQtyDecimal:        "0",
+		RemainingQty:              match.State.RemainingQty,
+		RemainingQtyDecimal:       qtyDecimal,
+		AvgPrice:                  match.State.AvgPrice,
+		AvgPriceDecimal:           "0",
+		Price:                     limitPrice,
+		PriceDecimal:              stringPointer(priceDecimal),
+		CumulativeQuoteQtyDecimal: "0",
 	}
 	if match.Event != nil {
+		quoteRat := new(big.Rat).Mul(qtyRat, priceRat)
+		quoteDecimal, quote, err := exactDecimalFromRat(
+			quoteRat,
+			"simulated quote quantity",
+		)
+		if err != nil {
+			return adapter.OrderResult{}, err
+		}
+		feeRateSource := strconv.FormatFloat(req.DefaultFeeRate, 'f', -1, 64)
+		_, _, feeRateRat, err := parseExactBinanceDecimal(
+			feeRateSource,
+			"simulated fee rate",
+			false,
+		)
+		if err != nil {
+			return adapter.OrderResult{}, err
+		}
+		feeDecimal, fee, err := exactDecimalMultiply(
+			quoteRat,
+			feeRateRat,
+			"simulated fee",
+		)
+		if err != nil {
+			return adapter.OrderResult{}, err
+		}
+		out.ExecutedQtyDecimal = qtyDecimal
+		out.RemainingQtyDecimal = "0"
+		out.AvgPriceDecimal = priceDecimal
+		out.CumulativeQuoteQtyDecimal = quoteDecimal
 		out.Fills = []adapter.FillDelta{{
-			ExchangeTradeID: fmt.Sprintf("sim-trade-%d", time.Now().UnixNano()),
-			ExchangeOrderID: exchangeOrderID,
-			Symbol:          out.Symbol,
-			Qty:             match.Event.FillDelta.Qty,
-			FillPrice:       match.Event.FillDelta.FillPrice,
-			Fee:             match.Event.FillDelta.Fee,
-			TradeTime:       now,
+			ExchangeTradeID:  fmt.Sprintf("sim-trade-%d", time.Now().UnixNano()),
+			ExchangeOrderID:  exchangeOrderID,
+			Symbol:           out.Symbol,
+			Qty:              match.Event.FillDelta.Qty,
+			QtyDecimal:       qtyDecimal,
+			FillPrice:        match.Event.FillDelta.FillPrice,
+			FillPriceDecimal: priceDecimal,
+			Fee:              fee,
+			FeeDecimal:       feeDecimal,
+			QuoteQty:         quote,
+			QuoteQtyDecimal:  quoteDecimal,
+			FeeAsset:         "USDT",
+			TradeTime:        now,
 		}}
 	}
 	return out, nil

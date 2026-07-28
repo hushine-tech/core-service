@@ -128,6 +128,18 @@ service PortfolioService {
   // 按时间窗口列出 session 自定义指标 chunk。
   rpc ListStrategyIndicatorChunks(ListStrategyIndicatorChunksRequest) returns (ListStrategyIndicatorChunksResponse);
 
+  // 保存 typed V2 指标声明和未封块的 revision。
+  rpc SaveStrategyIndicatorsV2(SaveStrategyIndicatorsV2Request) returns (SaveStrategyIndicatorsV2Response);
+
+  // 使用 expected_revision 显式封块；已封块数据不可再更新。
+  rpc FinalizeStrategyIndicatorChunksV2(FinalizeStrategyIndicatorChunksV2Request) returns (FinalizeStrategyIndicatorChunksV2Response);
+
+  // 列出 typed V2 指标声明。
+  rpc ListStrategyIndicatorsV2(ListStrategyIndicatorsV2Request) returns (ListStrategyIndicatorsV2Response);
+
+  // 按实际 K 线时间窗口列出 typed V2 chunk。
+  rpc ListStrategyIndicatorChunksV2(ListStrategyIndicatorChunksV2Request) returns (ListStrategyIndicatorChunksV2Response);
+
   // ── 通知管理（Notification Management）────────────────────────────────────
 
   // 获取当前用户通知偏好、plan 权限、Telegram 绑定状态和 bot 用户名。
@@ -871,6 +883,7 @@ message StrategySessionEntry {
   string error_message = 22;
   string error_detail_json = 23;
   double leverage = 24;
+  bool indicator_finalization_pending = 25;
 }
 
 message SaveSessionRequest {
@@ -902,6 +915,7 @@ message UpdateSessionRequest {
   int32 bars_processed = 3;
   string error = 4;
   string runtime_id = 5;       // optional guard; when set, must match owning runtime
+  optional bool indicator_finalization_pending = 6;
 }
 
 message UpdateSessionResponse {}
@@ -1044,6 +1058,107 @@ message ListStrategyIndicatorChunksRequest {
 
 message ListStrategyIndicatorChunksResponse {
   repeated StrategyIndicatorChunk chunks = 1;
+}
+
+message NullableDoubleV2 {
+  optional double value = 1;
+}
+
+message StrategyIndicatorMarkerV2 {
+  uint64 sequence = 1;
+  uint32 offset = 2;
+  int64 time_ms = 3;
+  string text = 4;
+  optional double price = 5;
+  string color = 6;
+  string position = 7;
+  string shape = 8;
+}
+
+message StrategyIndicatorDefinitionV2 {
+  string session_id = 1;
+  int64 strategy_id = 2;
+  string stream_key = 3;
+  string indicator_key = 4;
+  string name = 5;
+  string type = 6;
+  string pane = 7;
+  string color = 8;
+  string unit = 9;
+  string description = 10;
+  string config_json = 11;
+  uint32 protocol_version = 12;
+}
+
+message StrategyIndicatorChunkV2 {
+  string session_id = 1;
+  string stream_key = 2;
+  string indicator_key = 3;
+  uint32 chunk_index = 4;
+  uint64 start_sequence = 5;
+  uint64 end_sequence = 6;
+  int64 start_time_ms = 7;
+  int64 end_time_ms = 8;
+  int64 interval_ms = 9;
+  uint32 count = 10;
+  repeated int64 times_ms = 11;
+  repeated NullableDoubleV2 scalar_values = 12;
+  repeated StrategyIndicatorMarkerV2 markers = 13;
+  uint64 revision = 14;
+  bool finalized = 15;
+  uint32 protocol_version = 16;
+}
+
+message StrategyIndicatorChunkFinalizationV2 {
+  string stream_key = 1;
+  string indicator_key = 2;
+  uint32 chunk_index = 3;
+  uint64 expected_revision = 4;
+}
+
+message SaveStrategyIndicatorsV2Request {
+  string session_id = 1;
+  repeated StrategyIndicatorDefinitionV2 definitions = 2;
+  repeated StrategyIndicatorChunkV2 chunks = 3;
+  int64 user_id = 100;
+}
+
+message SaveStrategyIndicatorsV2Response {
+  int32 definitions_saved = 1;
+  int32 chunks_saved = 2;
+}
+
+message FinalizeStrategyIndicatorChunksV2Request {
+  string session_id = 1;
+  repeated StrategyIndicatorChunkFinalizationV2 chunks = 2;
+  int64 user_id = 100;
+}
+
+message FinalizeStrategyIndicatorChunksV2Response {
+  int32 chunks_finalized = 1;
+}
+
+message ListStrategyIndicatorsV2Request {
+  string session_id = 1;
+  string stream_key = 2;
+  int64 user_id = 100;
+}
+
+message ListStrategyIndicatorsV2Response {
+  repeated StrategyIndicatorDefinitionV2 definitions = 1;
+}
+
+message ListStrategyIndicatorChunksV2Request {
+  string session_id = 1;
+  string stream_key = 2;
+  repeated string indicator_keys = 3;
+  int64 start_time_ms = 4;
+  int64 end_time_ms = 5;
+  int64 user_id = 100;
+}
+
+message ListStrategyIndicatorChunksV2Response {
+  repeated StrategyIndicatorChunkV2 chunks = 1;
 }
 
 message ListReconciliationRunsRequest {

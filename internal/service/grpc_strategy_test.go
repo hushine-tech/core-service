@@ -12,6 +12,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/repository"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 const validCode = `
@@ -72,6 +73,46 @@ func newSessionStubRepo() *sessionStubRepo {
 	return &sessionStubRepo{sessions: make(map[string]domain.StrategySession)}
 }
 
+func TestUpdateSessionPreservesOptionalIndicatorFinalizationPending(t *testing.T) {
+	repo := newSessionStubRepo()
+	repo.sessions["session-finalization-pending"] = domain.StrategySession{
+		SessionID:                    "session-finalization-pending",
+		Status:                       "running",
+		RuntimeID:                    "runtime-1",
+		IndicatorFinalizationPending: true,
+	}
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	if _, err := svc.UpdateSession(
+		context.Background(),
+		&portfoliov1.UpdateSessionRequest{
+			SessionId: "session-finalization-pending",
+			Status:    "running",
+			RuntimeId: "runtime-1",
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if !repo.sessions["session-finalization-pending"].IndicatorFinalizationPending {
+		t.Fatal("omitted optional field cleared finalization pending")
+	}
+
+	if _, err := svc.UpdateSession(
+		context.Background(),
+		&portfoliov1.UpdateSessionRequest{
+			SessionId:                    "session-finalization-pending",
+			Status:                       "running",
+			RuntimeId:                    "runtime-1",
+			IndicatorFinalizationPending: proto.Bool(false),
+		},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if repo.sessions["session-finalization-pending"].IndicatorFinalizationPending {
+		t.Fatal("explicit false did not clear finalization pending")
+	}
+}
+
 func (r *sessionStubRepo) SaveSession(_ context.Context, s domain.StrategySession) error {
 	for _, existing := range r.sessions {
 		if existing.PortfolioID == s.PortfolioID && (existing.Status == "running" || existing.Status == "stopping") {
@@ -98,6 +139,33 @@ func (r *sessionStubRepo) UpdateSession(_ context.Context, sessionID string, sta
 	s.BarsProcessed = barsProcessed
 	s.Error = errMsg
 	r.sessions[sessionID] = s
+	return nil
+}
+
+func (r *sessionStubRepo) UpdateSessionWithIndicatorFinalization(
+	ctx context.Context,
+	sessionID string,
+	status string,
+	barsProcessed int,
+	errMsg string,
+	runtimeID string,
+	indicatorFinalizationPending *bool,
+) error {
+	if err := r.UpdateSession(
+		ctx,
+		sessionID,
+		status,
+		barsProcessed,
+		errMsg,
+		runtimeID,
+	); err != nil {
+		return err
+	}
+	if indicatorFinalizationPending != nil {
+		session := r.sessions[sessionID]
+		session.IndicatorFinalizationPending = *indicatorFinalizationPending
+		r.sessions[sessionID] = session
+	}
 	return nil
 }
 
@@ -968,6 +1036,31 @@ func TestRunningSessionCannotTransitionBackToPending(t *testing.T) {
 	}
 }
 
+func TestUpdateSessionRejectsUnknownStatusWithoutMutation(t *testing.T) {
+	repo := newSessionStubRepo()
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
+		SessionId: "sess-unknown-status", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-owning",
+	})
+	if err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
+		SessionId:     "sess-unknown-status",
+		Status:        "finishd",
+		BarsProcessed: 12,
+		RuntimeId:     "rt-owning",
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("unknown status code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+	got := repo.sessions["sess-unknown-status"]
+	if got.Status != "running" || got.BarsProcessed != 0 {
+		t.Fatalf("unknown status mutated session: %+v", got)
+	}
+}
+
 func TestUpdateSessionRuntimeGuard(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
@@ -1300,6 +1393,19 @@ func TestListRunningSessionsRuntimeFilter(t *testing.T) {
 	}
 	if len(resp.GetSessions()) != 1 || resp.GetSessions()[0].GetSessionId() != "sess-r1" {
 		t.Fatalf("filtered running sessions = %+v, want only sess-r1", resp.GetSessions())
+	}
+}
+
+func TestListSessionsRejectsUnknownStatusFilter(t *testing.T) {
+	repo := newSessionStubRepo()
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	_, err := svc.ListSessions(context.Background(), &portfoliov1.ListSessionsRequest{
+		UserId: strategyTestUserID,
+		Status: "finishd",
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("unknown status filter code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
 	}
 }
 

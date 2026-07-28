@@ -46,6 +46,9 @@ const (
 	sessionTypeBacktest   = "backtest"
 	sessionTypeDebugging  = "debugging"
 	sessionTypeDemo       = "demo"
+
+	maxIndicatorChunkIndexV2    = uint32(1<<31 - 1)
+	maxIndicatorChunkRevisionV2 = uint64(1024)
 )
 
 type PortfolioGRPCService struct {
@@ -320,6 +323,18 @@ func isActiveSessionStatus(raw string) bool {
 func isTerminalSessionStatus(raw string) bool {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "completed", "finished", "stopped", "failed", "stop_failed", "recoverable", domain.SessionStatusPreflightFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+func isKnownSessionStatus(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "queued", "created", "pending",
+		"preflight", "running", "stopping", "recoverable",
+		"completed", "finished", "stopped", "failed",
+		domain.SessionStatusPreflightFailed, domain.SessionStatusStopFailed:
 		return true
 	default:
 		return false
@@ -2533,9 +2548,10 @@ func futuresOnlyBacktestVenueInfo(info domain.OnlinePortfolioInfo) domain.Online
 
 func spotOnlyBacktestVenueInfo(info domain.OnlinePortfolioInfo) domain.OnlinePortfolioInfo {
 	value := spotWalletBootstrapValue(info.Spot)
+	available, _, _ := spotUSDTBalance(info.Spot)
 	info.TotalValue = value
 	info.WalletBalance = value
-	info.AvailableBalance = info.Spot.Free
+	info.AvailableBalance = available
 	return info
 }
 
@@ -2557,17 +2573,51 @@ func futuresWalletBootstrapValue(f domain.FuturesWallet) float64 {
 }
 
 func spotWalletBootstrapValue(s domain.SpotWallet) float64 {
-	total := s.Free + s.Locked
+	total := 0.0
+	hasUSDT := false
 	for _, asset := range s.Assets {
+		assetCode, free := canonicalSpotAssetBalance(asset)
+		if assetCode == "" {
+			continue
+		}
+		if assetCode == "USDT" {
+			hasUSDT = true
+			total += free + asset.Locked
+			continue
+		}
 		price := asset.AvgEntryPrice
 		if asset.Price != nil {
 			price = *asset.Price
 		}
 		if price > 0 {
-			total += (asset.Qty + asset.Locked) * price
+			total += (free + asset.Locked) * price
 		}
 	}
+	if !hasUSDT {
+		total += s.Free + s.Locked
+	}
 	return total
+}
+
+func canonicalSpotAssetBalance(asset domain.SpotAsset) (string, float64) {
+	assetCode := strings.ToUpper(strings.TrimSpace(asset.Asset))
+	if assetCode != "" {
+		return assetCode, asset.Free
+	}
+	return strings.ToUpper(strings.TrimSpace(asset.Symbol)), asset.Qty
+}
+
+func spotUSDTBalance(wallet domain.SpotWallet) (float64, float64, bool) {
+	for _, asset := range wallet.Assets {
+		assetCode, free := canonicalSpotAssetBalance(asset)
+		if assetCode == "USDT" {
+			return free, asset.Locked, true
+		}
+	}
+	if wallet.Free != 0 || wallet.Locked != 0 {
+		return wallet.Free, wallet.Locked, true
+	}
+	return 0, 0, false
 }
 
 func defaultBacktestVenueOnlineInfo(portfolio domain.Portfolio, venue domain.Venue) domain.OnlinePortfolioInfo {
@@ -2644,12 +2694,13 @@ func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlinePortfolioInfo, port
 			info.TotalValue = info.Futures.MarginBalance
 		}
 	case domain.MarketSpot:
-		walletBalance := info.Spot.Free + info.Spot.Locked
+		available, locked, _ := spotUSDTBalance(info.Spot)
+		walletBalance := available + locked
 		if info.WalletBalance == 0 && walletBalance != 0 {
 			info.WalletBalance = walletBalance
 		}
-		if info.AvailableBalance == 0 && info.Spot.Free != 0 {
-			info.AvailableBalance = info.Spot.Free
+		if info.AvailableBalance == 0 && available != 0 {
+			info.AvailableBalance = available
 		}
 		if info.TotalValue == 0 && walletBalance != 0 {
 			info.TotalValue = walletBalance
@@ -2819,29 +2870,53 @@ func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo
 		info.UpdatedAt = time.Now().UTC()
 	}
 	spot := info.Spot
-	walletBalance := spot.Free + spot.Locked
-	totalValue := walletBalance
-	balances := []adapter.BalanceEntry{
-		{
-			Asset:            "USDT",
-			WalletBalance:    walletBalance,
-			AvailableBalance: spot.Free,
-			Locked:           spot.Locked,
-			ValueUSDT:        walletBalance,
-		},
-	}
+	walletBalance := 0.0
+	availableBalance := 0.0
+	totalValue := 0.0
+	hasUSDT := false
+	balances := make([]adapter.BalanceEntry, 0, len(spot.Assets)+1)
 	for _, asset := range spot.Assets {
-		valueUSDT := 0.0
-		if asset.Price != nil {
-			valueUSDT = (asset.Qty + asset.Locked) * *asset.Price
-			totalValue += valueUSDT
+		assetCode, free := canonicalSpotAssetBalance(asset)
+		if assetCode == "" {
+			continue
 		}
+		assetWalletBalance := free + asset.Locked
+		valueUSDT := 0.0
+		if assetCode == "USDT" {
+			hasUSDT = true
+			walletBalance = assetWalletBalance
+			availableBalance = free
+			valueUSDT = assetWalletBalance
+		} else {
+			price := asset.AvgEntryPrice
+			if asset.Price != nil {
+				price = *asset.Price
+			}
+			if price > 0 {
+				valueUSDT = assetWalletBalance * price
+			}
+		}
+		totalValue += valueUSDT
 		balances = append(balances, adapter.BalanceEntry{
-			Asset:            asset.Symbol,
-			WalletBalance:    asset.Qty + asset.Locked,
-			AvailableBalance: asset.Qty,
+			Asset:            assetCode,
+			WalletBalance:    assetWalletBalance,
+			AvailableBalance: free,
 			Locked:           asset.Locked,
 			ValueUSDT:        valueUSDT,
+			AvailableDecimal: strings.TrimSpace(asset.FreeDecimal),
+			LockedDecimal:    strings.TrimSpace(asset.LockedDecimal),
+		})
+	}
+	if !hasUSDT {
+		walletBalance = spot.Free + spot.Locked
+		availableBalance = spot.Free
+		totalValue += walletBalance
+		balances = append(balances, adapter.BalanceEntry{
+			Asset:            "USDT",
+			WalletBalance:    walletBalance,
+			AvailableBalance: availableBalance,
+			Locked:           spot.Locked,
+			ValueUSDT:        walletBalance,
 		})
 	}
 	venueInfo := domain.OnlinePortfolioInfo{
@@ -2850,7 +2925,7 @@ func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo
 		Spot:             spot,
 		TotalValue:       totalValue,
 		WalletBalance:    walletBalance,
-		AvailableBalance: spot.Free,
+		AvailableBalance: availableBalance,
 		UpdatedAt:        info.UpdatedAt,
 	}
 	return adapter.PortfolioSnapshot{
@@ -2862,7 +2937,7 @@ func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo
 		Market:           venue.Market,
 		TotalValue:       totalValue,
 		WalletBalance:    walletBalance,
-		AvailableBalance: spot.Free,
+		AvailableBalance: availableBalance,
 		Balances:         balances,
 		OnlineInfo:       &venueInfo,
 		UpdatedAt:        info.UpdatedAt,
@@ -3762,6 +3837,9 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 	if req.GetSessionId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "session_id is required")
 	}
+	if !isKnownSessionStatus(req.GetStatus()) {
+		return nil, status.Error(codes.InvalidArgument, "status is invalid")
+	}
 	if strings.EqualFold(strings.TrimSpace(req.GetStatus()), "pending") {
 		return nil, status.Error(codes.InvalidArgument, "pending is only valid as an initial session status")
 	}
@@ -3777,7 +3855,15 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 		!isPendingSessionTransition(existing.Status, req.GetStatus()) {
 		return nil, status.Errorf(codes.FailedPrecondition, "session %s is not active: %s", req.GetSessionId(), existing.Status)
 	}
-	if err := s.repo.UpdateSession(ctx, req.GetSessionId(), req.GetStatus(), int(req.GetBarsProcessed()), req.GetError(), req.GetRuntimeId()); err != nil {
+	if err := s.repo.UpdateSessionWithIndicatorFinalization(
+		ctx,
+		req.GetSessionId(),
+		req.GetStatus(),
+		int(req.GetBarsProcessed()),
+		req.GetError(),
+		req.GetRuntimeId(),
+		req.IndicatorFinalizationPending,
+	); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "session not found")
 		}
@@ -3806,6 +3892,10 @@ func (s *PortfolioGRPCService) GetSession(ctx context.Context, req *portfoliov1.
 func (s *PortfolioGRPCService) ListSessions(ctx context.Context, req *portfoliov1.ListSessionsRequest) (*portfoliov1.ListSessionsResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err
+	}
+	if statusFilter := strings.TrimSpace(req.GetStatus()); statusFilter != "" &&
+		!isKnownSessionStatus(statusFilter) {
+		return nil, status.Error(codes.InvalidArgument, "status is invalid")
 	}
 	list, meta, err := s.repo.ListSessionsPage(ctx, repository.SessionListFilter{
 		PortfolioID:       req.GetPortfolioId(),
@@ -4071,6 +4161,231 @@ func (s *PortfolioGRPCService) ListStrategyIndicatorChunks(ctx context.Context, 
 	return &portfoliov1.ListStrategyIndicatorChunksResponse{Chunks: out}, nil
 }
 
+func (s *PortfolioGRPCService) SaveStrategyIndicatorsV2(
+	ctx context.Context,
+	req *portfoliov1.SaveStrategyIndicatorsV2Request,
+) (*portfoliov1.SaveStrategyIndicatorsV2Response, error) {
+	session, sessionID, err := s.requireStrategyIndicatorSession(
+		ctx,
+		req.GetSessionId(),
+		req.GetUserId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	definitions, definitionTypes, err := strategyIndicatorDefinitionsV2FromProto(
+		sessionID,
+		session.StrategyID,
+		req.GetDefinitions(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	needsExistingDefinitions := false
+	for _, chunk := range req.GetChunks() {
+		if chunk == nil {
+			continue
+		}
+		key := strings.TrimSpace(chunk.GetStreamKey()) + "\x00" +
+			strings.TrimSpace(chunk.GetIndicatorKey())
+		if _, supplied := definitionTypes[key]; !supplied {
+			needsExistingDefinitions = true
+			break
+		}
+	}
+	if needsExistingDefinitions {
+		existingDefinitions, listErr :=
+			s.repo.ListStrategyIndicatorDefinitionsV2(ctx, sessionID, "")
+		if listErr != nil {
+			return nil, mapRepoErr(listErr)
+		}
+		for _, definition := range existingDefinitions {
+			key := strings.TrimSpace(definition.StreamKey) + "\x00" +
+				strings.TrimSpace(definition.IndicatorKey)
+			if _, supplied := definitionTypes[key]; !supplied {
+				definitionTypes[key] = strings.TrimSpace(
+					strings.ToLower(definition.Type),
+				)
+			}
+		}
+	}
+	chunks, err := strategyIndicatorChunksV2FromProto(
+		sessionID,
+		req.GetChunks(),
+		definitionTypes,
+	)
+	if err != nil {
+		return nil, err
+	}
+	definitionsSaved, chunksSaved, err := s.repo.SaveStrategyIndicatorsV2(
+		ctx,
+		sessionID,
+		definitions,
+		chunks,
+	)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	return &portfoliov1.SaveStrategyIndicatorsV2Response{
+		DefinitionsSaved: int32(definitionsSaved),
+		ChunksSaved:      int32(chunksSaved),
+	}, nil
+}
+
+func (s *PortfolioGRPCService) FinalizeStrategyIndicatorChunksV2(
+	ctx context.Context,
+	req *portfoliov1.FinalizeStrategyIndicatorChunksV2Request,
+) (*portfoliov1.FinalizeStrategyIndicatorChunksV2Response, error) {
+	_, sessionID, err := s.requireStrategyIndicatorSession(
+		ctx,
+		req.GetSessionId(),
+		req.GetUserId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	chunks := make(
+		[]domain.StrategyIndicatorChunkFinalizationV2,
+		0,
+		len(req.GetChunks()),
+	)
+	seen := make(map[string]struct{}, len(req.GetChunks()))
+	for index, chunk := range req.GetChunks() {
+		if chunk == nil {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"finalization[%d] is required",
+				index,
+			)
+		}
+		streamKey := strings.TrimSpace(chunk.GetStreamKey())
+		indicatorKey := strings.TrimSpace(chunk.GetIndicatorKey())
+		if streamKey == "" || indicatorKey == "" {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"finalization[%d] stream_key and indicator_key are required",
+				index,
+			)
+		}
+		if chunk.GetExpectedRevision() == 0 ||
+			chunk.GetExpectedRevision() > maxIndicatorChunkRevisionV2 {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"finalization[%d] expected_revision must be between 1 and 1024",
+				index,
+			)
+		}
+		key := fmt.Sprintf(
+			"%s\x00%s\x00%d",
+			streamKey,
+			indicatorKey,
+			chunk.GetChunkIndex(),
+		)
+		if _, duplicate := seen[key]; duplicate {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"finalization[%d] is duplicated",
+				index,
+			)
+		}
+		seen[key] = struct{}{}
+		chunks = append(chunks, domain.StrategyIndicatorChunkFinalizationV2{
+			StreamKey:        streamKey,
+			IndicatorKey:     indicatorKey,
+			ChunkIndex:       chunk.GetChunkIndex(),
+			ExpectedRevision: chunk.GetExpectedRevision(),
+		})
+	}
+	finalized, err := s.repo.FinalizeStrategyIndicatorChunksV2(
+		ctx,
+		sessionID,
+		chunks,
+	)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	return &portfoliov1.FinalizeStrategyIndicatorChunksV2Response{
+		ChunksFinalized: int32(finalized),
+	}, nil
+}
+
+func (s *PortfolioGRPCService) ListStrategyIndicatorsV2(
+	ctx context.Context,
+	req *portfoliov1.ListStrategyIndicatorsV2Request,
+) (*portfoliov1.ListStrategyIndicatorsV2Response, error) {
+	_, sessionID, err := s.requireStrategyIndicatorSession(
+		ctx,
+		req.GetSessionId(),
+		req.GetUserId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	definitions, err := s.repo.ListStrategyIndicatorDefinitionsV2(
+		ctx,
+		sessionID,
+		strings.TrimSpace(req.GetStreamKey()),
+	)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	out := make([]*portfoliov1.StrategyIndicatorDefinitionV2, 0, len(definitions))
+	for _, definition := range definitions {
+		out = append(out, strategyIndicatorDefinitionV2ToProto(definition))
+	}
+	return &portfoliov1.ListStrategyIndicatorsV2Response{
+		Definitions: out,
+	}, nil
+}
+
+func (s *PortfolioGRPCService) ListStrategyIndicatorChunksV2(
+	ctx context.Context,
+	req *portfoliov1.ListStrategyIndicatorChunksV2Request,
+) (*portfoliov1.ListStrategyIndicatorChunksV2Response, error) {
+	_, sessionID, err := s.requireStrategyIndicatorSession(
+		ctx,
+		req.GetSessionId(),
+		req.GetUserId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	streamKey := strings.TrimSpace(req.GetStreamKey())
+	if streamKey == "" {
+		return nil, status.Error(codes.InvalidArgument, "stream_key is required")
+	}
+	if req.GetStartTimeMs() <= 0 || req.GetEndTimeMs() <= 0 {
+		return nil, status.Error(
+			codes.InvalidArgument,
+			"start_time_ms and end_time_ms are required",
+		)
+	}
+	if req.GetEndTimeMs() < req.GetStartTimeMs() {
+		return nil, status.Error(
+			codes.InvalidArgument,
+			"end_time_ms must be greater than or equal to start_time_ms",
+		)
+	}
+	chunks, err := s.repo.ListStrategyIndicatorChunksV2(
+		ctx,
+		repository.StrategyIndicatorChunkFilter{
+			SessionID:     sessionID,
+			StreamKey:     streamKey,
+			IndicatorKeys: trimNonEmptyStrings(req.GetIndicatorKeys()),
+			StartTimeMS:   req.GetStartTimeMs(),
+			EndTimeMS:     req.GetEndTimeMs(),
+		},
+	)
+	if err != nil {
+		return nil, mapRepoErr(err)
+	}
+	out := make([]*portfoliov1.StrategyIndicatorChunkV2, 0, len(chunks))
+	for _, chunk := range chunks {
+		out = append(out, strategyIndicatorChunkV2ToProto(chunk))
+	}
+	return &portfoliov1.ListStrategyIndicatorChunksV2Response{Chunks: out}, nil
+}
+
 func (s *PortfolioGRPCService) requireStrategyIndicatorSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, string, error) {
 	if err := requireUserID(userID); err != nil {
 		return domain.StrategySession{}, "", err
@@ -4084,6 +4399,459 @@ func (s *PortfolioGRPCService) requireStrategyIndicatorSession(ctx context.Conte
 		return domain.StrategySession{}, "", mapRepoErr(err)
 	}
 	return session, sessionID, nil
+}
+
+func strategyIndicatorDefinitionsV2FromProto(
+	sessionID string,
+	strategyID int64,
+	in []*portfoliov1.StrategyIndicatorDefinitionV2,
+) (
+	[]domain.StrategyIndicatorDefinitionV2,
+	map[string]string,
+	error,
+) {
+	out := make([]domain.StrategyIndicatorDefinitionV2, 0, len(in))
+	types := make(map[string]string, len(in))
+	for index, definition := range in {
+		if definition == nil {
+			return nil, nil, status.Errorf(
+				codes.InvalidArgument,
+				"definition[%d] is required",
+				index,
+			)
+		}
+		streamKey := strings.TrimSpace(definition.GetStreamKey())
+		indicatorKey := strings.TrimSpace(definition.GetIndicatorKey())
+		indicatorType := strings.TrimSpace(
+			strings.ToLower(definition.GetType()),
+		)
+		pane := strings.TrimSpace(definition.GetPane())
+		if streamKey == "" || indicatorKey == "" ||
+			indicatorType == "" || pane == "" {
+			return nil, nil, status.Errorf(
+				codes.InvalidArgument,
+				"definition[%d] stream_key, indicator_key, type, and pane are required",
+				index,
+			)
+		}
+		if definition.GetProtocolVersion() != 2 {
+			return nil, nil, status.Errorf(
+				codes.InvalidArgument,
+				"definition[%d] protocol_version must be 2",
+				index,
+			)
+		}
+		switch indicatorType {
+		case "line", "histogram", "marker":
+		default:
+			return nil, nil, status.Errorf(
+				codes.InvalidArgument,
+				"definition[%d] type is invalid",
+				index,
+			)
+		}
+		typeKey := streamKey + "\x00" + indicatorKey
+		if _, duplicate := types[typeKey]; duplicate {
+			return nil, nil, status.Errorf(
+				codes.InvalidArgument,
+				"definition[%d] stream/key is duplicated",
+				index,
+			)
+		}
+		configJSON := strings.TrimSpace(definition.GetConfigJson())
+		if configJSON == "" {
+			configJSON = "{}"
+		}
+		var config map[string]json.RawMessage
+		if json.Unmarshal([]byte(configJSON), &config) != nil ||
+			config == nil {
+			return nil, nil, status.Errorf(
+				codes.InvalidArgument,
+				"definition[%d] config_json must be a JSON object",
+				index,
+			)
+		}
+		types[typeKey] = indicatorType
+		out = append(out, domain.StrategyIndicatorDefinitionV2{
+			SessionID:       sessionID,
+			StrategyID:      strategyID,
+			StreamKey:       streamKey,
+			IndicatorKey:    indicatorKey,
+			Name:            strings.TrimSpace(definition.GetName()),
+			Type:            indicatorType,
+			Pane:            pane,
+			Color:           strings.TrimSpace(definition.GetColor()),
+			Unit:            strings.TrimSpace(definition.GetUnit()),
+			Description:     strings.TrimSpace(definition.GetDescription()),
+			ConfigJSON:      configJSON,
+			ProtocolVersion: 2,
+		})
+	}
+	return out, types, nil
+}
+
+func strategyIndicatorChunksV2FromProto(
+	sessionID string,
+	in []*portfoliov1.StrategyIndicatorChunkV2,
+	definitionTypes map[string]string,
+) ([]domain.StrategyIndicatorChunkV2, error) {
+	out := make([]domain.StrategyIndicatorChunkV2, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for index, chunk := range in {
+		if chunk == nil {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] is required",
+				index,
+			)
+		}
+		streamKey := strings.TrimSpace(chunk.GetStreamKey())
+		indicatorKey := strings.TrimSpace(chunk.GetIndicatorKey())
+		if streamKey == "" || indicatorKey == "" {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] stream_key and indicator_key are required",
+				index,
+			)
+		}
+		if chunk.GetProtocolVersion() != 2 {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] protocol_version must be 2",
+				index,
+			)
+		}
+		if chunk.GetFinalized() {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] must be saved open and finalized explicitly",
+				index,
+			)
+		}
+		if chunk.GetChunkIndex() > maxIndicatorChunkIndexV2 {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] chunk_index exceeds database integer range",
+				index,
+			)
+		}
+		count := chunk.GetCount()
+		if count == 0 || count > 1024 {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] count must be between 1 and 1024",
+				index,
+			)
+		}
+		wantStartSequence := uint64(chunk.GetChunkIndex()) * 1024
+		if chunk.GetStartSequence() != wantStartSequence {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] start_sequence must equal chunk_index * 1024",
+				index,
+			)
+		}
+		if chunk.GetEndSequence() !=
+			chunk.GetStartSequence()+uint64(count)-1 {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] end_sequence does not match count",
+				index,
+			)
+		}
+		if chunk.GetRevision() != uint64(count) {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] revision must equal count",
+				index,
+			)
+		}
+		times := chunk.GetTimesMs()
+		if len(times) != int(count) {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] times_ms cardinality must equal count",
+				index,
+			)
+		}
+		if chunk.GetIntervalMs() <= 0 {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] interval_ms must be positive",
+				index,
+			)
+		}
+		for timeIndex, timeMS := range times {
+			if timeMS <= 0 {
+				return nil, status.Errorf(
+					codes.InvalidArgument,
+					"chunk[%d] times_ms[%d] must be positive",
+					index,
+					timeIndex,
+				)
+			}
+			if timeIndex > 0 && timeMS <= times[timeIndex-1] {
+				return nil, status.Errorf(
+					codes.InvalidArgument,
+					"chunk[%d] times_ms must strictly increase",
+					index,
+				)
+			}
+		}
+		if chunk.GetStartTimeMs() != times[0] ||
+			chunk.GetEndTimeMs() != times[len(times)-1] {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] start/end time must match times_ms",
+				index,
+			)
+		}
+		scalars := chunk.GetScalarValues()
+		if len(scalars) != 0 && len(scalars) != int(count) {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] scalar_values cardinality must be zero or count",
+				index,
+			)
+		}
+		indicatorType := definitionTypes[streamKey+"\x00"+indicatorKey]
+		if indicatorType == "" {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] has no matching indicator definition",
+				index,
+			)
+		}
+		if indicatorType == "marker" && len(scalars) != 0 {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] marker indicator cannot contain scalar_values",
+				index,
+			)
+		}
+		if (indicatorType == "line" || indicatorType == "histogram") &&
+			len(scalars) != int(count) {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] scalar indicator must contain count scalar_values",
+				index,
+			)
+		}
+		if (indicatorType == "line" || indicatorType == "histogram") &&
+			len(chunk.GetMarkers()) != 0 {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] scalar indicator cannot contain markers",
+				index,
+			)
+		}
+		domainScalars := make([]*float64, len(scalars))
+		for scalarIndex, scalar := range scalars {
+			if scalar != nil && scalar.Value != nil {
+				value := scalar.GetValue()
+				if math.IsNaN(value) || math.IsInf(value, 0) {
+					return nil, status.Errorf(
+						codes.InvalidArgument,
+						"chunk[%d] scalar_values[%d] must be finite",
+						index,
+						scalarIndex,
+					)
+				}
+				domainScalars[scalarIndex] = &value
+			}
+		}
+		domainMarkers := make(
+			[]domain.StrategyIndicatorMarkerV2,
+			0,
+			len(chunk.GetMarkers()),
+		)
+		for markerIndex, marker := range chunk.GetMarkers() {
+			if marker == nil {
+				return nil, status.Errorf(
+					codes.InvalidArgument,
+					"chunk[%d] marker[%d] is required",
+					index,
+					markerIndex,
+				)
+			}
+			if marker.GetSequence() < chunk.GetStartSequence() ||
+				marker.GetSequence() > chunk.GetEndSequence() {
+				return nil, status.Errorf(
+					codes.InvalidArgument,
+					"chunk[%d] marker[%d] sequence is outside chunk",
+					index,
+					markerIndex,
+				)
+			}
+			wantOffset := uint32(
+				marker.GetSequence() - chunk.GetStartSequence(),
+			)
+			if marker.GetOffset() != wantOffset ||
+				marker.GetTimeMs() != times[wantOffset] {
+				return nil, status.Errorf(
+					codes.InvalidArgument,
+					"chunk[%d] marker[%d] offset/time mismatch",
+					index,
+					markerIndex,
+				)
+			}
+			var price *float64
+			if marker.Price != nil {
+				value := marker.GetPrice()
+				if math.IsNaN(value) || math.IsInf(value, 0) {
+					return nil, status.Errorf(
+						codes.InvalidArgument,
+						"chunk[%d] marker[%d] price must be finite",
+						index,
+						markerIndex,
+					)
+				}
+				price = &value
+			}
+			position := strings.TrimSpace(marker.GetPosition())
+			switch position {
+			case "", "aboveBar", "belowBar", "inBar":
+			default:
+				return nil, status.Errorf(
+					codes.InvalidArgument,
+					"chunk[%d] marker[%d] position is invalid",
+					index,
+					markerIndex,
+				)
+			}
+			shape := strings.TrimSpace(marker.GetShape())
+			switch shape {
+			case "", "circle", "square", "arrowUp", "arrowDown":
+			default:
+				return nil, status.Errorf(
+					codes.InvalidArgument,
+					"chunk[%d] marker[%d] shape is invalid",
+					index,
+					markerIndex,
+				)
+			}
+			domainMarkers = append(
+				domainMarkers,
+				domain.StrategyIndicatorMarkerV2{
+					Sequence: marker.GetSequence(),
+					Offset:   marker.GetOffset(),
+					TimeMS:   marker.GetTimeMs(),
+					Text:     marker.GetText(),
+					Price:    price,
+					Color:    marker.GetColor(),
+					Position: position,
+					Shape:    shape,
+				},
+			)
+		}
+		key := fmt.Sprintf(
+			"%s\x00%s\x00%d",
+			streamKey,
+			indicatorKey,
+			chunk.GetChunkIndex(),
+		)
+		if _, duplicate := seen[key]; duplicate {
+			return nil, status.Errorf(
+				codes.InvalidArgument,
+				"chunk[%d] stream/key/index is duplicated",
+				index,
+			)
+		}
+		seen[key] = struct{}{}
+		out = append(out, domain.StrategyIndicatorChunkV2{
+			SessionID:       sessionID,
+			StreamKey:       streamKey,
+			IndicatorKey:    indicatorKey,
+			ChunkIndex:      chunk.GetChunkIndex(),
+			StartSequence:   chunk.GetStartSequence(),
+			EndSequence:     chunk.GetEndSequence(),
+			StartTimeMS:     chunk.GetStartTimeMs(),
+			EndTimeMS:       chunk.GetEndTimeMs(),
+			IntervalMS:      chunk.GetIntervalMs(),
+			Count:           count,
+			TimesMS:         append([]int64(nil), times...),
+			ScalarValues:    domainScalars,
+			Markers:         domainMarkers,
+			Revision:        chunk.GetRevision(),
+			Finalized:       false,
+			ProtocolVersion: 2,
+		})
+	}
+	return out, nil
+}
+
+func strategyIndicatorDefinitionV2ToProto(
+	definition domain.StrategyIndicatorDefinitionV2,
+) *portfoliov1.StrategyIndicatorDefinitionV2 {
+	return &portfoliov1.StrategyIndicatorDefinitionV2{
+		SessionId:       definition.SessionID,
+		StrategyId:      definition.StrategyID,
+		StreamKey:       definition.StreamKey,
+		IndicatorKey:    definition.IndicatorKey,
+		Name:            definition.Name,
+		Type:            definition.Type,
+		Pane:            definition.Pane,
+		Color:           definition.Color,
+		Unit:            definition.Unit,
+		Description:     definition.Description,
+		ConfigJson:      definition.ConfigJSON,
+		ProtocolVersion: definition.ProtocolVersion,
+	}
+}
+
+func strategyIndicatorChunkV2ToProto(
+	chunk domain.StrategyIndicatorChunkV2,
+) *portfoliov1.StrategyIndicatorChunkV2 {
+	scalars := make(
+		[]*portfoliov1.NullableDoubleV2,
+		len(chunk.ScalarValues),
+	)
+	for index, value := range chunk.ScalarValues {
+		scalars[index] = &portfoliov1.NullableDoubleV2{}
+		if value != nil {
+			cloned := *value
+			scalars[index].Value = &cloned
+		}
+	}
+	markers := make(
+		[]*portfoliov1.StrategyIndicatorMarkerV2,
+		0,
+		len(chunk.Markers),
+	)
+	for _, marker := range chunk.Markers {
+		out := &portfoliov1.StrategyIndicatorMarkerV2{
+			Sequence: marker.Sequence,
+			Offset:   marker.Offset,
+			TimeMs:   marker.TimeMS,
+			Text:     marker.Text,
+			Color:    marker.Color,
+			Position: marker.Position,
+			Shape:    marker.Shape,
+		}
+		if marker.Price != nil {
+			price := *marker.Price
+			out.Price = &price
+		}
+		markers = append(markers, out)
+	}
+	return &portfoliov1.StrategyIndicatorChunkV2{
+		SessionId:       chunk.SessionID,
+		StreamKey:       chunk.StreamKey,
+		IndicatorKey:    chunk.IndicatorKey,
+		ChunkIndex:      chunk.ChunkIndex,
+		StartSequence:   chunk.StartSequence,
+		EndSequence:     chunk.EndSequence,
+		StartTimeMs:     chunk.StartTimeMS,
+		EndTimeMs:       chunk.EndTimeMS,
+		IntervalMs:      chunk.IntervalMS,
+		Count:           chunk.Count,
+		TimesMs:         append([]int64(nil), chunk.TimesMS...),
+		ScalarValues:    scalars,
+		Markers:         markers,
+		Revision:        chunk.Revision,
+		Finalized:       chunk.Finalized,
+		ProtocolVersion: chunk.ProtocolVersion,
+	}
 }
 
 func strategyIndicatorDefinitionsFromProto(sessionID string, strategyID int64, in []*portfoliov1.StrategyIndicatorDefinition) ([]domain.StrategyIndicatorDefinition, error) {
@@ -4237,26 +5005,27 @@ func toProtoFieldDiff(diff domain.FieldDiff) *portfoliov1.FieldDiffEntry {
 
 func toProtoSession(s domain.StrategySession) *portfoliov1.StrategySessionEntry {
 	e := &portfoliov1.StrategySessionEntry{
-		SessionId:       s.SessionID,
-		PortfolioId:     s.PortfolioID,
-		StrategyId:      s.StrategyID,
-		Environment:     int32(s.Environment),
-		Status:          s.Status,
-		Interval:        s.Interval,
-		BarsProcessed:   int32(s.BarsProcessed),
-		Error:           s.Error,
-		CreatedAt:       timestamppb.New(s.CreatedAt),
-		UserId:          s.UserID,
-		RuntimeId:       s.RuntimeID,
-		RuntimeSource:   s.RuntimeSource,
-		RuntimeName:     s.RuntimeName,
-		SessionType:     normalizeServiceSessionType(s.Environment, s.SessionType),
-		RuntimeVersion:  normalizeServiceRuntimeVersion(s.RuntimeVersion),
-		SessionName:     s.SessionName,
-		ErrorCode:       s.ErrorCode,
-		ErrorMessage:    s.ErrorMessage,
-		ErrorDetailJson: s.ErrorDetailJSON,
-		Leverage:        normalizeSessionLeverage(s.Leverage),
+		SessionId:                    s.SessionID,
+		PortfolioId:                  s.PortfolioID,
+		StrategyId:                   s.StrategyID,
+		Environment:                  int32(s.Environment),
+		Status:                       s.Status,
+		Interval:                     s.Interval,
+		BarsProcessed:                int32(s.BarsProcessed),
+		Error:                        s.Error,
+		CreatedAt:                    timestamppb.New(s.CreatedAt),
+		UserId:                       s.UserID,
+		RuntimeId:                    s.RuntimeID,
+		RuntimeSource:                s.RuntimeSource,
+		RuntimeName:                  s.RuntimeName,
+		SessionType:                  normalizeServiceSessionType(s.Environment, s.SessionType),
+		RuntimeVersion:               normalizeServiceRuntimeVersion(s.RuntimeVersion),
+		SessionName:                  s.SessionName,
+		ErrorCode:                    s.ErrorCode,
+		ErrorMessage:                 s.ErrorMessage,
+		ErrorDetailJson:              s.ErrorDetailJSON,
+		Leverage:                     normalizeSessionLeverage(s.Leverage),
+		IndicatorFinalizationPending: s.IndicatorFinalizationPending,
 	}
 	if !s.StartedAt.IsZero() {
 		e.StartedAt = timestamppb.New(s.StartedAt)

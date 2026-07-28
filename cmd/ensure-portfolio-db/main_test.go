@@ -60,3 +60,35 @@ func TestApplyMigrationAtomicallyCommitsPortfolioBodyAndLedger(t *testing.T) {
 		t.Fatalf("tx=%#v", tx)
 	}
 }
+
+func TestPortfolioDatabaseName(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		want string
+		ok   bool
+	}{
+		{name: "", want: "", ok: false},
+		{name: "portfolio", want: "portfolio", ok: true},
+		{name: "hushine_indicator_acceptance_run_7", want: "hushine_indicator_acceptance_run_7", ok: true},
+		{name: "portfolio; DROP DATABASE postgres", ok: false},
+		{name: "with-dash", ok: false},
+	} {
+		got, err := validatePortfolioDatabaseName(test.name)
+		if test.ok && (err != nil || got != test.want) {
+			t.Errorf("validate(%q)=(%q,%v), want %q", test.name, got, err, test.want)
+		}
+		if !test.ok && err == nil {
+			t.Errorf("validate(%q) succeeded", test.name)
+		}
+	}
+}
+
+func TestEnsurePortfolioDBSuccessMessageNamesActualTarget(t *testing.T) {
+	got := ensurePortfolioDBSuccessMessage(
+		"hushine_indicator_acceptance_run_7",
+	)
+	want := "ensure-portfolio-db: OK (database hushine_indicator_acceptance_run_7 + migrations)"
+	if got != want {
+		t.Fatalf("success message = %q, want %q", got, want)
+	}
+}

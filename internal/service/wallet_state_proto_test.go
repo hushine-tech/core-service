@@ -1,10 +1,12 @@
 package service
 
 import (
+	"math"
 	"testing"
 
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 )
 
 func TestToProtoPortfolioWalletState_liveDisplayMetrics(t *testing.T) {
@@ -150,5 +152,94 @@ func TestFromProtoSpotWalletReadsLegacyAssetCode(t *testing.T) {
 	}
 	if wallet.Assets[0].Asset != "BTC" || wallet.Assets[0].Free != 0.01 || wallet.Assets[1].Asset != "USDT" || wallet.Assets[1].Free != 250 {
 		t.Fatalf("canonical legacy wallet = %+v", wallet)
+	}
+}
+
+func TestSpotPortfolioSnapshotUsesCanonicalAssetsWithoutDuplicateUSDT(
+	t *testing.T,
+) {
+	price := 50_000.0
+	info := domain.OnlinePortfolioInfo{
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
+			{
+				Asset:         "USDT",
+				Free:          100,
+				Locked:        5,
+				FreeDecimal:   "100.00000000",
+				LockedDecimal: "5.00000000",
+			},
+			{
+				Asset:         "BTC",
+				Free:          0.2,
+				Locked:        0.1,
+				FreeDecimal:   "0.20000000",
+				LockedDecimal: "0.10000000",
+				Price:         &price,
+			},
+		}},
+	}
+	snapshot := spotPortfolioSnapshotFromOnlineInfoForVenue(
+		info,
+		domain.Portfolio{PortfolioID: 9, UserID: 7},
+		domain.Venue{
+			VenueID:     11,
+			Exchange:    domain.ExchangeBinance,
+			Environment: domain.EnvironmentBacktest,
+			Market:      domain.MarketSpot,
+		},
+	)
+
+	if len(snapshot.Balances) != 2 {
+		t.Fatalf("balances = %+v, want one USDT and one BTC balance", snapshot.Balances)
+	}
+	byAsset := make(map[string]adapter.BalanceEntry, len(snapshot.Balances))
+	for _, balance := range snapshot.Balances {
+		if _, duplicate := byAsset[balance.Asset]; duplicate {
+			t.Fatalf("duplicate balance asset %q: %+v", balance.Asset, snapshot.Balances)
+		}
+		byAsset[balance.Asset] = balance
+	}
+	usdt := byAsset["USDT"]
+	if usdt.AvailableBalance != 100 ||
+		usdt.Locked != 5 ||
+		usdt.WalletBalance != 105 ||
+		usdt.ValueUSDT != 105 ||
+		usdt.AvailableDecimal != "100.00000000" ||
+		usdt.LockedDecimal != "5.00000000" {
+		t.Fatalf("USDT balance = %+v", usdt)
+	}
+	btc := byAsset["BTC"]
+	if btc.AvailableBalance != 0.2 ||
+		btc.Locked != 0.1 ||
+		math.Abs(btc.WalletBalance-0.3) > 1e-12 ||
+		math.Abs(btc.ValueUSDT-15_000) > 1e-9 ||
+		btc.AvailableDecimal != "0.20000000" ||
+		btc.LockedDecimal != "0.10000000" {
+		t.Fatalf("BTC balance = %+v", btc)
+	}
+	if math.Abs(snapshot.TotalValue-15_105) > 1e-9 ||
+		snapshot.WalletBalance != 105 ||
+		snapshot.AvailableBalance != 100 {
+		t.Fatalf("snapshot totals = %+v", snapshot)
+	}
+}
+
+func TestSpotWalletBootstrapValueUsesCanonicalFreeAndLocked(t *testing.T) {
+	price := 50_000.0
+	wallet := domain.SpotWallet{Assets: []domain.SpotAsset{
+		{Asset: "USDT", Free: 100, Locked: 5},
+		{Asset: "BTC", Free: 0.2, Locked: 0.1, Price: &price},
+	}}
+
+	if got := spotWalletBootstrapValue(wallet); math.Abs(got-15_105) > 1e-9 {
+		t.Fatalf("spotWalletBootstrapValue() = %v, want 15105", got)
+	}
+	info := spotOnlyBacktestVenueInfo(domain.OnlinePortfolioInfo{
+		Spot: wallet,
+	})
+	if math.Abs(info.TotalValue-15_105) > 1e-9 ||
+		math.Abs(info.WalletBalance-15_105) > 1e-9 ||
+		info.AvailableBalance != 100 {
+		t.Fatalf("spotOnlyBacktestVenueInfo() = %+v", info)
 	}
 }

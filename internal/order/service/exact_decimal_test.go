@@ -234,6 +234,7 @@ func TestPlaceOrderRejectsSpotRiskBeforeOrderAudit(t *testing.T) {
 	}}
 	svc := NewOrderGRPCService(metaGetter, router, repo)
 	svc.SetRiskGate(gate)
+	setTrustedUSDTSpotFacts(svc, "ETHUSDT")
 	svc.SetProductCapabilityPolicy(capability.NewPolicy(config.SpotUSDTFlags{Demo: true}))
 	req := testPlaceOrderRequest()
 	req.Market = marketSpot
@@ -250,14 +251,22 @@ func TestPlaceOrderRejectsSpotRiskBeforeOrderAudit(t *testing.T) {
 	}
 }
 
-func TestPlaceOrderRejectsNonUSDTSpotMetadataBeforeOrderAudit(t *testing.T) {
+func TestPlaceOrderEnforcesTrustedSpotQuoteBeforeCustomRiskGate(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		environment int32
 		flags       config.SpotUSDTFlags
 	}{
-		{name: "backtest", environment: environmentBacktest, flags: config.SpotUSDTFlags{Backtest: true}},
-		{name: "demo", environment: environmentDemo, flags: config.SpotUSDTFlags{Demo: true}},
+		{
+			name:        "backtest",
+			environment: environmentBacktest,
+			flags:       config.SpotUSDTFlags{Backtest: true},
+		},
+		{
+			name:        "demo",
+			environment: environmentDemo,
+			flags:       config.SpotUSDTFlags{Demo: true},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			meta := testOrderMeta(tc.environment)
@@ -265,45 +274,249 @@ func TestPlaceOrderRejectsNonUSDTSpotMetadataBeforeOrderAudit(t *testing.T) {
 			metaGetter := &stubMetaGetter{meta: meta}
 			router := &stubRouterExec{}
 			repo := &stubRepo{}
-			gate := orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
-				SnapshotReader: orderSnapshotReader{snapshot: orderrisk.Snapshot{
-					Balances: []orderrisk.Balance{{Asset: "USDC", AvailableDecimal: "10000"}},
-				}},
-				SpotFactsReader: orderSpotFactsReader{facts: orderrisk.SpotRiskFacts{
-					Metadata: exchangeadapter.SpotSymbolRule{
-						Symbol: "BTCUSDC", Status: "TRADING", BaseAsset: "BTC", QuoteAsset: "USDC",
-						BaseAssetPrecision: 8, QuoteAssetPrecision: 8, SpotTradingAllowed: true,
-						OrderTypes: []string{"MARKET"},
-						Filters: []exchangeadapter.SymbolFilter{
-							{FilterType: "LOT_SIZE", MinQty: "0.00001", MaxQty: "9000", StepSize: "0.00001"},
-							{FilterType: "MIN_NOTIONAL", MinNotional: "5", ApplyToMarket: true},
-						},
-					},
-					ReferencePriceDecimal: "50000",
-				}},
-			})
+			gate := &stubRiskGate{
+				decision: orderrisk.Decision{
+					Status: orderrisk.DecisionAllow,
+				},
+			}
 			svc := NewOrderGRPCService(metaGetter, router, repo)
 			svc.SetRiskGate(gate)
+			svc.SetSpotFactsReader(orderSpotFactsReader{
+				facts: orderrisk.SpotRiskFacts{
+					Metadata: exchangeadapter.SpotSymbolRule{
+						Symbol:     "BTCUSDC",
+						BaseAsset:  "BTC",
+						QuoteAsset: "USDC",
+					},
+				},
+			})
 			svc.SetProductCapabilityPolicy(capability.NewPolicy(tc.flags))
 			req := testPlaceOrderRequest()
 			req.Market = marketSpot
 			req.Symbol = "BTCUSDC"
-			req.Qty = 0.001
-			req.QtyDecimal = "0.001"
-			req.MarkPrice = 50000
-			req.MarkPriceDecimal = "50000"
 
 			resp, err := svc.PlaceOrder(context.Background(), req)
 			if err != nil {
 				t.Fatalf("PlaceOrder: %v", err)
 			}
-			if resp.GetError().GetCode() != "SPOT_QUOTE_UNSUPPORTED" || resp.GetError().GetSource() != "risk" {
-				t.Fatalf("response error=%+v, want SPOT_QUOTE_UNSUPPORTED from risk", resp.GetError())
+			if resp.GetError().GetCode() != "SPOT_QUOTE_UNSUPPORTED" ||
+				resp.GetError().GetSource() != "preflight" {
+				t.Fatalf(
+					"response error=%+v, want SPOT_QUOTE_UNSUPPORTED from preflight",
+					resp.GetError(),
+				)
 			}
-			if router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
-				t.Fatalf("non-USDT order side effects: execute=%d intents=%d attempts=%d", router.executeCalls, len(repo.intents), len(repo.attempts))
+			if gate.calls != 0 || router.executeCalls != 0 ||
+				len(repo.intents) != 0 || len(repo.attempts) != 0 {
+				t.Fatalf(
+					"non-USDT admission side effects: risk=%d execute=%d intents=%d attempts=%d",
+					gate.calls,
+					router.executeCalls,
+					len(repo.intents),
+					len(repo.attempts),
+				)
 			}
 		})
+	}
+}
+
+func TestPlaceOrderEnforcesTrustedSpotTradingCapabilityBeforeCustomRiskGate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		mutate   func(*exchangeadapter.SpotSymbolRule)
+		wantCode string
+	}{
+		{
+			name: "symbol is not trading",
+			mutate: func(rule *exchangeadapter.SpotSymbolRule) {
+				rule.Status = "BREAK"
+			},
+			wantCode: "SPOT_SYMBOL_NOT_TRADING",
+		},
+		{
+			name: "spot trading is disabled",
+			mutate: func(rule *exchangeadapter.SpotSymbolRule) {
+				rule.SpotTradingAllowed = false
+			},
+			wantCode: "SPOT_TRADING_DISABLED",
+		},
+		{
+			name: "market order is unsupported",
+			mutate: func(rule *exchangeadapter.SpotSymbolRule) {
+				rule.OrderTypes = []string{"LIMIT"}
+			},
+			wantCode: "SPOT_ORDER_TYPE_UNSUPPORTED",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := testOrderMeta(environmentDemo)
+			meta.Market = marketSpot
+			metaGetter := &stubMetaGetter{meta: meta}
+			router := &stubRouterExec{}
+			repo := &stubRepo{}
+			gate := &stubRiskGate{
+				decision: orderrisk.Decision{Status: orderrisk.DecisionAllow},
+			}
+			rule := exchangeadapter.SpotSymbolRule{
+				Symbol:             "ETHUSDT",
+				Status:             "TRADING",
+				BaseAsset:          "ETH",
+				QuoteAsset:         "USDT",
+				SpotTradingAllowed: true,
+				OrderTypes:         []string{"MARKET"},
+			}
+			tc.mutate(&rule)
+
+			svc := NewOrderGRPCService(metaGetter, router, repo)
+			svc.SetRiskGate(gate)
+			svc.SetSpotFactsReader(orderSpotFactsReader{
+				facts: orderrisk.SpotRiskFacts{Metadata: rule},
+			})
+			svc.SetProductCapabilityPolicy(capability.NewPolicy(
+				config.SpotUSDTFlags{Demo: true},
+			))
+			req := testPlaceOrderRequest()
+			req.Market = marketSpot
+
+			resp, err := svc.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			if resp.GetError().GetCode() != tc.wantCode ||
+				resp.GetError().GetSource() != "preflight" {
+				t.Fatalf(
+					"response error=%+v, want %s from preflight",
+					resp.GetError(),
+					tc.wantCode,
+				)
+			}
+			if gate.calls != 0 || router.executeCalls != 0 ||
+				len(repo.intents) != 0 || len(repo.attempts) != 0 {
+				t.Fatalf(
+					"capability admission side effects: risk=%d execute=%d intents=%d attempts=%d",
+					gate.calls,
+					router.executeCalls,
+					len(repo.intents),
+					len(repo.attempts),
+				)
+			}
+		})
+	}
+}
+
+func TestPlaceOrderRequiresTrustedSpotFactsBeforeCustomRiskGate(t *testing.T) {
+	meta := testOrderMeta(environmentDemo)
+	meta.Market = marketSpot
+	metaGetter := &stubMetaGetter{meta: meta}
+	router := &stubRouterExec{}
+	repo := &stubRepo{}
+	gate := &stubRiskGate{
+		decision: orderrisk.Decision{Status: orderrisk.DecisionAllow},
+	}
+	svc := NewOrderGRPCService(metaGetter, router, repo)
+	svc.SetRiskGate(gate)
+	svc.SetProductCapabilityPolicy(capability.NewPolicy(
+		config.SpotUSDTFlags{Demo: true},
+	))
+	req := testPlaceOrderRequest()
+	req.Market = marketSpot
+
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if resp.GetError().GetCode() != "SPOT_RISK_FACTS_UNAVAILABLE" ||
+		resp.GetError().GetSource() != "preflight" ||
+		!resp.GetError().GetRetryable() {
+		t.Fatalf(
+			"response error=%+v, want retryable trusted-facts rejection",
+			resp.GetError(),
+		)
+	}
+	if gate.calls != 0 || router.executeCalls != 0 ||
+		len(repo.intents) != 0 || len(repo.attempts) != 0 {
+		t.Fatalf(
+			"missing-facts admission side effects: risk=%d execute=%d intents=%d attempts=%d",
+			gate.calls,
+			router.executeCalls,
+			len(repo.intents),
+			len(repo.attempts),
+		)
+	}
+}
+
+func TestPlaceOrderReusesTrustedSpotFactsForRiskReview(t *testing.T) {
+	meta := testOrderMeta(environmentDemo)
+	meta.Market = marketSpot
+	metaGetter := &stubMetaGetter{meta: meta}
+	router := &stubRouterExec{result: executor.OrderResult{
+		ExchangeOrderID: "spot-trusted-facts",
+		Symbol:          "ETHUSDT",
+		Side:            "BUY",
+		Status:          "NEW",
+	}}
+	repo := &stubRepo{}
+	reader := &countingOrderSpotFactsReader{
+		facts: orderrisk.SpotRiskFacts{
+			Metadata: exchangeadapter.SpotSymbolRule{
+				Symbol:              "ETHUSDT",
+				Status:              "TRADING",
+				BaseAsset:           "ETH",
+				QuoteAsset:          "USDT",
+				BaseAssetPrecision:  8,
+				QuoteAssetPrecision: 8,
+				SpotTradingAllowed:  true,
+				OrderTypes:          []string{"MARKET"},
+				Filters: []exchangeadapter.SymbolFilter{
+					{
+						FilterType: "LOT_SIZE",
+						MinQty:     "0.00001",
+						MaxQty:     "9000",
+						StepSize:   "0.00001",
+					},
+					{
+						FilterType:    "MIN_NOTIONAL",
+						MinNotional:   "5",
+						ApplyToMarket: true,
+					},
+				},
+			},
+			ReferencePriceDecimal: "2500",
+		},
+	}
+	svc := NewOrderGRPCService(metaGetter, router, repo)
+	svc.SetSpotFactsReader(reader)
+	svc.SetRiskGate(orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
+		SnapshotReader: orderSnapshotReader{snapshot: orderrisk.Snapshot{
+			Balances: []orderrisk.Balance{{
+				Asset:            "USDT",
+				AvailableDecimal: "10000",
+			}},
+		}},
+		SpotFactsReader: reader,
+	}))
+	svc.SetProductCapabilityPolicy(capability.NewPolicy(
+		config.SpotUSDTFlags{Demo: true},
+	))
+	req := testPlaceOrderRequest()
+	req.Market = marketSpot
+
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if resp.GetError() != nil || router.executeCalls != 1 {
+		t.Fatalf(
+			"response=%+v execute=%d",
+			resp,
+			router.executeCalls,
+		)
+	}
+	if reader.calls != 1 {
+		t.Fatalf(
+			"trusted Spot facts reads=%d, want exactly one",
+			reader.calls,
+		)
 	}
 }
 
@@ -311,7 +524,10 @@ type orderSnapshotReader struct {
 	snapshot orderrisk.Snapshot
 }
 
-func (r orderSnapshotReader) ReadSnapshot(context.Context, orderrisk.SnapshotRequest) (orderrisk.Snapshot, error) {
+func (r orderSnapshotReader) ReadSnapshot(
+	context.Context,
+	orderrisk.SnapshotRequest,
+) (orderrisk.Snapshot, error) {
 	return r.snapshot, nil
 }
 
@@ -321,6 +537,37 @@ type orderSpotFactsReader struct {
 
 func (r orderSpotFactsReader) ReadSpotRiskFacts(context.Context, orderrisk.ReviewRequest) (orderrisk.SpotRiskFacts, error) {
 	return r.facts, nil
+}
+
+type countingOrderSpotFactsReader struct {
+	facts orderrisk.SpotRiskFacts
+	calls int
+}
+
+func (r *countingOrderSpotFactsReader) ReadSpotRiskFacts(
+	context.Context,
+	orderrisk.ReviewRequest,
+) (orderrisk.SpotRiskFacts, error) {
+	r.calls++
+	return r.facts, nil
+}
+
+func setTrustedUSDTSpotFacts(
+	svc *OrderGRPCService,
+	symbol string,
+) {
+	svc.SetSpotFactsReader(orderSpotFactsReader{
+		facts: orderrisk.SpotRiskFacts{
+			Metadata: exchangeadapter.SpotSymbolRule{
+				Symbol:             symbol,
+				Status:             "TRADING",
+				BaseAsset:          "TEST_ASSET",
+				QuoteAsset:         "USDT",
+				SpotTradingAllowed: true,
+				OrderTypes:         []string{"MARKET", "LIMIT"},
+			},
+		},
+	})
 }
 
 func TestPlaceOrderRejectsDecimalConflictBeforeSideEffects(t *testing.T) {

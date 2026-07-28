@@ -90,6 +90,7 @@ func TestSpotOrderErrorDetailAndCounterClassification(t *testing.T) {
 			gate := &stubRiskGate{decision: tc.riskDecision, err: tc.riskErr}
 			svc := NewOrderGRPCService(metaGetter, router, repo)
 			svc.SetRiskGate(gate)
+			setTrustedUSDTSpotFacts(svc, "ETHUSDT")
 			svc.SetProductCapabilityPolicy(capability.NewPolicy(tc.policy))
 
 			var counters []ordermetrics.SpotRejectionLabels
@@ -179,6 +180,7 @@ func TestRejectedSpotExchangeResultEmitsOneCounter(t *testing.T) {
 	}}
 	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, &stubRepo{})
 	svc.SetRiskGate(gate)
+	setTrustedUSDTSpotFacts(svc, "ETHUSDT")
 	svc.SetProductCapabilityPolicy(capability.NewPolicy(config.SpotUSDTFlags{Demo: true}))
 
 	var counters []ordermetrics.SpotRejectionLabels

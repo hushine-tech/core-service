@@ -6,40 +6,6 @@ import (
 	"strings"
 )
 
-func validateSpotBalance(req ReviewRequest, snapshot Snapshot) Violation {
-	if req.ReduceOnly && strings.EqualFold(req.Side, "BUY") {
-		return Violation{Code: "SPOT_REDUCE_ONLY_BUY", Message: "spot reduce_only only supports SELL"}
-	}
-	base := baseAsset(req.Symbol)
-	quote := quoteAsset(req.Symbol)
-	if base == "" || quote == "" {
-		return Violation{Code: "SYMBOL_RULES_MISSING", Message: "cannot infer base asset from symbol"}
-	}
-	if strings.EqualFold(req.Side, "SELL") {
-		available, ok := availableBalance(snapshot, base)
-		if !ok || available+riskEpsilon < math.Abs(req.Qty) {
-			return Violation{
-				Code:    "INSUFFICIENT_UNLOCKED_QTY",
-				Message: fmt.Sprintf("available %s qty is insufficient", base),
-			}
-		}
-	}
-	if strings.EqualFold(req.Side, "BUY") {
-		notional := orderNotional(req)
-		if notional <= 0 {
-			return Violation{Code: "PRICE_REQUIRED_FOR_RISK", Message: "positive price or mark_price is required for spot buy risk check"}
-		}
-		available, ok := availableBalance(snapshot, quote)
-		if !ok || available+riskEpsilon < notional {
-			return Violation{
-				Code:    "INSUFFICIENT_QUOTE_BALANCE",
-				Message: fmt.Sprintf("available %s balance is below required notional %g", quote, notional),
-			}
-		}
-	}
-	return Violation{}
-}
-
 func validateFuturesBalance(req ReviewRequest, snapshot Snapshot) Violation {
 	metadata, ok := futuresMetadata(snapshot, req.Symbol)
 	if !ok || metadata.ConfiguredLeverage <= 0 {
@@ -89,16 +55,6 @@ func validateFuturesReduceOnly(req ReviewRequest, snapshot Snapshot) Violation {
 	return Violation{}
 }
 
-func availableBalance(snapshot Snapshot, asset string) (float64, bool) {
-	asset = strings.ToUpper(strings.TrimSpace(asset))
-	for _, item := range snapshot.Balances {
-		if strings.ToUpper(strings.TrimSpace(item.Asset)) == asset {
-			return item.Available, true
-		}
-	}
-	return 0, false
-}
-
 func futuresMetadata(snapshot Snapshot, symbol string) (FuturesRiskMetadata, bool) {
 	symbol = strings.ToUpper(strings.TrimSpace(symbol))
 	for _, item := range snapshot.FuturesRiskMetadata {
@@ -125,30 +81,6 @@ func futuresPosition(snapshot Snapshot, symbol string, positionSide int32) (Posi
 		}
 	}
 	return Position{}, false
-}
-
-func baseAsset(symbol string) string {
-	symbol = strings.ToUpper(strings.TrimSpace(symbol))
-	for _, quote := range quoteAssets() {
-		if strings.HasSuffix(symbol, quote) && len(symbol) > len(quote) {
-			return strings.TrimSuffix(symbol, quote)
-		}
-	}
-	return ""
-}
-
-func quoteAsset(symbol string) string {
-	symbol = strings.ToUpper(strings.TrimSpace(symbol))
-	for _, quote := range quoteAssets() {
-		if strings.HasSuffix(symbol, quote) && len(symbol) > len(quote) {
-			return quote
-		}
-	}
-	return ""
-}
-
-func quoteAssets() []string {
-	return []string{"USDT", "USDC", "BUSD", "FDUSD", "TUSD", "BTC", "ETH", "BNB"}
 }
 
 func positionSideText(positionSide int32) string {

@@ -209,6 +209,7 @@ func main() {
 		orderrisk.NewAdapterSpotFactsReader(exchangeRegistry),
 		orderrisk.NewBacktestSpotFactsReader(repo, time.Now, 24*time.Hour),
 	)
+	orderService.SetSpotFactsReader(spotFactsReader)
 	orderService.SetRiskGate(orderrisk.NewDefaultGate(orderrisk.DefaultGateConfig{
 		CapabilityReader:    orderrisk.NewAdapterCapabilityReader(exchangeRegistry),
 		SnapshotReader:      orderrisk.NewVenueWalletSnapshotReader(repo),

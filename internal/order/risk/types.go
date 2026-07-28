@@ -79,12 +79,17 @@ type ReviewRequest struct {
 	MarkPriceDecimal   string
 	SpotRiskSnapshotID string
 	SpotFacts          *SpotRiskFacts
-	Credential         adapter.ParsedCredential
-	OrderType          string
-	TimeInForce        string
-	PostOnly           bool
-	GoodTillDate       *time.Time
-	ReduceOnly         bool
+	// TrustedSpotFacts is set only by Core order admission after loading the
+	// facts through its configured SpotFactsReader. Any caller that merely
+	// attaches SpotFacts must still be reconciled against the configured
+	// authoritative reader.
+	TrustedSpotFacts bool
+	Credential       adapter.ParsedCredential
+	OrderType        string
+	TimeInForce      string
+	PostOnly         bool
+	GoodTillDate     *time.Time
+	ReduceOnly       bool
 }
 
 type Balance struct {

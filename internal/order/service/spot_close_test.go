@@ -112,6 +112,7 @@ func TestInternalCloseAdmissionUsesDrainPolicyAndPersistedClientIdentity(t *test
 	svc := NewOrderGRPCService(metaGetter, router, repo)
 	// Default policy is disabled. A validated active Session may still drain.
 	svc.SetSpotClosePlanner(&stubSpotClosePlanner{}, guard)
+	setTrustedUSDTSpotFacts(svc, "BTCUSDT")
 	request := spotPlaceRequest("session-1")
 	request.IntentId = "close-intent-1"
 	request.ReduceOnly = true

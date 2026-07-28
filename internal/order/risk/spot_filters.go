@@ -17,13 +17,65 @@ func ReviewSpotFacts(req ReviewRequest, snapshot Snapshot, facts SpotRiskFacts) 
 	return validateSpotRisk(req, snapshot, facts)
 }
 
-func validateSpotRisk(req ReviewRequest, snapshot Snapshot, facts SpotRiskFacts) Violation {
-	metadata := facts.Metadata
-	if !strings.EqualFold(strings.TrimSpace(metadata.Symbol), req.Symbol) || strings.TrimSpace(metadata.BaseAsset) == "" || strings.TrimSpace(metadata.QuoteAsset) == "" {
-		return spotViolation("SPOT_RISK_FACTS_UNAVAILABLE", "trusted Spot symbol metadata is missing or mismatched")
+// ValidateSpotAdmissionMetadata enforces the product's trusted-metadata
+// boundary without inferring facts from a symbol suffix. Core order admission
+// invokes it before risk review; validateSpotRisk invokes it again as defense
+// in depth.
+func ValidateSpotAdmissionMetadata(
+	symbol string,
+	orderType string,
+	metadata adapter.SpotSymbolRule,
+) Violation {
+	if !strings.EqualFold(
+		strings.TrimSpace(metadata.Symbol),
+		strings.TrimSpace(symbol),
+	) ||
+		strings.TrimSpace(metadata.BaseAsset) == "" ||
+		strings.TrimSpace(metadata.QuoteAsset) == "" {
+		return spotViolation(
+			"SPOT_RISK_FACTS_UNAVAILABLE",
+			"trusted Spot symbol metadata is missing or mismatched",
+		)
 	}
 	if !strings.EqualFold(strings.TrimSpace(metadata.QuoteAsset), "USDT") {
-		return spotViolation("SPOT_QUOTE_UNSUPPORTED", "only USDT-quoted Spot symbols are supported")
+		return spotViolation(
+			"SPOT_QUOTE_UNSUPPORTED",
+			"only USDT-quoted Spot symbols are supported",
+		)
+	}
+	if !strings.EqualFold(strings.TrimSpace(metadata.Status), "TRADING") {
+		return spotViolation(
+			"SPOT_SYMBOL_NOT_TRADING",
+			"Spot symbol is not in TRADING status",
+		)
+	}
+	if !metadata.SpotTradingAllowed {
+		return spotViolation(
+			"SPOT_TRADING_DISABLED",
+			"Spot trading is disabled for this symbol",
+		)
+	}
+	orderType = strings.ToUpper(strings.TrimSpace(orderType))
+	if orderType == "" {
+		orderType = "MARKET"
+	}
+	if !containsFold(metadata.OrderTypes, orderType) {
+		return spotViolation(
+			"SPOT_ORDER_TYPE_UNSUPPORTED",
+			fmt.Sprintf("Spot order type %s is unsupported for this symbol", orderType),
+		)
+	}
+	return Violation{}
+}
+
+func validateSpotRisk(req ReviewRequest, snapshot Snapshot, facts SpotRiskFacts) Violation {
+	metadata := facts.Metadata
+	if violation := ValidateSpotAdmissionMetadata(
+		req.Symbol,
+		req.OrderType,
+		metadata,
+	); violation.Code != "" {
+		return violation
 	}
 	if req.QtyDecimal == "" {
 		return spotViolation("ORDER_DECIMAL_OUT_OF_RANGE", "exact quantity is required")

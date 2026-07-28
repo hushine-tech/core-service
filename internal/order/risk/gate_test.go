@@ -46,6 +46,19 @@ type staticSessionConfigReader struct {
 	leverage float64
 }
 
+type countingSpotFactsReader struct {
+	facts SpotRiskFacts
+	calls int
+}
+
+func (r *countingSpotFactsReader) ReadSpotRiskFacts(
+	context.Context,
+	ReviewRequest,
+) (SpotRiskFacts, error) {
+	r.calls++
+	return r.facts, nil
+}
+
 func (r staticSessionConfigReader) ReadSessionConfig(context.Context, SessionConfigRequest) (SessionConfig, error) {
 	return SessionConfig{Leverage: r.leverage}, nil
 }
@@ -78,7 +91,7 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 	})
 
 	decision, err := gate.Review(context.Background(), ReviewRequest{
-		PortfolioID:   1,
+		PortfolioID: 1,
 		VenueID:     10,
 		UserID:      77,
 		SessionID:   "sess-leverage-default",
@@ -103,7 +116,7 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 
 func TestDefaultGateReview(t *testing.T) {
 	baseReq := ReviewRequest{
-		PortfolioID:    1,
+		PortfolioID:  1,
 		VenueID:      10,
 		UserID:       77,
 		Environment:  int32(domain.EnvironmentDemo),
@@ -180,7 +193,7 @@ func TestDefaultGateReview(t *testing.T) {
 			wantCode:   "INSUFFICIENT_QUOTE_BALANCE",
 		},
 		{
-			name:       "spot market buy without price rejected",
+			name:       "spot market buy without reference price rejected",
 			req:        spotMarketBuyWithoutPrice(baseReq),
 			capability: spotCapability(),
 			snapshot: Snapshot{Balances: []Balance{{
@@ -188,7 +201,7 @@ func TestDefaultGateReview(t *testing.T) {
 				Available: 1000,
 			}}},
 			wantStatus: DecisionReject,
-			wantCode:   "PRICE_REQUIRED_FOR_RISK",
+			wantCode:   "SPOT_REFERENCE_PRICE_UNAVAILABLE",
 		},
 		{
 			name:       "spot buy within quote balance allowed",
@@ -334,7 +347,7 @@ func TestDefaultGateMergesSymbolRulesWithoutDroppingConfiguredLeverage(t *testin
 	})
 
 	decision, err := gate.Review(context.Background(), ReviewRequest{
-		PortfolioID:   1,
+		PortfolioID: 1,
 		VenueID:     10,
 		UserID:      77,
 		Environment: int32(domain.EnvironmentDemo),
@@ -358,7 +371,7 @@ func TestDefaultGateMergesSymbolRulesWithoutDroppingConfiguredLeverage(t *testin
 
 func TestDefaultGateRejectsSymbolRuleStepAndTickMisalignment(t *testing.T) {
 	baseReq := ReviewRequest{
-		PortfolioID:   1,
+		PortfolioID: 1,
 		VenueID:     10,
 		UserID:      77,
 		Environment: int32(domain.EnvironmentDemo),
@@ -443,27 +456,20 @@ func TestMergeRiskMetadataDoesNotOverwriteConfiguredLeverage(t *testing.T) {
 }
 
 func TestDefaultGateDoesNotRequireFuturesSymbolRulesForSpot(t *testing.T) {
+	req, snapshot, facts := validSpotRiskCase()
+	req.Side = "SELL"
+	req.SpotFacts = &facts
+	snapshot.Balances = []Balance{{
+		Asset:            "BTC",
+		AvailableDecimal: "1",
+	}}
 	gate := NewDefaultGate(DefaultGateConfig{
-		CapabilityReader: staticCapabilityReader{capability: spotCapability()},
-		SnapshotReader: staticSnapshotReader{snapshot: Snapshot{Balances: []Balance{{
-			Asset:     "ETH",
-			Available: 1,
-		}}}},
+		CapabilityReader:  staticCapabilityReader{capability: spotCapability()},
+		SnapshotReader:    staticSnapshotReader{snapshot: snapshot},
 		SymbolRulesReader: failingSymbolRulesReader{},
 	})
 
-	decision, err := gate.Review(context.Background(), ReviewRequest{
-		PortfolioID:   1,
-		VenueID:     10,
-		UserID:      77,
-		Environment: int32(domain.EnvironmentDemo),
-		Exchange:    int32(domain.ExchangeBinance),
-		Market:      int32(domain.MarketSpot),
-		Symbol:      "ETHUSDT",
-		Side:        "SELL",
-		Qty:         0.2,
-		OrderType:   "MARKET",
-	})
+	decision, err := gate.Review(context.Background(), req)
 	if err != nil {
 		t.Fatalf("Review() error = %v", err)
 	}
@@ -472,10 +478,83 @@ func TestDefaultGateDoesNotRequireFuturesSymbolRulesForSpot(t *testing.T) {
 	}
 }
 
+func TestDefaultGateRejectsSpotWithoutTrustedFacts(t *testing.T) {
+	req, snapshot, _ := validSpotRiskCase()
+	gate := NewDefaultGate(DefaultGateConfig{
+		CapabilityReader: staticCapabilityReader{capability: spotCapability()},
+		SnapshotReader:   staticSnapshotReader{snapshot: snapshot},
+	})
+
+	decision, err := gate.Review(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Review() error = %v", err)
+	}
+	if decision.Status != DecisionReject ||
+		decision.ReasonCode != "SPOT_RISK_FACTS_UNAVAILABLE" {
+		t.Fatalf(
+			"decision = %+v, want SPOT_RISK_FACTS_UNAVAILABLE",
+			decision,
+		)
+	}
+}
+
+func TestDefaultGateReloadsUntrustedDemoSpotFacts(t *testing.T) {
+	req, snapshot, callerFacts := validSpotRiskCase()
+	req.Environment = int32(domain.EnvironmentDemo)
+	req.SpotFacts = &callerFacts
+	authoritativeFacts := callerFacts
+	authoritativeFacts.Metadata.QuoteAsset = "USDC"
+	reader := &countingSpotFactsReader{facts: authoritativeFacts}
+	gate := NewDefaultGate(DefaultGateConfig{
+		CapabilityReader: staticCapabilityReader{capability: spotCapability()},
+		SnapshotReader:   staticSnapshotReader{snapshot: snapshot},
+		SpotFactsReader:  reader,
+	})
+
+	decision, err := gate.Review(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Review() error = %v", err)
+	}
+	if decision.Status != DecisionReject ||
+		decision.ReasonCode != "SPOT_QUOTE_UNSUPPORTED" {
+		t.Fatalf(
+			"decision = %+v, want authoritative non-USDT rejection",
+			decision,
+		)
+	}
+	if reader.calls != 1 {
+		t.Fatalf("authoritative Spot facts reads = %d, want 1", reader.calls)
+	}
+}
+
 func withMarket(req ReviewRequest, market int32, side string, reduceOnly bool) ReviewRequest {
 	req.Market = market
 	req.Side = side
 	req.ReduceOnly = reduceOnly
+	if domain.Market(market) == domain.MarketSpot {
+		priceDecimal := "2499"
+		req.QtyDecimal = "0.2"
+		req.PriceDecimal = &priceDecimal
+		req.SpotFacts = &SpotRiskFacts{
+			Metadata: adapter.SpotSymbolRule{
+				Symbol:              "ETHUSDT",
+				Status:              "TRADING",
+				BaseAsset:           "ETH",
+				QuoteAsset:          "USDT",
+				BaseAssetPrecision:  8,
+				QuoteAssetPrecision: 8,
+				SpotTradingAllowed:  true,
+				OrderTypes:          []string{"LIMIT", "MARKET"},
+				Filters: []adapter.SymbolFilter{{
+					FilterType: "LOT_SIZE",
+					MinQty:     "0.001",
+					MaxQty:     "1000",
+					StepSize:   "0.001",
+				}},
+			},
+			ReferencePriceDecimal: "2500",
+		}
+	}
 	return req
 }
 
@@ -486,12 +565,15 @@ func withReduceOnly(req ReviewRequest, side string) ReviewRequest {
 }
 
 func spotMarketBuyWithoutPrice(req ReviewRequest) ReviewRequest {
-	req.Market = int32(domain.MarketSpot)
-	req.Side = "BUY"
+	req = withMarket(req, int32(domain.MarketSpot), "BUY", false)
 	req.OrderType = "MARKET"
 	req.TimeInForce = ""
 	req.Price = nil
+	req.PriceDecimal = nil
 	req.MarkPrice = 0
+	facts := *req.SpotFacts
+	facts.ReferencePriceDecimal = ""
+	req.SpotFacts = &facts
 	return req
 }
 

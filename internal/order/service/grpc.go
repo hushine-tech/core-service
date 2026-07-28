@@ -53,6 +53,7 @@ type OrderGRPCService struct {
 	repo               repository.Repository
 	notifier           ordernotify.Publisher
 	riskGate           orderrisk.Gate
+	spotFactsReader    orderrisk.SpotFactsReader
 	spotPolicy         *capability.Policy
 	spotClosePlanner   SpotClosePlanner
 	spotAdmissionGuard spotclose.AdmissionGuard
@@ -116,6 +117,10 @@ func (s *OrderGRPCService) SetRiskGate(gate orderrisk.Gate) {
 		return
 	}
 	s.riskGate = gate
+}
+
+func (s *OrderGRPCService) SetSpotFactsReader(reader orderrisk.SpotFactsReader) {
+	s.spotFactsReader = reader
 }
 
 func (s *OrderGRPCService) SetProductCapabilityPolicy(policy *capability.Policy) {
@@ -237,9 +242,50 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		t := req.GetGoodTillDate().AsTime().UTC()
 		goodTillDate = &t
 	}
+	riskRequest := orderRiskReviewRequest(
+		req,
+		meta,
+		side,
+		orderTypeText,
+		timeInForce,
+		price,
+		goodTillDate,
+	)
 	var spotRiskDecision *orderrisk.Decision
 	if meta.Market == marketSpot {
-		decision, reviewErr := s.reviewRisk(ctx, req, meta, side, orderTypeText, timeInForce, price, goodTillDate)
+		if s.spotFactsReader == nil {
+			return rejectSpotOrder(ctx, req, meta, orderErrorSpec{
+				code:      "SPOT_RISK_FACTS_UNAVAILABLE",
+				message:   "trusted Spot symbol metadata reader is not configured",
+				retryable: true,
+				source:    "preflight",
+			}), nil
+		}
+		facts, factsErr := s.spotFactsReader.ReadSpotRiskFacts(
+			ctx,
+			riskRequest,
+		)
+		if factsErr != nil {
+			spec := classifySpotRiskError(factsErr)
+			spec.source = "preflight"
+			return rejectSpotOrder(ctx, req, meta, spec), nil
+		}
+		if violation := orderrisk.ValidateSpotAdmissionMetadata(
+			req.GetSymbol(),
+			orderTypeText,
+			facts.Metadata,
+		); violation.Code != "" {
+			return rejectSpotOrder(ctx, req, meta, orderErrorSpec{
+				code:       violation.Code,
+				message:    violation.Message,
+				filterType: spotFilterType(violation.Code),
+				retryable:  violation.Code == "SPOT_RISK_FACTS_UNAVAILABLE",
+				source:     "preflight",
+			}), nil
+		}
+		riskRequest.SpotFacts = &facts
+		riskRequest.TrustedSpotFacts = true
+		decision, reviewErr := s.reviewRisk(ctx, riskRequest)
 		if reviewErr != nil {
 			return rejectSpotOrder(ctx, req, meta, classifySpotRiskError(reviewErr)), nil
 		}
@@ -351,7 +397,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		riskDecision = *spotRiskDecision
 	} else {
 		var riskErr error
-		riskDecision, riskErr = s.reviewRisk(ctx, req, meta, side, orderTypeText, timeInForce, price, goodTillDate)
+		riskDecision, riskErr = s.reviewRisk(ctx, riskRequest)
 		if riskErr != nil {
 			riskDecision = orderrisk.Decision{
 				Status:     orderrisk.DecisionReject,
@@ -529,6 +575,16 @@ func (s *OrderGRPCService) ListOrderLifecycleEvents(ctx context.Context, req *or
 
 func (s *OrderGRPCService) reviewRisk(
 	ctx context.Context,
+	req orderrisk.ReviewRequest,
+) (orderrisk.Decision, error) {
+	gate := s.riskGate
+	if gate == nil {
+		gate = orderrisk.AllowGate{}
+	}
+	return gate.Review(ctx, req)
+}
+
+func orderRiskReviewRequest(
 	req *orderv1.PlaceOrderRequest,
 	meta portfoliometa.Meta,
 	side string,
@@ -536,12 +592,8 @@ func (s *OrderGRPCService) reviewRisk(
 	timeInForce string,
 	price *float64,
 	goodTillDate *time.Time,
-) (orderrisk.Decision, error) {
-	gate := s.riskGate
-	if gate == nil {
-		gate = orderrisk.AllowGate{}
-	}
-	return gate.Review(ctx, orderrisk.ReviewRequest{
+) orderrisk.ReviewRequest {
+	return orderrisk.ReviewRequest{
 		PortfolioID:        req.GetPortfolioId(),
 		VenueID:            meta.VenueID,
 		UserID:             meta.UserID,
@@ -565,7 +617,7 @@ func (s *OrderGRPCService) reviewRisk(
 		PostOnly:           req.GetPostOnly(),
 		GoodTillDate:       goodTillDate,
 		ReduceOnly:         req.GetReduceOnly(),
-	})
+	}
 }
 
 func adapterCredentialFromMeta(meta portfoliometa.Meta) adapter.ParsedCredential {

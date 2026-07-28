@@ -101,8 +101,9 @@ func (g *DefaultGate) Review(ctx context.Context, req ReviewRequest) (Decision, 
 		}
 		snapshot.FuturesRiskMetadata = mergeRiskMetadata(snapshot.FuturesRiskMetadata, rules)
 	}
-	shouldLoadSpotFacts := domain.Market(req.Market) == domain.MarketSpot && g.spotFactsReader != nil &&
-		(req.SpotFacts == nil || domain.Environment(req.Environment) == domain.EnvironmentBacktest)
+	shouldLoadSpotFacts := domain.Market(req.Market) == domain.MarketSpot &&
+		g.spotFactsReader != nil &&
+		(req.SpotFacts == nil || !req.TrustedSpotFacts)
 	if shouldLoadSpotFacts {
 		facts, err := g.spotFactsReader.ReadSpotRiskFacts(ctx, req)
 		if err != nil {
@@ -123,13 +124,14 @@ func (g *DefaultGate) Review(ctx context.Context, req ReviewRequest) (Decision, 
 
 	switch domain.Market(req.Market) {
 	case domain.MarketSpot:
-		if req.SpotFacts != nil {
-			if violation := validateSpotRisk(req, snapshot, *req.SpotFacts); violation.Code != "" {
-				return rejectViolation(reviewedAt, violation), nil
-			}
-			break
+		if req.SpotFacts == nil {
+			return reject(
+				reviewedAt,
+				"SPOT_RISK_FACTS_UNAVAILABLE",
+				"trusted Spot risk facts are required",
+			), nil
 		}
-		if violation := validateSpotBalance(req, snapshot); violation.Code != "" {
+		if violation := validateSpotRisk(req, snapshot, *req.SpotFacts); violation.Code != "" {
 			return rejectViolation(reviewedAt, violation), nil
 		}
 	case domain.MarketPerpetualFutures:

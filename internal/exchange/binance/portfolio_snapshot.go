@@ -24,11 +24,13 @@ type portfolioSnapshotReader struct {
 
 func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
 	portfolio := domain.Portfolio{
-		PortfolioID: req.PortfolioID,
-		UserID:      req.UserID,
-		Environment: r.route.Environment,
-		APIKey:      req.Credential.Metadata["api_key"],
-		APISecret:   req.Credential.Metadata["api_secret"],
+		PortfolioID:  req.PortfolioID,
+		UserID:       req.UserID,
+		Environment:  r.route.Environment,
+		APIKey:       req.Credential.Metadata["api_key"],
+		APISecret:    req.Credential.Metadata["api_secret"],
+		MarginMode:   req.MarginMode,
+		PositionMode: req.PositionMode,
 	}
 	var info domain.OnlinePortfolioInfo
 	var err error

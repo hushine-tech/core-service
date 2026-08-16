@@ -2225,14 +2225,16 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 			return adapter.PortfolioSnapshot{}, err
 		}
 		venueSnapshot, err := reader.ReadPortfolioSnapshot(ctx, adapter.PortfolioSnapshotRequest{
-			UserID:      portfolio.UserID,
-			PortfolioID: portfolio.PortfolioID,
-			VenueID:     venue.VenueID,
-			Exchange:    venue.Exchange,
-			Environment: venue.Environment,
-			Market:      venue.Market,
-			Credential:  parsed,
-			Symbols:     requiredSymbols[route.Implementation()],
+			UserID:       portfolio.UserID,
+			PortfolioID:  portfolio.PortfolioID,
+			VenueID:      venue.VenueID,
+			Exchange:     venue.Exchange,
+			Environment:  venue.Environment,
+			Market:       venue.Market,
+			MarginMode:   marginModeText(venue.MarginMode),
+			PositionMode: positionModeText(venue.PositionMode),
+			Credential:   parsed,
+			Symbols:      requiredSymbols[route.Implementation()],
 		})
 		if err != nil {
 			return adapter.PortfolioSnapshot{}, status.Errorf(codes.Unavailable, "read venue portfolio snapshot: %v", err)

@@ -358,6 +358,13 @@ func TestGetPortfolioSnapshotForwardsRequiredSymbolsToVenueReader(t *testing.T) 
 	if len(reader.req.Symbols) != 1 || reader.req.Symbols[0] != "ETHUSDT" {
 		t.Fatalf("reader symbols = %+v, want [ETHUSDT]", reader.req.Symbols)
 	}
+	if reader.req.MarginMode != "cross" || reader.req.PositionMode != "one_way" {
+		t.Fatalf(
+			"reader modes = %q/%q, want cross/one_way from venue facts",
+			reader.req.MarginMode,
+			reader.req.PositionMode,
+		)
+	}
 }
 
 func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {

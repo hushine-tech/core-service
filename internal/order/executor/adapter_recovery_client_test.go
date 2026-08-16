@@ -63,3 +63,39 @@ func TestAdapterRecoveryClientReadsAuthoritativeSpotAccountOnExactRoute(t *testi
 		t.Fatalf("authoritative account request = %+v", reader.req)
 	}
 }
+
+func TestAdapterRecoveryClientForwardsFuturesVenueModesToSnapshotReader(t *testing.T) {
+	reader := &capturePortfolioSnapshotReader{}
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentDemo,
+		Market:      domain.MarketPerpetualFutures,
+	}
+	registry.Register(route.Implementation(), streamManagerFactory{snapshotReader: reader})
+	client := NewAdapterRecoveryClient(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 20, UserID: 30,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		MarginMode: "cross", PositionMode: "one_way",
+		APIKey: "key", APISecret: "secret", CredentialJSON: `{"api_secret":"secret"}`,
+	}})
+
+	_, err := client.ReadPortfolioSnapshot(
+		context.Background(),
+		10,
+		20,
+		route.Exchange,
+		route.Environment,
+		route.Market,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reader.req.MarginMode != "cross" || reader.req.PositionMode != "one_way" {
+		t.Fatalf(
+			"snapshot request modes = %q/%q, want cross/one_way",
+			reader.req.MarginMode,
+			reader.req.PositionMode,
+		)
+	}
+}

@@ -144,7 +144,10 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 	defer server.Close()
 
 	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
-	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
+	portfolio := testExchangePortfolio()
+	portfolio.MarginMode = "isolated"
+	portfolio.PositionMode = "hedge"
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), portfolio)
 	if err != nil {
 		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
 	}
@@ -166,6 +169,12 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 	}
 	if info.Futures.PortfolioMargin {
 		t.Fatal("PortfolioMargin = true, want false")
+	}
+	if got, want := info.Futures.MarginMode, "isolated"; got != want {
+		t.Fatalf("Futures.MarginMode = %q, want %q from portfolio venue fact", got, want)
+	}
+	if got, want := info.Futures.PositionMode, "hedge"; got != want {
+		t.Fatalf("Futures.PositionMode = %q, want %q from portfolio venue fact", got, want)
 	}
 
 	pos := info.Futures.Positions[0]

@@ -11,17 +11,20 @@ import (
 
 type recordingSymbolAwareOnlineInfoFetcher struct {
 	symbols      []string
+	portfolio    domain.Portfolio
 	legacyCalls  int
 	symbolsCalls int
 }
 
-func (f *recordingSymbolAwareOnlineInfoFetcher) FetchOnlinePortfolioInfo(_ context.Context, _ domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
+func (f *recordingSymbolAwareOnlineInfoFetcher) FetchOnlinePortfolioInfo(_ context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
 	f.legacyCalls++
+	f.portfolio = portfolio
 	return domain.OnlinePortfolioInfo{UpdatedAt: time.Unix(100, 0).UTC()}, nil
 }
 
-func (f *recordingSymbolAwareOnlineInfoFetcher) FetchOnlinePortfolioInfoForSymbols(_ context.Context, _ domain.Portfolio, symbols []string) (domain.OnlinePortfolioInfo, error) {
+func (f *recordingSymbolAwareOnlineInfoFetcher) FetchOnlinePortfolioInfoForSymbols(_ context.Context, portfolio domain.Portfolio, symbols []string) (domain.OnlinePortfolioInfo, error) {
 	f.symbolsCalls++
+	f.portfolio = portfolio
 	f.symbols = append([]string(nil), symbols...)
 	return domain.OnlinePortfolioInfo{UpdatedAt: time.Unix(100, 0).UTC()}, nil
 }
@@ -34,9 +37,11 @@ func TestPortfolioSnapshotReaderForwardsRequestedMetadataSymbols(t *testing.T) {
 	}
 
 	_, err := reader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
-		UserID:    7,
-		PortfolioID: 11,
-		VenueID:   22,
+		UserID:       7,
+		PortfolioID:  11,
+		VenueID:      22,
+		MarginMode:   "cross",
+		PositionMode: "one_way",
 		Credential: adapter.ParsedCredential{Metadata: map[string]string{
 			"api_key":    "key",
 			"api_secret": "secret",
@@ -51,5 +56,12 @@ func TestPortfolioSnapshotReaderForwardsRequestedMetadataSymbols(t *testing.T) {
 	}
 	if len(fetcher.symbols) != 1 || fetcher.symbols[0] != "ETHUSDT" {
 		t.Fatalf("symbols = %+v, want [ETHUSDT]", fetcher.symbols)
+	}
+	if fetcher.portfolio.MarginMode != "cross" || fetcher.portfolio.PositionMode != "one_way" {
+		t.Fatalf(
+			"portfolio modes = %q/%q, want cross/one_way from venue request",
+			fetcher.portfolio.MarginMode,
+			fetcher.portfolio.PositionMode,
+		)
 	}
 }

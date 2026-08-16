@@ -50,6 +50,7 @@ func (c *AdapterRecoveryClient) ReadPortfolioSnapshot(ctx context.Context, portf
 	return reader.ReadPortfolioSnapshot(ctx, exchangeadapter.PortfolioSnapshotRequest{
 		UserID: meta.UserID, PortfolioID: portfolioID, VenueID: venueID,
 		Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+		MarginMode: meta.MarginMode, PositionMode: meta.PositionMode,
 		Credential: credential,
 	})
 }

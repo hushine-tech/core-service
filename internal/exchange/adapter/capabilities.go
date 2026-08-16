@@ -50,14 +50,16 @@ type ParsedCredential struct {
 }
 
 type PortfolioSnapshotRequest struct {
-	UserID      int64
-	PortfolioID int64
-	VenueID     int64
-	Exchange    domain.Exchange
-	Environment domain.Environment
-	Market      domain.Market
-	Credential  ParsedCredential
-	Symbols     []string
+	UserID       int64
+	PortfolioID  int64
+	VenueID      int64
+	Exchange     domain.Exchange
+	Environment  domain.Environment
+	Market       domain.Market
+	MarginMode   string
+	PositionMode string
+	Credential   ParsedCredential
+	Symbols      []string
 }
 
 type PortfolioSnapshot struct {

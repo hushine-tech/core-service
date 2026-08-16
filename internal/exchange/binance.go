@@ -221,8 +221,8 @@ func (a *BinanceAdapter) fetchFuturesPortfolio(ctx context.Context, portfolio do
 
 	// Step 1: canonical wallet (single-asset USDT@-M semantics).
 	wallet := domain.FuturesWallet{
-		MarginMode:                  "cross",
-		PositionMode:                "one_way",
+		MarginMode:                  portfolio.MarginMode,
+		PositionMode:                portfolio.PositionMode,
 		WalletBalance:               parseFloat(raw.TotalWalletBalance),
 		AvailableBalance:            parseFloat(raw.AvailableBalance),
 		TotalUnrealizedPnl:          parseFloat(raw.TotalUnrealizedProfit),

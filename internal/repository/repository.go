@@ -89,6 +89,7 @@ type Repository interface {
 	RecordLeverageAttempt(ctx context.Context, attempt domain.LeverageApplyAttempt) error
 	CommitStrategyLaunch(ctx context.Context, operationID string, session domain.StrategySession, facts []domain.SessionTargetLeverageFact) error
 	FailStrategyLaunch(ctx context.Context, operationID string, result domain.StrategyLaunchOperation, releaseAdmissions bool) error
+	FailStrategyLaunchWithNotification(ctx context.Context, operationID string, result domain.StrategyLaunchOperation, event domain.StrategyLeverageNotification) error
 	ListSessionTargetLeverageFacts(ctx context.Context, sessionID string) ([]domain.SessionTargetLeverageFact, error)
 	ReleaseSessionTargetAdmissions(ctx context.Context, sessionID string) error
 	SaveSession(ctx context.Context, s domain.StrategySession) error

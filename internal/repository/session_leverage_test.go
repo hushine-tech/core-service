@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/lib/pq"
 )
 
 type strategyLeverageFixture struct {
@@ -33,6 +34,9 @@ func newStrategyLeverageFixture(t *testing.T) strategyLeverageFixture {
 
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
+		_, _ = repo.db.ExecContext(cleanupCtx, `
+			DELETE FROM strategy_leverage_notification_outbox
+			WHERE portfolio_id IN ($1, $2)`, portfolioOne, portfolioTwo)
 		_, _ = repo.db.ExecContext(cleanupCtx, `
 			DELETE FROM strategy_launch_operations
 			WHERE user_id = $1 AND portfolio_id IN ($2, $3)`,
@@ -567,6 +571,133 @@ func TestFailStrategyLaunchKeepsRecoveryAdmissionBlockingReuse(t *testing.T) {
 	)
 	if err != ErrConflict {
 		t.Fatalf("recovery-required admission reuse error = %v, want ErrConflict", err)
+	}
+}
+
+func TestFailStrategyLaunchWithNotificationAtomicallyPersistsRecoveryAndDeduplicatedOutbox(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	operationID := fmt.Sprintf("launch-recovery-outbox-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	admission := strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")
+	if err := fixture.repo.BeginStrategyLaunch(fixture.ctx, operation, []domain.TargetAdmission{admission}); err != nil {
+		t.Fatalf("begin strategy launch: %v", err)
+	}
+	previous := int32(3)
+	if err := fixture.repo.RecordLeverageAttempt(fixture.ctx, domain.LeverageApplyAttempt{
+		OperationID: operationID, Ordinal: 0, VenueID: fixture.venueOne.VenueID,
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo,
+		Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT",
+		PreviousLeverage: &previous, TargetLeverage: 5,
+		ApplyStatus:    domain.LeverageApplyStatusConfirmed,
+		RollbackStatus: domain.LeverageRollbackStatusFailed,
+	}); err != nil {
+		t.Fatalf("record rollback failure: %v", err)
+	}
+	event := domain.StrategyLeverageNotification{
+		DedupeKey: operationID, OperationID: operationID,
+		UserID: fixture.user.ID, PortfolioID: fixture.portfolioOne,
+		EventType:       "strategy.leverage_rollback_failed",
+		AffectedSymbols: []string{"BTCUSDT", "ETHUSDT"},
+	}
+	result := domain.StrategyLaunchOperation{
+		State:               domain.StrategyLaunchStateRecoveryRequired,
+		PrimaryErrorCode:    "LEVERAGE_ROLLBACK_FAILED",
+		PrimaryErrorMessage: "Futures leverage rollback could not be confirmed",
+	}
+	for call := 0; call < 2; call++ {
+		if err := fixture.repo.FailStrategyLaunchWithNotification(fixture.ctx, operationID, result, event); err != nil {
+			t.Fatalf("persist recovery/outbox call %d: %v", call+1, err)
+		}
+	}
+
+	var operationState, admissionState, dedupeKey, storedOperation, eventType, status string
+	var userID, portfolioID int64
+	var symbols []string
+	var outboxCount int
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT o.state, a.state, n.dedupe_key, n.operation_id, n.user_id,
+		       n.portfolio_id, n.event_type, n.affected_symbols, n.status,
+		       (SELECT COUNT(*) FROM strategy_leverage_notification_outbox WHERE operation_id = $1)
+		FROM strategy_launch_operations o
+		JOIN strategy_target_admissions a ON a.operation_id = o.operation_id
+		JOIN strategy_leverage_notification_outbox n ON n.operation_id = o.operation_id
+		WHERE o.operation_id = $1`, operationID,
+	).Scan(&operationState, &admissionState, &dedupeKey, &storedOperation, &userID,
+		&portfolioID, &eventType, pq.Array(&symbols), &status, &outboxCount); err != nil {
+		t.Fatalf("load atomic recovery/outbox: %v", err)
+	}
+	if operationState != domain.StrategyLaunchStateRecoveryRequired ||
+		admissionState != domain.TargetAdmissionStateRecoveryRequired ||
+		dedupeKey != operationID || storedOperation != operationID ||
+		userID != fixture.user.ID || portfolioID != fixture.portfolioOne ||
+		eventType != "strategy.leverage_rollback_failed" ||
+		fmt.Sprint(symbols) != fmt.Sprint([]string{"BTCUSDT", "ETHUSDT"}) ||
+		status != domain.StrategyLeverageNotificationPending || outboxCount != 1 {
+		t.Fatalf("atomic recovery/outbox = state:%q admission:%q key:%q operation:%q user:%d portfolio:%d event:%q symbols:%v status:%q count:%d",
+			operationState, admissionState, dedupeKey, storedOperation, userID, portfolioID, eventType, symbols, status, outboxCount)
+	}
+
+	now := time.Now().UTC()
+	claimed, err := fixture.repo.ClaimStrategyLeverageNotification(fixture.ctx, operationID, now, now.Add(-time.Minute))
+	if err != nil || claimed.Status != domain.StrategyLeverageNotificationDelivering ||
+		claimed.ClaimToken == "" || claimed.AttemptCount != 1 {
+		t.Fatalf("first outbox claim = %+v err:%v", claimed, err)
+	}
+	if _, err := fixture.repo.ClaimStrategyLeverageNotification(fixture.ctx, operationID, now, now.Add(-time.Minute)); err != ErrNotFound {
+		t.Fatalf("concurrent claim error = %v, want ErrNotFound", err)
+	}
+	retryAt := now.Add(time.Minute)
+	if err := fixture.repo.CompleteStrategyLeverageNotification(fixture.ctx, operationID, claimed.ClaimToken, false, "notification delivery failed", retryAt, now); err != nil {
+		t.Fatalf("record outbox retry: %v", err)
+	}
+	if _, err := fixture.repo.ClaimStrategyLeverageNotification(fixture.ctx, operationID, now, now.Add(-time.Minute)); err != ErrNotFound {
+		t.Fatalf("early retry claim error = %v, want ErrNotFound", err)
+	}
+	claimed, err = fixture.repo.ClaimStrategyLeverageNotification(fixture.ctx, operationID, retryAt, retryAt.Add(-time.Minute))
+	if err != nil || claimed.AttemptCount != 2 {
+		t.Fatalf("due retry claim = %+v err:%v", claimed, err)
+	}
+	if err := fixture.repo.CompleteStrategyLeverageNotification(fixture.ctx, operationID, claimed.ClaimToken, true, "", retryAt, retryAt); err != nil {
+		t.Fatalf("complete outbox delivery: %v", err)
+	}
+	if _, err := fixture.repo.ClaimStrategyLeverageNotification(fixture.ctx, operationID, retryAt.Add(time.Hour), retryAt); err != ErrNotFound {
+		t.Fatalf("delivered event claim error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestFailStrategyLaunchWithNotificationRejectsInvalidEventWithoutRecoveryMutation(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	operationID := fmt.Sprintf("launch-invalid-outbox-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	if err := fixture.repo.BeginStrategyLaunch(fixture.ctx, operation, []domain.TargetAdmission{
+		strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT"),
+	}); err != nil {
+		t.Fatalf("begin strategy launch: %v", err)
+	}
+	err := fixture.repo.FailStrategyLaunchWithNotification(fixture.ctx, operationID, domain.StrategyLaunchOperation{
+		State:            domain.StrategyLaunchStateRecoveryRequired,
+		PrimaryErrorCode: "LEVERAGE_ROLLBACK_FAILED",
+	}, domain.StrategyLeverageNotification{
+		DedupeKey: operationID, OperationID: operationID,
+		UserID: fixture.user.ID, PortfolioID: fixture.portfolioOne,
+		EventType: "strategy.leverage_rollback_failed",
+	})
+	if err != ErrConflict {
+		t.Fatalf("invalid outbox error = %v, want ErrConflict", err)
+	}
+	var operationState, admissionState string
+	var outboxCount int
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT o.state, a.state,
+		       (SELECT COUNT(*) FROM strategy_leverage_notification_outbox WHERE operation_id = $1)
+		FROM strategy_launch_operations o
+		JOIN strategy_target_admissions a ON a.operation_id = o.operation_id
+		WHERE o.operation_id = $1`, operationID,
+	).Scan(&operationState, &admissionState, &outboxCount); err != nil {
+		t.Fatalf("load unmodified launch: %v", err)
+	}
+	if operationState != domain.StrategyLaunchStateApplying || admissionState != domain.TargetAdmissionStateActive || outboxCount != 0 {
+		t.Fatalf("invalid event mutation = operation:%q admission:%q outbox:%d", operationState, admissionState, outboxCount)
 	}
 }
 

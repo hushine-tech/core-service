@@ -17,7 +17,33 @@ const (
 	NotificationDeliveryPlanDisabled = "plan_disabled"
 	NotificationDeliveryRateLimited  = "rate_limited"
 	NotificationDeliveryInvalidEvent = "invalid_event"
+
+	StrategyLeverageNotificationPending    = "pending"
+	StrategyLeverageNotificationDelivering = "delivering"
+	StrategyLeverageNotificationRetry      = "retry"
+	StrategyLeverageNotificationDelivered  = "delivered"
 )
+
+// StrategyLeverageNotification is the durable, uniquely keyed notification
+// created together with a recovery-required launch transition. Its business
+// payload deliberately contains only ownership, operation, event, and symbols.
+type StrategyLeverageNotification struct {
+	DedupeKey       string
+	OperationID     string
+	UserID          int64
+	PortfolioID     int64
+	EventType       string
+	AffectedSymbols []string
+	Status          string
+	ClaimToken      string
+	AttemptCount    int
+	NextAttemptAt   time.Time
+	LastError       string
+	ClaimedAt       *time.Time
+	DeliveredAt     *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
 
 type NotificationSettings struct {
 	UserID             int64

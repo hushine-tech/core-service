@@ -156,3 +156,31 @@ func TestStrategyOwnedFuturesLeverageMigrationDefinesDurableLifecycle(t *testing
 		t.Fatal("failed launch operations must not require a Session foreign key")
 	}
 }
+
+func TestStrategyLeverageNotificationOutboxMigrationDefinesDeduplicatedClaimLifecycle(t *testing.T) {
+	sql := readMigration(t, "0007_strategy_leverage_notification_outbox.sql")
+	for _, required := range []string{
+		"create table if not exists strategy_leverage_notification_outbox",
+		"dedupe_key text primary key",
+		"operation_id text not null unique",
+		"affected_symbols text[] not null",
+		"claim_token text default ''::text not null",
+		"attempt_count integer default 0 not null",
+		"next_attempt_at timestamp with time zone default now() not null",
+		"foreign key (operation_id)",
+		"references strategy_launch_operations(operation_id)",
+		"check (status in ('pending', 'delivering', 'retry', 'delivered'))",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("strategy leverage notification outbox migration missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{
+		"session_id", "strategy_id", "credential", "api_key", "ciphertext",
+		"fingerprint", "access_token", "bot_token", "runtime_id", "endpoint",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("strategy leverage notification outbox migration contains forbidden payload field %q", forbidden)
+		}
+	}
+}

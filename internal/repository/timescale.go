@@ -1689,23 +1689,227 @@ func (r *TimescaleRepository) FailStrategyLaunch(
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	operationID = strings.TrimSpace(operationID)
-	if strings.TrimSpace(result.OperationID) != "" && strings.TrimSpace(result.OperationID) != operationID {
-		return ErrConflict
-	}
-	var currentState string
-	if err := tx.QueryRowContext(ctx, `
-		SELECT state
-		FROM strategy_launch_operations
-		WHERE operation_id = $1
-		FOR UPDATE`, operationID).Scan(&currentState); err != nil {
-		if err == sql.ErrNoRows {
-			return ErrNotFound
-		}
+	if _, _, err := failStrategyLaunchTx(ctx, tx, operationID, result, releaseAdmissions); err != nil {
 		return err
 	}
-	if currentState == domain.StrategyLaunchStateCommitted {
+	return tx.Commit()
+}
+
+// FailStrategyLaunchWithNotification is the crash-safe recovery boundary: the
+// recovery-required launch/admission state and its uniquely keyed notification
+// become durable in one database transaction. Delivery happens only later.
+func (r *TimescaleRepository) FailStrategyLaunchWithNotification(
+	ctx context.Context,
+	operationID string,
+	result domain.StrategyLaunchOperation,
+	event domain.StrategyLeverageNotification,
+) error {
+	operationID = strings.TrimSpace(operationID)
+	symbols, ok := normalizeStrategyLeverageNotification(event, operationID)
+	if !ok {
 		return ErrConflict
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	userID, portfolioID, err := failStrategyLaunchTx(ctx, tx, operationID, result, false)
+	if err != nil {
+		return err
+	}
+	if event.UserID != userID || event.PortfolioID != portfolioID {
+		return ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO strategy_leverage_notification_outbox (
+			dedupe_key, operation_id, user_id, portfolio_id, event_type,
+			affected_symbols, status, next_attempt_at, created_at, updated_at
+		) VALUES ($1, $1, $2, $3, $4, $5, 'pending', NOW(), NOW(), NOW())
+		ON CONFLICT (dedupe_key) DO NOTHING`,
+		operationID, userID, portfolioID, event.EventType, pq.Array(symbols)); err != nil {
+		return err
+	}
+	var storedOperation, storedEvent string
+	var storedUser, storedPortfolio int64
+	var storedSymbols []string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT operation_id, user_id, portfolio_id, event_type, affected_symbols
+		FROM strategy_leverage_notification_outbox
+		WHERE dedupe_key = $1`, operationID).Scan(
+		&storedOperation, &storedUser, &storedPortfolio, &storedEvent,
+		pq.Array(&storedSymbols),
+	); err != nil {
+		return err
+	}
+	if storedOperation != operationID || storedUser != userID ||
+		storedPortfolio != portfolioID || storedEvent != event.EventType ||
+		!slices.Equal(storedSymbols, symbols) {
+		return ErrConflict
+	}
+	return tx.Commit()
+}
+
+func normalizeStrategyLeverageNotification(event domain.StrategyLeverageNotification, operationID string) ([]string, bool) {
+	if operationID == "" || strings.TrimSpace(event.DedupeKey) != operationID ||
+		strings.TrimSpace(event.OperationID) != operationID || event.UserID <= 0 ||
+		event.PortfolioID <= 0 || strings.TrimSpace(event.EventType) != "strategy.leverage_rollback_failed" ||
+		len(event.AffectedSymbols) == 0 {
+		return nil, false
+	}
+	symbols := make([]string, 0, len(event.AffectedSymbols))
+	last := ""
+	for _, raw := range event.AffectedSymbols {
+		symbol := strings.ToUpper(strings.TrimSpace(raw))
+		if symbol == "" || symbol <= last {
+			return nil, false
+		}
+		symbols = append(symbols, symbol)
+		last = symbol
+	}
+	return symbols, true
+}
+
+func (r *TimescaleRepository) ClaimStrategyLeverageNotification(
+	ctx context.Context,
+	dedupeKey string,
+	now time.Time,
+	staleBefore time.Time,
+) (domain.StrategyLeverageNotification, error) {
+	claimToken := uuid.NewString()
+	var record domain.StrategyLeverageNotification
+	var symbols []string
+	var claimedAt, deliveredAt sql.NullTime
+	err := r.db.QueryRowContext(ctx, `
+		UPDATE strategy_leverage_notification_outbox
+		SET status = 'delivering', claim_token = $4,
+		    attempt_count = attempt_count + 1,
+		    claimed_at = $2, updated_at = $2
+		WHERE dedupe_key = $1
+		  AND (
+		      (status IN ('pending', 'retry') AND next_attempt_at <= $2)
+		      OR (status = 'delivering' AND claimed_at <= $3)
+		  )
+		RETURNING dedupe_key, operation_id, user_id, portfolio_id, event_type,
+		          affected_symbols, status, claim_token, attempt_count,
+		          next_attempt_at, last_error, claimed_at, delivered_at,
+		          created_at, updated_at`,
+		strings.TrimSpace(dedupeKey), now.UTC(), staleBefore.UTC(), claimToken,
+	).Scan(
+		&record.DedupeKey, &record.OperationID, &record.UserID,
+		&record.PortfolioID, &record.EventType, pq.Array(&symbols),
+		&record.Status, &record.ClaimToken, &record.AttemptCount,
+		&record.NextAttemptAt, &record.LastError, &claimedAt, &deliveredAt,
+		&record.CreatedAt, &record.UpdatedAt,
+	)
+	if err == sql.ErrNoRows {
+		return domain.StrategyLeverageNotification{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.StrategyLeverageNotification{}, err
+	}
+	record.AffectedSymbols = symbols
+	if claimedAt.Valid {
+		value := claimedAt.Time
+		record.ClaimedAt = &value
+	}
+	if deliveredAt.Valid {
+		value := deliveredAt.Time
+		record.DeliveredAt = &value
+	}
+	return record, nil
+}
+
+func (r *TimescaleRepository) ListStrategyLeverageNotificationsDue(
+	ctx context.Context,
+	now time.Time,
+	staleBefore time.Time,
+	limit int,
+) ([]string, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT dedupe_key
+		FROM strategy_leverage_notification_outbox
+		WHERE (status IN ('pending', 'retry') AND next_attempt_at <= $1)
+		   OR (status = 'delivering' AND claimed_at <= $2)
+		ORDER BY next_attempt_at, created_at, dedupe_key
+		LIMIT $3`, now.UTC(), staleBefore.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := make([]string, 0, limit)
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
+func (r *TimescaleRepository) CompleteStrategyLeverageNotification(
+	ctx context.Context,
+	dedupeKey string,
+	claimToken string,
+	delivered bool,
+	lastError string,
+	nextAttemptAt time.Time,
+	completedAt time.Time,
+) error {
+	statusValue := domain.StrategyLeverageNotificationRetry
+	var deliveredAt any
+	if delivered {
+		statusValue = domain.StrategyLeverageNotificationDelivered
+		deliveredAt = completedAt.UTC()
+	}
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE strategy_leverage_notification_outbox
+		SET status = $3, claim_token = '', claimed_at = NULL,
+		    last_error = $4, next_attempt_at = $5,
+		    delivered_at = $6, updated_at = $7
+		WHERE dedupe_key = $1 AND claim_token = $2 AND status = 'delivering'`,
+		strings.TrimSpace(dedupeKey), strings.TrimSpace(claimToken), statusValue,
+		strings.TrimSpace(lastError), nextAttemptAt.UTC(), deliveredAt,
+		completedAt.UTC())
+	if err != nil {
+		return err
+	}
+	if affected, _ := res.RowsAffected(); affected != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
+func failStrategyLaunchTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	operationID string,
+	result domain.StrategyLaunchOperation,
+	releaseAdmissions bool,
+) (int64, int64, error) {
+	operationID = strings.TrimSpace(operationID)
+	if strings.TrimSpace(result.OperationID) != "" && strings.TrimSpace(result.OperationID) != operationID {
+		return 0, 0, ErrConflict
+	}
+	var currentState string
+	var userID, portfolioID int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT state, user_id, portfolio_id
+		FROM strategy_launch_operations
+		WHERE operation_id = $1
+		FOR UPDATE`, operationID).Scan(&currentState, &userID, &portfolioID); err != nil {
+		if err == sql.ErrNoRows {
+			return 0, 0, ErrNotFound
+		}
+		return 0, 0, err
+	}
+	if currentState == domain.StrategyLaunchStateCommitted {
+		return 0, 0, ErrConflict
 	}
 	safeRelease := releaseAdmissions
 	if releaseAdmissions {
@@ -1717,7 +1921,7 @@ func (r *TimescaleRepository) FailStrategyLaunch(
 				  AND rollback_status NOT IN ($2, $3)
 			)`, operationID, domain.LeverageRollbackStatusNotRequired,
 			domain.LeverageRollbackStatusRolledBack).Scan(&safeRelease); err != nil {
-			return err
+			return 0, 0, err
 		}
 	}
 	nextState := domain.StrategyLaunchStateRecoveryRequired
@@ -1728,13 +1932,13 @@ func (r *TimescaleRepository) FailStrategyLaunch(
 	}
 	forcedRecovery := releaseAdmissions && !safeRelease
 	if result.State != "" && !forcedRecovery && result.State != nextState {
-		return ErrConflict
+		return 0, 0, ErrConflict
 	}
 	detailJSON := strings.TrimSpace(result.PrimaryErrorDetailJSON)
 	if detailJSON == "" {
 		detailJSON = "{}"
 	}
-	_, err = tx.ExecContext(ctx, `
+	_, err := tx.ExecContext(ctx, `
 		UPDATE strategy_launch_operations
 		SET state = $2,
 		    primary_error_code = $3,
@@ -1746,7 +1950,7 @@ func (r *TimescaleRepository) FailStrategyLaunch(
 		operationID, nextState, strings.TrimSpace(result.PrimaryErrorCode),
 		strings.TrimSpace(result.PrimaryErrorMessage), detailJSON)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	if admissionState == domain.TargetAdmissionStateReleased {
 		_, err = tx.ExecContext(ctx, `
@@ -1769,9 +1973,9 @@ func (r *TimescaleRepository) FailStrategyLaunch(
 			strings.TrimSpace(result.PrimaryErrorMessage))
 	}
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	return tx.Commit()
+	return userID, portfolioID, nil
 }
 
 func (r *TimescaleRepository) ListSessionTargetLeverageFacts(

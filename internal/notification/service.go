@@ -47,6 +47,13 @@ type Service struct {
 	limiter *RateLimiter
 }
 
+// DeliveryOutcome distinguishes a confirmed transport send from a deferred or
+// failed send while preserving DeliverEvent's historical error contract.
+type DeliveryOutcome struct {
+	Delivered bool
+	Reason    string
+}
+
 func NewService(repo Repository, sender TelegramSender, cfg Config, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
@@ -77,36 +84,41 @@ func (s *Service) BotUsername() string {
 }
 
 func (s *Service) DeliverEvent(ctx context.Context, event Event) error {
+	_, err := s.DeliverEventOutcome(ctx, event)
+	return err
+}
+
+func (s *Service) DeliverEventOutcome(ctx context.Context, event Event) (DeliveryOutcome, error) {
 	if err := ValidateEvent(event); err != nil {
 		if event.UserID > 0 {
 			_ = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, domain.NotificationDeliveryInvalidEvent, "invalid notification event", s.now())
 		}
-		return err
+		return DeliveryOutcome{Reason: "invalid notification event"}, err
 	}
 	if !s.deliveryEnabled() {
 		_ = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, domain.NotificationDeliveryDisabled, "notification delivery disabled", s.now())
-		return nil
+		return DeliveryOutcome{Reason: "notification delivery deferred"}, nil
 	}
 	user, err := s.repo.GetUser(ctx, event.UserID)
 	if err != nil {
-		return err
+		return DeliveryOutcome{}, err
 	}
 	settings, err := s.repo.GetNotificationSettings(ctx, event.UserID)
 	if err != nil {
-		return err
+		return DeliveryOutcome{}, err
 	}
 	plan, err := s.repo.GetNotificationPlan(ctx, user.PlanCode)
 	if err != nil {
-		return err
+		return DeliveryOutcome{}, err
 	}
 	channel, err := s.repo.GetNotificationChannel(ctx, event.UserID, domain.NotificationChannelTelegram)
 	if err != nil {
-		return err
+		return DeliveryOutcome{}, err
 	}
 
 	if status, reason, ok := s.blockedStatus(event, settings, plan, channel); !ok {
 		_ = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, status, reason, s.now())
-		return nil
+		return DeliveryOutcome{Reason: "notification delivery deferred"}, nil
 	}
 	if event.Category == CategoryCustom {
 		limit := plan.CustomRateLimitPerMinute
@@ -116,21 +128,22 @@ func (s *Service) DeliverEvent(ctx context.Context, event Event) error {
 		key := fmt.Sprintf("user:%d", event.UserID)
 		if !s.limiter.Allow(key, limit, s.cfg.CustomRateWindow) {
 			_ = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, domain.NotificationDeliveryRateLimited, "", s.now())
-			return nil
+			return DeliveryOutcome{Reason: "notification delivery deferred"}, nil
 		}
 	}
 	if s.sender == nil {
 		_ = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, domain.NotificationDeliveryFailed, "telegram sender is not configured", s.now())
-		return nil
+		return DeliveryOutcome{Reason: "notification delivery failed"}, nil
 	}
 
 	sendCtx, cancel := context.WithTimeout(ctx, s.cfg.SendTimeout)
 	defer cancel()
 	if err := s.sender.SendMessage(sendCtx, channel.TargetID, formatMessage(event)); err != nil {
 		_ = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, domain.NotificationDeliveryFailed, err.Error(), s.now())
-		return nil
+		return DeliveryOutcome{Reason: "notification delivery failed"}, nil
 	}
-	return s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, domain.NotificationDeliveryOK, "", s.now())
+	err = s.repo.UpdateNotificationDeliveryStatus(ctx, event.UserID, domain.NotificationChannelTelegram, domain.NotificationDeliveryOK, "", s.now())
+	return DeliveryOutcome{Delivered: true}, err
 }
 
 func (s *Service) deliveryEnabled() bool {

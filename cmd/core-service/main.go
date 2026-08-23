@@ -154,6 +154,16 @@ func main() {
 		CustomRateWindow: time.Minute,
 		DeliveryEnabled:  &notificationDeliveryEnabled,
 	}, time.Now)
+	strategyLeverageOutboxDrainer := notification.NewStrategyLeverageOutboxDrainer(
+		repo, notificationSvc, notification.StrategyLeverageOutboxConfig{}, time.Now,
+	)
+	backgroundWG.Add(1)
+	go func() {
+		defer backgroundWG.Done()
+		if err := strategyLeverageOutboxDrainer.Run(ctx); err != nil {
+			logger.Error(context.Background(), "system", fmt.Sprintf("strategy leverage notification outbox stopped: %v", err))
+		}
+	}()
 	if cfg.Notification.Enabled {
 		backgroundWG.Add(1)
 		go func() {
@@ -287,7 +297,7 @@ func main() {
 	grpcSrv := grpc.NewServer(
 		grpc.UnaryInterceptor(grpcmw.UnaryServerInterceptor(logger.Instance())),
 	)
-	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry), service.WithProductCapabilityPolicy(productCapabilityPolicy), service.WithSpotRepairCoordinator(spotRepairCoordinator)))
+	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry), service.WithProductCapabilityPolicy(productCapabilityPolicy), service.WithSpotRepairCoordinator(spotRepairCoordinator), service.WithStrategyLeverageOutboxDrainer(strategyLeverageOutboxDrainer)))
 	orderv1.RegisterOrderServiceServer(grpcSrv, orderService)
 
 	lis, err := net.Listen("tcp", grpcAddr)

@@ -78,6 +78,43 @@ func TestPreflightStrategySessionRejectsLeverageOnNonOrderTargetWithoutExchangeC
 	}
 }
 
+func TestPreflightStrategySessionRejectsDuplicateFuturesLeverageTargets(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.leverage.current["BTCUSDT"] = 3
+	req := strategyLeveragePreflightRequest(5, "BTCUSDT", "BTCUSDT")
+
+	resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	if resp.GetOk() || findPreflightIssue(resp.GetIssues(), "DUPLICATE_LEVERAGE_TARGET") == nil {
+		t.Fatalf("duplicate preview response = %+v", resp)
+	}
+	if _, set := harness.leverage.callCounts(); set != 0 {
+		t.Fatalf("duplicate preview SET calls = %d, want 0", set)
+	}
+}
+
+func TestPreflightStrategySessionRouteResolutionErrorTaxonomy(t *testing.T) {
+	t.Run("missing route is structured", func(t *testing.T) {
+		harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+		harness.repo.resolveErr = repository.ErrNotFound
+		resp, err := harness.service.PreflightStrategySession(context.Background(), strategyLeveragePreflightRequest(5, "BTCUSDT"))
+		if err != nil || resp == nil || resp.GetOk() || findPreflightIssue(resp.GetIssues(), "VENUE_MISSING") == nil {
+			t.Fatalf("missing preview route = resp:%+v err:%v", resp, err)
+		}
+	})
+
+	t.Run("repository failure is transport", func(t *testing.T) {
+		harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+		harness.repo.resolveErr = errors.New("expected repository outage")
+		resp, err := harness.service.PreflightStrategySession(context.Background(), strategyLeveragePreflightRequest(5, "BTCUSDT"))
+		if resp != nil || status.Code(err) != codes.Unavailable {
+			t.Fatalf("preview repository outage = resp:%+v err:%v", resp, err)
+		}
+	})
+}
+
 // Skipping the second GET, posting an unchanged target, using request order, or
 // committing facts piecemeal would make this test fail.
 func TestStrategyLeverageCommitConfirmsStableOrderedTargetsBeforeOneAtomicCommit(t *testing.T) {
@@ -128,6 +165,40 @@ func TestStrategyLeverageCommitConfirmsStableOrderedTargetsBeforeOneAtomicCommit
 	}
 }
 
+func TestStrategyLeverageCommitPersistsRollbackObligationBeforeChangedTargetPOST(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.leverage.current["BTCUSDT"] = 3
+	harness.leverage.beforeSet = func(req adapter.FuturesLeverageRequest) error {
+		if req.Leverage != 5 {
+			return nil
+		}
+		records := harness.repo.recordsSnapshot()
+		if len(records) != 1 {
+			return fmt.Errorf("durable attempts before POST = %d, want 1", len(records))
+		}
+		attempt := records[0]
+		if attempt.Ordinal != 0 || attempt.Symbol != "BTCUSDT" || attempt.PreviousLeverage == nil ||
+			*attempt.PreviousLeverage != 3 || attempt.TargetLeverage != 5 ||
+			attempt.ApplyStatus != domain.LeverageApplyStatusPending ||
+			attempt.RollbackStatus != domain.LeverageRollbackStatusPending {
+			return fmt.Errorf("pre-POST attempt = %+v", attempt)
+		}
+		return nil
+	}
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), strategyLeverageStartRequest(
+		"launch-pre-post-journal", "session-pre-post-journal", 11, strategyLeverageSymbol("BTCUSDT", 5),
+	))
+	if err != nil || resp == nil || !resp.GetOk() {
+		t.Fatalf("pre-POST journal start = resp:%+v err:%v", resp, err)
+	}
+	records := harness.repo.recordsSnapshot()
+	if len(records) != 2 || records[1].ApplyStatus != domain.LeverageApplyStatusConfirmed ||
+		records[1].RollbackStatus != domain.LeverageRollbackStatusPending {
+		t.Fatalf("attempt updates = %+v", records)
+	}
+}
+
 func TestStrategyLeverageCommitReturnsFailureAndReverseRollbackResults(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -135,9 +206,9 @@ func TestStrategyLeverageCommitReturnsFailureAndReverseRollbackResults(t *testin
 		wantRollback     []string
 		wantExchangeTail []string
 	}{
-		{name: "target 1", failSymbol: "BTCUSDT"},
-		{name: "target 2", failSymbol: "ETHUSDT", wantRollback: []string{"BTCUSDT"}, wantExchangeTail: []string{"SET BTCUSDT 2", "GET BTCUSDT 2"}},
-		{name: "target 3", failSymbol: "ZECUSDT", wantRollback: []string{"ETHUSDT", "BTCUSDT"}, wantExchangeTail: []string{"SET ETHUSDT 3", "GET ETHUSDT 3", "SET BTCUSDT 2", "GET BTCUSDT 2"}},
+		{name: "target 1", failSymbol: "BTCUSDT", wantRollback: []string{"BTCUSDT"}, wantExchangeTail: []string{"SET BTCUSDT 2", "GET BTCUSDT 2"}},
+		{name: "target 2", failSymbol: "ETHUSDT", wantRollback: []string{"ETHUSDT", "BTCUSDT"}, wantExchangeTail: []string{"SET ETHUSDT 3", "GET ETHUSDT 3", "SET BTCUSDT 2", "GET BTCUSDT 2"}},
+		{name: "target 3", failSymbol: "ZECUSDT", wantRollback: []string{"ZECUSDT", "ETHUSDT", "BTCUSDT"}, wantExchangeTail: []string{"SET ZECUSDT 4", "GET ZECUSDT 4", "SET ETHUSDT 3", "GET ETHUSDT 3", "SET BTCUSDT 2", "GET BTCUSDT 2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
@@ -180,6 +251,33 @@ func TestStrategyLeverageCommitReturnsFailureAndReverseRollbackResults(t *testin
 	}
 }
 
+func TestStrategyLeveragePOSTErrorStillRollsBackTheDurablyPendingTarget(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.leverage.current["BTCUSDT"] = 3
+	harness.leverage.setErrors[strategyLeverageSetKey("BTCUSDT", 5)] = errors.New("ambiguous POST failure")
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), strategyLeverageStartRequest(
+		"launch-ambiguous-post", "session-ambiguous-post", 11, strategyLeverageSymbol("BTCUSDT", 5),
+	))
+	if err != nil {
+		t.Fatalf("ambiguous POST failure transport error: %v", err)
+	}
+	if resp.GetCode() != "LEVERAGE_SET_FAILED" || resp.GetRollbackFailed() ||
+		fmt.Sprint(rollbackSymbols(resp.GetTargetResults())) != fmt.Sprint([]string{"BTCUSDT"}) {
+		t.Fatalf("ambiguous POST response = %+v", resp)
+	}
+	if got := harness.leverage.callLogSnapshot(); fmt.Sprint(got) != fmt.Sprint([]string{
+		"GET BTCUSDT 5", "SET BTCUSDT 5", "SET BTCUSDT 3", "GET BTCUSDT 3",
+	}) {
+		t.Fatalf("ambiguous POST exchange order = %v", got)
+	}
+	records := harness.repo.recordsSnapshot()
+	if len(records) != 3 || records[0].RollbackStatus != domain.LeverageRollbackStatusPending ||
+		records[2].RollbackStatus != domain.LeverageRollbackStatusRolledBack {
+		t.Fatalf("ambiguous POST journal = %+v", records)
+	}
+}
+
 func TestStrategyLeverageConfirmationFailureRollsBackAndRetainsOriginalJournalError(t *testing.T) {
 	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
 	harness.leverage.getValues["BTCUSDT"] = []int32{3, 4}
@@ -196,8 +294,11 @@ func TestStrategyLeverageConfirmationFailureRollsBackAndRetainsOriginalJournalEr
 		t.Fatalf("confirmation failure response = %+v", resp)
 	}
 	records := harness.repo.recordsSnapshot()
-	if len(records) != 2 || records[1].ApplyErrorCode != "LEVERAGE_CONFIRMATION_FAILED" ||
-		!strings.Contains(strings.ToLower(records[1].ApplyErrorMessage), "confirmation") {
+	if len(records) != 3 || records[0].ApplyStatus != domain.LeverageApplyStatusPending ||
+		records[0].RollbackStatus != domain.LeverageRollbackStatusPending ||
+		records[1].ApplyErrorCode != "LEVERAGE_CONFIRMATION_FAILED" ||
+		!strings.Contains(strings.ToLower(records[1].ApplyErrorMessage), "confirmation") ||
+		records[2].RollbackStatus != domain.LeverageRollbackStatusRolledBack {
 		t.Fatalf("confirmation failure journal = %+v", records)
 	}
 }
@@ -224,7 +325,7 @@ func TestStrategyLeverageCommitRollbackFailureKeepsAdmissionAndNotifiesOnce(t *t
 	if findPreflightIssue(resp.GetIssues(), "LEVERAGE_SET_FAILED") == nil || findPreflightIssue(resp.GetIssues(), "LEVERAGE_ROLLBACK_FAILED") == nil {
 		t.Fatalf("original and rollback issues = %+v", resp.GetIssues())
 	}
-	if got := rollbackSymbols(resp.GetTargetResults()); fmt.Sprint(got) != fmt.Sprint([]string{"ETHUSDT", "BTCUSDT"}) {
+	if got := rollbackSymbols(resp.GetTargetResults()); fmt.Sprint(got) != fmt.Sprint([]string{"ZECUSDT", "ETHUSDT", "BTCUSDT"}) {
 		t.Fatalf("rollback results = %v", got)
 	}
 	failures := harness.repo.failuresSnapshot()
@@ -244,10 +345,55 @@ func TestStrategyLeverageCommitRollbackFailureKeepsAdmissionAndNotifiesOnce(t *t
 	if harness.repo.deliveryStatus != domain.NotificationDeliveryFailed || !strings.Contains(harness.repo.deliveryError, "expected Telegram delivery failure") {
 		t.Fatalf("notification delivery status = %q/%q", harness.repo.deliveryStatus, harness.repo.deliveryError)
 	}
+	if event, ok := harness.repo.outboxSnapshot("launch-rollback-failure"); !ok ||
+		event.Status != domain.StrategyLeverageNotificationRetry ||
+		event.LastError != "notification delivery failed" || event.AttemptCount != 1 {
+		t.Fatalf("durable notification retry = %+v present:%v", event, ok)
+	}
 	for _, secret := range []string{"fingerprint-secret", "test-api-key", "test-secret"} {
 		if strings.Contains(messages[0], secret) {
 			t.Fatalf("notification leaks %q: %s", secret, messages[0])
 		}
+	}
+}
+
+func TestStrategyLeverageRollbackRecoveryPersistsOutboxBeforeDeliveryAndDrainsOnce(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-secret"}})
+	harness.service.leverageOutbox = nil // simulate a crash boundary before delivery is invoked
+	harness.leverage.current = map[string]int32{"BTCUSDT": 2, "ETHUSDT": 3}
+	harness.leverage.setErrors[strategyLeverageSetKey("ETHUSDT", 5)] = errors.New("apply failed")
+	harness.leverage.setErrors[strategyLeverageSetKey("BTCUSDT", 2)] = errors.New("rollback failed")
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), strategyLeverageStartRequest(
+		"launch-crash-window", "session-crash-window", 11,
+		strategyLeverageSymbol("BTCUSDT", 5), strategyLeverageSymbol("ETHUSDT", 5),
+	))
+	if err != nil || resp == nil || resp.GetCode() != "LEVERAGE_ROLLBACK_FAILED" {
+		t.Fatalf("crash-window response = resp:%+v err:%v", resp, err)
+	}
+	if messages := harness.sender.messagesSnapshot(); len(messages) != 0 {
+		t.Fatalf("delivery was invoked before simulated crash: %v", messages)
+	}
+	event, ok := harness.repo.outboxSnapshot("launch-crash-window")
+	if !ok || event.Status != domain.StrategyLeverageNotificationPending ||
+		event.UserID != serviceTestUserID || event.PortfolioID != 11 ||
+		event.OperationID != "launch-crash-window" ||
+		fmt.Sprint(event.AffectedSymbols) != fmt.Sprint([]string{"BTCUSDT"}) {
+		t.Fatalf("persisted crash-window event = %+v present:%v", event, ok)
+	}
+
+	drainer := notification.NewStrategyLeverageOutboxDrainer(harness.repo, harness.service.notifier, notification.StrategyLeverageOutboxConfig{}, time.Now)
+	for call := 0; call < 2; call++ {
+		if err := drainer.DrainOne(context.Background(), "launch-crash-window"); err != nil {
+			t.Fatalf("drain call %d: %v", call+1, err)
+		}
+	}
+	if messages := harness.sender.messagesSnapshot(); len(messages) != 1 {
+		t.Fatalf("crash-window sends = %d, want exactly one", len(messages))
+	}
+	event, _ = harness.repo.outboxSnapshot("launch-crash-window")
+	if event.Status != domain.StrategyLeverageNotificationDelivered || event.AttemptCount != 1 {
+		t.Fatalf("delivered crash-window event = %+v", event)
 	}
 }
 
@@ -433,7 +579,7 @@ func TestStrategyLeverageCommitRepositoryFailureRollsBackBeforeTransportError(t 
 	}
 }
 
-func TestStrategyLeverageJournalFailureRollsBackBeforeTransportError(t *testing.T) {
+func TestStrategyLeveragePrePOSTJournalFailureMakesNoExchangeMutation(t *testing.T) {
 	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
 	harness.leverage.current["BTCUSDT"] = 3
 	harness.repo.recordErr = errors.New("expected journal failure")
@@ -444,15 +590,37 @@ func TestStrategyLeverageJournalFailureRollsBackBeforeTransportError(t *testing.
 	if resp != nil || status.Code(err) != codes.Unavailable {
 		t.Fatalf("journal failure = resp:%+v err:%v", resp, err)
 	}
-	if got := harness.leverage.callLogSnapshot(); fmt.Sprint(got) != fmt.Sprint([]string{
-		"GET BTCUSDT 5", "SET BTCUSDT 5", "GET BTCUSDT 5", "SET BTCUSDT 3", "GET BTCUSDT 3",
-	}) {
+	if got := harness.leverage.callLogSnapshot(); fmt.Sprint(got) != fmt.Sprint([]string{"GET BTCUSDT 5"}) {
 		t.Fatalf("journal failure exchange order = %v", got)
 	}
 	failures := harness.repo.failuresSnapshot()
-	if len(failures) != 1 || failures[0].releaseAdmissions || failures[0].result.State != domain.StrategyLaunchStateRecoveryRequired {
+	if len(failures) != 1 || !failures[0].releaseAdmissions || failures[0].result.State != domain.StrategyLaunchStateFailed {
 		t.Fatalf("journal failure cleanup = %+v", failures)
 	}
+}
+
+func TestStrategyLeverageCommitRouteResolutionErrorTaxonomy(t *testing.T) {
+	t.Run("missing route is a structured expected failure", func(t *testing.T) {
+		harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+		harness.repo.resolveErr = repository.ErrNotFound
+		resp, err := harness.service.CommitStrategySessionStart(context.Background(), strategyLeverageStartRequest(
+			"launch-route-missing", "session-route-missing", 11, strategyLeverageSymbol("BTCUSDT", 5),
+		))
+		if err != nil || resp == nil || resp.GetOk() || resp.GetCode() != "VENUE_MISSING" {
+			t.Fatalf("missing route = resp:%+v err:%v", resp, err)
+		}
+	})
+
+	t.Run("repository failure is a transport error", func(t *testing.T) {
+		harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+		harness.repo.resolveErr = errors.New("expected repository outage")
+		resp, err := harness.service.CommitStrategySessionStart(context.Background(), strategyLeverageStartRequest(
+			"launch-route-outage", "session-route-outage", 11, strategyLeverageSymbol("BTCUSDT", 5),
+		))
+		if resp != nil || status.Code(err) != codes.Unavailable {
+			t.Fatalf("route repository outage = resp:%+v err:%v", resp, err)
+		}
+	})
 }
 
 type strategyStartOutcome struct {
@@ -587,8 +755,9 @@ func newStrategyLeverageHarness(t *testing.T, environment domain.Environment, ve
 	})
 	sender := &strategyLeverageNotificationSender{}
 	notifier := notification.NewService(repo, sender, notification.Config{}, time.Now)
+	outboxDrainer := notification.NewStrategyLeverageOutboxDrainer(repo, notifier, notification.StrategyLeverageOutboxConfig{}, time.Now)
 	return &strategyLeverageHarness{
-		service: NewPortfolioGRPCService(repo, nil, nil, nil, notifier, WithCredentialManager(creds), WithExchangeRegistry(registry)),
+		service: NewPortfolioGRPCService(repo, nil, nil, nil, notifier, WithCredentialManager(creds), WithExchangeRegistry(registry), WithStrategyLeverageOutboxDrainer(outboxDrainer)),
 		repo:    repo, leverage: leverage, sender: sender,
 	}
 }
@@ -652,6 +821,8 @@ type strategyLeverageRepo struct {
 	routeMetas map[string]domain.VenueRouteMeta
 	commitErr  error
 	recordErr  error
+	resolveErr error
+	outbox     map[string]domain.StrategyLeverageNotification
 }
 
 type strategyLeverageCommit struct {
@@ -731,6 +902,9 @@ func (r *strategyLeverageRepo) GetPortfolio(_ context.Context, portfolioID, user
 func (r *strategyLeverageRepo) ResolveVenueRouteMeta(_ context.Context, portfolioID int64, exchange domain.Exchange, market domain.Market) (domain.VenueRouteMeta, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.resolveErr != nil {
+		return domain.VenueRouteMeta{}, r.resolveErr
+	}
 	meta, ok := r.routeMetas[strategyRouteMetaKey(portfolioID, exchange, market)]
 	if !ok {
 		return domain.VenueRouteMeta{}, repository.ErrNotFound
@@ -804,6 +978,79 @@ func (r *strategyLeverageRepo) FailStrategyLaunch(_ context.Context, operationID
 	return nil
 }
 
+func (r *strategyLeverageRepo) FailStrategyLaunchWithNotification(_ context.Context, operationID string, result domain.StrategyLaunchOperation, event domain.StrategyLeverageNotification) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.outbox == nil {
+		r.outbox = make(map[string]domain.StrategyLeverageNotification)
+	}
+	if existing, ok := r.outbox[event.DedupeKey]; ok {
+		if existing.OperationID != event.OperationID || existing.UserID != event.UserID ||
+			existing.PortfolioID != event.PortfolioID || existing.EventType != event.EventType ||
+			fmt.Sprint(existing.AffectedSymbols) != fmt.Sprint(event.AffectedSymbols) {
+			return repository.ErrConflict
+		}
+	} else {
+		event.Status = domain.StrategyLeverageNotificationPending
+		event.NextAttemptAt = time.Now().UTC()
+		r.outbox[event.DedupeKey] = event
+	}
+	r.failures = append(r.failures, strategyLeverageFailure{
+		operationID: operationID, result: result, releaseAdmissions: false,
+	})
+	return nil
+}
+
+func (r *strategyLeverageRepo) ClaimStrategyLeverageNotification(_ context.Context, dedupeKey string, now, staleBefore time.Time) (domain.StrategyLeverageNotification, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	event, ok := r.outbox[dedupeKey]
+	if !ok || event.Status == domain.StrategyLeverageNotificationDelivered ||
+		(event.Status == domain.StrategyLeverageNotificationRetry && event.NextAttemptAt.After(now)) ||
+		(event.Status == domain.StrategyLeverageNotificationDelivering && event.ClaimedAt != nil && event.ClaimedAt.After(staleBefore)) {
+		return domain.StrategyLeverageNotification{}, repository.ErrNotFound
+	}
+	event.Status = domain.StrategyLeverageNotificationDelivering
+	event.ClaimToken = "test-claim"
+	event.AttemptCount++
+	claimedAt := now
+	event.ClaimedAt = &claimedAt
+	r.outbox[dedupeKey] = event
+	return event, nil
+}
+
+func (r *strategyLeverageRepo) ListStrategyLeverageNotificationsDue(_ context.Context, _ time.Time, _ time.Time, _ int) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	keys := make([]string, 0, len(r.outbox))
+	for key := range r.outbox {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys, nil
+}
+
+func (r *strategyLeverageRepo) CompleteStrategyLeverageNotification(_ context.Context, dedupeKey, claimToken string, delivered bool, lastError string, nextAttemptAt, completedAt time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	event, ok := r.outbox[dedupeKey]
+	if !ok || event.Status != domain.StrategyLeverageNotificationDelivering || event.ClaimToken != claimToken {
+		return repository.ErrConflict
+	}
+	event.ClaimToken = ""
+	event.ClaimedAt = nil
+	event.LastError = lastError
+	if delivered {
+		event.Status = domain.StrategyLeverageNotificationDelivered
+		event.DeliveredAt = &completedAt
+	} else {
+		event.Status = domain.StrategyLeverageNotificationRetry
+		event.NextAttemptAt = nextAttemptAt
+	}
+	r.outbox[dedupeKey] = event
+	return nil
+}
+
 func (r *strategyLeverageRepo) SaveSession(context.Context, domain.StrategySession) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -835,6 +1082,13 @@ func (r *strategyLeverageRepo) recordsSnapshot() []domain.LeverageApplyAttempt {
 	return append([]domain.LeverageApplyAttempt(nil), r.records...)
 }
 
+func (r *strategyLeverageRepo) outboxSnapshot(dedupeKey string) (domain.StrategyLeverageNotification, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	event, ok := r.outbox[dedupeKey]
+	return event, ok
+}
+
 type strategyLeverageManager struct {
 	mu        sync.Mutex
 	current   map[string]int32
@@ -844,6 +1098,7 @@ type strategyLeverageManager struct {
 	getErrors map[string]error
 	getValues map[string][]int32
 	setErrors map[string]error
+	beforeSet func(adapter.FuturesLeverageRequest) error
 }
 
 func (m *strategyLeverageManager) GetFuturesLeverage(_ context.Context, req adapter.FuturesLeverageRequest) (adapter.FuturesLeverageState, error) {
@@ -868,6 +1123,11 @@ func (m *strategyLeverageManager) SetFuturesLeverage(_ context.Context, req adap
 	defer m.mu.Unlock()
 	m.setCalls = append(m.setCalls, req)
 	m.callLog = append(m.callLog, fmt.Sprintf("SET %s %d", req.Symbol, req.Leverage))
+	if m.beforeSet != nil {
+		if err := m.beforeSet(req); err != nil {
+			return adapter.FuturesLeverageState{}, err
+		}
+	}
 	if err := m.setErrors[strategyLeverageSetKey(req.Symbol, req.Leverage)]; err != nil {
 		return adapter.FuturesLeverageState{}, err
 	}

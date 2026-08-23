@@ -528,6 +528,9 @@ func (s *stubRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.St
 func (s *stubRepo) FailStrategyLaunch(_ context.Context, _ string, _ domain.StrategyLaunchOperation, _ bool) error {
 	return errors.New("not implemented")
 }
+func (s *stubRepo) FailStrategyLaunchWithNotification(_ context.Context, _ string, _ domain.StrategyLaunchOperation, _ domain.StrategyLeverageNotification) error {
+	return errors.New("not implemented")
+}
 func (s *stubRepo) ListSessionTargetLeverageFacts(_ context.Context, _ string) ([]domain.SessionTargetLeverageFact, error) {
 	return nil, errors.New("not implemented")
 }

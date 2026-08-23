@@ -53,15 +53,16 @@ const (
 
 type PortfolioGRPCService struct {
 	portfoliov1.UnimplementedPortfolioServiceServer
-	repo       repository.Repository
-	router     *exchange.AdapterRouter
-	symbols    *catalog.Catalog
-	reconciler *reconciliation.Service // Phase C; may be nil or disabled
-	notifier   *notification.Service
-	creds      *credential.Manager
-	registry   *adapter.Registry
-	spotPolicy *capability.Policy
-	spotRepair spotRepairCoordinator
+	repo           repository.Repository
+	router         *exchange.AdapterRouter
+	symbols        *catalog.Catalog
+	reconciler     *reconciliation.Service // Phase C; may be nil or disabled
+	notifier       *notification.Service
+	creds          *credential.Manager
+	registry       *adapter.Registry
+	spotPolicy     *capability.Policy
+	spotRepair     spotRepairCoordinator
+	leverageOutbox *notification.StrategyLeverageOutboxDrainer
 }
 
 type spotRepairCoordinator interface {
@@ -93,6 +94,12 @@ func WithProductCapabilityPolicy(policy *capability.Policy) PortfolioServiceOpti
 func WithSpotRepairCoordinator(coordinator spotRepairCoordinator) PortfolioServiceOption {
 	return func(s *PortfolioGRPCService) {
 		s.spotRepair = coordinator
+	}
+}
+
+func WithStrategyLeverageOutboxDrainer(drainer *notification.StrategyLeverageOutboxDrainer) PortfolioServiceOption {
+	return func(s *PortfolioGRPCService) {
+		s.leverageOutbox = drainer
 	}
 }
 
@@ -1387,6 +1394,15 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 		}
 		issues = append(issues, s.preflightSpotRoute(ctx, portfolio, requirement, meta, req.GetSessionId(), &spotRiskFacts)...)
 	}
+	leverageTargetCounts := make(map[string]int)
+	for _, sym := range req.GetRequiredSymbols() {
+		exchangeValue := domain.Exchange(sym.GetExchange())
+		market := domain.Market(sym.GetMarket())
+		if market != domain.MarketSpot && (sym.GetOrderTarget() || sym.GetEffectiveLeverage() > 0) {
+			key := fmt.Sprintf("%d:%d:%s", exchangeValue, market, strings.ToUpper(strings.TrimSpace(sym.GetSymbol())))
+			leverageTargetCounts[key]++
+		}
+	}
 	leverageChecked := make(map[string]struct{})
 	leveragePreviews := make([]*portfoliov1.FuturesLeveragePreview, 0)
 	for _, sym := range req.GetRequiredSymbols() {
@@ -1427,6 +1443,9 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 		venueID := resolvedVenueIDs[implementation]
 		if venueID == 0 {
 			meta, resolveErr := s.repo.ResolveVenueRouteMeta(ctx, req.GetPortfolioId(), exchangeValue, market)
+			if resolveErr != nil && !errors.Is(resolveErr, repository.ErrNotFound) {
+				return nil, mapRepoErr(resolveErr)
+			}
 			if resolveErr != nil || meta.Environment != implementation.Environment {
 				issues = append(issues, &portfoliov1.PreflightIssue{
 					Code:     "symbol_rules_missing",
@@ -1479,7 +1498,14 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			key := fmt.Sprintf("%d:%d:%s", exchangeValue, market, symbol)
 			if _, ok := leverageChecked[key]; !ok {
 				leverageChecked[key] = struct{}{}
-				preview, issue := s.previewStrategyFuturesLeverage(ctx, portfolio, sym)
+				if leverageTargetCounts[key] > 1 {
+					issues = append(issues, strategyIssue("DUPLICATE_LEVERAGE_TARGET", "Futures leverage target is duplicated", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false))
+					continue
+				}
+				preview, issue, previewErr := s.previewStrategyFuturesLeverage(ctx, portfolio, sym)
+				if previewErr != nil {
+					return nil, mapRepoErr(previewErr)
+				}
 				leveragePreviews = append(leveragePreviews, preview)
 				if issue != nil {
 					issues = append(issues, issue)

@@ -28,6 +28,7 @@ func TestCurrentPortfolioMigrationSet(t *testing.T) {
 		"0004_spot_close_reconciliation_pending.sql",
 		"0005_runtime_indicator_v2.sql",
 		"0006_strategy_owned_futures_leverage.sql",
+		"0007_strategy_leverage_notification_outbox.sql",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("portfolio migration set = %v, want %v", got, want)

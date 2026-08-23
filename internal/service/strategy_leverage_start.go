@@ -85,10 +85,15 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 		return strategyStartIssueResponse(strategyIssue(leverageCodeLiveGuard, "live strategy execution remains rollout guarded", environment, 0, 0, "", false)), nil
 	}
 
-	if issue := s.validateStrategyStartRoutes(ctx, portfolio, req.GetRequiredRoutes()); issue != nil {
+	if issue, routeErr := s.validateStrategyStartRoutes(ctx, portfolio, req.GetRequiredRoutes()); routeErr != nil {
+		return nil, mapRepoErr(routeErr)
+	} else if issue != nil {
 		return strategyStartIssueResponse(issue), nil
 	}
-	targets, issue := s.resolveStrategyLeverageTargets(ctx, portfolio, req.GetRequiredSymbols())
+	targets, issue, resolveErr := s.resolveStrategyLeverageTargets(ctx, portfolio, req.GetRequiredSymbols())
+	if resolveErr != nil {
+		return nil, mapRepoErr(resolveErr)
+	}
 	if issue != nil {
 		return strategyStartIssueResponse(issue), nil
 	}
@@ -200,11 +205,23 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 			continue
 		}
 
+		target.applyStatus = domain.LeverageApplyStatusPending
+		if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, nil, nil, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
+			if cleanupErr := s.cleanupStrategyStartInternalFailure(ctx, operation, changed, "STRATEGY_START_JOURNAL_FAILED", "strategy leverage journal write failed"); cleanupErr != nil {
+				return nil, cleanupErr
+			}
+			return nil, mapRepoErr(recordErr)
+		}
+		// Once the rollback obligation is durable, treat the POST as ambiguous
+		// until a later read proves otherwise. Even a returned POST error may
+		// follow an exchange-side mutation, so include this target in rollback.
+		changed = append(changed, target)
+
 		if _, setErr := target.manager.SetFuturesLeverage(ctx, target.exchangeReq); setErr != nil {
 			issue := leverageTargetIssue(leverageCodeSetFailed, target, setErr, "failed to set Futures leverage before session start")
 			target.applyIssue = issue
 			target.applyStatus = domain.LeverageApplyStatusSetFailed
-			if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, nil, issue, domain.LeverageRollbackStatusNotRequired, nil); recordErr != nil {
+			if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, nil, issue, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
 				if cleanupErr := s.cleanupStrategyStartInternalFailure(ctx, operation, changed, "STRATEGY_START_JOURNAL_FAILED", "strategy leverage journal write failed"); cleanupErr != nil {
 					return nil, cleanupErr
 				}
@@ -213,7 +230,6 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 			results = append(results, strategyTargetResult(*target, &target.previous, &target.previous, nil, true, adapter.FuturesLeverageStatusSetFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()))
 			return s.failStrategyStart(ctx, operation, issue, results, changed)
 		}
-		changed = append(changed, target)
 		confirmed, confirmErr := target.manager.GetFuturesLeverage(ctx, target.exchangeReq)
 		if confirmErr != nil || confirmed.Leverage != target.target {
 			issue := leverageTargetIssue(leverageCodeConfirmFailed, target, confirmErr, "Futures leverage confirmation did not match the target")
@@ -272,25 +288,28 @@ func (s *PortfolioGRPCService) cleanupStrategyStartInternalFailure(
 		operation.PrimaryErrorMessage = "Futures leverage rollback could not be confirmed after Session commit failure"
 	}
 	operation.UpdatedAt = time.Now().UTC()
-	if err := s.repo.FailStrategyLaunch(ctx, operation.OperationID, operation, releaseAdmissions); err != nil {
-		return mapRepoErr(err)
-	}
 	if !releaseAdmissions {
-		s.notifyStrategyLeverageRollbackFailure(ctx, operation, rollbackIssues)
+		if err := s.persistStrategyLeverageRecovery(ctx, operation, rollbackIssues); err != nil {
+			return mapRepoErr(err)
+		}
+		return nil
+	}
+	if err := s.repo.FailStrategyLaunch(ctx, operation.OperationID, operation, true); err != nil {
+		return mapRepoErr(err)
 	}
 	return nil
 }
 
-func (s *PortfolioGRPCService) validateStrategyStartRoutes(ctx context.Context, portfolio domain.Portfolio, routes []*portfoliov1.RequiredRoute) *portfoliov1.PreflightIssue {
+func (s *PortfolioGRPCService) validateStrategyStartRoutes(ctx context.Context, portfolio domain.Portfolio, routes []*portfoliov1.RequiredRoute) (*portfoliov1.PreflightIssue, error) {
 	seen := make(map[string]struct{}, len(routes))
 	for _, required := range routes {
 		exchangeValue, err := validateExchange(required.GetExchange())
 		if err != nil {
-			return strategyIssue("INVALID_EXCHANGE", "required route exchange is invalid", environmentFromPortfolio(portfolio), 0, 0, "", false)
+			return strategyIssue("INVALID_EXCHANGE", "required route exchange is invalid", environmentFromPortfolio(portfolio), 0, 0, "", false), nil
 		}
 		market, err := validateMarket(required.GetMarket())
 		if err != nil {
-			return strategyIssue("INVALID_MARKET", "required route market is invalid", environmentFromPortfolio(portfolio), exchangeValue, 0, "", false)
+			return strategyIssue("INVALID_MARKET", "required route market is invalid", environmentFromPortfolio(portfolio), exchangeValue, 0, "", false), nil
 		}
 		key := fmt.Sprintf("%d:%d", exchangeValue, market)
 		if _, duplicate := seen[key]; duplicate {
@@ -300,85 +319,85 @@ func (s *PortfolioGRPCService) validateStrategyStartRoutes(ctx context.Context, 
 		meta, resolveErr := s.repo.ResolveVenueRouteMeta(ctx, portfolio.PortfolioID, exchangeValue, market)
 		if resolveErr != nil {
 			if errors.Is(resolveErr, repository.ErrNotFound) {
-				return strategyIssue("VENUE_MISSING", "active venue is missing", environmentFromPortfolio(portfolio), exchangeValue, market, "", false)
+				return strategyIssue("VENUE_MISSING", "active venue is missing", environmentFromPortfolio(portfolio), exchangeValue, market, "", false), nil
 			}
-			return strategyIssue("VENUE_RESOLUTION_FAILED", "failed to resolve active venue", environmentFromPortfolio(portfolio), exchangeValue, market, "", true)
+			return nil, resolveErr
 		}
 		if issue := validateResolvedStrategyRoute(portfolio, meta, exchangeValue, market); issue != nil {
-			return issue
+			return issue, nil
 		}
 		if environmentFromPortfolio(portfolio) != domain.EnvironmentBacktest && strings.TrimSpace(meta.CredentialInfo) == "" {
-			return strategyIssue("VENUE_CREDENTIAL_MISSING", "venue credential is missing", meta.Environment, exchangeValue, market, "", false)
+			return strategyIssue("VENUE_CREDENTIAL_MISSING", "venue credential is missing", meta.Environment, exchangeValue, market, "", false), nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-func (s *PortfolioGRPCService) resolveStrategyLeverageTargets(ctx context.Context, portfolio domain.Portfolio, symbols []*portfoliov1.RequiredSymbol) ([]strategyLeverageTarget, *portfoliov1.PreflightIssue) {
+func (s *PortfolioGRPCService) resolveStrategyLeverageTargets(ctx context.Context, portfolio domain.Portfolio, symbols []*portfoliov1.RequiredSymbol) ([]strategyLeverageTarget, *portfoliov1.PreflightIssue, error) {
 	targets := make([]strategyLeverageTarget, 0, len(symbols))
 	seen := make(map[string]struct{}, len(symbols))
 	for _, required := range symbols {
 		exchangeValue, err := validateExchange(required.GetExchange())
 		if err != nil {
-			return nil, strategyIssue("INVALID_EXCHANGE", "required symbol exchange is invalid", environmentFromPortfolio(portfolio), 0, 0, strings.ToUpper(strings.TrimSpace(required.GetSymbol())), false)
+			return nil, strategyIssue("INVALID_EXCHANGE", "required symbol exchange is invalid", environmentFromPortfolio(portfolio), 0, 0, strings.ToUpper(strings.TrimSpace(required.GetSymbol())), false), nil
 		}
 		market, err := validateMarket(required.GetMarket())
 		if err != nil {
-			return nil, strategyIssue("INVALID_MARKET", "required symbol market is invalid", environmentFromPortfolio(portfolio), exchangeValue, 0, strings.ToUpper(strings.TrimSpace(required.GetSymbol())), false)
+			return nil, strategyIssue("INVALID_MARKET", "required symbol market is invalid", environmentFromPortfolio(portfolio), exchangeValue, 0, strings.ToUpper(strings.TrimSpace(required.GetSymbol())), false), nil
 		}
 		symbol := strings.ToUpper(strings.TrimSpace(required.GetSymbol()))
 		if symbol == "" {
-			return nil, strategyIssue("INVALID_SYMBOL", "required symbol is empty", environmentFromPortfolio(portfolio), exchangeValue, market, "", false)
+			return nil, strategyIssue("INVALID_SYMBOL", "required symbol is empty", environmentFromPortfolio(portfolio), exchangeValue, market, "", false), nil
 		}
 		if required.GetOrderTarget() && exchangeValue == domain.ExchangeOKX {
-			return nil, strategyIssue(leverageCodeUnsupported, "OKX strategy execution is unsupported", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
+			return nil, strategyIssue(leverageCodeUnsupported, "OKX strategy execution is unsupported", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false), nil
 		}
 		if market == domain.MarketSpot {
 			if required.GetEffectiveLeverage() != 0 {
-				return nil, strategyIssue("INVALID_LEVERAGE_TARGET", "Spot targets cannot carry leverage", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
+				return nil, strategyIssue("INVALID_LEVERAGE_TARGET", "Spot targets cannot carry leverage", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false), nil
 			}
 			continue
 		}
 		if !required.GetOrderTarget() && required.GetEffectiveLeverage() != 0 {
-			return nil, strategyIssue("INVALID_LEVERAGE_TARGET", "non-order targets cannot carry leverage", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
+			return nil, strategyIssue("INVALID_LEVERAGE_TARGET", "non-order targets cannot carry leverage", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false), nil
 		}
 		if !required.GetOrderTarget() && required.GetEffectiveLeverage() == 0 {
 			continue
 		}
 		if market != domain.MarketPerpetualFutures || exchangeValue != domain.ExchangeBinance {
-			return nil, strategyIssue(leverageCodeUnsupported, "Futures execution route is unsupported", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
+			return nil, strategyIssue(leverageCodeUnsupported, "Futures execution route is unsupported", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false), nil
 		}
 		if required.GetEffectiveLeverage() == 0 || uint64(required.GetEffectiveLeverage()) > uint64(math.MaxInt32) {
-			return nil, strategyIssue("INVALID_LEVERAGE", "Futures order target leverage must be a positive whole number", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
+			return nil, strategyIssue("INVALID_LEVERAGE", "Futures order target leverage must be a positive whole number", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false), nil
 		}
 		source := strings.TrimSpace(required.GetLeverageSource())
 		switch source {
 		case "order_target", "strategy_default", "platform_default":
 		default:
-			return nil, strategyIssue("INVALID_LEVERAGE_SOURCE", "Futures leverage source is invalid", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
+			return nil, strategyIssue("INVALID_LEVERAGE_SOURCE", "Futures leverage source is invalid", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false), nil
 		}
 		key := fmt.Sprintf("%d:%d:%s", exchangeValue, market, symbol)
 		if _, duplicate := seen[key]; duplicate {
-			return nil, strategyIssue("DUPLICATE_LEVERAGE_TARGET", "Futures leverage target is duplicated", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
+			return nil, strategyIssue("DUPLICATE_LEVERAGE_TARGET", "Futures leverage target is duplicated", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false), nil
 		}
 		seen[key] = struct{}{}
 		meta, resolveErr := s.repo.ResolveVenueRouteMeta(ctx, portfolio.PortfolioID, exchangeValue, market)
 		if resolveErr != nil {
 			if errors.Is(resolveErr, repository.ErrNotFound) {
-				return nil, strategyIssue("VENUE_MISSING", "active venue is missing", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
+				return nil, strategyIssue("VENUE_MISSING", "active venue is missing", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false), nil
 			}
-			return nil, strategyIssue("VENUE_RESOLUTION_FAILED", "failed to resolve active venue", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, true)
+			return nil, nil, resolveErr
 		}
 		if routeIssue := validateResolvedStrategyRoute(portfolio, meta, exchangeValue, market); routeIssue != nil {
 			routeIssue.Symbol = symbol
-			return nil, routeIssue
+			return nil, routeIssue, nil
 		}
 		if environmentFromPortfolio(portfolio) != domain.EnvironmentBacktest {
 			if strings.TrimSpace(meta.CredentialInfo) == "" {
-				return nil, strategyIssue("VENUE_CREDENTIAL_MISSING", "venue credential is missing", meta.Environment, exchangeValue, market, symbol, false)
+				return nil, strategyIssue("VENUE_CREDENTIAL_MISSING", "venue credential is missing", meta.Environment, exchangeValue, market, symbol, false), nil
 			}
 			if strings.TrimSpace(meta.CredentialFingerprint) == "" {
-				return nil, strategyIssue("VENUE_CREDENTIAL_IDENTITY_MISSING", "venue credential identity is missing", meta.Environment, exchangeValue, market, symbol, false)
+				return nil, strategyIssue("VENUE_CREDENTIAL_IDENTITY_MISSING", "venue credential identity is missing", meta.Environment, exchangeValue, market, symbol, false), nil
 			}
 		}
 		targets = append(targets, strategyLeverageTarget{
@@ -400,7 +419,7 @@ func (s *PortfolioGRPCService) resolveStrategyLeverageTargets(ctx context.Contex
 	for index := range targets {
 		targets[index].ordinal = index
 	}
-	return targets, nil
+	return targets, nil, nil
 }
 
 func validateResolvedStrategyRoute(portfolio domain.Portfolio, meta domain.VenueRouteMeta, exchangeValue domain.Exchange, market domain.Market) *portfoliov1.PreflightIssue {
@@ -474,11 +493,12 @@ func (s *PortfolioGRPCService) failStrategyStart(
 	operation.PrimaryErrorCode = code
 	operation.PrimaryErrorMessage = message
 	operation.UpdatedAt = time.Now().UTC()
-	if err := s.repo.FailStrategyLaunch(ctx, operation.OperationID, operation, releaseAdmissions); err != nil {
-		return nil, mapRepoErr(err)
-	}
 	if rollbackFailed {
-		s.notifyStrategyLeverageRollbackFailure(ctx, operation, rollbackIssues)
+		if err := s.persistStrategyLeverageRecovery(ctx, operation, rollbackIssues); err != nil {
+			return nil, mapRepoErr(err)
+		}
+	} else if err := s.repo.FailStrategyLaunch(ctx, operation.OperationID, operation, releaseAdmissions); err != nil {
+		return nil, mapRepoErr(err)
 	}
 	return &portfoliov1.CommitStrategySessionStartResponse{
 		Ok: false, Issues: issues, TargetResults: results,
@@ -547,10 +567,7 @@ func (s *PortfolioGRPCService) recordStrategyLeverageAttempt(
 	return s.repo.RecordLeverageAttempt(ctx, attempt)
 }
 
-func (s *PortfolioGRPCService) notifyStrategyLeverageRollbackFailure(ctx context.Context, operation domain.StrategyLaunchOperation, issues []*portfoliov1.PreflightIssue) {
-	if s.notifier == nil {
-		return
-	}
+func (s *PortfolioGRPCService) persistStrategyLeverageRecovery(ctx context.Context, operation domain.StrategyLaunchOperation, issues []*portfoliov1.PreflightIssue) error {
 	symbolSet := make(map[string]struct{})
 	for _, issue := range issues {
 		if symbol := strings.ToUpper(strings.TrimSpace(issue.GetSymbol())); symbol != "" {
@@ -563,19 +580,18 @@ func (s *PortfolioGRPCService) notifyStrategyLeverageRollbackFailure(ctx context
 	}
 	sort.Strings(symbols)
 	operationID := strings.TrimSpace(operation.OperationID)
-	_ = s.notifier.DeliverEvent(ctx, notification.Event{
-		SchemaVersion: notification.SchemaVersion, UserID: operation.UserID,
-		Category: notification.CategorySystem, EventType: notification.EventStrategyLeverageRollbackFailed,
-		Severity: notification.SeverityError, SourceService: "core-service",
-		PortfolioID: operation.PortfolioID,
-		Title:       "Strategy leverage rollback requires recovery",
-		Message:     fmt.Sprintf("Launch operation %s could not restore Futures leverage for %s.", operationID, strings.Join(symbols, ", ")),
-		DedupeKey:   operationID,
-		Metadata: map[string]string{
-			"launch_operation_id": operationID,
-			"affected_symbols":    strings.Join(symbols, ","),
-		},
-	})
+	if err := s.repo.FailStrategyLaunchWithNotification(ctx, operationID, operation, domain.StrategyLeverageNotification{
+		DedupeKey: operationID, OperationID: operationID,
+		UserID: operation.UserID, PortfolioID: operation.PortfolioID,
+		EventType:       notification.EventStrategyLeverageRollbackFailed,
+		AffectedSymbols: symbols,
+	}); err != nil {
+		return err
+	}
+	if s.leverageOutbox != nil {
+		_ = s.leverageOutbox.DrainOne(ctx, operationID)
+	}
+	return nil
 }
 
 func strategyStartSession(req *portfoliov1.SaveSessionRequest, portfolio domain.Portfolio, now time.Time) domain.StrategySession {
@@ -711,7 +727,7 @@ func (s *PortfolioGRPCService) previewStrategyFuturesLeverage(
 	ctx context.Context,
 	portfolio domain.Portfolio,
 	required *portfoliov1.RequiredSymbol,
-) (*portfoliov1.FuturesLeveragePreview, *portfoliov1.PreflightIssue) {
+) (*portfoliov1.FuturesLeveragePreview, *portfoliov1.PreflightIssue, error) {
 	exchangeValue := domain.Exchange(required.GetExchange())
 	market := domain.Market(required.GetMarket())
 	symbol := strings.ToUpper(strings.TrimSpace(required.GetSymbol()))
@@ -723,46 +739,49 @@ func (s *PortfolioGRPCService) previewStrategyFuturesLeverage(
 	if !required.GetOrderTarget() && required.GetEffectiveLeverage() != 0 {
 		issue := strategyIssue("INVALID_LEVERAGE_TARGET", "non-order targets cannot carry leverage", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
 		preview.Status, preview.ErrorCode, preview.ErrorMessage = adapter.FuturesLeverageStatusUnknown, issue.GetCode(), issue.GetMessage()
-		return preview, issue
+		return preview, issue, nil
 	}
 	if target <= 0 {
 		issue := strategyIssue("INVALID_LEVERAGE", "Futures order target leverage must be a positive whole number", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
 		preview.Status, preview.ErrorCode, preview.ErrorMessage = adapter.FuturesLeverageStatusUnknown, issue.GetCode(), issue.GetMessage()
-		return preview, issue
+		return preview, issue, nil
 	}
 	if exchangeValue != domain.ExchangeBinance || market != domain.MarketPerpetualFutures {
 		issue := strategyIssue(leverageCodeUnsupported, "Futures execution route is unsupported", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
 		preview.Status, preview.ErrorCode, preview.ErrorMessage = adapter.FuturesLeverageStatusUnsupported, issue.GetCode(), issue.GetMessage()
-		return preview, issue
+		return preview, issue, nil
 	}
 	if environmentFromPortfolio(portfolio) == domain.EnvironmentLive {
 		issue := strategyIssue(leverageCodeLiveGuard, "live strategy execution remains rollout guarded", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
 		preview.Status, preview.ErrorCode, preview.ErrorMessage = adapter.FuturesLeverageStatusUnsupported, issue.GetCode(), issue.GetMessage()
-		return preview, issue
+		return preview, issue, nil
 	}
 	meta, err := s.repo.ResolveVenueRouteMeta(ctx, portfolio.PortfolioID, exchangeValue, market)
 	if err != nil {
-		issue := strategyIssue(leverageCodeQueryFailed, "failed to resolve Futures venue", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, !errors.Is(err, repository.ErrNotFound))
+		if !errors.Is(err, repository.ErrNotFound) {
+			return nil, nil, err
+		}
+		issue := strategyIssue(leverageCodeQueryFailed, "failed to resolve Futures venue", environmentFromPortfolio(portfolio), exchangeValue, market, symbol, false)
 		preview.Status, preview.ErrorCode, preview.ErrorMessage, preview.Retryable = adapter.FuturesLeverageStatusReadFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()
-		return preview, issue
+		return preview, issue, nil
 	}
 	preview.VenueId = meta.VenueID
 	if environmentFromPortfolio(portfolio) == domain.EnvironmentBacktest {
 		value := uint32(target)
 		preview.CurrentLeverage = &value
 		preview.Status = adapter.FuturesLeverageStatusUnchanged
-		return preview, nil
+		return preview, nil, nil
 	}
 	resolved := strategyLeverageTarget{meta: meta, symbol: symbol, target: target, source: required.GetLeverageSource()}
 	if issue := s.prepareStrategyLeverageExchange(ctx, portfolio, &resolved); issue != nil {
 		preview.Status, preview.ErrorCode, preview.ErrorMessage, preview.Retryable = adapter.FuturesLeverageStatusReadFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()
-		return preview, issue
+		return preview, issue, nil
 	}
 	current, err := resolved.manager.GetFuturesLeverage(ctx, resolved.exchangeReq)
 	if err != nil || current.Leverage <= 0 {
 		issue := leverageTargetIssue(leverageCodeQueryFailed, &resolved, err, "failed to read Futures leverage for preview")
 		preview.Status, preview.ErrorCode, preview.ErrorMessage, preview.Retryable = adapter.FuturesLeverageStatusReadFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()
-		return preview, issue
+		return preview, issue, nil
 	}
 	value := uint32(current.Leverage)
 	preview.CurrentLeverage = &value
@@ -772,5 +791,5 @@ func (s *PortfolioGRPCService) previewStrategyFuturesLeverage(
 	} else {
 		preview.Status = adapter.FuturesLeverageStatusUnchanged
 	}
-	return preview, nil
+	return preview, nil, nil
 }

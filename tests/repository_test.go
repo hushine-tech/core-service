@@ -422,6 +422,10 @@ func (m *mockRepo) FailStrategyLaunch(_ context.Context, _ string, _ domain.Stra
 	return errors.New("not implemented")
 }
 
+func (m *mockRepo) FailStrategyLaunchWithNotification(_ context.Context, _ string, _ domain.StrategyLaunchOperation, _ domain.StrategyLeverageNotification) error {
+	return errors.New("not implemented")
+}
+
 func (m *mockRepo) ListSessionTargetLeverageFacts(_ context.Context, _ string) ([]domain.SessionTargetLeverageFact, error) {
 	return nil, errors.New("not implemented")
 }

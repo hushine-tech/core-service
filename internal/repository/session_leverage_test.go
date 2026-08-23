@@ -387,6 +387,75 @@ func TestCommitStrategyLaunchRollsBackSessionWhenFactsFail(t *testing.T) {
 	}
 }
 
+func TestCommitStrategyLaunchRejectsRuntimeOwnershipMismatchWithoutMutation(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	operationID := fmt.Sprintf("launch-runtime-mismatch-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		operation,
+		[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")},
+	); err != nil {
+		t.Fatalf("begin strategy launch: %v", err)
+	}
+
+	session := strategyLaunchSession(fixture, operationID, fixture.portfolioOne)
+	session.RuntimeID = "different-runtime"
+	err := fixture.repo.CommitStrategyLaunch(
+		fixture.ctx,
+		operationID,
+		session,
+		[]domain.SessionTargetLeverageFact{{
+			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
+			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
+			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+		}},
+	)
+	if err != ErrConflict {
+		t.Fatalf("runtime ownership mismatch error = %v, want ErrConflict", err)
+	}
+
+	var sessionCount, factCount int
+	var operationState, persistedRuntime, admissionState string
+	var holderSessionID *string
+	var leaseExpiresAt *time.Time
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT state, runtime_id
+		FROM strategy_launch_operations
+		WHERE operation_id = $1`, operationID,
+	).Scan(&operationState, &persistedRuntime); err != nil {
+		t.Fatalf("load unchanged operation: %v", err)
+	}
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT state, session_id, lease_expires_at
+		FROM strategy_target_admissions
+		WHERE operation_id = $1`, operationID,
+	).Scan(&admissionState, &holderSessionID, &leaseExpiresAt); err != nil {
+		t.Fatalf("load unchanged admission: %v", err)
+	}
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx,
+		`SELECT COUNT(*) FROM strategy_sessions WHERE session_id = $1`, operation.SessionID,
+	).Scan(&sessionCount); err != nil {
+		t.Fatalf("count Sessions after runtime mismatch: %v", err)
+	}
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx,
+		`SELECT COUNT(*) FROM strategy_session_target_facts WHERE session_id = $1`, operation.SessionID,
+	).Scan(&factCount); err != nil {
+		t.Fatalf("count facts after runtime mismatch: %v", err)
+	}
+	if operationState != domain.StrategyLaunchStateApplying ||
+		persistedRuntime != operation.RuntimeID ||
+		admissionState != domain.TargetAdmissionStateActive ||
+		holderSessionID != nil || leaseExpiresAt == nil || sessionCount != 0 || factCount != 0 {
+		t.Fatalf(
+			"runtime mismatch mutation = operation:%q runtime:%q admission:%q holder:%v lease:%v sessions:%d facts:%d",
+			operationState, persistedRuntime, admissionState, holderSessionID,
+			leaseExpiresAt, sessionCount, factCount,
+		)
+	}
+}
+
 func TestFailStrategyLaunchReleasesAdmissionsAndRetainsAudit(t *testing.T) {
 	fixture := newStrategyLeverageFixture(t)
 	seed := time.Now().UnixNano()
@@ -498,6 +567,109 @@ func TestFailStrategyLaunchKeepsRecoveryAdmissionBlockingReuse(t *testing.T) {
 	)
 	if err != ErrConflict {
 		t.Fatalf("recovery-required admission reuse error = %v, want ErrConflict", err)
+	}
+}
+
+func TestFailStrategyLaunchReleasesOnlySafePersistedRollbackStatuses(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		applyStatus      string
+		rollbackStatus   string
+		wantOperation    string
+		wantAdmission    string
+		wantReleased     bool
+		wantRecoveryCode string
+	}{
+		{
+			name:        "unchanged target needs no rollback",
+			applyStatus: domain.LeverageApplyStatusUnchanged, rollbackStatus: domain.LeverageRollbackStatusNotRequired,
+			wantOperation: domain.StrategyLaunchStateFailed, wantAdmission: domain.TargetAdmissionStateReleased,
+			wantReleased: true,
+		},
+		{
+			name:        "confirmed rollback is safe",
+			applyStatus: domain.LeverageApplyStatusConfirmed, rollbackStatus: domain.LeverageRollbackStatusRolledBack,
+			wantOperation: domain.StrategyLaunchStateFailed, wantAdmission: domain.TargetAdmissionStateReleased,
+			wantReleased: true,
+		},
+		{
+			name:        "pending rollback is unsafe",
+			applyStatus: domain.LeverageApplyStatusConfirmed, rollbackStatus: domain.LeverageRollbackStatusPending,
+			wantOperation: domain.StrategyLaunchStateRecoveryRequired, wantAdmission: domain.TargetAdmissionStateRecoveryRequired,
+			wantRecoveryCode: "PRIMARY_LAUNCH_FAILURE",
+		},
+		{
+			name:        "unknown rollback is unsafe",
+			applyStatus: domain.LeverageApplyStatusConfirmed, rollbackStatus: domain.LeverageRollbackStatusUnknown,
+			wantOperation: domain.StrategyLaunchStateRecoveryRequired, wantAdmission: domain.TargetAdmissionStateRecoveryRequired,
+			wantRecoveryCode: "PRIMARY_LAUNCH_FAILURE",
+		},
+		{
+			name:        "failed rollback overrides caller release",
+			applyStatus: domain.LeverageApplyStatusConfirmed, rollbackStatus: domain.LeverageRollbackStatusFailed,
+			wantOperation: domain.StrategyLaunchStateRecoveryRequired, wantAdmission: domain.TargetAdmissionStateRecoveryRequired,
+			wantRecoveryCode: "PRIMARY_LAUNCH_FAILURE",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newStrategyLeverageFixture(t)
+			operationID := fmt.Sprintf("launch-authoritative-release-%d", time.Now().UnixNano())
+			operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+			admission := strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")
+			if err := fixture.repo.BeginStrategyLaunch(
+				fixture.ctx,
+				operation,
+				[]domain.TargetAdmission{admission},
+			); err != nil {
+				t.Fatalf("begin strategy launch: %v", err)
+			}
+			if err := fixture.repo.RecordLeverageAttempt(fixture.ctx, domain.LeverageApplyAttempt{
+				OperationID: operationID, Ordinal: 0, VenueID: fixture.venueOne.VenueID,
+				Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo,
+				Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", TargetLeverage: 5,
+				ApplyStatus: test.applyStatus, RollbackStatus: test.rollbackStatus,
+			}); err != nil {
+				t.Fatalf("record leverage attempt: %v", err)
+			}
+
+			if err := fixture.repo.FailStrategyLaunch(fixture.ctx, operationID, domain.StrategyLaunchOperation{
+				State:               domain.StrategyLaunchStateFailed,
+				PrimaryErrorCode:    "PRIMARY_LAUNCH_FAILURE",
+				PrimaryErrorMessage: "synthetic launch failure",
+			}, true); err != nil {
+				t.Fatalf("fail strategy launch with caller release: %v", err)
+			}
+
+			var operationState, admissionState, recoveryCode string
+			var releasedAt *time.Time
+			if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+				SELECT o.state, a.state, a.recovery_error_code, a.released_at
+				FROM strategy_launch_operations o
+				JOIN strategy_target_admissions a ON a.operation_id = o.operation_id
+				WHERE o.operation_id = $1`, operationID,
+			).Scan(&operationState, &admissionState, &recoveryCode, &releasedAt); err != nil {
+				t.Fatalf("load authoritative release result: %v", err)
+			}
+			if operationState != test.wantOperation || admissionState != test.wantAdmission ||
+				(releasedAt != nil) != test.wantReleased || recoveryCode != test.wantRecoveryCode {
+				t.Fatalf(
+					"authoritative release = operation:%q admission:%q released:%v recovery:%q",
+					operationState, admissionState, releasedAt, recoveryCode,
+				)
+			}
+
+			if test.rollbackStatus == domain.LeverageRollbackStatusFailed {
+				retryID := fmt.Sprintf("launch-authoritative-release-retry-%d", time.Now().UnixNano())
+				err := fixture.repo.BeginStrategyLaunch(
+					fixture.ctx,
+					strategyLaunchOperation(fixture, retryID, fixture.portfolioTwo),
+					[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueTwo, "BTCUSDT")},
+				)
+				if err != ErrConflict {
+					t.Fatalf("rollback-failed holder reuse error = %v, want ErrConflict", err)
+				}
+			}
+		})
 	}
 }
 

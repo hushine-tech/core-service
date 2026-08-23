@@ -1546,15 +1546,15 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 	operationID = strings.TrimSpace(operationID)
 	var operationUserID, operationPortfolioID int64
 	var operationStrategyID sql.NullInt64
-	var operationSessionID, operationState string
+	var operationSessionID, operationRuntimeID, operationState string
 	var operationEnvironment int16
 	if err := tx.QueryRowContext(ctx, `
-		SELECT user_id, portfolio_id, strategy_id, session_id, environment, state
+		SELECT user_id, portfolio_id, strategy_id, session_id, environment, runtime_id, state
 		FROM strategy_launch_operations
 		WHERE operation_id = $1
 		FOR UPDATE`, operationID).Scan(
 		&operationUserID, &operationPortfolioID, &operationStrategyID,
-		&operationSessionID, &operationEnvironment, &operationState,
+		&operationSessionID, &operationEnvironment, &operationRuntimeID, &operationState,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return ErrNotFound
@@ -1572,6 +1572,7 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 		session.PortfolioID != operationPortfolioID ||
 		(session.UserID > 0 && session.UserID != operationUserID) ||
 		int16(session.Environment) != operationEnvironment ||
+		strings.TrimSpace(session.RuntimeID) != strings.TrimSpace(operationRuntimeID) ||
 		(operationStrategyID.Valid && session.StrategyID != operationStrategyID.Int64) {
 		return ErrConflict
 	}
@@ -1706,13 +1707,27 @@ func (r *TimescaleRepository) FailStrategyLaunch(
 	if currentState == domain.StrategyLaunchStateCommitted {
 		return ErrConflict
 	}
+	safeRelease := releaseAdmissions
+	if releaseAdmissions {
+		if err := tx.QueryRowContext(ctx, `
+			SELECT NOT EXISTS (
+				SELECT 1
+				FROM strategy_leverage_apply_attempts
+				WHERE operation_id = $1
+				  AND rollback_status NOT IN ($2, $3)
+			)`, operationID, domain.LeverageRollbackStatusNotRequired,
+			domain.LeverageRollbackStatusRolledBack).Scan(&safeRelease); err != nil {
+			return err
+		}
+	}
 	nextState := domain.StrategyLaunchStateRecoveryRequired
 	admissionState := domain.TargetAdmissionStateRecoveryRequired
-	if releaseAdmissions {
+	if safeRelease {
 		nextState = domain.StrategyLaunchStateFailed
 		admissionState = domain.TargetAdmissionStateReleased
 	}
-	if result.State != "" && result.State != nextState {
+	forcedRecovery := releaseAdmissions && !safeRelease
+	if result.State != "" && !forcedRecovery && result.State != nextState {
 		return ErrConflict
 	}
 	detailJSON := strings.TrimSpace(result.PrimaryErrorDetailJSON)
@@ -1819,6 +1834,21 @@ func (r *TimescaleRepository) ReleaseSessionTargetAdmissions(
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	sessionID = strings.TrimSpace(sessionID)
+	var statusCode int16
+	if err := tx.QueryRowContext(ctx, `
+		SELECT status
+		FROM strategy_sessions
+		WHERE session_id = $1
+		FOR UPDATE`, sessionID).Scan(&statusCode); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		return err
+	}
+	if !isTerminalSessionStatusCode(statusCode) {
+		return ErrConflict
+	}
 	if err := releaseSessionTargetAdmissionsTx(ctx, tx, sessionID); err != nil {
 		return err
 	}

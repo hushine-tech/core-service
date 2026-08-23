@@ -556,3 +556,105 @@ func TestRecoverableSessionRetainsTargetAdmissions(t *testing.T) {
 		t.Fatalf("recoverable admission = state:%q released_at:%v", state, releasedAt)
 	}
 }
+
+func TestReleaseSessionTargetAdmissionsHonorsSessionStatusBoundary(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		status        string
+		wantErr       error
+		wantAdmission string
+		wantReleased  bool
+	}{
+		{
+			name: "running Session retains admission", status: "running",
+			wantErr: ErrConflict, wantAdmission: domain.TargetAdmissionStateActive,
+		},
+		{
+			name: "recoverable Session retains admission", status: "recoverable",
+			wantErr: ErrConflict, wantAdmission: domain.TargetAdmissionStateActive,
+		},
+		{
+			name: "terminal Session release is idempotent", status: "stopped",
+			wantAdmission: domain.TargetAdmissionStateReleased, wantReleased: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newStrategyLeverageFixture(t)
+			operationID := fmt.Sprintf("standalone-admission-release-%d", time.Now().UnixNano())
+			operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+			if err := fixture.repo.BeginStrategyLaunch(
+				fixture.ctx,
+				operation,
+				[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")},
+			); err != nil {
+				t.Fatalf("begin strategy launch: %v", err)
+			}
+			if err := fixture.repo.CommitStrategyLaunch(
+				fixture.ctx,
+				operationID,
+				strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
+				[]domain.SessionTargetLeverageFact{{
+					VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
+					Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+					Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
+					ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+				}},
+			); err != nil {
+				t.Fatalf("commit strategy launch: %v", err)
+			}
+			if err := fixture.repo.UpdateSession(
+				fixture.ctx,
+				operation.SessionID,
+				"running",
+				0,
+				"",
+				"runtime-strategy-leverage",
+			); err != nil {
+				t.Fatalf("activate committed Session: %v", err)
+			}
+			switch test.status {
+			case "recoverable":
+				if _, err := fixture.repo.MarkRuntimeSessionsRecoverable(
+					fixture.ctx,
+					"runtime-strategy-leverage",
+					"runtime unavailable",
+				); err != nil {
+					t.Fatalf("mark runtime Sessions recoverable: %v", err)
+				}
+			case "stopped":
+				if err := fixture.repo.UpdateSession(
+					fixture.ctx,
+					operation.SessionID,
+					"stopped",
+					0,
+					"",
+					"runtime-strategy-leverage",
+				); err != nil {
+					t.Fatalf("stop committed Session: %v", err)
+				}
+			}
+
+			if err := fixture.repo.ReleaseSessionTargetAdmissions(fixture.ctx, operation.SessionID); err != test.wantErr {
+				t.Fatalf("standalone release error = %v, want %v", err, test.wantErr)
+			}
+			if test.wantErr == nil {
+				if err := fixture.repo.ReleaseSessionTargetAdmissions(fixture.ctx, operation.SessionID); err != nil {
+					t.Fatalf("repeat terminal release: %v", err)
+				}
+			}
+
+			var state string
+			var releasedAt *time.Time
+			if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+				SELECT state, released_at
+				FROM strategy_target_admissions
+				WHERE operation_id = $1`, operationID,
+			).Scan(&state, &releasedAt); err != nil {
+				t.Fatalf("load standalone release admission: %v", err)
+			}
+			if state != test.wantAdmission || (releasedAt != nil) != test.wantReleased {
+				t.Fatalf("standalone release admission = state:%q released_at:%v", state, releasedAt)
+			}
+		})
+	}
+}

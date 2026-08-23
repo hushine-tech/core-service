@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestCurrentPortfolioMigrationSetIsBaselineOnly(t *testing.T) {
+func TestCurrentPortfolioMigrationSet(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +27,7 @@ func TestCurrentPortfolioMigrationSetIsBaselineOnly(t *testing.T) {
 		"0003_spot_reconciliation_repair.sql",
 		"0004_spot_close_reconciliation_pending.sql",
 		"0005_runtime_indicator_v2.sql",
+		"0006_strategy_owned_futures_leverage.sql",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("portfolio migration set = %v, want %v", got, want)

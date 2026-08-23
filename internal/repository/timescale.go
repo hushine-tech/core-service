@@ -32,6 +32,8 @@ type TimescaleRepository struct {
 	sqlExec *sqlmiddleware.Middleware
 }
 
+const strategyLaunchAdmissionLease = 5 * time.Minute
+
 func (r *TimescaleRepository) SaveSpotRiskFact(ctx context.Context, record orderrisk.StoredSpotRiskFact) error {
 	if strings.TrimSpace(record.SnapshotID) == "" || strings.TrimSpace(record.SessionID) == "" ||
 		record.PortfolioID <= 0 || record.VenueID <= 0 || record.UserID <= 0 || strings.TrimSpace(record.Symbol) == "" {
@@ -817,7 +819,8 @@ func saveSessionVenuesTx(ctx context.Context, tx *sql.Tx, sessionID string, venu
 func (r *TimescaleRepository) ResolveVenueRouteMeta(ctx context.Context, portfolioID int64, exchange domain.Exchange, market domain.Market) (domain.VenueRouteMeta, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT a.portfolio_id, v.venue_id, a.user_id, a.environment, v.exchange, v.market,
-		       v.margin_mode, v.position_mode, v.api_key, v.credential_info, a.default_fee_rate, a.slippage_bps
+		       v.margin_mode, v.position_mode, v.api_key, v.credential_info,
+		       v.credential_fingerprint, a.default_fee_rate, a.slippage_bps
 		FROM portfolios a
 		JOIN venues v ON v.portfolio_id = a.portfolio_id
 		WHERE a.portfolio_id = $1
@@ -828,7 +831,11 @@ func (r *TimescaleRepository) ResolveVenueRouteMeta(ctx context.Context, portfol
 		LIMIT 1`, portfolioID, int16(domain.PortfolioStatusActive), int16(domain.VenueStatusActive), int16(exchange), int16(market))
 	var meta domain.VenueRouteMeta
 	var env, ex, mk, marginMode, positionMode int16
-	if err := row.Scan(&meta.PortfolioID, &meta.VenueID, &meta.UserID, &env, &ex, &mk, &marginMode, &positionMode, &meta.APIKey, &meta.CredentialInfo, &meta.DefaultFeeRate, &meta.SlippageBps); err != nil {
+	if err := row.Scan(
+		&meta.PortfolioID, &meta.VenueID, &meta.UserID, &env, &ex, &mk,
+		&marginMode, &positionMode, &meta.APIKey, &meta.CredentialInfo,
+		&meta.CredentialFingerprint, &meta.DefaultFeeRate, &meta.SlippageBps,
+	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.VenueRouteMeta{}, ErrNotFound
 		}
@@ -850,7 +857,8 @@ func (r *TimescaleRepository) ResolveVenueRouteMeta(ctx context.Context, portfol
 func (r *TimescaleRepository) ResolveVenueRouteMetaByVenue(ctx context.Context, portfolioID, venueID int64, exchange domain.Exchange, environment domain.Environment, market domain.Market) (domain.VenueRouteMeta, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT a.portfolio_id, v.venue_id, a.user_id, v.environment, v.exchange, v.market,
-		       v.margin_mode, v.position_mode, v.api_key, v.credential_info, a.default_fee_rate, a.slippage_bps
+		       v.margin_mode, v.position_mode, v.api_key, v.credential_info,
+		       v.credential_fingerprint, a.default_fee_rate, a.slippage_bps
 		FROM portfolios a
 		JOIN venues v ON v.user_id = a.user_id
 		WHERE a.portfolio_id = $1
@@ -862,7 +870,11 @@ func (r *TimescaleRepository) ResolveVenueRouteMetaByVenue(ctx context.Context, 
 		LIMIT 1`, portfolioID, int16(domain.PortfolioStatusActive), venueID, int16(exchange), int16(environment), int16(market))
 	var meta domain.VenueRouteMeta
 	var env, ex, mk, marginMode, positionMode int16
-	if err := row.Scan(&meta.PortfolioID, &meta.VenueID, &meta.UserID, &env, &ex, &mk, &marginMode, &positionMode, &meta.APIKey, &meta.CredentialInfo, &meta.DefaultFeeRate, &meta.SlippageBps); err != nil {
+	if err := row.Scan(
+		&meta.PortfolioID, &meta.VenueID, &meta.UserID, &env, &ex, &mk,
+		&marginMode, &positionMode, &meta.APIKey, &meta.CredentialInfo,
+		&meta.CredentialFingerprint, &meta.DefaultFeeRate, &meta.SlippageBps,
+	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.VenueRouteMeta{}, ErrNotFound
 		}
@@ -1334,13 +1346,498 @@ func normalizeSessionLeverage(leverage float64) float64 {
 	return leverage
 }
 
-func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.StrategySession) error {
+func (r *TimescaleRepository) BeginStrategyLaunch(
+	ctx context.Context,
+	operation domain.StrategyLaunchOperation,
+	intents []domain.TargetAdmission,
+) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	operationID := strings.TrimSpace(operation.OperationID)
+	sessionID := strings.TrimSpace(operation.SessionID)
+	runtimeID := strings.TrimSpace(operation.RuntimeID)
+	detailJSON := strings.TrimSpace(operation.PrimaryErrorDetailJSON)
+	if detailJSON == "" {
+		detailJSON = "{}"
+	}
+	createdAt := operation.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	var strategyID any
+	if operation.StrategyID > 0 {
+		strategyID = operation.StrategyID
+	}
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO strategy_launch_operations (
+			operation_id, user_id, portfolio_id, strategy_id, session_id,
+			environment, runtime_id, state, primary_error_code,
+			primary_error_message, primary_error_detail_json, created_at, updated_at
+		)
+		SELECT $1, p.user_id, p.portfolio_id, $4, $5,
+		       p.environment, $7, $8, $9, $10, $11::jsonb, $12, $12
+		FROM portfolios p
+		WHERE p.portfolio_id = $3
+		  AND p.user_id = $2
+		  AND p.environment = $6`,
+		operationID, operation.UserID, operation.PortfolioID, strategyID, sessionID,
+		int16(operation.Environment), runtimeID, domain.StrategyLaunchStateApplying,
+		strings.TrimSpace(operation.PrimaryErrorCode),
+		strings.TrimSpace(operation.PrimaryErrorMessage), detailJSON, createdAt.UTC())
+	if err != nil {
+		if isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+
+	for _, intent := range intents {
+		symbol := strings.ToUpper(strings.TrimSpace(intent.Symbol))
+		fingerprint := strings.TrimSpace(intent.CredentialFingerprint)
+		acquiredAt := intent.AcquiredAt
+		if acquiredAt.IsZero() {
+			acquiredAt = createdAt
+		}
+		leaseExpiresAt := acquiredAt.Add(strategyLaunchAdmissionLease)
+		if intent.LeaseExpiresAt != nil {
+			leaseExpiresAt = intent.LeaseExpiresAt.UTC()
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO strategy_target_admissions (
+				operation_id, exchange, environment, credential_fingerprint,
+				market, symbol, venue_id, state, lease_expires_at,
+				acquired_at, updated_at
+			)
+			SELECT $1, v.exchange, v.environment, v.credential_fingerprint,
+			       v.market, $6, v.venue_id, 'active', $8, $9, $9
+			FROM venues v
+			WHERE v.venue_id = $7
+			  AND v.user_id = $11
+			  AND v.portfolio_id = $10
+			  AND v.status = $12
+			  AND v.exchange = $2
+			  AND v.environment = $3
+			  AND v.credential_fingerprint = $4
+			  AND v.market = $5`,
+			operationID, int16(intent.Exchange), int16(intent.Environment), fingerprint,
+			int16(intent.Market), symbol, intent.VenueID, leaseExpiresAt, acquiredAt.UTC(),
+			operation.PortfolioID, operation.UserID, int16(domain.VenueStatusActive))
+		if err != nil {
+			if isUniqueViolation(err) {
+				return ErrConflict
+			}
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *TimescaleRepository) RecordLeverageAttempt(
+	ctx context.Context,
+	attempt domain.LeverageApplyAttempt,
+) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	operationID := strings.TrimSpace(attempt.OperationID)
+	var operationState string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT state
+		FROM strategy_launch_operations
+		WHERE operation_id = $1
+		FOR UPDATE`, operationID).Scan(&operationState); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		return err
+	}
+	if operationState != domain.StrategyLaunchStateApplying {
+		return ErrConflict
+	}
+	applyStatus := strings.TrimSpace(attempt.ApplyStatus)
+	if applyStatus == "" {
+		applyStatus = domain.LeverageApplyStatusPending
+	}
+	rollbackStatus := strings.TrimSpace(attempt.RollbackStatus)
+	if rollbackStatus == "" {
+		rollbackStatus = domain.LeverageRollbackStatusNotRequired
+	}
+	symbol := strings.ToUpper(strings.TrimSpace(attempt.Symbol))
+	var ordinal int
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO strategy_leverage_apply_attempts (
+			operation_id, ordinal, venue_id, exchange, environment, market, symbol,
+			previous_leverage, target_leverage, confirmed_leverage,
+			apply_status, apply_error_code, apply_error_message, apply_retryable,
+			rollback_status, rollback_error_code, rollback_error_message,
+			rollback_retryable, created_at, updated_at
+		)
+		VALUES (
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+			$11, $12, $13, $14, $15, $16, $17, $18, NOW(), NOW()
+		)
+		ON CONFLICT (operation_id, ordinal) DO UPDATE SET
+			previous_leverage = COALESCE(
+				EXCLUDED.previous_leverage,
+				strategy_leverage_apply_attempts.previous_leverage
+			),
+			confirmed_leverage = COALESCE(
+				EXCLUDED.confirmed_leverage,
+				strategy_leverage_apply_attempts.confirmed_leverage
+			),
+			apply_status = EXCLUDED.apply_status,
+			apply_error_code = EXCLUDED.apply_error_code,
+			apply_error_message = EXCLUDED.apply_error_message,
+			apply_retryable = EXCLUDED.apply_retryable,
+			rollback_status = EXCLUDED.rollback_status,
+			rollback_error_code = EXCLUDED.rollback_error_code,
+			rollback_error_message = EXCLUDED.rollback_error_message,
+			rollback_retryable = EXCLUDED.rollback_retryable,
+			updated_at = NOW()
+		WHERE strategy_leverage_apply_attempts.venue_id = EXCLUDED.venue_id
+		  AND strategy_leverage_apply_attempts.exchange = EXCLUDED.exchange
+		  AND strategy_leverage_apply_attempts.environment = EXCLUDED.environment
+		  AND strategy_leverage_apply_attempts.market = EXCLUDED.market
+		  AND strategy_leverage_apply_attempts.symbol = EXCLUDED.symbol
+		  AND strategy_leverage_apply_attempts.target_leverage = EXCLUDED.target_leverage
+		RETURNING ordinal`,
+		operationID, attempt.Ordinal, attempt.VenueID, int16(attempt.Exchange),
+		int16(attempt.Environment), int16(attempt.Market), symbol,
+		attempt.PreviousLeverage, attempt.TargetLeverage, attempt.ConfirmedLeverage,
+		applyStatus, strings.TrimSpace(attempt.ApplyErrorCode),
+		strings.TrimSpace(attempt.ApplyErrorMessage), attempt.ApplyRetryable,
+		rollbackStatus, strings.TrimSpace(attempt.RollbackErrorCode),
+		strings.TrimSpace(attempt.RollbackErrorMessage), attempt.RollbackRetryable,
+	).Scan(&ordinal)
+	if err != nil {
+		if err == sql.ErrNoRows || isUniqueViolation(err) {
+			return ErrConflict
+		}
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *TimescaleRepository) CommitStrategyLaunch(
+	ctx context.Context,
+	operationID string,
+	session domain.StrategySession,
+	facts []domain.SessionTargetLeverageFact,
+) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	operationID = strings.TrimSpace(operationID)
+	var operationUserID, operationPortfolioID int64
+	var operationStrategyID sql.NullInt64
+	var operationSessionID, operationState string
+	var operationEnvironment int16
+	if err := tx.QueryRowContext(ctx, `
+		SELECT user_id, portfolio_id, strategy_id, session_id, environment, state
+		FROM strategy_launch_operations
+		WHERE operation_id = $1
+		FOR UPDATE`, operationID).Scan(
+		&operationUserID, &operationPortfolioID, &operationStrategyID,
+		&operationSessionID, &operationEnvironment, &operationState,
+	); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		return err
+	}
+	if operationState != domain.StrategyLaunchStateApplying {
+		return ErrConflict
+	}
+	expectedSessionID := strings.TrimSpace(operationSessionID)
+	if expectedSessionID == "" {
+		expectedSessionID = strings.TrimSpace(session.SessionID)
+	}
+	if expectedSessionID == "" || strings.TrimSpace(session.SessionID) != expectedSessionID ||
+		session.PortfolioID != operationPortfolioID ||
+		(session.UserID > 0 && session.UserID != operationUserID) ||
+		int16(session.Environment) != operationEnvironment ||
+		(operationStrategyID.Valid && session.StrategyID != operationStrategyID.Int64) {
+		return ErrConflict
+	}
+
+	session.UserID = operationUserID
+	session.PortfolioID = operationPortfolioID
+	session.Environment = domain.Environment(operationEnvironment)
+	if operationStrategyID.Valid {
+		session.StrategyID = operationStrategyID.Int64
+	}
+	session.Status = "pending"
+	session.Leverage = 1
+	if err := saveSessionTx(ctx, tx, session); err != nil {
+		return err
+	}
+
+	var admissionCount int
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM strategy_target_admissions
+		WHERE operation_id = $1 AND state = 'active' AND session_id IS NULL`,
+		operationID).Scan(&admissionCount); err != nil {
+		return err
+	}
+	if operationEnvironment != int16(domain.EnvironmentBacktest) && admissionCount != len(facts) {
+		return ErrConflict
+	}
+
+	for _, fact := range facts {
+		if fact.SessionID != "" && strings.TrimSpace(fact.SessionID) != expectedSessionID {
+			return ErrConflict
+		}
+		if int16(fact.Environment) != operationEnvironment {
+			return ErrConflict
+		}
+		symbol := strings.ToUpper(strings.TrimSpace(fact.Symbol))
+		confirmedAt := fact.ConfirmedAt
+		if confirmedAt.IsZero() {
+			confirmedAt = time.Now().UTC()
+		}
+		createdAt := fact.CreatedAt
+		if createdAt.IsZero() {
+			createdAt = confirmedAt
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO strategy_session_target_facts (
+				session_id, venue_id, exchange, environment, market, symbol,
+				effective_leverage, leverage_source, previous_leverage,
+				confirmed_leverage, confirmed_at, created_at
+			)
+			SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+			WHERE $4::smallint = 0::smallint OR EXISTS (
+				SELECT 1
+				FROM strategy_target_admissions
+				WHERE operation_id = $13
+				  AND venue_id = $2
+				  AND exchange = $3
+				  AND environment = $4
+				  AND market = $5
+				  AND symbol = $6
+				  AND state = 'active'
+				  AND session_id IS NULL
+			)`,
+			expectedSessionID, fact.VenueID, int16(fact.Exchange), int16(fact.Environment),
+			int16(fact.Market), symbol, fact.EffectiveLeverage,
+			strings.TrimSpace(fact.LeverageSource), fact.PreviousLeverage,
+			fact.ConfirmedLeverage, confirmedAt.UTC(), createdAt.UTC(), operationID)
+		if err != nil {
+			if isUniqueViolation(err) {
+				return ErrConflict
+			}
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrConflict
+		}
+	}
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE strategy_target_admissions
+		SET session_id = $2, lease_expires_at = NULL, updated_at = NOW()
+		WHERE operation_id = $1
+		  AND state = 'active'
+		  AND session_id IS NULL`, operationID, expectedSessionID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); int(n) != admissionCount {
+		return ErrConflict
+	}
+	res, err = tx.ExecContext(ctx, `
+		UPDATE strategy_launch_operations
+		SET session_id = $2, state = 'committed', updated_at = NOW(),
+		    completed_at = COALESCE(completed_at, NOW())
+		WHERE operation_id = $1 AND state = 'applying'`, operationID, expectedSessionID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrConflict
+	}
+	return tx.Commit()
+}
+
+func (r *TimescaleRepository) FailStrategyLaunch(
+	ctx context.Context,
+	operationID string,
+	result domain.StrategyLaunchOperation,
+	releaseAdmissions bool,
+) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	operationID = strings.TrimSpace(operationID)
+	if strings.TrimSpace(result.OperationID) != "" && strings.TrimSpace(result.OperationID) != operationID {
+		return ErrConflict
+	}
+	var currentState string
+	if err := tx.QueryRowContext(ctx, `
+		SELECT state
+		FROM strategy_launch_operations
+		WHERE operation_id = $1
+		FOR UPDATE`, operationID).Scan(&currentState); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		return err
+	}
+	if currentState == domain.StrategyLaunchStateCommitted {
+		return ErrConflict
+	}
+	nextState := domain.StrategyLaunchStateRecoveryRequired
+	admissionState := domain.TargetAdmissionStateRecoveryRequired
+	if releaseAdmissions {
+		nextState = domain.StrategyLaunchStateFailed
+		admissionState = domain.TargetAdmissionStateReleased
+	}
+	if result.State != "" && result.State != nextState {
+		return ErrConflict
+	}
+	detailJSON := strings.TrimSpace(result.PrimaryErrorDetailJSON)
+	if detailJSON == "" {
+		detailJSON = "{}"
+	}
+	_, err = tx.ExecContext(ctx, `
+		UPDATE strategy_launch_operations
+		SET state = $2,
+		    primary_error_code = $3,
+		    primary_error_message = $4,
+		    primary_error_detail_json = $5::jsonb,
+		    updated_at = NOW(),
+		    completed_at = COALESCE(completed_at, NOW())
+		WHERE operation_id = $1`,
+		operationID, nextState, strings.TrimSpace(result.PrimaryErrorCode),
+		strings.TrimSpace(result.PrimaryErrorMessage), detailJSON)
+	if err != nil {
+		return err
+	}
+	if admissionState == domain.TargetAdmissionStateReleased {
+		_, err = tx.ExecContext(ctx, `
+			UPDATE strategy_target_admissions
+			SET state = 'released', updated_at = NOW(),
+			    released_at = COALESCE(released_at, NOW()),
+			    lease_expires_at = NULL
+			WHERE operation_id = $1
+			  AND state IN ('active', 'recovery_required')`, operationID)
+	} else {
+		_, err = tx.ExecContext(ctx, `
+			UPDATE strategy_target_admissions
+			SET state = 'recovery_required',
+			    recovery_error_code = $2,
+			    recovery_error_message = $3,
+			    updated_at = NOW(), released_at = NULL,
+			    lease_expires_at = NULL
+			WHERE operation_id = $1 AND state = 'active'`,
+			operationID, strings.TrimSpace(result.PrimaryErrorCode),
+			strings.TrimSpace(result.PrimaryErrorMessage))
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *TimescaleRepository) ListSessionTargetLeverageFacts(
+	ctx context.Context,
+	sessionID string,
+) ([]domain.SessionTargetLeverageFact, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT session_id, venue_id, exchange, environment, market, symbol,
+		       effective_leverage, leverage_source, previous_leverage,
+		       confirmed_leverage, confirmed_at, created_at
+		FROM strategy_session_target_facts
+		WHERE session_id = $1
+		ORDER BY venue_id, market, symbol`, strings.TrimSpace(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []domain.SessionTargetLeverageFact
+	for rows.Next() {
+		var fact domain.SessionTargetLeverageFact
+		var exchange, environment, market int16
+		var previousLeverage sql.NullInt64
+		if err := rows.Scan(
+			&fact.SessionID, &fact.VenueID, &exchange, &environment, &market,
+			&fact.Symbol, &fact.EffectiveLeverage, &fact.LeverageSource,
+			&previousLeverage, &fact.ConfirmedLeverage, &fact.ConfirmedAt,
+			&fact.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		fact.Exchange = domain.Exchange(exchange)
+		fact.Environment = domain.Environment(environment)
+		fact.Market = domain.Market(market)
+		if previousLeverage.Valid {
+			value := int32(previousLeverage.Int64)
+			fact.PreviousLeverage = &value
+		}
+		result = append(result, fact)
+	}
+	return result, rows.Err()
+}
+
+func releaseSessionTargetAdmissionsTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE strategy_target_admissions
+		SET state = 'released', updated_at = NOW(),
+		    released_at = COALESCE(released_at, NOW()),
+		    lease_expires_at = NULL
+		WHERE session_id = $1 AND state = 'active'`, strings.TrimSpace(sessionID))
+	return err
+}
+
+func (r *TimescaleRepository) ReleaseSessionTargetAdmissions(
+	ctx context.Context,
+	sessionID string,
+) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := releaseSessionTargetAdmissionsTx(ctx, tx, sessionID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.StrategySession) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if err := saveSessionTx(ctx, tx, s); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func saveSessionTx(ctx context.Context, tx *sql.Tx, s domain.StrategySession) error {
 	env := s.Environment
 	if env != domain.EnvironmentDemo && env != domain.EnvironmentLive {
 		env = domain.EnvironmentBacktest
@@ -1397,7 +1894,7 @@ func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.Strategy
 	if err := saveSessionVenuesTx(ctx, tx, s.SessionID, venues); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (r *TimescaleRepository) UpdateSession(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string) error {
@@ -1421,6 +1918,12 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 	runtimeID string,
 	indicatorFinalizationPending *bool,
 ) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
 	statusCode := sessionStatusCode(status)
 	query := `
 			UPDATE strategy_sessions
@@ -1449,7 +1952,7 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 		args = append(args, runtimeID)
 		query += " AND runtime_id = $6"
 	}
-	res, err := r.sqlExec.ExecContext(ctx, query, args...)
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -1457,7 +1960,21 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if isTerminalSessionStatusCode(statusCode) {
+		if err := releaseSessionTargetAdmissionsTx(ctx, tx, sessionID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func isTerminalSessionStatusCode(statusCode int16) bool {
+	switch statusCode {
+	case 6, 7, 8, 9, 10:
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *TimescaleRepository) GetSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, error) {
@@ -1468,7 +1985,14 @@ func (r *TimescaleRepository) GetSession(ctx context.Context, sessionID string, 
 		args = append(args, userID)
 	}
 	row := r.db.QueryRowContext(ctx, query, args...)
-	return scanSession(row)
+	session, err := scanSession(row)
+	if err != nil {
+		return domain.StrategySession{}, err
+	}
+	if err := r.attachSessionTargetLeverageFacts(ctx, &session); err != nil {
+		return domain.StrategySession{}, err
+	}
+	return session, nil
 }
 
 func (r *TimescaleRepository) ListSessions(ctx context.Context, portfolioID, userID int64, limit, offset int) ([]domain.StrategySession, error) {
@@ -1499,7 +2023,15 @@ func (r *TimescaleRepository) ListSessions(ctx context.Context, portfolioID, use
 		}
 		result = append(result, s)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range result {
+		if err := r.attachSessionTargetLeverageFacts(ctx, &result[i]); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
 func (r *TimescaleRepository) ListSessionsPage(ctx context.Context, filter SessionListFilter) ([]domain.StrategySession, PageMeta, error) {
@@ -1569,6 +2101,11 @@ func (r *TimescaleRepository) ListSessionsPage(ctx context.Context, filter Sessi
 	if err := rows.Err(); err != nil {
 		return nil, PageMeta{}, err
 	}
+	for i := range result {
+		if err := r.attachSessionTargetLeverageFacts(ctx, &result[i]); err != nil {
+			return nil, PageMeta{}, err
+		}
+	}
 	hasMore := len(result) > limit
 	if hasMore {
 		result = result[:limit]
@@ -1596,7 +2133,15 @@ func (r *TimescaleRepository) ListRunningSessions(ctx context.Context, runtimeID
 		}
 		result = append(result, s)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range result {
+		if err := r.attachSessionTargetLeverageFacts(ctx, &result[i]); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
 }
 
 func (r *TimescaleRepository) MarkRuntimeSessionsRecoverable(ctx context.Context, runtimeID string, errMsg string) (int64, error) {
@@ -2545,6 +3090,24 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 	sess.SessionType = normalizeSessionType(sess.Environment, sess.SessionType)
 	sess.RuntimeVersion = normalizeRuntimeVersion(sess.RuntimeVersion)
 	return sess, nil
+}
+
+func (r *TimescaleRepository) attachSessionTargetLeverageFacts(
+	ctx context.Context,
+	session *domain.StrategySession,
+) error {
+	facts, err := r.ListSessionTargetLeverageFacts(ctx, session.SessionID)
+	if err != nil {
+		return err
+	}
+	session.TargetLeverageFacts = facts
+	if len(facts) > 0 {
+		// New Sessions use per-target facts. Returning zero in the deprecated
+		// scalar prevents callers from inventing a false session-wide value for
+		// mixed target leverage.
+		session.Leverage = 0
+	}
+	return nil
 }
 
 // --- Portfolio strategy mount management ---

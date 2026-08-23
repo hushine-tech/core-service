@@ -406,6 +406,30 @@ func (m *mockRepo) ArchiveStrategy(_ context.Context, strategyID int64) error {
 	return nil
 }
 
+func (m *mockRepo) BeginStrategyLaunch(_ context.Context, _ domain.StrategyLaunchOperation, _ []domain.TargetAdmission) error {
+	return errors.New("not implemented")
+}
+
+func (m *mockRepo) RecordLeverageAttempt(_ context.Context, _ domain.LeverageApplyAttempt) error {
+	return errors.New("not implemented")
+}
+
+func (m *mockRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetLeverageFact) error {
+	return errors.New("not implemented")
+}
+
+func (m *mockRepo) FailStrategyLaunch(_ context.Context, _ string, _ domain.StrategyLaunchOperation, _ bool) error {
+	return errors.New("not implemented")
+}
+
+func (m *mockRepo) ListSessionTargetLeverageFacts(_ context.Context, _ string) ([]domain.SessionTargetLeverageFact, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (m *mockRepo) ReleaseSessionTargetAdmissions(_ context.Context, _ string) error {
+	return errors.New("not implemented")
+}
+
 func (m *mockRepo) SaveSession(_ context.Context, s domain.StrategySession) error {
 	portfolio, ok := m.portfolios[s.PortfolioID]
 	if !ok {

@@ -167,18 +167,19 @@ type SessionVenue struct {
 }
 
 type VenueRouteMeta struct {
-	PortfolioID    int64
-	VenueID        int64
-	UserID         int64
-	Environment    Environment
-	Exchange       Exchange
-	Market         Market
-	MarginMode     MarginMode
-	PositionMode   PositionMode
-	APIKey         string
-	CredentialInfo string
-	DefaultFeeRate float64
-	SlippageBps    float64
+	PortfolioID           int64
+	VenueID               int64
+	UserID                int64
+	Environment           Environment
+	Exchange              Exchange
+	Market                Market
+	MarginMode            MarginMode
+	PositionMode          PositionMode
+	APIKey                string
+	CredentialInfo        string
+	CredentialFingerprint string
+	DefaultFeeRate        float64
+	SlippageBps           float64
 }
 
 type PreflightIssue struct {
@@ -225,10 +226,124 @@ type StrategySession struct {
 	RuntimeVersion               string
 	SessionName                  string
 	Leverage                     float64
+	TargetLeverageFacts          []SessionTargetLeverageFact
 	IndicatorFinalizationPending bool
 	StartedAt                    time.Time
 	CompletedAt                  *time.Time
 	CreatedAt                    time.Time
+}
+
+const (
+	StrategyLaunchStateApplying         = "applying"
+	StrategyLaunchStateCommitted        = "committed"
+	StrategyLaunchStateFailed           = "failed"
+	StrategyLaunchStateRecoveryRequired = "recovery_required"
+)
+
+const (
+	TargetAdmissionStateActive           = "active"
+	TargetAdmissionStateRecoveryRequired = "recovery_required"
+	TargetAdmissionStateReleased         = "released"
+)
+
+const (
+	LeverageApplyStatusPending       = "pending"
+	LeverageApplyStatusUnchanged     = "unchanged"
+	LeverageApplyStatusConfirmed     = "confirmed"
+	LeverageApplyStatusSetFailed     = "set_failed"
+	LeverageApplyStatusConfirmFailed = "confirm_failed"
+	LeverageApplyStatusUnknown       = "unknown"
+)
+
+const (
+	LeverageRollbackStatusNotRequired = "not_required"
+	LeverageRollbackStatusPending     = "pending"
+	LeverageRollbackStatusRolledBack  = "rolled_back"
+	LeverageRollbackStatusFailed      = "rollback_failed"
+	LeverageRollbackStatusUnknown     = "unknown"
+)
+
+// StrategyLaunchOperation is the durable journal root for one strategy start.
+// SessionID is metadata rather than a foreign key so failed launches survive
+// even though no Session was created.
+type StrategyLaunchOperation struct {
+	OperationID            string
+	UserID                 int64
+	PortfolioID            int64
+	StrategyID             int64
+	SessionID              string
+	Environment            Environment
+	RuntimeID              string
+	State                  string
+	PrimaryErrorCode       string
+	PrimaryErrorMessage    string
+	PrimaryErrorDetailJSON string
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+	CompletedAt            *time.Time
+}
+
+// LeverageApplyAttempt records the stable target order and every observed
+// apply/confirm/rollback outcome without extending a transaction across the
+// exchange calls themselves.
+type LeverageApplyAttempt struct {
+	OperationID          string
+	Ordinal              int
+	VenueID              int64
+	Exchange             Exchange
+	Environment          Environment
+	Market               Market
+	Symbol               string
+	PreviousLeverage     *int32
+	TargetLeverage       int32
+	ConfirmedLeverage    *int32
+	ApplyStatus          string
+	ApplyErrorCode       string
+	ApplyErrorMessage    string
+	ApplyRetryable       bool
+	RollbackStatus       string
+	RollbackErrorCode    string
+	RollbackErrorMessage string
+	RollbackRetryable    bool
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+// TargetAdmission is a holder for one exchange credential/symbol target. The
+// cross-Venue identity deliberately excludes VenueID and all raw credentials.
+type TargetAdmission struct {
+	OperationID           string
+	VenueID               int64
+	Exchange              Exchange
+	Environment           Environment
+	CredentialFingerprint string
+	Market                Market
+	Symbol                string
+	SessionID             string
+	State                 string
+	LeaseExpiresAt        *time.Time
+	RecoveryErrorCode     string
+	RecoveryErrorMessage  string
+	AcquiredAt            time.Time
+	UpdatedAt             time.Time
+	ReleasedAt            *time.Time
+}
+
+// SessionTargetLeverageFact is the authoritative confirmed leverage for one
+// Session target. New Sessions use these facts instead of the legacy scalar.
+type SessionTargetLeverageFact struct {
+	SessionID         string
+	VenueID           int64
+	Exchange          Exchange
+	Environment       Environment
+	Market            Market
+	Symbol            string
+	EffectiveLeverage int32
+	LeverageSource    string
+	PreviousLeverage  *int32
+	ConfirmedLeverage int32
+	ConfirmedAt       time.Time
+	CreatedAt         time.Time
 }
 
 const (

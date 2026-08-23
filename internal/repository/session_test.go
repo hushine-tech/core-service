@@ -441,3 +441,118 @@ func TestSavePreflightFailedSessionPersistsStructuredError(t *testing.T) {
 		t.Fatalf("unexpected preflight failure session: %+v", got)
 	}
 }
+
+func TestTerminalSessionUpdateReleasesTargetAdmissions(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	operationID := fmt.Sprintf("terminal-admission-release-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		operation,
+		[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")},
+	); err != nil {
+		t.Fatalf("begin strategy launch: %v", err)
+	}
+	if err := fixture.repo.CommitStrategyLaunch(
+		fixture.ctx,
+		operationID,
+		strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
+		[]domain.SessionTargetLeverageFact{{
+			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
+			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
+			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+		}},
+	); err != nil {
+		t.Fatalf("commit strategy launch: %v", err)
+	}
+	if err := fixture.repo.UpdateSession(
+		fixture.ctx,
+		operation.SessionID,
+		"running",
+		0,
+		"",
+		"runtime-strategy-leverage",
+	); err != nil {
+		t.Fatalf("activate committed Session: %v", err)
+	}
+	if err := fixture.repo.UpdateSession(
+		fixture.ctx,
+		operation.SessionID,
+		"stopped",
+		3,
+		"",
+		"runtime-strategy-leverage",
+	); err != nil {
+		t.Fatalf("stop committed Session: %v", err)
+	}
+
+	var state string
+	var releasedAt *time.Time
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT state, released_at
+		FROM strategy_target_admissions
+		WHERE operation_id = $1`, operationID,
+	).Scan(&state, &releasedAt); err != nil {
+		t.Fatalf("load terminal admission: %v", err)
+	}
+	if state != domain.TargetAdmissionStateReleased || releasedAt == nil {
+		t.Fatalf("terminal admission = state:%q released_at:%v", state, releasedAt)
+	}
+}
+
+func TestRecoverableSessionRetainsTargetAdmissions(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	operationID := fmt.Sprintf("recoverable-admission-retained-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		operation,
+		[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")},
+	); err != nil {
+		t.Fatalf("begin strategy launch: %v", err)
+	}
+	if err := fixture.repo.CommitStrategyLaunch(
+		fixture.ctx,
+		operationID,
+		strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
+		[]domain.SessionTargetLeverageFact{{
+			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
+			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
+			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+		}},
+	); err != nil {
+		t.Fatalf("commit strategy launch: %v", err)
+	}
+	if err := fixture.repo.UpdateSession(
+		fixture.ctx,
+		operation.SessionID,
+		"running",
+		0,
+		"",
+		"runtime-strategy-leverage",
+	); err != nil {
+		t.Fatalf("activate committed Session: %v", err)
+	}
+	if _, err := fixture.repo.MarkRuntimeSessionsRecoverable(
+		fixture.ctx,
+		"runtime-strategy-leverage",
+		"runtime unavailable",
+	); err != nil {
+		t.Fatalf("mark runtime Sessions recoverable: %v", err)
+	}
+
+	var state string
+	var releasedAt *time.Time
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT state, released_at
+		FROM strategy_target_admissions
+		WHERE operation_id = $1`, operationID,
+	).Scan(&state, &releasedAt); err != nil {
+		t.Fatalf("load recoverable admission: %v", err)
+	}
+	if state != domain.TargetAdmissionStateActive || releasedAt != nil {
+		t.Fatalf("recoverable admission = state:%q released_at:%v", state, releasedAt)
+	}
+}

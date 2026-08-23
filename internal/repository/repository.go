@@ -85,6 +85,12 @@ type Repository interface {
 	ArchiveStrategy(ctx context.Context, strategyID int64) error
 
 	// Strategy session management
+	BeginStrategyLaunch(ctx context.Context, operation domain.StrategyLaunchOperation, intents []domain.TargetAdmission) error
+	RecordLeverageAttempt(ctx context.Context, attempt domain.LeverageApplyAttempt) error
+	CommitStrategyLaunch(ctx context.Context, operationID string, session domain.StrategySession, facts []domain.SessionTargetLeverageFact) error
+	FailStrategyLaunch(ctx context.Context, operationID string, result domain.StrategyLaunchOperation, releaseAdmissions bool) error
+	ListSessionTargetLeverageFacts(ctx context.Context, sessionID string) ([]domain.SessionTargetLeverageFact, error)
+	ReleaseSessionTargetAdmissions(ctx context.Context, sessionID string) error
 	SaveSession(ctx context.Context, s domain.StrategySession) error
 	UpdateSession(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string) error
 	UpdateSessionWithIndicatorFinalization(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string, indicatorFinalizationPending *bool) error

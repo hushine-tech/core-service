@@ -15,6 +15,15 @@ func readCurrentBaseline(t *testing.T) string {
 	return strings.ToLower(string(raw))
 }
 
+func readMigration(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatalf("read migration %s: %v", name, err)
+	}
+	return strings.ToLower(string(raw))
+}
+
 func TestCurrentPortfolioBaselineContainsFinalContracts(t *testing.T) {
 	sql := readCurrentBaseline(t)
 	for _, forbidden := range []string{
@@ -96,5 +105,54 @@ func TestCurrentPortfolioBaselinePreservesRoutingAndOwnershipBoundaries(t *testi
 		if strings.Contains(sql, forbidden) {
 			t.Fatalf("current baseline must not restore removed local-user FK %q", forbidden)
 		}
+	}
+}
+
+func TestStrategyOwnedFuturesLeverageMigrationDefinesDurableLifecycle(t *testing.T) {
+	sql := readMigration(t, "0006_strategy_owned_futures_leverage.sql")
+	for _, required := range []string{
+		"create table if not exists strategy_launch_operations",
+		"operation_id text primary key",
+		"session_id text default ''::text not null",
+		"primary_error_code text default ''::text not null",
+		"primary_error_message text default ''::text not null",
+		"primary_error_detail_json jsonb default '{}'::jsonb not null",
+		"create table if not exists strategy_leverage_apply_attempts",
+		"primary key (operation_id, ordinal)",
+		"foreign key (operation_id)",
+		"references strategy_launch_operations(operation_id)",
+		"previous_leverage integer",
+		"target_leverage integer not null",
+		"confirmed_leverage integer",
+		"rollback_status text default 'not_required'::text not null",
+		"create table if not exists strategy_target_admissions",
+		"credential_fingerprint text not null",
+		"state text default 'active'::text not null",
+		"lease_expires_at timestamp with time zone",
+		"foreign key (session_id)",
+		"references strategy_sessions(session_id)",
+		"create unique index if not exists uidx_strategy_target_admissions_holder",
+		"(exchange, environment, credential_fingerprint, market, symbol)",
+		"where state in ('active', 'recovery_required')",
+		"create table if not exists strategy_session_target_facts",
+		"effective_leverage integer not null",
+		"leverage_source text not null",
+		"confirmed_at timestamp with time zone not null",
+		"primary key (session_id, venue_id, market, symbol)",
+		"foreign key (session_id, venue_id)",
+		"references session_venues(session_id, venue_id)",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("strategy leverage migration missing lifecycle contract %q", required)
+		}
+	}
+
+	launchTableSQL := strings.SplitN(
+		sql,
+		"create table if not exists strategy_leverage_apply_attempts",
+		2,
+	)[0]
+	if strings.Contains(launchTableSQL, "foreign key (session_id)") {
+		t.Fatal("failed launch operations must not require a Session foreign key")
 	}
 }

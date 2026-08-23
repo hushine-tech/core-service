@@ -512,6 +512,24 @@ func (s *stubRepo) DeactivateStrategy(_ context.Context, _, _ int64) error {
 func (s *stubRepo) SaveSession(_ context.Context, _ domain.StrategySession) error {
 	return errors.New("not implemented")
 }
+func (s *stubRepo) BeginStrategyLaunch(_ context.Context, _ domain.StrategyLaunchOperation, _ []domain.TargetAdmission) error {
+	return errors.New("not implemented")
+}
+func (s *stubRepo) RecordLeverageAttempt(_ context.Context, _ domain.LeverageApplyAttempt) error {
+	return errors.New("not implemented")
+}
+func (s *stubRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetLeverageFact) error {
+	return errors.New("not implemented")
+}
+func (s *stubRepo) FailStrategyLaunch(_ context.Context, _ string, _ domain.StrategyLaunchOperation, _ bool) error {
+	return errors.New("not implemented")
+}
+func (s *stubRepo) ListSessionTargetLeverageFacts(_ context.Context, _ string) ([]domain.SessionTargetLeverageFact, error) {
+	return nil, errors.New("not implemented")
+}
+func (s *stubRepo) ReleaseSessionTargetAdmissions(_ context.Context, _ string) error {
+	return errors.New("not implemented")
+}
 func (s *stubRepo) UpdateSession(_ context.Context, _ string, _ string, _ int, _ string, _ string) error {
 	return errors.New("not implemented")
 }

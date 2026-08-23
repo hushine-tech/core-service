@@ -1,7 +1,7 @@
 # core-service
 
 Last verified: 2026-08-24 at implementation commit
-`c00cdf6d8c82f67302c46b4bcd2e4d99ee1056d3` (before this documentation-only
+`2f710a8c252299b11abb8626a630db79c07288cf` (before this documentation-only
 commit).
 
 Core gRPC service for users, portfolios, wallet snapshots, orders, sessions, reconciliation, and notification delivery.
@@ -53,6 +53,16 @@ per-target facts whenever present and suppress the scalar so mixed leverage is
 never flattened. Only historical Sessions with no facts return the positive
 legacy scalar. Successful Session termination releases admission but does not
 restore exchange leverage.
+
+Runtime loss moves running/stopping Sessions to `recoverable` while retaining
+their admissions. A Resume start must explicitly provide `resume_session_id`;
+ordinary starts never infer a predecessor. `BeginStrategyLaunch` locks the
+Portfolio and verifies that the predecessor has the same user, Portfolio,
+environment, and strategy and is stopped/recoverable. The same transaction
+changes a recoverable predecessor to stopped with
+`SESSION_SUPERSEDED_BY_RESUME`, releases its holders, and acquires the new
+launch holders. If any new admission conflicts, the transaction rolls back and
+the predecessor remains recoverable.
 
 ## Development
 

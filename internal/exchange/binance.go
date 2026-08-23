@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange/binance/marginmode"
 	"github.com/hushine-tech/core-service/internal/logger"
 	"github.com/hushine-tech/golang-lib/middleware/httpclient"
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
@@ -363,6 +364,10 @@ func (a *BinanceAdapter) fetchFuturesPositionRisk(ctx context.Context, portfolio
 		if qty == 0 {
 			continue // skip flat positions
 		}
+		marginMode, err := marginmode.NormalizeFutures(p.MarginType)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, domain.FuturesPosition{
 			Symbol:                 p.Symbol,
 			PositionSide:           p.PositionSide,
@@ -371,8 +376,8 @@ func (a *BinanceAdapter) fetchFuturesPositionRisk(ctx context.Context, portfolio
 			EntryPrice:             parseFloat(p.EntryPrice),
 			MarkPrice:              parseFloat(p.MarkPrice),
 			UnrealizedPnl:          parseFloat(p.UnrealizedProfit),
-			MarginType:             p.MarginType,
-			MarginMode:             p.MarginType,
+			MarginType:             marginMode,
+			MarginMode:             marginMode,
 			Notional:               parseFloat(p.Notional),
 			InitialMargin:          parseFloat(p.InitialMargin),
 			PositionInitialMargin:  parseFloat(p.PositionInitialMargin),
@@ -524,6 +529,13 @@ func (a *BinanceAdapter) fetchSymbolConfig(ctx context.Context, portfolio domain
 		if err := json.Unmarshal(resp, &raw); err != nil {
 			return nil, fmt.Errorf("decode /fapi/v1/symbolConfig: %w", err)
 		}
+		for i := range raw {
+			marginMode, err := marginmode.NormalizeFutures(raw[i].MarginType)
+			if err != nil {
+				return nil, err
+			}
+			raw[i].MarginType = marginMode
+		}
 		return filterSymbolConfig(raw, symbols), nil
 	}
 
@@ -537,6 +549,13 @@ func (a *BinanceAdapter) fetchSymbolConfig(ctx context.Context, portfolio domain
 		var raw []binanceSymbolConfig
 		if err := json.Unmarshal(resp, &raw); err != nil {
 			return nil, fmt.Errorf("decode /fapi/v1/symbolConfig: %w", err)
+		}
+		for i := range raw {
+			marginMode, err := marginmode.NormalizeFutures(raw[i].MarginType)
+			if err != nil {
+				return nil, err
+			}
+			raw[i].MarginType = marginMode
 		}
 		out = append(out, raw...)
 	}

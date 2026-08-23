@@ -69,7 +69,7 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 					"markPrice":"30100",
 					"unRealizedProfit":"50",
 					"liquidationPrice":"25000",
-					"marginType":"",
+					"marginType":"CROSSED",
 					"isolatedMargin":"0",
 					"isolatedWallet":"200",
 					"notional":"15050",
@@ -102,7 +102,7 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 			status: http.StatusOK,
 			signed: true,
 			body: `[
-				{"symbol":"BTCUSDT","leverage":25,"marginType":"isolated"}
+				{"symbol":"BTCUSDT","leverage":25,"marginType":"CROSSED"}
 			]`,
 		},
 		"/fapi/v1/leverageBracket": {
@@ -184,11 +184,14 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 	if pos.Leverage != 25 {
 		t.Fatalf("Position leverage = %v, want 25 (filled from metadata)", pos.Leverage)
 	}
-	if pos.MarginType != "isolated" {
-		t.Fatalf("Position margin_type = %q, want isolated", pos.MarginType)
+	if pos.MarginType != "cross" {
+		t.Fatalf("Position margin_type = %q, want cross", pos.MarginType)
 	}
-	if pos.MarginMode != "isolated" {
-		t.Fatalf("Position margin_mode = %q, want isolated", pos.MarginMode)
+	if pos.MarginMode != "cross" {
+		t.Fatalf("Position margin_mode = %q, want cross", pos.MarginMode)
+	}
+	if got, want := info.Futures.RiskMetadata[0].ConfiguredMarginMode, "cross"; got != want {
+		t.Fatalf("ConfiguredMarginMode = %q, want %q", got, want)
 	}
 	if pos.BreakEvenPrice != 30010 {
 		t.Fatalf("BreakEvenPrice = %v, want 30010", pos.BreakEvenPrice)

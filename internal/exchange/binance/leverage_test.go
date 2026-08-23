@@ -49,8 +49,8 @@ func TestFuturesLeverageManagerReadsAndSetsLeverage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetFuturesLeverage() error = %v", err)
 	}
-	if current.Symbol != "ETHUSDT" || current.Leverage != 5 || current.MarginType != "CROSSED" {
-		t.Fatalf("current leverage = %+v, want ETHUSDT 5x CROSSED", current)
+	if current.Symbol != "ETHUSDT" || current.Leverage != 5 || current.MarginType != "cross" {
+		t.Fatalf("current leverage = %+v, want ETHUSDT 5x cross", current)
 	}
 
 	updated, err := manager.SetFuturesLeverage(context.Background(), adapter.FuturesLeverageRequest{
@@ -66,6 +66,66 @@ func TestFuturesLeverageManagerReadsAndSetsLeverage(t *testing.T) {
 	}
 	if !getHit || !postHit {
 		t.Fatalf("getHit=%v postHit=%v, want both true", getHit, postHit)
+	}
+}
+
+func TestFuturesLeverageManagerGetFuturesLeverageCanonicalizesMarginModes(t *testing.T) {
+	tests := []struct {
+		name       string
+		marginType string
+		want       string
+	}{
+		{name: "Binance uppercase cross", marginType: "CROSSED", want: "cross"},
+		{name: "Binance lowercase cross", marginType: "crossed", want: "cross"},
+		{name: "canonical cross", marginType: "cross", want: "cross"},
+		{name: "Binance uppercase isolated", marginType: "ISOLATED", want: "isolated"},
+		{name: "Binance lowercase isolated", marginType: "isolated", want: "isolated"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","leverage":5,"marginType":"` + tt.marginType + `"}]`))
+			}))
+			defer srv.Close()
+
+			manager := futuresLeverageManager{baseURL: srv.URL, httpClient: srv.Client()}
+			state, err := manager.GetFuturesLeverage(context.Background(), adapter.FuturesLeverageRequest{
+				Symbol:     "ETHUSDT",
+				Credential: testParsedCredential(),
+			})
+			if err != nil {
+				t.Fatalf("GetFuturesLeverage() error = %v", err)
+			}
+			if got := state.MarginType; got != tt.want {
+				t.Fatalf("MarginType = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFuturesLeverageManagerGetFuturesLeverageRejectsUnsupportedMarginModes(t *testing.T) {
+	for _, marginType := range []string{"", "portfolio"} {
+		t.Run("marginType="+marginType, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","leverage":5,"marginType":"` + marginType + `"}]`))
+			}))
+			defer srv.Close()
+
+			manager := futuresLeverageManager{baseURL: srv.URL, httpClient: srv.Client()}
+			_, err := manager.GetFuturesLeverage(context.Background(), adapter.FuturesLeverageRequest{
+				Symbol:     "ETHUSDT",
+				Credential: testParsedCredential(),
+			})
+			if err == nil {
+				t.Fatal("GetFuturesLeverage() error = nil, want unsupported margin mode error")
+			}
+			if got, want := err.Error(), "unsupported Binance Futures margin mode"; got != want {
+				t.Fatalf("GetFuturesLeverage() error = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/exchange/binance/marginmode"
 )
 
 type futuresLeverageManager struct {
@@ -56,10 +57,14 @@ func (m futuresLeverageManager) GetFuturesLeverage(ctx context.Context, req adap
 			if item.Code != 0 {
 				return adapter.FuturesLeverageState{}, binanceStatusError(http.MethodGet, "/fapi/v1/symbolConfig", http.StatusOK, body, req.Credential)
 			}
+			marginType, err := marginmode.NormalizeFutures(item.MarginType)
+			if err != nil {
+				return adapter.FuturesLeverageState{}, err
+			}
 			return adapter.FuturesLeverageState{
 				Symbol:     strings.ToUpper(item.Symbol),
 				Leverage:   item.Leverage,
-				MarginType: item.MarginType,
+				MarginType: marginType,
 			}, nil
 		}
 	}

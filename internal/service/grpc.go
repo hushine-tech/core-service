@@ -5030,7 +5030,7 @@ func toProtoSession(s domain.StrategySession) *portfoliov1.StrategySessionEntry 
 		IndicatorFinalizationPending: s.IndicatorFinalizationPending,
 	}
 	if len(s.TargetLeverageFacts) == 0 {
-		e.Leverage = normalizeSessionLeverage(s.Leverage)
+		e.Leverage = s.Leverage
 	} else {
 		e.TargetLeverageFacts = make([]*portfoliov1.SessionTargetLeverageFact, 0, len(s.TargetLeverageFacts))
 		for _, fact := range s.TargetLeverageFacts {

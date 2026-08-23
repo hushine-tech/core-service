@@ -152,6 +152,41 @@ func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixed
 	}
 }
 
+func TestGetSessionPreservesStoredDeprecatedLeverageZeroAndHistoricalPositive(t *testing.T) {
+	repo := newSessionStubRepo()
+	repo.sessions["coordinated-spot"] = domain.StrategySession{
+		SessionID: "coordinated-spot", PortfolioID: 11, UserID: strategyTestUserID,
+		StrategyID: 41, Environment: domain.EnvironmentDemo, Status: "pending",
+		RuntimeID: "runtime-1", LaunchOperationID: "launch-spot", Leverage: 0,
+	}
+	repo.sessions["historical-futures"] = domain.StrategySession{
+		SessionID: "historical-futures", PortfolioID: 11, UserID: strategyTestUserID,
+		StrategyID: 41, Environment: domain.EnvironmentDemo, Status: "finished",
+		RuntimeID: "runtime-1", Leverage: 7,
+	}
+	service := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	spot, err := service.GetSession(context.Background(), &portfoliov1.GetSessionRequest{
+		SessionId: "coordinated-spot", UserId: strategyTestUserID,
+	})
+	if err != nil {
+		t.Fatalf("GetSession coordinated Spot: %v", err)
+	}
+	if got := spot.GetSession(); got.GetLeverage() != 0 || len(got.GetTargetLeverageFacts()) != 0 || got.GetLaunchOperationId() != "launch-spot" {
+		t.Fatalf("coordinated Spot scalar/facts/launch = %g/%+v/%q, want 0/empty/launch-spot", got.GetLeverage(), got.GetTargetLeverageFacts(), got.GetLaunchOperationId())
+	}
+
+	historical, err := service.GetSession(context.Background(), &portfoliov1.GetSessionRequest{
+		SessionId: "historical-futures", UserId: strategyTestUserID,
+	})
+	if err != nil {
+		t.Fatalf("GetSession historical Futures: %v", err)
+	}
+	if got := historical.GetSession(); got.GetLeverage() != 7 || len(got.GetTargetLeverageFacts()) != 0 {
+		t.Fatalf("historical Futures scalar/facts = %g/%+v, want 7/empty", got.GetLeverage(), got.GetTargetLeverageFacts())
+	}
+}
+
 func TestUpdateSessionPreservesOptionalIndicatorFinalizationPending(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.sessions["session-finalization-pending"] = domain.StrategySession{

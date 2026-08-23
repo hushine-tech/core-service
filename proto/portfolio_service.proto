@@ -34,7 +34,13 @@ service PortfolioService {
   rpc BindVenue(BindVenueRequest) returns (BindVenueResponse);
   rpc ReleaseVenue(ReleaseVenueRequest) returns (ReleaseVenueResponse);
   rpc ArchiveVenue(ArchiveVenueRequest) returns (ArchiveVenueResponse);
+  // PreflightStrategySession is strictly read-only. It resolves routes and
+  // symbols, reads Spot and Futures account facts, and never acquires target
+  // admission, changes exchange configuration, or creates a Session.
   rpc PreflightStrategySession(PreflightStrategySessionRequest) returns (PreflightStrategySessionResponse);
+  // CommitStrategySessionStart owns target admission, Futures leverage
+  // apply/readback/rollback, and atomic pending Session creation.
+  rpc CommitStrategySessionStart(CommitStrategySessionStartRequest) returns (CommitStrategySessionStartResponse);
   rpc GetProductCapabilities(GetProductCapabilitiesRequest) returns (GetProductCapabilitiesResponse);
 
   // Phase 2 canonical portfolio snapshot API. It reads active portfolio venues
@@ -380,6 +386,11 @@ message RequiredSymbol {
   string symbol = 3;
   bool order_target = 4;
   repeated string required_order_types = 5;
+  // Positive whole-number target intent resolved by strategy-service. It is
+  // populated only when leverage applies to this Futures order target.
+  uint32 effective_leverage = 6;
+  // order_target / strategy_default / platform_default.
+  string leverage_source = 7;
 }
 
 message PreflightIssue {
@@ -402,7 +413,9 @@ message PreflightStrategySessionRequest {
   repeated RequiredSymbol required_symbols = 4;
   string session_id = 5;
   int64 strategy_id = 6;
-  double leverage = 7;
+  // Deprecated session-wide input retained for wire compatibility. New
+  // callers send zero and use RequiredSymbol target intents.
+  double leverage = 7 [deprecated = true];
   // Requests side-effect-free immutable facts for an offline debug package.
   // Spot admission uses offline_spot_usdt instead of Session start capability.
   bool debug_package = 8;
@@ -413,6 +426,7 @@ message PreflightStrategySessionResponse {
   repeated PreflightIssue issues = 2;
   repeated VenueEntry resolved_venues = 3;
   repeated SpotRiskFactSnapshot spot_risk_snapshots = 4;
+  repeated FuturesLeveragePreview futures_leverage_previews = 5;
 }
 
 message ProductCapabilityState {
@@ -882,8 +896,11 @@ message StrategySessionEntry {
   string error_code = 21;
   string error_message = 22;
   string error_detail_json = 23;
-  double leverage = 24;
+  // Deprecated historical session scalar. New Sessions use target facts;
+  // readers may use this only when target_leverage_facts is empty.
+  double leverage = 24 [deprecated = true];
   bool indicator_finalization_pending = 25;
+  repeated SessionTargetLeverageFact target_leverage_facts = 26;
 }
 
 message SaveSessionRequest {
@@ -900,7 +917,8 @@ message SaveSessionRequest {
   string session_type = 11;
   string runtime_version = 12;
   string session_name = 13;
-  double leverage = 14;
+  // Deprecated session-wide scalar retained for legacy SaveSession callers.
+  double leverage = 14 [deprecated = true];
   // Empty preserves legacy running startup; runtime workers persist pending
   // until their complete activation barrier succeeds.
   string initial_status = 15;
@@ -1302,4 +1320,81 @@ message SendTestNotificationRequest {
 message SendTestNotificationResponse {
   bool accepted = 1;
   GetNotificationSettingsResponse settings = 2;
+}
+
+// ── Strategy-owned Futures leverage launch contract ───────────────────────
+
+// Read-only exchange leverage fact for one Futures order target. status is
+// one of: unchanged, change_required, read_failed, unsupported, unknown.
+message FuturesLeveragePreview {
+  int64 venue_id = 1;
+  int32 exchange = 2;
+  int32 market = 3;
+  string symbol = 4;
+  uint32 effective_leverage = 5;
+  string leverage_source = 6;
+  // Absent when the current exchange value could not be read.
+  optional uint32 current_leverage = 7;
+  bool change_required = 8;
+  string status = 9;
+  string error_code = 10;
+  string error_message = 11;
+  bool retryable = 12;
+}
+
+// Authoritative persisted leverage fact for one confirmed Session target.
+message SessionTargetLeverageFact {
+  string session_id = 1;
+  int64 venue_id = 2;
+  int32 exchange = 3;
+  int32 environment = 4;
+  int32 market = 5;
+  string symbol = 6;
+  uint32 effective_leverage = 7;
+  string leverage_source = 8;
+  // Absent only when the pre-apply exchange value was unavailable.
+  optional uint32 previous_leverage = 9;
+  uint32 confirmed_leverage = 10;
+  google.protobuf.Timestamp confirmed_at = 11;
+  google.protobuf.Timestamp created_at = 12;
+}
+
+// Terminal apply/confirm/rollback state for one Futures target. status is one
+// of: unchanged, confirmed, set_failed, confirm_failed, rolled_back,
+// rollback_failed, unknown.
+message FuturesLeverageTargetResult {
+  int64 venue_id = 1;
+  int32 exchange = 2;
+  int32 market = 3;
+  string symbol = 4;
+  uint32 effective_leverage = 5;
+  string leverage_source = 6;
+  optional uint32 previous_leverage = 7;
+  // Last exchange value observed after apply or rollback; absent if unknown.
+  optional uint32 current_leverage = 8;
+  // Target value confirmed before any later rollback; absent if unconfirmed.
+  optional uint32 confirmed_leverage = 9;
+  bool change_required = 10;
+  string status = 11;
+  string error_code = 12;
+  string error_message = 13;
+  bool retryable = 14;
+}
+
+message CommitStrategySessionStartRequest {
+  string launch_operation_id = 1;
+  SaveSessionRequest session = 2;
+  repeated RequiredRoute required_routes = 3;
+  repeated RequiredSymbol required_symbols = 4;
+}
+
+message CommitStrategySessionStartResponse {
+  bool ok = 1;
+  repeated PreflightIssue issues = 2;
+  repeated SessionTargetLeverageFact confirmed_target_facts = 3;
+  repeated FuturesLeverageTargetResult target_results = 4;
+  bool rollback_failed = 5;
+  // LEVERAGE_ROLLBACK_FAILED whenever rollback_failed is true; otherwise the
+  // stable top-level expected-failure code, or empty on success.
+  string code = 6;
 }

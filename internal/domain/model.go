@@ -269,6 +269,7 @@ const (
 // even though no Session was created.
 type StrategyLaunchOperation struct {
 	OperationID            string
+	ResumeSessionID        string
 	UserID                 int64
 	PortfolioID            int64
 	StrategyID             int64

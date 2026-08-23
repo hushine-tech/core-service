@@ -165,6 +165,29 @@ func TestStrategyLeverageCommitConfirmsStableOrderedTargetsBeforeOneAtomicCommit
 	}
 }
 
+func TestStrategyLeverageCommitForwardsExplicitResumeSessionBinding(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{
+		venueID: 22, fingerprint: "fingerprint-a",
+	}})
+	harness.leverage.current["BTCUSDT"] = 5
+	request := strategyLeverageStartRequest(
+		"launch-resume-binding",
+		"session-resume-binding",
+		11,
+		strategyLeverageSymbol("BTCUSDT", 5),
+	)
+	request.ResumeSessionId = "session-recoverable-source"
+
+	response, err := harness.service.CommitStrategySessionStart(context.Background(), request)
+	if err != nil || response == nil || !response.GetOk() {
+		t.Fatalf("Resume strategy start = response:%+v err:%v", response, err)
+	}
+	operations := harness.repo.beginOperationsSnapshot()
+	if len(operations) != 1 || operations[0].ResumeSessionID != "session-recoverable-source" {
+		t.Fatalf("begin operations = %+v, want explicit Resume Session binding", operations)
+	}
+}
+
 func TestStrategyLeverageCommitPersistsRollbackObligationBeforeChangedTargetPOST(t *testing.T) {
 	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
 	harness.leverage.current["BTCUSDT"] = 3
@@ -811,19 +834,20 @@ func pointerTo[T any](value T) *T { return &value }
 
 type strategyLeverageRepo struct {
 	stubRepo
-	mu         sync.Mutex
-	beginCalls int
-	records    []domain.LeverageApplyAttempt
-	commits    []strategyLeverageCommit
-	failures   []strategyLeverageFailure
-	saveCalls  int
-	admissions map[string]string
-	portfolios map[int64]domain.Portfolio
-	routeMetas map[string]domain.VenueRouteMeta
-	commitErr  error
-	recordErr  error
-	resolveErr error
-	outbox     map[string]domain.StrategyLeverageNotification
+	mu              sync.Mutex
+	beginCalls      int
+	beginOperations []domain.StrategyLaunchOperation
+	records         []domain.LeverageApplyAttempt
+	commits         []strategyLeverageCommit
+	failures        []strategyLeverageFailure
+	saveCalls       int
+	admissions      map[string]string
+	portfolios      map[int64]domain.Portfolio
+	routeMetas      map[string]domain.VenueRouteMeta
+	commitErr       error
+	recordErr       error
+	resolveErr      error
+	outbox          map[string]domain.StrategyLeverageNotification
 }
 
 type strategyLeverageCommit struct {
@@ -928,10 +952,17 @@ func (r *strategyLeverageRepo) BeginStrategyLaunch(_ context.Context, operation 
 		keys = append(keys, key)
 	}
 	r.beginCalls++
+	r.beginOperations = append(r.beginOperations, operation)
 	for _, key := range keys {
 		r.admissions[key] = operation.OperationID
 	}
 	return nil
+}
+
+func (r *strategyLeverageRepo) beginOperationsSnapshot() []domain.StrategyLaunchOperation {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]domain.StrategyLaunchOperation(nil), r.beginOperations...)
 }
 
 func strategyAdmissionKey(intent domain.TargetAdmission) string {

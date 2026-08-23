@@ -172,6 +172,57 @@ func strategyLaunchSession(
 	}
 }
 
+func seedRecoverableStrategySession(
+	t *testing.T,
+	fixture strategyLeverageFixture,
+	symbol string,
+) (domain.StrategySession, domain.TargetAdmission) {
+	t.Helper()
+	operationID := fmt.Sprintf("launch-recoverable-source-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	admission := strategyTargetAdmission(fixture, fixture.venueOne, symbol)
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		operation,
+		[]domain.TargetAdmission{admission},
+	); err != nil {
+		t.Fatalf("begin recoverable source launch: %v", err)
+	}
+	session := strategyLaunchSession(fixture, operationID, fixture.portfolioOne)
+	previousLeverage := int32(3)
+	if err := fixture.repo.CommitStrategyLaunch(
+		fixture.ctx,
+		operationID,
+		session,
+		[]domain.SessionTargetLeverageFact{{
+			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
+			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+			Symbol: symbol, EffectiveLeverage: 3, LeverageSource: "strategy_default",
+			PreviousLeverage: &previousLeverage, ConfirmedLeverage: 3, ConfirmedAt: time.Now().UTC(),
+		}},
+	); err != nil {
+		t.Fatalf("commit recoverable source launch: %v", err)
+	}
+	if err := fixture.repo.UpdateSession(
+		fixture.ctx,
+		session.SessionID,
+		"running",
+		0,
+		"",
+		session.RuntimeID,
+	); err != nil {
+		t.Fatalf("publish recoverable source Session running: %v", err)
+	}
+	if _, err := fixture.repo.MarkRuntimeSessionsRecoverable(
+		fixture.ctx,
+		session.RuntimeID,
+		"runtime disconnected",
+	); err != nil {
+		t.Fatalf("mark source Session recoverable: %v", err)
+	}
+	return session, admission
+}
+
 func TestBeginStrategyLaunchUsesCredentialSymbolAdmissionIdentity(t *testing.T) {
 	fixture := newStrategyLeverageFixture(t)
 	seed := time.Now().UnixNano()
@@ -374,6 +425,256 @@ func TestBeginStrategyLaunchRejectsPortfolioWithPendingSession(t *testing.T) {
 	)
 	if err != ErrConflict {
 		t.Fatalf("launch with pending Session error = %v, want ErrConflict", err)
+	}
+}
+
+func TestBeginStrategyLaunchAtomicallySupersedesRecoverableSession(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	seed := time.Now().UnixNano()
+	previousSession, admission := seedRecoverableStrategySession(t, fixture, "BTCUSDT")
+
+	resumedOperationID := fmt.Sprintf("launch-recoverable-resume-%d", seed)
+	resumedOperation := strategyLaunchOperation(fixture, resumedOperationID, fixture.portfolioOne)
+	resumedOperation.ResumeSessionID = previousSession.SessionID
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		resumedOperation,
+		[]domain.TargetAdmission{admission},
+	); err != nil {
+		t.Fatalf("begin resumed strategy launch: %v", err)
+	}
+
+	var previousStatus, previousAdmissionState, resumedAdmissionState string
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT session.status,
+		       previous_admission.state,
+		       resumed_admission.state
+		FROM strategy_sessions session
+		JOIN strategy_target_admissions previous_admission
+		  ON previous_admission.session_id = session.session_id
+		JOIN strategy_target_admissions resumed_admission
+		  ON resumed_admission.operation_id = $2
+		WHERE session.session_id = $1`,
+		previousSession.SessionID,
+		resumedOperationID,
+	).Scan(&previousStatus, &previousAdmissionState, &resumedAdmissionState); err != nil {
+		t.Fatalf("load atomic Resume transition: %v", err)
+	}
+	if previousStatus != "7" ||
+		previousAdmissionState != domain.TargetAdmissionStateReleased ||
+		resumedAdmissionState != domain.TargetAdmissionStateActive {
+		t.Fatalf(
+			"Resume transition = previous status:%q admission:%q resumed admission:%q",
+			previousStatus,
+			previousAdmissionState,
+			resumedAdmissionState,
+		)
+	}
+}
+
+func TestBeginStrategyLaunchResumeRejectsMismatchedSourceBinding(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*domain.StrategyLaunchOperation, strategyLeverageFixture)
+	}{
+		{
+			name: "user",
+			mutate: func(operation *domain.StrategyLaunchOperation, _ strategyLeverageFixture) {
+				operation.UserID++
+			},
+		},
+		{
+			name: "portfolio",
+			mutate: func(operation *domain.StrategyLaunchOperation, fixture strategyLeverageFixture) {
+				operation.PortfolioID = fixture.portfolioTwo
+			},
+		},
+		{
+			name: "environment",
+			mutate: func(operation *domain.StrategyLaunchOperation, _ strategyLeverageFixture) {
+				operation.Environment = domain.EnvironmentLive
+			},
+		},
+		{
+			name: "strategy",
+			mutate: func(operation *domain.StrategyLaunchOperation, _ strategyLeverageFixture) {
+				operation.StrategyID++
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newStrategyLeverageFixture(t)
+			source, admission := seedRecoverableStrategySession(t, fixture, "BTCUSDT")
+			operationID := fmt.Sprintf("launch-resume-mismatch-%s-%d", test.name, time.Now().UnixNano())
+			operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+			operation.ResumeSessionID = source.SessionID
+			test.mutate(&operation, fixture)
+			if err := fixture.repo.BeginStrategyLaunch(
+				fixture.ctx,
+				operation,
+				[]domain.TargetAdmission{admission},
+			); err == nil {
+				t.Fatal("mismatched Resume source unexpectedly acquired admissions")
+			}
+			var status int16
+			var admissionState string
+			if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+				SELECT session.status, admission.state
+				FROM strategy_sessions session
+				JOIN strategy_target_admissions admission
+				  ON admission.session_id = session.session_id
+				WHERE session.session_id = $1`, source.SessionID,
+			).Scan(&status, &admissionState); err != nil {
+				t.Fatalf("load rejected Resume source: %v", err)
+			}
+			if status != sessionStatusCode("recoverable") || admissionState != domain.TargetAdmissionStateActive {
+				t.Fatalf("rejected Resume mutated source = status:%d admission:%q", status, admissionState)
+			}
+			var operationCount int
+			if err := fixture.repo.db.QueryRowContext(fixture.ctx,
+				`SELECT COUNT(*) FROM strategy_launch_operations WHERE operation_id = $1`, operationID,
+			).Scan(&operationCount); err != nil {
+				t.Fatalf("count rejected Resume operation: %v", err)
+			}
+			if operationCount != 0 {
+				t.Fatalf("rejected Resume operation count = %d, want 0", operationCount)
+			}
+		})
+	}
+}
+
+func TestBeginStrategyLaunchResumeRejectsNonResumableSourceStatus(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	source, admission := seedRecoverableStrategySession(t, fixture, "BTCUSDT")
+	if _, err := fixture.repo.db.ExecContext(fixture.ctx, `
+		UPDATE strategy_sessions
+		SET status = $2, completed_at = NULL
+		WHERE session_id = $1`, source.SessionID, sessionStatusCode("running")); err != nil {
+		t.Fatalf("restore source Session to running: %v", err)
+	}
+	operationID := fmt.Sprintf("launch-resume-running-source-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	operation.ResumeSessionID = source.SessionID
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		operation,
+		[]domain.TargetAdmission{admission},
+	); err != ErrConflict {
+		t.Fatalf("Resume from running source error = %v, want ErrConflict", err)
+	}
+	var status int16
+	var admissionState string
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT session.status, target.state
+		FROM strategy_sessions session
+		JOIN strategy_target_admissions target
+		  ON target.session_id = session.session_id
+		WHERE session.session_id = $1`, source.SessionID,
+	).Scan(&status, &admissionState); err != nil {
+		t.Fatalf("load rejected running Resume source: %v", err)
+	}
+	if status != sessionStatusCode("running") || admissionState != domain.TargetAdmissionStateActive {
+		t.Fatalf("running Resume source mutated = status:%d admission:%q", status, admissionState)
+	}
+}
+
+func TestBeginStrategyLaunchResumeAcceptsStoppedSourceAfterBindingValidation(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	source, admission := seedRecoverableStrategySession(t, fixture, "BTCUSDT")
+	tx, err := fixture.repo.db.BeginTx(fixture.ctx, nil)
+	if err != nil {
+		t.Fatalf("begin stopped source transaction: %v", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+	if _, err := tx.ExecContext(fixture.ctx, `
+		UPDATE strategy_sessions
+		SET status = $2
+		WHERE session_id = $1`, source.SessionID, sessionStatusCode("stopped")); err != nil {
+		t.Fatalf("mark Resume source stopped: %v", err)
+	}
+	if err := releaseSessionTargetAdmissionsTx(fixture.ctx, tx, source.SessionID); err != nil {
+		t.Fatalf("release stopped source admissions: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit stopped source state: %v", err)
+	}
+
+	operationID := fmt.Sprintf("launch-resume-stopped-source-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	operation.ResumeSessionID = source.SessionID
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		operation,
+		[]domain.TargetAdmission{admission},
+	); err != nil {
+		t.Fatalf("begin Resume from stopped source: %v", err)
+	}
+	var sourceStatus int16
+	var newAdmissionState string
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT session.status, admission.state
+		FROM strategy_sessions session
+		JOIN strategy_target_admissions admission
+		  ON admission.operation_id = $2
+		WHERE session.session_id = $1`, source.SessionID, operationID,
+	).Scan(&sourceStatus, &newAdmissionState); err != nil {
+		t.Fatalf("load stopped Resume transition: %v", err)
+	}
+	if sourceStatus != sessionStatusCode("stopped") || newAdmissionState != domain.TargetAdmissionStateActive {
+		t.Fatalf("stopped Resume = source:%d new admission:%q", sourceStatus, newAdmissionState)
+	}
+}
+
+func TestBeginStrategyLaunchResumeRollsBackSourceReleaseOnNewAdmissionConflict(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	source, sourceAdmission := seedRecoverableStrategySession(t, fixture, "BTCUSDT")
+	blockingOperationID := fmt.Sprintf("launch-resume-blocker-%d", time.Now().UnixNano())
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		strategyLaunchOperation(fixture, blockingOperationID, fixture.portfolioTwo),
+		[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueTwo, "ETHUSDT")},
+	); err != nil {
+		t.Fatalf("begin independent blocking launch: %v", err)
+	}
+
+	operationID := fmt.Sprintf("launch-resume-conflict-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	operation.ResumeSessionID = source.SessionID
+	err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		operation,
+		[]domain.TargetAdmission{
+			sourceAdmission,
+			strategyTargetAdmission(fixture, fixture.venueOne, "ETHUSDT"),
+		},
+	)
+	if err != ErrConflict {
+		t.Fatalf("conflicting Resume error = %v, want ErrConflict", err)
+	}
+
+	var status int16
+	var admissionState string
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT session.status, admission.state
+		FROM strategy_sessions session
+		JOIN strategy_target_admissions admission
+		  ON admission.session_id = session.session_id
+		WHERE session.session_id = $1`, source.SessionID,
+	).Scan(&status, &admissionState); err != nil {
+		t.Fatalf("load rolled-back Resume source: %v", err)
+	}
+	if status != sessionStatusCode("recoverable") || admissionState != domain.TargetAdmissionStateActive {
+		t.Fatalf("conflicting Resume source = status:%d admission:%q", status, admissionState)
+	}
+	var operationCount int
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx,
+		`SELECT COUNT(*) FROM strategy_launch_operations WHERE operation_id = $1`, operationID,
+	).Scan(&operationCount); err != nil {
+		t.Fatalf("count rolled-back Resume operation: %v", err)
+	}
+	if operationCount != 0 {
+		t.Fatalf("rolled-back Resume operation count = %d, want 0", operationCount)
 	}
 }
 

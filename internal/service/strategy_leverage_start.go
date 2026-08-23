@@ -102,7 +102,8 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 	operationID := strings.TrimSpace(req.GetLaunchOperationId())
 	session := strategyStartSession(sessionReq, portfolio, now)
 	operation := domain.StrategyLaunchOperation{
-		OperationID: operationID, UserID: portfolio.UserID, PortfolioID: portfolio.PortfolioID,
+		OperationID: operationID, ResumeSessionID: strings.TrimSpace(req.GetResumeSessionId()),
+		UserID: portfolio.UserID, PortfolioID: portfolio.PortfolioID,
 		StrategyID: session.StrategyID, SessionID: session.SessionID,
 		Environment: environment, RuntimeID: session.RuntimeID,
 		State: domain.StrategyLaunchStateApplying, CreatedAt: now, UpdatedAt: now,

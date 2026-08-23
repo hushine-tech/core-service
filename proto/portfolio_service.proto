@@ -1320,6 +1320,10 @@ message CommitStrategySessionStartRequest {
   SaveSessionRequest session = 2;
   repeated RequiredRoute required_routes = 3;
   repeated RequiredSymbol required_symbols = 4;
+  // Explicit predecessor selected by the authenticated user for Resume.
+  // Empty means an ordinary start. Core validates ownership/binding before
+  // atomically superseding a recoverable Session and its target admissions.
+  string resume_session_id = 5;
 }
 
 message CommitStrategySessionStartResponse {

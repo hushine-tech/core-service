@@ -1414,6 +1414,9 @@ func (r *TimescaleRepository) BeginStrategyLaunch(
 	if portfolioBusy {
 		return ErrConflict
 	}
+	if err := supersedeResumedStrategySessionTx(ctx, tx, operation); err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO strategy_launch_operations (
 			operation_id, user_id, portfolio_id, strategy_id, session_id,
@@ -1482,6 +1485,75 @@ func (r *TimescaleRepository) BeginStrategyLaunch(
 		}
 	}
 	return tx.Commit()
+}
+
+func supersedeResumedStrategySessionTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	operation domain.StrategyLaunchOperation,
+) error {
+	resumeSessionID := strings.TrimSpace(operation.ResumeSessionID)
+	if resumeSessionID == "" {
+		return nil
+	}
+	newSessionID := strings.TrimSpace(operation.SessionID)
+	if newSessionID == "" || resumeSessionID == newSessionID {
+		return ErrConflict
+	}
+
+	var status int16
+	var strategyID int64
+	var environment int16
+	if err := tx.QueryRowContext(ctx, `
+		SELECT status, COALESCE(strategy_id, 0), environment
+		FROM strategy_sessions
+		WHERE session_id = $1
+		  AND user_id = $2
+		  AND portfolio_id = $3
+		FOR UPDATE`,
+		resumeSessionID,
+		operation.UserID,
+		operation.PortfolioID,
+	).Scan(&status, &strategyID, &environment); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrConflict
+		}
+		return err
+	}
+	if strategyID != operation.StrategyID ||
+		environment != int16(operation.Environment) ||
+		(status != sessionStatusCode("recoverable") && status != sessionStatusCode("stopped")) {
+		return ErrConflict
+	}
+	if status == sessionStatusCode("stopped") {
+		return nil
+	}
+
+	res, err := tx.ExecContext(ctx, `
+		UPDATE strategy_sessions
+		SET status = $2,
+		    error_code = 'SESSION_SUPERSEDED_BY_RESUME',
+		    error_message = format('Session superseded by Resume request for %s', $3::text),
+		    error_detail_json = jsonb_build_object(
+		        'resumed_as_session_id', $3::text,
+		        'resume_launch_operation_id', $4::text
+		    ),
+		    completed_at = COALESCE(completed_at, NOW())
+		WHERE session_id = $1
+		  AND status = $5`,
+		resumeSessionID,
+		sessionStatusCode("stopped"),
+		newSessionID,
+		strings.TrimSpace(operation.OperationID),
+		sessionStatusCode("recoverable"),
+	)
+	if err != nil {
+		return err
+	}
+	if affected, _ := res.RowsAffected(); affected != 1 {
+		return ErrConflict
+	}
+	return releaseSessionTargetAdmissionsTx(ctx, tx, resumeSessionID)
 }
 
 // RecoverExpiredStrategyLaunches resolves abandoned pre-Session launch

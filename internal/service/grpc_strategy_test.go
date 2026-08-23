@@ -56,6 +56,24 @@ func TestPortfolioProtoInitialStatusDescriptor(t *testing.T) {
 	}
 }
 
+func TestPortfolioProtoStrategyLaunchIdentityAndStatusCASDescriptors(t *testing.T) {
+	session := portfoliov1.File_portfolio_service_proto.Messages().ByName("StrategySessionEntry")
+	if session == nil {
+		t.Fatal("StrategySessionEntry is missing")
+	}
+	if field := session.Fields().ByName("launch_operation_id"); field == nil || field.Number() != 27 {
+		t.Fatalf("StrategySessionEntry.launch_operation_id = %v, want tag 27", field)
+	}
+
+	update := portfoliov1.File_portfolio_service_proto.Messages().ByName("UpdateSessionRequest")
+	if update == nil {
+		t.Fatal("UpdateSessionRequest is missing")
+	}
+	if field := update.Fields().ByName("expected_status"); field == nil || field.Number() != 7 {
+		t.Fatalf("UpdateSessionRequest.expected_status = %v, want tag 7", field)
+	}
+}
+
 // strategyStubRepo extends stubRepo with controllable strategy operations.
 type strategyStubRepo struct {
 	stubRepo
@@ -79,7 +97,7 @@ func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixed
 	mixed := domain.StrategySession{
 		SessionID: "session-mixed-facts", PortfolioID: 11, UserID: strategyTestUserID,
 		StrategyID: 41, Environment: domain.EnvironmentDemo, Status: "pending",
-		RuntimeID: "runtime-1", Leverage: 99,
+		RuntimeID: "runtime-1", LaunchOperationID: "launch-mixed-facts", Leverage: 99,
 		TargetLeverageFacts: []domain.SessionTargetLeverageFact{
 			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default", PreviousLeverage: &previousBTC, ConfirmedLeverage: 5},
 			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", EffectiveLeverage: 10, LeverageSource: "order_target", PreviousLeverage: &previousETH, ConfirmedLeverage: 10},
@@ -117,6 +135,9 @@ func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixed
 			}
 			if entry.GetLeverage() != 0 || len(entry.GetTargetLeverageFacts()) != 2 {
 				t.Fatalf("mixed Session scalar/facts = %g/%+v", entry.GetLeverage(), entry.GetTargetLeverageFacts())
+			}
+			if entry.GetLaunchOperationId() != "launch-mixed-facts" {
+				t.Fatalf("mixed Session launch operation = %q", entry.GetLaunchOperationId())
 			}
 			if entry.GetTargetLeverageFacts()[0].GetSymbol() != "BTCUSDT" || entry.GetTargetLeverageFacts()[0].GetEffectiveLeverage() != 5 ||
 				entry.GetTargetLeverageFacts()[1].GetSymbol() != "ETHUSDT" || entry.GetTargetLeverageFacts()[1].GetEffectiveLeverage() != 10 {
@@ -171,6 +192,59 @@ func TestUpdateSessionPreservesOptionalIndicatorFinalizationPending(t *testing.T
 	}
 }
 
+func TestUpdateSessionExpectedStatusCASDoesNotOverwriteAcceptedRunning(t *testing.T) {
+	repo := newSessionStubRepo()
+	repo.sessions["session-startup-race"] = domain.StrategySession{
+		SessionID: "session-startup-race",
+		Status:    "pending",
+		RuntimeID: "runtime-1",
+	}
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	if _, err := svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
+		SessionId:      "session-startup-race",
+		Status:         "running",
+		RuntimeId:      "runtime-1",
+		ExpectedStatus: "pending",
+	}); err != nil {
+		t.Fatalf("pending -> running CAS: %v", err)
+	}
+	if _, err := svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
+		SessionId:      "session-startup-race",
+		Status:         "failed",
+		RuntimeId:      "runtime-1",
+		ExpectedStatus: "pending",
+	}); status.Code(err) != codes.NotFound {
+		t.Fatalf("late pending -> failed CAS code = %v, want NotFound (err=%v)", status.Code(err), err)
+	}
+	if got := repo.sessions["session-startup-race"].Status; got != "running" {
+		t.Fatalf("late cleanup changed accepted status to %q", got)
+	}
+}
+
+func TestUpdateSessionRejectsInvalidExpectedStatus(t *testing.T) {
+	repo := newSessionStubRepo()
+	repo.sessions["session-invalid-expected"] = domain.StrategySession{
+		SessionID: "session-invalid-expected",
+		Status:    "pending",
+		RuntimeID: "runtime-1",
+	}
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	_, err := svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
+		SessionId:      "session-invalid-expected",
+		Status:         "running",
+		RuntimeId:      "runtime-1",
+		ExpectedStatus: "pendign",
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid expected_status code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+	if got := repo.sessions["session-invalid-expected"].Status; got != "pending" {
+		t.Fatalf("invalid expected_status mutated Session to %q", got)
+	}
+}
+
 func (r *sessionStubRepo) SaveSession(_ context.Context, s domain.StrategySession) error {
 	for _, existing := range r.sessions {
 		if existing.PortfolioID == s.PortfolioID && (existing.Status == "running" || existing.Status == "stopping") {
@@ -208,7 +282,14 @@ func (r *sessionStubRepo) UpdateSessionWithIndicatorFinalization(
 	errMsg string,
 	runtimeID string,
 	indicatorFinalizationPending *bool,
+	expectedStatus string,
 ) error {
+	if expectedStatus != "" {
+		session, ok := r.sessions[sessionID]
+		if !ok || !sameSessionStatus(session.Status, expectedStatus) {
+			return repository.ErrNotFound
+		}
+	}
 	if err := r.UpdateSession(
 		ctx,
 		sessionID,

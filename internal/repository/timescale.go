@@ -1337,7 +1337,14 @@ const sessionSelectColumns = `
 	session_id, portfolio_id, user_id, strategy_id, environment, status, interval,
 	start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
 	runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name,
-	leverage, indicator_finalization_pending, started_at, completed_at, created_at`
+	leverage, indicator_finalization_pending, started_at, completed_at, created_at,
+	COALESCE((
+		SELECT operation_id
+		FROM strategy_launch_operations
+		WHERE session_id = strategy_sessions.session_id AND state = 'committed'
+		ORDER BY created_at DESC
+		LIMIT 1
+	), '') AS launch_operation_id`
 
 func normalizeSessionLeverage(leverage float64) float64 {
 	if leverage <= 0 {
@@ -2140,6 +2147,7 @@ func (r *TimescaleRepository) UpdateSession(ctx context.Context, sessionID strin
 		errMsg,
 		runtimeID,
 		nil,
+		"",
 	)
 }
 
@@ -2151,6 +2159,7 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 	errMsg string,
 	runtimeID string,
 	indicatorFinalizationPending *bool,
+	expectedStatus string,
 ) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -2185,6 +2194,10 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 	if runtimeID != "" {
 		args = append(args, runtimeID)
 		query += " AND runtime_id = $6"
+	}
+	if expectedStatus != "" {
+		args = append(args, sessionStatusCode(expectedStatus))
+		query += fmt.Sprintf(" AND status = $%d::smallint", len(args))
 	}
 	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -3267,7 +3280,7 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 		&startMs, &endMs, &sess.BarsProcessed, &sess.Error, &errorCode, &errorMessage, &errorDetailJSON,
 		&runtimeID, &runtimeSource, &runtimeName, &sessionType, &runtimeVersion, &sessionName,
 		&sess.Leverage, &sess.IndicatorFinalizationPending,
-		&startedAt, &completedAt, &sess.CreatedAt,
+		&startedAt, &completedAt, &sess.CreatedAt, &sess.LaunchOperationID,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return domain.StrategySession{}, ErrNotFound

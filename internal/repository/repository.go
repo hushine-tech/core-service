@@ -94,7 +94,7 @@ type Repository interface {
 	ReleaseSessionTargetAdmissions(ctx context.Context, sessionID string) error
 	SaveSession(ctx context.Context, s domain.StrategySession) error
 	UpdateSession(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string) error
-	UpdateSessionWithIndicatorFinalization(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string, indicatorFinalizationPending *bool) error
+	UpdateSessionWithIndicatorFinalization(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string, indicatorFinalizationPending *bool, expectedStatus string) error
 	GetSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, error)
 	ListSessions(ctx context.Context, portfolioID, userID int64, limit, offset int) ([]domain.StrategySession, error)
 	ListSessionsPage(ctx context.Context, filter SessionListFilter) ([]domain.StrategySession, PageMeta, error)

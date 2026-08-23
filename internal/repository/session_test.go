@@ -226,6 +226,30 @@ func TestPendingTransitionsOnlyToRunningOrFailed(t *testing.T) {
 	}
 }
 
+func TestPendingStatusCASPreventsLateStartupFailureFromOverwritingRunning(t *testing.T) {
+	repo, ctx, user, portfolioID := createPendingTransitionFixture(t, "pending-cas")
+	sessionID := fmt.Sprintf("pending-cas-%d", time.Now().UnixNano())
+	savePendingTransitionSession(t, repo, ctx, user, portfolioID, sessionID)
+
+	if err := repo.UpdateSessionWithIndicatorFinalization(
+		ctx, sessionID, "running", 0, "", "rt-pending-transition", nil, "pending",
+	); err != nil {
+		t.Fatalf("pending -> running CAS: %v", err)
+	}
+	if err := repo.UpdateSessionWithIndicatorFinalization(
+		ctx, sessionID, "failed", 0, "startup timed out", "rt-pending-transition", nil, "pending",
+	); err != ErrNotFound {
+		t.Fatalf("late pending -> failed CAS error = %v, want ErrNotFound", err)
+	}
+	got, err := repo.GetSession(ctx, sessionID, user.ID)
+	if err != nil {
+		t.Fatalf("get accepted running Session: %v", err)
+	}
+	if got.Status != "running" {
+		t.Fatalf("late cleanup changed accepted Session to %q", got.Status)
+	}
+}
+
 func TestPendingTransitionCompletionTimestamps(t *testing.T) {
 	repo, ctx, user, portfolioID := createPendingTransitionFixture(t, "pending-completion")
 	sessionID := fmt.Sprintf("pending-completion-%d", time.Now().UnixNano())

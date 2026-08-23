@@ -540,7 +540,7 @@ func (s *stubRepo) ReleaseSessionTargetAdmissions(_ context.Context, _ string) e
 func (s *stubRepo) UpdateSession(_ context.Context, _ string, _ string, _ int, _ string, _ string) error {
 	return errors.New("not implemented")
 }
-func (s *stubRepo) UpdateSessionWithIndicatorFinalization(_ context.Context, _ string, _ string, _ int, _ string, _ string, _ *bool) error {
+func (s *stubRepo) UpdateSessionWithIndicatorFinalization(_ context.Context, _ string, _ string, _ int, _ string, _ string, _ *bool, _ string) error {
 	return errors.New("not implemented")
 }
 func (s *stubRepo) GetSession(_ context.Context, _ string, _ int64) (domain.StrategySession, error) {

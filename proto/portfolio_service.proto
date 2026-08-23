@@ -901,6 +901,9 @@ message StrategySessionEntry {
   double leverage = 24 [deprecated = true];
   bool indicator_finalization_pending = 25;
   repeated SessionTargetLeverageFact target_leverage_facts = 26;
+  // Durable identity of the atomic strategy launch that created this Session.
+  // Legacy Sessions created outside the launch protocol leave this empty.
+  string launch_operation_id = 27;
 }
 
 message SaveSessionRequest {
@@ -934,6 +937,8 @@ message UpdateSessionRequest {
   string error = 4;
   string runtime_id = 5;       // optional guard; when set, must match owning runtime
   optional bool indicator_finalization_pending = 6;
+  // Optional compare-and-set guard. Empty preserves legacy transition behavior.
+  string expected_status = 7;
 }
 
 message UpdateSessionResponse {}

@@ -472,7 +472,14 @@ func (m *mockRepo) UpdateSessionWithIndicatorFinalization(
 	errMsg string,
 	runtimeID string,
 	indicatorFinalizationPending *bool,
+	expectedStatus string,
 ) error {
+	if expectedStatus != "" {
+		s, ok := m.sessions[sessionID]
+		if !ok || !strings.EqualFold(strings.TrimSpace(s.Status), strings.TrimSpace(expectedStatus)) {
+			return errNotFound
+		}
+	}
 	if err := m.UpdateSession(
 		ctx,
 		sessionID,

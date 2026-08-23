@@ -174,6 +174,7 @@ func TestSessionIndicatorFinalizationRetryPreservesCompletionTime(
 		"",
 		"runtime-indicator-v2",
 		&pending,
+		"",
 	); err != nil {
 		t.Fatalf("finish session with pending finalization: %v", err)
 	}
@@ -224,6 +225,7 @@ func TestSessionIndicatorFinalizationRetryPreservesCompletionTime(
 		"",
 		"runtime-indicator-v2",
 		&pending,
+		"",
 	); err != nil {
 		t.Fatalf("clear terminal finalization pending: %v", err)
 	}

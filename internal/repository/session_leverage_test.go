@@ -316,6 +316,9 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 	if got.Status != "pending" {
 		t.Fatalf("committed Session status = %q, want pending", got.Status)
 	}
+	if got.LaunchOperationID != operationID {
+		t.Fatalf("committed Session launch operation = %q, want %q", got.LaunchOperationID, operationID)
+	}
 	if got.Leverage != 0 {
 		t.Fatalf("mixed target Session scalar leverage = %g, want 0", got.Leverage)
 	}

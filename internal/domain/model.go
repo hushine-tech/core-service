@@ -225,6 +225,7 @@ type StrategySession struct {
 	SessionType                  string // backtest / debugging / demo
 	RuntimeVersion               string
 	SessionName                  string
+	LaunchOperationID            string // durable strategy launch identity; empty for legacy Sessions
 	Leverage                     float64
 	TargetLeverageFacts          []SessionTargetLeverageFact
 	IndicatorFinalizationPending bool

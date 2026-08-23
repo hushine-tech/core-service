@@ -3837,6 +3837,10 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 	if !isKnownSessionStatus(req.GetStatus()) {
 		return nil, status.Error(codes.InvalidArgument, "status is invalid")
 	}
+	expectedStatus := strings.TrimSpace(req.GetExpectedStatus())
+	if expectedStatus != "" && !isKnownSessionStatus(expectedStatus) {
+		return nil, status.Error(codes.InvalidArgument, "expected_status is invalid")
+	}
 	if strings.EqualFold(strings.TrimSpace(req.GetStatus()), "pending") {
 		return nil, status.Error(codes.InvalidArgument, "pending is only valid as an initial session status")
 	}
@@ -3860,6 +3864,7 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 		req.GetError(),
 		req.GetRuntimeId(),
 		req.IndicatorFinalizationPending,
+		expectedStatus,
 	); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, status.Error(codes.NotFound, "session not found")
@@ -5018,6 +5023,7 @@ func toProtoSession(s domain.StrategySession) *portfoliov1.StrategySessionEntry 
 		SessionType:                  normalizeServiceSessionType(s.Environment, s.SessionType),
 		RuntimeVersion:               normalizeServiceRuntimeVersion(s.RuntimeVersion),
 		SessionName:                  s.SessionName,
+		LaunchOperationId:            s.LaunchOperationID,
 		ErrorCode:                    s.ErrorCode,
 		ErrorMessage:                 s.ErrorMessage,
 		ErrorDetailJson:              s.ErrorDetailJSON,

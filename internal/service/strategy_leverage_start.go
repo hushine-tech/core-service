@@ -603,7 +603,7 @@ func strategyStartSession(req *portfoliov1.SaveSessionRequest, portfolio domain.
 		RuntimeSource: strings.TrimSpace(req.GetRuntimeSource()), RuntimeName: strings.TrimSpace(req.GetRuntimeName()),
 		SessionType:    normalizeServiceSessionType(environment, req.GetSessionType()),
 		RuntimeVersion: normalizeServiceRuntimeVersion(req.GetRuntimeVersion()), SessionName: strings.TrimSpace(req.GetSessionName()),
-		Leverage: 1, StartedAt: now,
+		Leverage: 0, StartedAt: now,
 	}
 	if session.Interval == "" {
 		session.Interval = "1m"

@@ -381,7 +381,7 @@ CREATE TABLE IF NOT EXISTS strategy_sessions (
     completed_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT chk_strategy_sessions_environment CHECK ((environment = ANY (ARRAY[0, 1, 2]))),
-    CONSTRAINT chk_strategy_sessions_leverage CHECK ((leverage > (0)::double precision)),
+    CONSTRAINT chk_strategy_sessions_leverage CHECK ((leverage >= (0)::double precision)),
     CONSTRAINT chk_strategy_sessions_status CHECK ((status = ANY (ARRAY[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])))
 );
 

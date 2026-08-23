@@ -1591,8 +1591,8 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 		session.StrategyID = operationStrategyID.Int64
 	}
 	session.Status = "pending"
-	session.Leverage = 1
-	if err := saveSessionTx(ctx, tx, session); err != nil {
+	session.Leverage = 0
+	if err := saveSessionTx(ctx, tx, session, false); err != nil {
 		return err
 	}
 
@@ -2072,13 +2072,13 @@ func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.Strategy
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if err := saveSessionTx(ctx, tx, s); err != nil {
+	if err := saveSessionTx(ctx, tx, s, true); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func saveSessionTx(ctx context.Context, tx *sql.Tx, s domain.StrategySession) error {
+func saveSessionTx(ctx context.Context, tx *sql.Tx, s domain.StrategySession, preserveLegacyLeverage bool) error {
 	env := s.Environment
 	if env != domain.EnvironmentDemo && env != domain.EnvironmentLive {
 		env = domain.EnvironmentBacktest
@@ -2100,7 +2100,10 @@ func saveSessionTx(ctx context.Context, tx *sql.Tx, s domain.StrategySession) er
 	if errorDetailJSON == "" {
 		errorDetailJSON = "{}"
 	}
-	leverage := normalizeSessionLeverage(s.Leverage)
+	leverage := float64(0)
+	if preserveLegacyLeverage {
+		leverage = normalizeSessionLeverage(s.Leverage)
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO strategy_sessions (
 			session_id, portfolio_id, user_id, strategy_id, environment, status, interval,
@@ -3289,7 +3292,6 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 	}
 	sess.Environment = domain.Environment(env)
 	sess.Status = sessionStatusText(statusCode)
-	sess.Leverage = normalizeSessionLeverage(sess.Leverage)
 	if strategyID.Valid {
 		sess.StrategyID = strategyID.Int64
 	}

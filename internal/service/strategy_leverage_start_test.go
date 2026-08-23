@@ -463,7 +463,7 @@ func TestStrategyLeverageCommitBacktestAndSpotOnlyBypassLeverageAdmission(t *tes
 			t.Fatalf("Backtest journal = Begin:%d Record:%d Commit:%d", begin, record, commit)
 		}
 		committed := harness.repo.commitsSnapshot()[0]
-		if committed.session.Environment != domain.EnvironmentBacktest || len(committed.facts) != 1 ||
+		if committed.session.Environment != domain.EnvironmentBacktest || committed.session.Leverage != 0 || len(committed.facts) != 1 ||
 			committed.facts[0].ConfirmedLeverage != 7 || committed.facts[0].LeverageSource != "strategy_default" {
 			t.Fatalf("Backtest committed facts = %+v", committed)
 		}
@@ -486,7 +486,8 @@ func TestStrategyLeverageCommitBacktestAndSpotOnlyBypassLeverageAdmission(t *tes
 			t.Fatalf("Spot-only leverage response = %+v", resp)
 		}
 		begin, record, commit, _, _ := harness.repo.writeCounts()
-		if begin != 1 || record != 0 || commit != 1 || len(harness.repo.commitsSnapshot()[0].facts) != 0 {
+		committed := harness.repo.commitsSnapshot()[0]
+		if begin != 1 || record != 0 || commit != 1 || committed.session.Leverage != 0 || len(committed.facts) != 0 {
 			t.Fatalf("Spot-only journal = Begin:%d Record:%d Commit:%d", begin, record, commit)
 		}
 	})

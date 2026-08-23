@@ -322,6 +322,15 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 	if got.Leverage != 0 {
 		t.Fatalf("mixed target Session scalar leverage = %g, want 0", got.Leverage)
 	}
+	var storedScalar float64
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx,
+		`SELECT leverage FROM strategy_sessions WHERE session_id = $1`, operation.SessionID,
+	).Scan(&storedScalar); err != nil {
+		t.Fatalf("load stored deprecated scalar: %v", err)
+	}
+	if storedScalar != 0 {
+		t.Fatalf("stored coordinated Session scalar leverage = %g, want 0", storedScalar)
+	}
 	if len(got.TargetLeverageFacts) != 2 || got.TargetLeverageFacts[0].Symbol != "BTCUSDT" || got.TargetLeverageFacts[1].Symbol != "ETHUSDT" {
 		t.Fatalf("committed Session facts = %+v", got.TargetLeverageFacts)
 	}
@@ -346,6 +355,28 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 	}
 	if operationState != domain.StrategyLaunchStateCommitted || holderCount != 2 || attemptCount != 2 {
 		t.Fatalf("commit journal = state:%q holders:%d attempts:%d", operationState, holderCount, attemptCount)
+	}
+}
+
+func TestCommitStrategyLaunchSpotOnlyPersistsZeroDeprecatedScalar(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	operationID := fmt.Sprintf("launch-spot-only-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	if err := fixture.repo.BeginStrategyLaunch(fixture.ctx, operation, nil); err != nil {
+		t.Fatalf("begin Spot-only launch: %v", err)
+	}
+	session := strategyLaunchSession(fixture, operationID, fixture.portfolioOne)
+	session.Leverage = 99
+	if err := fixture.repo.CommitStrategyLaunch(fixture.ctx, operationID, session, nil); err != nil {
+		t.Fatalf("commit Spot-only launch: %v", err)
+	}
+
+	got, err := fixture.repo.GetSession(fixture.ctx, operation.SessionID, fixture.user.ID)
+	if err != nil {
+		t.Fatalf("read Spot-only Session: %v", err)
+	}
+	if got.Leverage != 0 || len(got.TargetLeverageFacts) != 0 {
+		t.Fatalf("Spot-only coordinated Session = scalar:%g facts:%+v, want zero/no facts", got.Leverage, got.TargetLeverageFacts)
 	}
 }
 

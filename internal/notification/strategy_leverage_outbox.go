@@ -22,11 +22,16 @@ type StrategyLeverageOutboxRepository interface {
 	CompleteStrategyLeverageNotification(ctx context.Context, dedupeKey, claimToken string, delivered bool, lastError string, nextAttemptAt, completedAt time.Time) error
 }
 
+type strategyLaunchLeaseRecoveryRepository interface {
+	RecoverExpiredStrategyLaunches(ctx context.Context, now time.Time, limit int) (int, error)
+}
+
 type StrategyLeverageOutboxConfig struct {
 	ClaimTTL   time.Duration
 	RetryDelay time.Duration
 	BatchSize  int
 	Interval   time.Duration
+	OnError    func(error)
 }
 
 type StrategyLeverageOutboxDrainer struct {
@@ -105,7 +110,7 @@ func (d *StrategyLeverageOutboxDrainer) Run(ctx context.Context) error {
 	if d == nil {
 		return nil
 	}
-	_, _ = d.DrainPending(ctx)
+	d.runCycle(ctx)
 	ticker := time.NewTicker(d.cfg.Interval)
 	defer ticker.Stop()
 	for {
@@ -113,8 +118,29 @@ func (d *StrategyLeverageOutboxDrainer) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			_, _ = d.DrainPending(ctx)
+			d.runCycle(ctx)
 		}
+	}
+}
+
+func (d *StrategyLeverageOutboxDrainer) runCycle(ctx context.Context) {
+	if recoveryRepo, ok := d.repo.(strategyLaunchLeaseRecoveryRepository); ok {
+		if _, err := recoveryRepo.RecoverExpiredStrategyLaunches(
+			ctx,
+			d.now().UTC(),
+			d.cfg.BatchSize,
+		); err != nil {
+			d.reportError(fmt.Errorf("recover expired strategy launches: %w", err))
+		}
+	}
+	if _, err := d.DrainPending(ctx); err != nil {
+		d.reportError(fmt.Errorf("drain strategy leverage notifications: %w", err))
+	}
+}
+
+func (d *StrategyLeverageOutboxDrainer) reportError(err error) {
+	if err != nil && d != nil && d.cfg.OnError != nil {
+		d.cfg.OnError(err)
 	}
 }
 

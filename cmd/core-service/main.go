@@ -155,7 +155,18 @@ func main() {
 		DeliveryEnabled:  &notificationDeliveryEnabled,
 	}, time.Now)
 	strategyLeverageOutboxDrainer := notification.NewStrategyLeverageOutboxDrainer(
-		repo, notificationSvc, notification.StrategyLeverageOutboxConfig{}, time.Now,
+		repo,
+		notificationSvc,
+		notification.StrategyLeverageOutboxConfig{
+			OnError: func(err error) {
+				logger.Error(
+					context.Background(),
+					"system",
+					fmt.Sprintf("strategy leverage notification outbox drain failed: %v", err),
+				)
+			},
+		},
+		time.Now,
 	)
 	backgroundWG.Add(1)
 	go func() {

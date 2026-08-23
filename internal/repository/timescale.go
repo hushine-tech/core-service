@@ -1379,6 +1379,41 @@ func (r *TimescaleRepository) BeginStrategyLaunch(
 	if operation.StrategyID > 0 {
 		strategyID = operation.StrategyID
 	}
+	var lockedPortfolioID int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT portfolio_id
+		FROM portfolios
+		WHERE portfolio_id = $1
+		  AND user_id = $2
+		  AND environment = $3
+		FOR UPDATE`,
+		operation.PortfolioID, operation.UserID, int16(operation.Environment),
+	).Scan(&lockedPortfolioID); err != nil {
+		if err == sql.ErrNoRows {
+			return ErrNotFound
+		}
+		return err
+	}
+	var portfolioBusy bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM strategy_launch_operations
+			WHERE user_id = $1
+			  AND portfolio_id = $2
+			  AND state IN ('applying', 'recovery_required')
+			UNION ALL
+			SELECT 1
+			FROM strategy_sessions
+			WHERE user_id = $1
+			  AND portfolio_id = $2
+			  AND status IN (1, 2, 3, 4)
+		)`, operation.UserID, lockedPortfolioID).Scan(&portfolioBusy); err != nil {
+		return err
+	}
+	if portfolioBusy {
+		return ErrConflict
+	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO strategy_launch_operations (
 			operation_id, user_id, portfolio_id, strategy_id, session_id,
@@ -1447,6 +1482,161 @@ func (r *TimescaleRepository) BeginStrategyLaunch(
 		}
 	}
 	return tx.Commit()
+}
+
+// RecoverExpiredStrategyLaunches resolves abandoned pre-Session launch
+// journals. A journal that proves no rollback obligation is released. Any
+// ambiguous exchange mutation is quarantined as recovery_required and emits a
+// durable operator notification; it is never released merely because its
+// lease expired.
+func (r *TimescaleRepository) RecoverExpiredStrategyLaunches(
+	ctx context.Context,
+	now time.Time,
+	limit int,
+) (int, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	now = now.UTC()
+	staleBefore := now.Add(-strategyLaunchAdmissionLease)
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	type expiredLaunch struct {
+		operationID string
+		userID      int64
+		portfolioID int64
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT operation.operation_id, operation.user_id, operation.portfolio_id
+		FROM strategy_launch_operations operation
+		WHERE operation.state = 'applying'
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM strategy_sessions session
+			WHERE session.session_id = operation.session_id
+		  )
+		  AND (
+			operation.updated_at <= $1
+			OR EXISTS (
+				SELECT 1
+				FROM strategy_target_admissions admission
+				WHERE admission.operation_id = operation.operation_id
+				  AND admission.state = 'active'
+				  AND admission.session_id IS NULL
+				  AND admission.lease_expires_at <= $2
+			)
+		  )
+		ORDER BY operation.created_at, operation.operation_id
+		FOR UPDATE OF operation SKIP LOCKED
+		LIMIT $3`, staleBefore, now, limit)
+	if err != nil {
+		return 0, err
+	}
+	expired := make([]expiredLaunch, 0, limit)
+	for rows.Next() {
+		var launch expiredLaunch
+		if err := rows.Scan(&launch.operationID, &launch.userID, &launch.portfolioID); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		expired = append(expired, launch)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	for _, launch := range expired {
+		var rollbackAmbiguous bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1
+				FROM strategy_leverage_apply_attempts
+				WHERE operation_id = $1
+				  AND rollback_status NOT IN ($2, $3)
+			)`, launch.operationID, domain.LeverageRollbackStatusNotRequired,
+			domain.LeverageRollbackStatusRolledBack,
+		).Scan(&rollbackAmbiguous); err != nil {
+			return 0, err
+		}
+
+		result := domain.StrategyLaunchOperation{
+			OperationID:            launch.operationID,
+			State:                  domain.StrategyLaunchStateFailed,
+			PrimaryErrorCode:       "STRATEGY_LAUNCH_LEASE_EXPIRED",
+			PrimaryErrorMessage:    "strategy launch expired before Session commit",
+			PrimaryErrorDetailJSON: `{"recovered_from":"applying"}`,
+		}
+		if rollbackAmbiguous {
+			result.State = domain.StrategyLaunchStateRecoveryRequired
+			result.PrimaryErrorCode = "LEVERAGE_ROLLBACK_RECOVERY_REQUIRED"
+			result.PrimaryErrorMessage = "expired strategy launch has an ambiguous Futures leverage mutation"
+		}
+		userID, portfolioID, err := failStrategyLaunchTx(
+			ctx,
+			tx,
+			launch.operationID,
+			result,
+			!rollbackAmbiguous,
+		)
+		if err != nil {
+			return 0, err
+		}
+		if userID != launch.userID || portfolioID != launch.portfolioID {
+			return 0, ErrConflict
+		}
+		if !rollbackAmbiguous {
+			continue
+		}
+
+		var symbols []string
+		if err := tx.QueryRowContext(ctx, `
+			SELECT ARRAY(
+				SELECT DISTINCT attempt.symbol
+				FROM strategy_leverage_apply_attempts attempt
+				JOIN strategy_target_admissions admission
+				  ON admission.operation_id = attempt.operation_id
+				 AND admission.venue_id = attempt.venue_id
+				 AND admission.exchange = attempt.exchange
+				 AND admission.environment = attempt.environment
+				 AND admission.market = attempt.market
+				 AND admission.symbol = attempt.symbol
+				WHERE attempt.operation_id = $1
+				  AND attempt.rollback_status NOT IN ($2, $3)
+				ORDER BY attempt.symbol
+			)`, launch.operationID, domain.LeverageRollbackStatusNotRequired,
+			domain.LeverageRollbackStatusRolledBack,
+		).Scan(pq.Array(&symbols)); err != nil {
+			return 0, err
+		}
+		if len(symbols) == 0 {
+			return 0, ErrConflict
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO strategy_leverage_notification_outbox (
+				dedupe_key, operation_id, user_id, portfolio_id, event_type,
+				affected_symbols, status, next_attempt_at, created_at, updated_at
+			) VALUES (
+				$1, $1, $2, $3, 'strategy.leverage_rollback_failed',
+				$4, 'pending', $5, $5, $5
+			)
+			ON CONFLICT (dedupe_key) DO NOTHING`,
+			launch.operationID, launch.userID, launch.portfolioID,
+			pq.Array(symbols), now,
+		); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(expired), nil
 }
 
 func (r *TimescaleRepository) RecordLeverageAttempt(
@@ -2399,7 +2589,43 @@ func (r *TimescaleRepository) MarkRuntimeSessionsRecoverable(ctx context.Context
 	if runtimeID == "" {
 		return 0, ErrNotFound
 	}
-	res, err := r.sqlExec.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	var pendingFailed int64
+	if err := tx.QueryRowContext(ctx, `
+		WITH failed_pending AS (
+			UPDATE strategy_sessions
+			SET status = 8,
+			    error = $2,
+			    error_code = 'RUNTIME_DIED_BEFORE_WORKER_START',
+			    error_message = $2,
+			    completed_at = COALESCE(completed_at, NOW())
+			WHERE runtime_id = $1
+			  AND status = 1
+			RETURNING session_id
+		), released AS (
+			UPDATE strategy_target_admissions admission
+			SET state = 'released',
+			    updated_at = NOW(),
+			    released_at = COALESCE(released_at, NOW()),
+			    lease_expires_at = NULL
+			WHERE admission.session_id IN (
+				SELECT session_id FROM failed_pending
+			)
+			  AND admission.state = 'active'
+			RETURNING admission.session_id
+		)
+		SELECT COUNT(*) FROM failed_pending`,
+		runtimeID, errMsg,
+	).Scan(&pendingFailed); err != nil {
+		return 0, err
+	}
+
+	res, err := tx.ExecContext(ctx, `
 		UPDATE strategy_sessions
 		SET status = 5,
 		    error = $2,
@@ -2410,8 +2636,11 @@ func (r *TimescaleRepository) MarkRuntimeSessionsRecoverable(ctx context.Context
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	recoverable, _ := res.RowsAffected()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return pendingFailed + recoverable, nil
 }
 
 func (r *TimescaleRepository) SaveStrategyIndicatorsV2(

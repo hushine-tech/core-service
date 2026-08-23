@@ -13,8 +13,18 @@ import (
 )
 
 type fakeStrategyLeverageOutbox struct {
-	mu      sync.Mutex
-	records map[string]domain.StrategyLeverageNotification
+	mu            sync.Mutex
+	records       map[string]domain.StrategyLeverageNotification
+	listErr       error
+	recoverErr    error
+	recoveryCalls int
+}
+
+func (f *fakeStrategyLeverageOutbox) RecoverExpiredStrategyLaunches(_ context.Context, _ time.Time, _ int) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.recoveryCalls++
+	return 0, f.recoverErr
 }
 
 func (f *fakeStrategyLeverageOutbox) ClaimStrategyLeverageNotification(_ context.Context, dedupeKey string, now, staleBefore time.Time) (domain.StrategyLeverageNotification, error) {
@@ -38,11 +48,84 @@ func (f *fakeStrategyLeverageOutbox) ClaimStrategyLeverageNotification(_ context
 func (f *fakeStrategyLeverageOutbox) ListStrategyLeverageNotificationsDue(_ context.Context, _ time.Time, _ time.Time, _ int) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	keys := make([]string, 0, len(f.records))
 	for key := range f.records {
 		keys = append(keys, key)
 	}
 	return keys, nil
+}
+
+func TestStrategyLeverageOutboxDrainerReportsBackgroundErrorsAndKeepsRunning(t *testing.T) {
+	wantErr := errors.New("outbox list unavailable")
+	outbox := &fakeStrategyLeverageOutbox{
+		records: map[string]domain.StrategyLeverageNotification{},
+		listErr: wantErr,
+	}
+	reported := make(chan error, 1)
+	drainer := NewStrategyLeverageOutboxDrainer(
+		outbox,
+		NewService(&fakeRepo{}, &fakeSender{}, Config{}, time.Now),
+		StrategyLeverageOutboxConfig{
+			Interval: time.Hour,
+			OnError: func(err error) {
+				reported <- err
+			},
+		},
+		time.Now,
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- drainer.Run(ctx) }()
+
+	select {
+	case gotErr := <-reported:
+		if !errors.Is(gotErr, wantErr) {
+			t.Fatalf("reported error = %v, want %v", gotErr, wantErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("background drain error was not reported")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run after reported error: %v", err)
+	}
+}
+
+func TestStrategyLeverageOutboxDrainerReportsExpiredLaunchRecoveryErrors(t *testing.T) {
+	wantErr := errors.New("launch recovery unavailable")
+	outbox := &fakeStrategyLeverageOutbox{
+		records:    map[string]domain.StrategyLeverageNotification{},
+		recoverErr: wantErr,
+	}
+	reported := make(chan error, 1)
+	drainer := NewStrategyLeverageOutboxDrainer(
+		outbox,
+		NewService(&fakeRepo{}, &fakeSender{}, Config{}, time.Now),
+		StrategyLeverageOutboxConfig{
+			Interval: time.Hour,
+			OnError:  func(err error) { reported <- err },
+		},
+		time.Now,
+	)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- drainer.Run(ctx) }()
+
+	select {
+	case gotErr := <-reported:
+		if !errors.Is(gotErr, wantErr) {
+			t.Fatalf("reported recovery error = %v, want %v", gotErr, wantErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expired launch recovery error was not reported")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run after recovery error: %v", err)
+	}
 }
 
 func (f *fakeStrategyLeverageOutbox) CompleteStrategyLeverageNotification(_ context.Context, dedupeKey, claimToken string, delivered bool, lastError string, nextAttemptAt, completedAt time.Time) error {

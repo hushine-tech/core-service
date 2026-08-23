@@ -581,6 +581,65 @@ func TestRecoverableSessionRetainsTargetAdmissions(t *testing.T) {
 	}
 }
 
+func TestRuntimeDeathFailsPendingSessionAndReleasesTargetAdmissions(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	operationID := fmt.Sprintf("pending-runtime-death-%d", time.Now().UnixNano())
+	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		operation,
+		[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")},
+	); err != nil {
+		t.Fatalf("begin strategy launch: %v", err)
+	}
+	if err := fixture.repo.CommitStrategyLaunch(
+		fixture.ctx,
+		operationID,
+		strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
+		[]domain.SessionTargetLeverageFact{{
+			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
+			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
+			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+		}},
+	); err != nil {
+		t.Fatalf("commit strategy launch: %v", err)
+	}
+
+	marked, err := fixture.repo.MarkRuntimeSessionsRecoverable(
+		fixture.ctx,
+		"runtime-strategy-leverage",
+		"runtime died before worker start",
+	)
+	if err != nil {
+		t.Fatalf("mark runtime Sessions after pending crash: %v", err)
+	}
+	if marked != 1 {
+		t.Fatalf("marked Sessions = %d, want 1", marked)
+	}
+
+	var sessionStatus int16
+	var sessionError, admissionState string
+	var releasedAt *time.Time
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT s.status, s.error, a.state, a.released_at
+		FROM strategy_sessions s
+		JOIN strategy_target_admissions a ON a.session_id = s.session_id
+		WHERE s.session_id = $1`, operation.SessionID,
+	).Scan(&sessionStatus, &sessionError, &admissionState, &releasedAt); err != nil {
+		t.Fatalf("load pending crash recovery: %v", err)
+	}
+	if sessionStatus != sessionStatusCode("failed") ||
+		sessionError != "runtime died before worker start" ||
+		admissionState != domain.TargetAdmissionStateReleased ||
+		releasedAt == nil {
+		t.Fatalf(
+			"pending crash recovery = status:%d error:%q admission:%q released:%v",
+			sessionStatus, sessionError, admissionState, releasedAt,
+		)
+	}
+}
+
 func TestReleaseSessionTargetAdmissionsHonorsSessionStatusBoundary(t *testing.T) {
 	for _, test := range []struct {
 		name          string

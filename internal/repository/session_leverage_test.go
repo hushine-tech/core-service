@@ -236,6 +236,14 @@ func TestBeginStrategyLaunchUsesCredentialSymbolAdmissionIdentity(t *testing.T) 
 	); err != nil {
 		t.Fatalf("same credential with different symbol: %v", err)
 	}
+	if err := fixture.repo.FailStrategyLaunch(
+		fixture.ctx,
+		firstID,
+		domain.StrategyLaunchOperation{State: domain.StrategyLaunchStateFailed},
+		true,
+	); err != nil {
+		t.Fatalf("release first portfolio launch before fingerprint validation: %v", err)
+	}
 
 	wrongFingerprintID := fmt.Sprintf("launch-admission-wrong-fingerprint-%d", seed)
 	wrongFingerprint := strategyTargetAdmission(fixture, fixture.venueOne, "ZECUSDT")
@@ -247,6 +255,233 @@ func TestBeginStrategyLaunchUsesCredentialSymbolAdmissionIdentity(t *testing.T) 
 	)
 	if err != ErrNotFound {
 		t.Fatalf("unverified credential fingerprint error = %v, want ErrNotFound", err)
+	}
+}
+
+func TestBeginStrategyLaunchRejectsConcurrentLaunchForSamePortfolioWithDisjointTargets(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	seed := time.Now().UnixNano()
+	firstID := fmt.Sprintf("launch-same-portfolio-first-%d", seed)
+	secondID := fmt.Sprintf("launch-same-portfolio-second-%d", seed)
+
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		strategyLaunchOperation(fixture, firstID, fixture.portfolioOne),
+		[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")},
+	); err != nil {
+		t.Fatalf("begin first strategy launch: %v", err)
+	}
+
+	err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		strategyLaunchOperation(fixture, secondID, fixture.portfolioOne),
+		[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueOne, "ETHUSDT")},
+	)
+	if err != ErrConflict {
+		t.Fatalf("same-portfolio disjoint-target launch error = %v, want ErrConflict", err)
+	}
+
+	var secondOperationCount int
+	if err := fixture.repo.db.QueryRowContext(
+		fixture.ctx,
+		`SELECT COUNT(*) FROM strategy_launch_operations WHERE operation_id = $1`,
+		secondID,
+	).Scan(&secondOperationCount); err != nil {
+		t.Fatalf("count second launch operation: %v", err)
+	}
+	if secondOperationCount != 0 {
+		t.Fatalf("second launch operation rows = %d, want transaction rollback", secondOperationCount)
+	}
+}
+
+func TestBeginStrategyLaunchSerializesSimultaneousSamePortfolioStarts(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	seed := time.Now().UnixNano()
+	operationIDs := []string{
+		fmt.Sprintf("launch-simultaneous-a-%d", seed),
+		fmt.Sprintf("launch-simultaneous-b-%d", seed),
+	}
+	symbols := []string{"BTCUSDT", "ETHUSDT"}
+	start := make(chan struct{})
+	errorsByLaunch := make(chan error, len(operationIDs))
+	for index := range operationIDs {
+		index := index
+		go func() {
+			<-start
+			errorsByLaunch <- fixture.repo.BeginStrategyLaunch(
+				fixture.ctx,
+				strategyLaunchOperation(
+					fixture,
+					operationIDs[index],
+					fixture.portfolioOne,
+				),
+				[]domain.TargetAdmission{
+					strategyTargetAdmission(fixture, fixture.venueOne, symbols[index]),
+				},
+			)
+		}()
+	}
+	close(start)
+
+	var successes, conflicts int
+	for range operationIDs {
+		switch err := <-errorsByLaunch; err {
+		case nil:
+			successes++
+		case ErrConflict:
+			conflicts++
+		default:
+			t.Fatalf("simultaneous launch error = %v", err)
+		}
+	}
+	if successes != 1 || conflicts != 1 {
+		t.Fatalf(
+			"simultaneous launches = successes:%d conflicts:%d, want 1/1",
+			successes,
+			conflicts,
+		)
+	}
+
+	var storedOperations int
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT COUNT(*)
+		FROM strategy_launch_operations
+		WHERE operation_id = ANY($1)`, pq.Array(operationIDs),
+	).Scan(&storedOperations); err != nil {
+		t.Fatalf("count simultaneous launch operations: %v", err)
+	}
+	if storedOperations != 1 {
+		t.Fatalf("stored simultaneous launch operations = %d, want 1", storedOperations)
+	}
+}
+
+func TestBeginStrategyLaunchRejectsPortfolioWithPendingSession(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	pending := strategyLaunchSession(fixture, "pending-holder", fixture.portfolioOne)
+	pending.Status = "pending"
+	if err := fixture.repo.SaveSession(fixture.ctx, pending); err != nil {
+		t.Fatalf("save pending session: %v", err)
+	}
+
+	err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		strategyLaunchOperation(
+			fixture,
+			fmt.Sprintf("launch-after-pending-%d", time.Now().UnixNano()),
+			fixture.portfolioOne,
+		),
+		nil,
+	)
+	if err != ErrConflict {
+		t.Fatalf("launch with pending Session error = %v, want ErrConflict", err)
+	}
+}
+
+func TestRecoverExpiredStrategyLaunchesReleasesSafeJournal(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	now := time.Now().UTC()
+	operationID := fmt.Sprintf("launch-expired-safe-%d", now.UnixNano())
+	admission := strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")
+	expiredAt := now.Add(-time.Minute)
+	admission.LeaseExpiresAt = &expiredAt
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		strategyLaunchOperation(fixture, operationID, fixture.portfolioOne),
+		[]domain.TargetAdmission{admission},
+	); err != nil {
+		t.Fatalf("begin expired safe launch: %v", err)
+	}
+
+	recovered, err := fixture.repo.RecoverExpiredStrategyLaunches(fixture.ctx, now, 10)
+	if err != nil {
+		t.Fatalf("recover expired safe launch: %v", err)
+	}
+	if recovered != 1 {
+		t.Fatalf("recovered launches = %d, want 1", recovered)
+	}
+
+	var operationState, admissionState string
+	var outboxCount int
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT o.state, a.state,
+		       (SELECT COUNT(*) FROM strategy_leverage_notification_outbox n
+		        WHERE n.operation_id = o.operation_id)
+		FROM strategy_launch_operations o
+		JOIN strategy_target_admissions a ON a.operation_id = o.operation_id
+		WHERE o.operation_id = $1`, operationID,
+	).Scan(&operationState, &admissionState, &outboxCount); err != nil {
+		t.Fatalf("load safe lease recovery: %v", err)
+	}
+	if operationState != domain.StrategyLaunchStateFailed ||
+		admissionState != domain.TargetAdmissionStateReleased || outboxCount != 0 {
+		t.Fatalf(
+			"safe lease recovery = operation:%q admission:%q outbox:%d",
+			operationState, admissionState, outboxCount,
+		)
+	}
+}
+
+func TestRecoverExpiredStrategyLaunchesQuarantinesAmbiguousJournal(t *testing.T) {
+	fixture := newStrategyLeverageFixture(t)
+	now := time.Now().UTC()
+	operationID := fmt.Sprintf("launch-expired-ambiguous-%d", now.UnixNano())
+	admission := strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")
+	expiredAt := now.Add(-time.Minute)
+	admission.LeaseExpiresAt = &expiredAt
+	if err := fixture.repo.BeginStrategyLaunch(
+		fixture.ctx,
+		strategyLaunchOperation(fixture, operationID, fixture.portfolioOne),
+		[]domain.TargetAdmission{
+			admission,
+			strategyTargetAdmission(fixture, fixture.venueOne, "ETHUSDT"),
+		},
+	); err != nil {
+		t.Fatalf("begin expired ambiguous launch: %v", err)
+	}
+	previous := int32(3)
+	if err := fixture.repo.RecordLeverageAttempt(fixture.ctx, domain.LeverageApplyAttempt{
+		OperationID: operationID, Ordinal: 0, VenueID: fixture.venueOne.VenueID,
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo,
+		Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT",
+		PreviousLeverage: &previous, TargetLeverage: 5,
+		ApplyStatus:    domain.LeverageApplyStatusPending,
+		RollbackStatus: domain.LeverageRollbackStatusPending,
+	}); err != nil {
+		t.Fatalf("record ambiguous leverage attempt: %v", err)
+	}
+
+	recovered, err := fixture.repo.RecoverExpiredStrategyLaunches(fixture.ctx, now, 10)
+	if err != nil {
+		t.Fatalf("recover expired ambiguous launch: %v", err)
+	}
+	if recovered != 1 {
+		t.Fatalf("recovered launches = %d, want 1", recovered)
+	}
+
+	var operationState, admissionState, eventStatus string
+	var symbols []string
+	if err := fixture.repo.db.QueryRowContext(fixture.ctx, `
+		SELECT o.state, a.state, n.status, n.affected_symbols
+		FROM strategy_launch_operations o
+		JOIN strategy_target_admissions a ON a.operation_id = o.operation_id
+		JOIN strategy_leverage_notification_outbox n ON n.operation_id = o.operation_id
+		WHERE o.operation_id = $1`, operationID,
+	).Scan(&operationState, &admissionState, &eventStatus, pq.Array(&symbols)); err != nil {
+		t.Fatalf("load ambiguous lease recovery: %v", err)
+	}
+	if operationState != domain.StrategyLaunchStateRecoveryRequired ||
+		admissionState != domain.TargetAdmissionStateRecoveryRequired ||
+		eventStatus != domain.StrategyLeverageNotificationPending ||
+		len(symbols) != 1 || symbols[0] != "BTCUSDT" {
+		t.Fatalf(
+			"ambiguous lease recovery = operation:%q admission:%q event:%q symbols:%v",
+			operationState, admissionState, eventStatus, symbols,
+		)
+	}
+
+	recovered, err = fixture.repo.RecoverExpiredStrategyLaunches(fixture.ctx, now, 10)
+	if err != nil || recovered != 0 {
+		t.Fatalf("repeat expired recovery = count:%d err:%v, want 0/nil", recovered, err)
 	}
 }
 

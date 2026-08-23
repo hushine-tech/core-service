@@ -590,18 +590,6 @@ func (m *mockRepo) MarkRuntimeSessionsRecoverable(_ context.Context, runtimeID s
 	return count, nil
 }
 
-func (m *mockRepo) SaveStrategyIndicators(_ context.Context, _ string, defs []domain.StrategyIndicatorDefinition, chunks []domain.StrategyIndicatorChunk) (int, int, error) {
-	return len(defs), len(chunks), nil
-}
-
-func (m *mockRepo) ListStrategyIndicatorDefinitions(_ context.Context, _, _ string) ([]domain.StrategyIndicatorDefinition, error) {
-	return []domain.StrategyIndicatorDefinition{}, nil
-}
-
-func (m *mockRepo) ListStrategyIndicatorChunks(_ context.Context, _ repository.StrategyIndicatorChunkFilter) ([]domain.StrategyIndicatorChunk, error) {
-	return []domain.StrategyIndicatorChunk{}, nil
-}
-
 func (m *mockRepo) SaveStrategyIndicatorsV2(_ context.Context, _ string, defs []domain.StrategyIndicatorDefinitionV2, chunks []domain.StrategyIndicatorChunkV2) (int, int, error) {
 	return len(defs), len(chunks), nil
 }

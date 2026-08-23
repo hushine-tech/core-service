@@ -5,42 +5,7 @@ import (
 
 	portfoliov1 "github.com/hushine-tech/core-service/gen/portfoliov1"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
 )
-
-func TestIndicatorProtoV1CoexistsWithV2(t *testing.T) {
-	service := portfoliov1.File_portfolio_service_proto.Services().
-		ByName("PortfolioService")
-	if service == nil {
-		t.Fatal("PortfolioService descriptor is missing")
-	}
-	for _, name := range []protoreflect.Name{
-		"SaveStrategyIndicators",
-		"ListStrategyIndicators",
-		"ListStrategyIndicatorChunks",
-		"SaveStrategyIndicatorsV2",
-		"FinalizeStrategyIndicatorChunksV2",
-		"ListStrategyIndicatorsV2",
-		"ListStrategyIndicatorChunksV2",
-	} {
-		if service.Methods().ByName(name) == nil {
-			t.Fatalf("indicator coexistence method is missing: %s", name)
-		}
-	}
-
-	messages := portfoliov1.File_portfolio_service_proto.Messages()
-	for _, name := range []protoreflect.Name{
-		"StrategyIndicatorChunk",
-		"SaveStrategyIndicatorsRequest",
-		"StrategyIndicatorChunkV2",
-		"SaveStrategyIndicatorsV2Request",
-		"FinalizeStrategyIndicatorChunksV2Request",
-	} {
-		if messages.ByName(name) == nil {
-			t.Fatalf("indicator coexistence message is missing: %s", name)
-		}
-	}
-}
 
 func TestStrategyIndicatorV2ProtoContractPreservesTypedFields(t *testing.T) {
 	chunk := &portfoliov1.StrategyIndicatorChunkV2{

@@ -464,11 +464,15 @@ type preflightLeverageManager struct {
 	currentLeverage int32
 	getCalls        []adapter.FuturesLeverageRequest
 	setCalls        []adapter.FuturesLeverageRequest
+	getErr          error
 	setErr          error
 }
 
 func (m *preflightLeverageManager) GetFuturesLeverage(_ context.Context, req adapter.FuturesLeverageRequest) (adapter.FuturesLeverageState, error) {
 	m.getCalls = append(m.getCalls, req)
+	if m.getErr != nil {
+		return adapter.FuturesLeverageState{}, m.getErr
+	}
 	return adapter.FuturesLeverageState{Symbol: req.Symbol, Leverage: m.currentLeverage}, nil
 }
 
@@ -1484,7 +1488,7 @@ func TestPreflightIssueDescriptorFieldNumbers(t *testing.T) {
 	}
 }
 
-func TestPreflightStrategySessionPersistsFailedSession(t *testing.T) {
+func TestPreflightStrategySessionFailureDoesNotPersistSession(t *testing.T) {
 	repo := newPreflightSessionRepo(domain.Portfolio{
 		PortfolioID: 11,
 		UserID:      serviceTestUserID,
@@ -1510,25 +1514,8 @@ func TestPreflightStrategySessionPersistsFailedSession(t *testing.T) {
 		t.Fatal("preflight ok = true, want false")
 	}
 
-	got, err := svc.GetSession(context.Background(), &portfoliov1.GetSessionRequest{
-		SessionId: "preflight-failed-service-1",
-		UserId:    serviceTestUserID,
-	})
-	if err != nil {
-		t.Fatalf("GetSession: %v", err)
-	}
-	sess := got.GetSession()
-	if sess.GetStatus() != domain.SessionStatusPreflightFailed {
-		t.Fatalf("status = %q, want %q", sess.GetStatus(), domain.SessionStatusPreflightFailed)
-	}
-	if sess.GetErrorCode() != "VENUE_MISSING" || sess.GetErrorMessage() != "active venue is missing" {
-		t.Fatalf("unexpected structured error fields: %+v", sess)
-	}
-	if !strings.Contains(sess.GetErrorDetailJson(), `"code":"VENUE_MISSING"`) ||
-		!strings.Contains(sess.GetErrorDetailJson(), `"environment":1`) ||
-		!strings.Contains(sess.GetErrorDetailJson(), `"retryable":false`) ||
-		!strings.Contains(sess.GetErrorDetailJson(), `"source":"preflight"`) {
-		t.Fatalf("error_detail_json = %q, want issue payload", sess.GetErrorDetailJson())
+	if len(repo.sessions) != 0 {
+		t.Fatalf("read-only preflight persisted Sessions = %+v", repo.sessions)
 	}
 }
 
@@ -1590,7 +1577,7 @@ func TestPreflightStrategySessionSymbolPreflightSucceedsWhenRulesContainSymbol(t
 	}
 }
 
-func TestPreflightStrategySessionSetsRequestedFuturesLeverage(t *testing.T) {
+func TestPreflightStrategySessionReportsRequestedFuturesLeverageWithoutSetting(t *testing.T) {
 	portfolioID := int64(11)
 	creds, err := credential.NewManager("12345678901234567890123456789012", "test-v1")
 	if err != nil {
@@ -1645,9 +1632,12 @@ func TestPreflightStrategySessionSetsRequestedFuturesLeverage(t *testing.T) {
 			Market:   int32(domain.MarketPerpetualFutures),
 		}},
 		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
-			Exchange: int32(domain.ExchangeBinance),
-			Market:   int32(domain.MarketPerpetualFutures),
-			Symbol:   "ethusdt",
+			Exchange:          int32(domain.ExchangeBinance),
+			Market:            int32(domain.MarketPerpetualFutures),
+			Symbol:            "ethusdt",
+			OrderTarget:       true,
+			EffectiveLeverage: 1,
+			LeverageSource:    "platform_default",
 		}},
 	})
 	if err != nil {
@@ -1659,15 +1649,19 @@ func TestPreflightStrategySessionSetsRequestedFuturesLeverage(t *testing.T) {
 	if len(leverage.getCalls) != 1 {
 		t.Fatalf("GetFuturesLeverage calls = %d, want 1", len(leverage.getCalls))
 	}
-	if len(leverage.setCalls) != 1 {
-		t.Fatalf("SetFuturesLeverage calls = %d, want 1", len(leverage.setCalls))
+	if len(leverage.setCalls) != 0 {
+		t.Fatalf("SetFuturesLeverage calls = %d, want 0", len(leverage.setCalls))
 	}
-	if got := leverage.setCalls[0]; got.Symbol != "ETHUSDT" || got.Leverage != 1 || got.VenueID != 22 {
-		t.Fatalf("SetFuturesLeverage request = %+v, want ETHUSDT 1x venue 22", got)
+	if len(resp.GetFuturesLeveragePreviews()) != 1 {
+		t.Fatalf("Futures leverage previews = %+v", resp.GetFuturesLeveragePreviews())
+	}
+	preview := resp.GetFuturesLeveragePreviews()[0]
+	if preview.GetSymbol() != "ETHUSDT" || preview.GetCurrentLeverage() != 5 || preview.GetEffectiveLeverage() != 1 || !preview.GetChangeRequired() {
+		t.Fatalf("Futures leverage preview = %+v", preview)
 	}
 }
 
-func TestPreflightStrategySessionReportsLeverageSetFailure(t *testing.T) {
+func TestPreflightStrategySessionReportsLeverageReadFailure(t *testing.T) {
 	portfolioID := int64(11)
 	creds, err := credential.NewManager("12345678901234567890123456789012", "test-v1")
 	if err != nil {
@@ -1698,7 +1692,7 @@ func TestPreflightStrategySessionReportsLeverageSetFailure(t *testing.T) {
 			CredentialInfo: encrypted,
 		}},
 	}
-	leverage := &preflightLeverageManager{currentLeverage: 5, setErr: adapter.Error{
+	leverage := &preflightLeverageManager{currentLeverage: 5, getErr: adapter.Error{
 		Code: "BINANCE_HTTP", HTTPStatus: http.StatusBadRequest, BinanceCode: -4003,
 		Message: "binance rejected leverage", Retryable: false,
 	}}
@@ -1721,9 +1715,12 @@ func TestPreflightStrategySessionReportsLeverageSetFailure(t *testing.T) {
 		PortfolioId: portfolioID,
 		Leverage:    1,
 		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
-			Exchange: int32(domain.ExchangeBinance),
-			Market:   int32(domain.MarketPerpetualFutures),
-			Symbol:   "ethusdt",
+			Exchange:          int32(domain.ExchangeBinance),
+			Market:            int32(domain.MarketPerpetualFutures),
+			Symbol:            "ethusdt",
+			OrderTarget:       true,
+			EffectiveLeverage: 1,
+			LeverageSource:    "platform_default",
 		}},
 	})
 	if err != nil {
@@ -1732,15 +1729,18 @@ func TestPreflightStrategySessionReportsLeverageSetFailure(t *testing.T) {
 	if resp.GetOk() {
 		t.Fatal("preflight ok = true, want false")
 	}
-	issue := findPreflightIssue(resp.GetIssues(), "LEVERAGE_SET_FAILED")
+	issue := findPreflightIssue(resp.GetIssues(), "LEVERAGE_QUERY_FAILED")
 	if issue == nil {
-		t.Fatalf("LEVERAGE_SET_FAILED issue not found: %+v", resp.GetIssues())
+		t.Fatalf("LEVERAGE_QUERY_FAILED issue not found: %+v", resp.GetIssues())
 	}
-	if !strings.Contains(issue.GetMessage(), "Failed to set ETHUSDT leverage to 1x") {
+	if !strings.Contains(issue.GetMessage(), "failed to read Futures leverage") {
 		t.Fatalf("leverage issue message = %q", issue.GetMessage())
 	}
-	if issue.GetSource() != "adapter" || issue.GetRetryable() {
-		t.Fatalf("leverage issue classification = source:%q retryable:%t, want adapter/false", issue.GetSource(), issue.GetRetryable())
+	if issue.GetSource() != "launch_coordinator" || issue.GetRetryable() {
+		t.Fatalf("leverage issue classification = source:%q retryable:%t, want launch_coordinator/false", issue.GetSource(), issue.GetRetryable())
+	}
+	if len(leverage.setCalls) != 0 {
+		t.Fatalf("read failure made SET calls = %d", len(leverage.setCalls))
 	}
 }
 

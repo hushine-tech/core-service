@@ -253,6 +253,19 @@ type FuturesLeverageState struct {
 	MarginType string
 }
 
+const (
+	FuturesLeverageStatusUnchanged      = "unchanged"
+	FuturesLeverageStatusChangeRequired = "change_required"
+	FuturesLeverageStatusReadFailed     = "read_failed"
+	FuturesLeverageStatusUnsupported    = "unsupported"
+	FuturesLeverageStatusConfirmed      = "confirmed"
+	FuturesLeverageStatusSetFailed      = "set_failed"
+	FuturesLeverageStatusConfirmFailed  = "confirm_failed"
+	FuturesLeverageStatusRolledBack     = "rolled_back"
+	FuturesLeverageStatusRollbackFailed = "rollback_failed"
+	FuturesLeverageStatusUnknown        = "unknown"
+)
+
 type OrderRequest struct {
 	UserID           int64
 	PortfolioID      int64

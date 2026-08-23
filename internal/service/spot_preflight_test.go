@@ -329,7 +329,7 @@ func TestPreflightSpotDebugPackageUsesOfflineCapabilityIndependently(t *testing.
 	}
 }
 
-func TestPreflightBacktestSpotReturnsAndPersistsImmutableRiskFacts(t *testing.T) {
+func TestPreflightBacktestSpotReturnsImmutableRiskFactsWithoutPersisting(t *testing.T) {
 	rule := validSpotRule("BTCUSDT", "BTC")
 	rule.Filters = []adapter.SymbolFilter{
 		{FilterType: "LOT_SIZE", MinQty: "0.00001000", MaxQty: "9000", StepSize: "0.00001000"},
@@ -352,13 +352,12 @@ func TestPreflightBacktestSpotReturnsAndPersistsImmutableRiskFacts(t *testing.T)
 	if snapshot.GetSnapshotId() == "" || snapshot.GetVenueId() != 22 || snapshot.GetSymbol() != "BTCUSDT" || len(snapshot.GetMetadata().GetFilters()) != 2 {
 		t.Fatalf("snapshot=%+v", snapshot)
 	}
-	stored, ok := harness.repo.spotFacts[snapshot.GetSnapshotId()]
-	if !ok || stored.SessionID != req.GetSessionId() || stored.Facts.Metadata.BaseAsset != "BTC" || len(stored.Facts.Metadata.Filters) != 2 {
-		t.Fatalf("stored=%+v ok=%v", stored, ok)
+	if len(harness.repo.spotFacts) != 0 {
+		t.Fatalf("read-only preflight persisted Spot risk facts = %+v", harness.repo.spotFacts)
 	}
 	snapshot.Metadata.Filters = nil
-	if len(harness.repo.spotFacts[stored.SnapshotID].Facts.Metadata.Filters) != 2 {
-		t.Fatal("mutating wire response changed persisted risk facts")
+	if len(harness.repo.spotFacts) != 0 {
+		t.Fatal("mutating wire response created persisted risk facts")
 	}
 }
 

@@ -18,24 +18,25 @@ const (
 	SeverityWarn  = "warn"
 	SeverityError = "error"
 
-	EventRuntimeStarted            = "runtime.started"
-	EventRuntimeEnded              = "runtime.ended"
-	EventRuntimeUnhealthy          = "runtime.unhealthy"
-	EventRuntimeRecovered          = "runtime.recovered"
-	EventRuntimeHeartbeatLost      = "runtime.heartbeat_lost"
-	EventRuntimeHeartbeatRecovered = "runtime.heartbeat_recovered"
-	EventSessionStarted            = "session.started"
-	EventSessionStopped            = "session.stopped"
-	EventSessionFailed             = "session.failed"
-	EventOrderAccepted             = "order.accepted"
-	EventOrderFailed               = "order.failed"
-	EventOrderRecovering           = "order.recovering"
-	EventOrderRecovered            = "order.recovered"
-	EventOrderRecoveryFailed       = "order.recovery_failed"
-	EventCustomInfo                = "custom.info"
-	EventCustomWarn                = "custom.warn"
-	EventCustomError               = "custom.error"
-	EventTestMessage               = "test.message"
+	EventRuntimeStarted                 = "runtime.started"
+	EventRuntimeEnded                   = "runtime.ended"
+	EventRuntimeUnhealthy               = "runtime.unhealthy"
+	EventRuntimeRecovered               = "runtime.recovered"
+	EventRuntimeHeartbeatLost           = "runtime.heartbeat_lost"
+	EventRuntimeHeartbeatRecovered      = "runtime.heartbeat_recovered"
+	EventSessionStarted                 = "session.started"
+	EventSessionStopped                 = "session.stopped"
+	EventSessionFailed                  = "session.failed"
+	EventOrderAccepted                  = "order.accepted"
+	EventOrderFailed                    = "order.failed"
+	EventOrderRecovering                = "order.recovering"
+	EventOrderRecovered                 = "order.recovered"
+	EventOrderRecoveryFailed            = "order.recovery_failed"
+	EventStrategyLeverageRollbackFailed = "strategy.leverage_rollback_failed"
+	EventCustomInfo                     = "custom.info"
+	EventCustomWarn                     = "custom.warn"
+	EventCustomError                    = "custom.error"
+	EventTestMessage                    = "test.message"
 )
 
 var (
@@ -52,24 +53,25 @@ var (
 		SeverityError: true,
 	}
 	knownEventTypes = map[string]bool{
-		EventRuntimeStarted:            true,
-		EventRuntimeEnded:              true,
-		EventRuntimeUnhealthy:          true,
-		EventRuntimeRecovered:          true,
-		EventRuntimeHeartbeatLost:      true,
-		EventRuntimeHeartbeatRecovered: true,
-		EventSessionStarted:            true,
-		EventSessionStopped:            true,
-		EventSessionFailed:             true,
-		EventOrderAccepted:             true,
-		EventOrderFailed:               true,
-		EventOrderRecovering:           true,
-		EventOrderRecovered:            true,
-		EventOrderRecoveryFailed:       true,
-		EventCustomInfo:                true,
-		EventCustomWarn:                true,
-		EventCustomError:               true,
-		EventTestMessage:               true,
+		EventRuntimeStarted:                 true,
+		EventRuntimeEnded:                   true,
+		EventRuntimeUnhealthy:               true,
+		EventRuntimeRecovered:               true,
+		EventRuntimeHeartbeatLost:           true,
+		EventRuntimeHeartbeatRecovered:      true,
+		EventSessionStarted:                 true,
+		EventSessionStopped:                 true,
+		EventSessionFailed:                  true,
+		EventOrderAccepted:                  true,
+		EventOrderFailed:                    true,
+		EventOrderRecovering:                true,
+		EventOrderRecovered:                 true,
+		EventOrderRecoveryFailed:            true,
+		EventStrategyLeverageRollbackFailed: true,
+		EventCustomInfo:                     true,
+		EventCustomWarn:                     true,
+		EventCustomError:                    true,
+		EventTestMessage:                    true,
 	}
 )
 
@@ -84,7 +86,7 @@ type Event struct {
 	SourceService string            `json:"source_service,omitempty"`
 	RuntimeID     string            `json:"runtime_id,omitempty"`
 	RuntimeName   string            `json:"runtime_name,omitempty"`
-	PortfolioID     int64             `json:"portfolio_id,omitempty"`
+	PortfolioID   int64             `json:"portfolio_id,omitempty"`
 	StrategyID    int64             `json:"strategy_id,omitempty"`
 	SessionID     string            `json:"session_id,omitempty"`
 	OrderID       string            `json:"order_id,omitempty"`

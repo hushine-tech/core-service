@@ -1241,10 +1241,6 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 	} else if n > 0 {
 		issues = append(issues, &portfoliov1.PreflightIssue{Code: "ACTIVE_SESSION_EXISTS", Message: "portfolio already has an active session"})
 	}
-	requestedLeverage, leverageIssue := parsePreflightLeverage(req.GetLeverage())
-	if leverageIssue != nil {
-		issues = append(issues, leverageIssue)
-	}
 	spotRequirements, err := collectSpotPreflightRequirements(req, environmentFromPortfolio(portfolio))
 	if err != nil {
 		return nil, err
@@ -1335,7 +1331,6 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			Market:       int32(meta.Market),
 			Environment:  int32(meta.Environment),
 			Status:       int32(domain.VenueStatusActive),
-			ApiKey:       meta.APIKey,
 			MarginMode:   int32(meta.MarginMode),
 			PositionMode: int32(meta.PositionMode),
 		})
@@ -1384,7 +1379,6 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 				Market:       int32(meta.Market),
 				Environment:  int32(meta.Environment),
 				Status:       int32(domain.VenueStatusActive),
-				ApiKey:       meta.APIKey,
 				MarginMode:   int32(meta.MarginMode),
 				PositionMode: int32(meta.PositionMode),
 			})
@@ -1394,6 +1388,7 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 		issues = append(issues, s.preflightSpotRoute(ctx, portfolio, requirement, meta, req.GetSessionId(), &spotRiskFacts)...)
 	}
 	leverageChecked := make(map[string]struct{})
+	leveragePreviews := make([]*portfoliov1.FuturesLeveragePreview, 0)
 	for _, sym := range req.GetRequiredSymbols() {
 		exchangeValue, err := validateExchange(sym.GetExchange())
 		if err != nil {
@@ -1480,48 +1475,29 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 			})
 			continue
 		}
-		if requestedLeverage > 0 && leverageIssue == nil {
+		if sym.GetOrderTarget() || sym.GetEffectiveLeverage() > 0 {
 			key := fmt.Sprintf("%d:%d:%s", exchangeValue, market, symbol)
 			if _, ok := leverageChecked[key]; !ok {
 				leverageChecked[key] = struct{}{}
-				if issue := s.ensurePreflightFuturesLeverage(ctx, portfolio, exchangeValue, market, symbol, requestedLeverage); issue != nil {
+				preview, issue := s.previewStrategyFuturesLeverage(ctx, portfolio, sym)
+				leveragePreviews = append(leveragePreviews, preview)
+				if issue != nil {
 					issues = append(issues, issue)
 				}
 			}
 		}
 	}
 	decoratePreflightIssues(issues, environmentFromPortfolio(portfolio))
-	if len(issues) > 0 && !spotCapabilityRejected(issues) {
-		if err := s.savePreflightFailedSession(ctx, req, portfolio, issues); err != nil {
-			return nil, err
-		}
-	}
-	if len(issues) == 0 && strings.TrimSpace(req.GetSessionId()) != "" {
-		if store, ok := s.repo.(orderrisk.SpotRiskFactStore); ok {
-			for index, record := range spotRiskFacts {
-				if domain.Environment(record.Environment) != domain.EnvironmentBacktest {
-					continue
-				}
-				if err := store.SaveSpotRiskFact(ctx, record); err != nil {
-					return nil, status.Errorf(codes.Internal, "persist Backtest Spot risk facts: %v", err)
-				}
-				persisted, err := store.LoadSpotRiskFact(ctx, record.SnapshotID)
-				if err != nil {
-					return nil, status.Errorf(codes.Internal, "reload Backtest Spot risk facts: %v", err)
-				}
-				spotRiskFacts[index] = persisted
-			}
-		}
-	}
 	spotRiskSnapshots := make([]*portfoliov1.SpotRiskFactSnapshot, 0, len(spotRiskFacts))
 	for _, record := range spotRiskFacts {
 		spotRiskSnapshots = append(spotRiskSnapshots, toProtoSpotRiskFact(record))
 	}
 	return &portfoliov1.PreflightStrategySessionResponse{
-		Ok:                len(issues) == 0,
-		Issues:            issues,
-		ResolvedVenues:    resolved,
-		SpotRiskSnapshots: spotRiskSnapshots,
+		Ok:                      len(issues) == 0,
+		Issues:                  issues,
+		ResolvedVenues:          resolved,
+		SpotRiskSnapshots:       spotRiskSnapshots,
+		FuturesLeveragePreviews: leveragePreviews,
 	}, nil
 }
 
@@ -1650,13 +1626,6 @@ func (s *PortfolioGRPCService) ensurePreflightFuturesLeverage(
 	}
 	if current.Leverage == leverage {
 		return nil
-	}
-	updated, err := manager.SetFuturesLeverage(ctx, req)
-	if err != nil {
-		return leverageIssueForError("LEVERAGE_SET_FAILED", exchangeValue, market, symbol, err, "Failed to set %s leverage to %dx before session start: %v", symbol, leverage, err)
-	}
-	if updated.Leverage != leverage {
-		return leverageIssue("LEVERAGE_CONFIRMATION_FAILED", exchangeValue, market, symbol, false, "Binance confirmed %s leverage as %dx after requesting %dx.", symbol, updated.Leverage, leverage)
 	}
 	return nil
 }
@@ -5026,8 +4995,15 @@ func toProtoSession(s domain.StrategySession) *portfoliov1.StrategySessionEntry 
 		ErrorCode:                    s.ErrorCode,
 		ErrorMessage:                 s.ErrorMessage,
 		ErrorDetailJson:              s.ErrorDetailJSON,
-		Leverage:                     normalizeSessionLeverage(s.Leverage),
 		IndicatorFinalizationPending: s.IndicatorFinalizationPending,
+	}
+	if len(s.TargetLeverageFacts) == 0 {
+		e.Leverage = normalizeSessionLeverage(s.Leverage)
+	} else {
+		e.TargetLeverageFacts = make([]*portfoliov1.SessionTargetLeverageFact, 0, len(s.TargetLeverageFacts))
+		for _, fact := range s.TargetLeverageFacts {
+			e.TargetLeverageFacts = append(e.TargetLeverageFacts, toProtoSessionTargetLeverageFact(fact))
+		}
 	}
 	if !s.StartedAt.IsZero() {
 		e.StartedAt = timestamppb.New(s.StartedAt)

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,63 @@ type sessionStubRepo struct {
 
 func newSessionStubRepo() *sessionStubRepo {
 	return &sessionStubRepo{sessions: make(map[string]domain.StrategySession)}
+}
+
+func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixedFacts(t *testing.T) {
+	previousBTC, previousETH := int32(3), int32(7)
+	mixed := domain.StrategySession{
+		SessionID: "session-mixed-facts", PortfolioID: 11, UserID: strategyTestUserID,
+		StrategyID: 41, Environment: domain.EnvironmentDemo, Status: "pending",
+		RuntimeID: "runtime-1", Leverage: 99,
+		TargetLeverageFacts: []domain.SessionTargetLeverageFact{
+			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default", PreviousLeverage: &previousBTC, ConfirmedLeverage: 5},
+			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", EffectiveLeverage: 10, LeverageSource: "order_target", PreviousLeverage: &previousETH, ConfirmedLeverage: 10},
+		},
+	}
+
+	for _, read := range []struct {
+		name string
+		call func(*PortfolioGRPCService) (*portfoliov1.StrategySessionEntry, error)
+	}{
+		{name: "Get", call: func(service *PortfolioGRPCService) (*portfoliov1.StrategySessionEntry, error) {
+			resp, err := service.GetSession(context.Background(), &portfoliov1.GetSessionRequest{SessionId: mixed.SessionID, UserId: strategyTestUserID})
+			if err != nil {
+				return nil, err
+			}
+			return resp.GetSession(), nil
+		}},
+		{name: "List", call: func(service *PortfolioGRPCService) (*portfoliov1.StrategySessionEntry, error) {
+			resp, err := service.ListSessions(context.Background(), &portfoliov1.ListSessionsRequest{PortfolioId: 11, UserId: strategyTestUserID})
+			if err != nil {
+				return nil, err
+			}
+			if len(resp.GetSessions()) != 1 {
+				return nil, fmt.Errorf("sessions = %d, want 1", len(resp.GetSessions()))
+			}
+			return resp.GetSessions()[0], nil
+		}},
+	} {
+		t.Run(read.name, func(t *testing.T) {
+			repo := newSessionStubRepo()
+			repo.sessions[mixed.SessionID] = mixed
+			entry, err := read.call(NewPortfolioGRPCService(repo, nil, nil, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if entry.GetLeverage() != 0 || len(entry.GetTargetLeverageFacts()) != 2 {
+				t.Fatalf("mixed Session scalar/facts = %g/%+v", entry.GetLeverage(), entry.GetTargetLeverageFacts())
+			}
+			if entry.GetTargetLeverageFacts()[0].GetSymbol() != "BTCUSDT" || entry.GetTargetLeverageFacts()[0].GetEffectiveLeverage() != 5 ||
+				entry.GetTargetLeverageFacts()[1].GetSymbol() != "ETHUSDT" || entry.GetTargetLeverageFacts()[1].GetEffectiveLeverage() != 10 {
+				t.Fatalf("mixed Session facts = %+v", entry.GetTargetLeverageFacts())
+			}
+		})
+	}
+
+	historical := toProtoSession(domain.StrategySession{SessionID: "historical", Leverage: 7})
+	if historical.GetLeverage() != 7 || len(historical.GetTargetLeverageFacts()) != 0 {
+		t.Fatalf("historical Session scalar/facts = %g/%+v", historical.GetLeverage(), historical.GetTargetLeverageFacts())
+	}
 }
 
 func TestUpdateSessionPreservesOptionalIndicatorFinalizationPending(t *testing.T) {

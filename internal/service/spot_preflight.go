@@ -207,7 +207,7 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 				issues = append(issues, newSpotPreflightIssue(requirement.Route, meta.VenueID, required.Symbol, "SPOT_ORDER_TYPE_UNSUPPORTED", fmt.Sprintf("Spot order type %s is unsupported for this symbol.", orderType)))
 			}
 		}
-		if len(issues) == issueStart && factSink != nil {
+		if len(issues) == issueStart && factSink != nil && required.OrderTarget {
 			capturedAt := snapshot.ReadAt.UTC()
 			if capturedAt.IsZero() {
 				capturedAt = time.Now().UTC()

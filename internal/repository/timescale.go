@@ -1867,6 +1867,7 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 	operationID string,
 	session domain.StrategySession,
 	facts []domain.SessionTargetLeverageFact,
+	spotFacts []orderrisk.StoredSpotRiskFact,
 ) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -1977,6 +1978,47 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrConflict
+		}
+	}
+
+	for _, record := range spotFacts {
+		if strings.TrimSpace(record.SnapshotID) == "" ||
+			strings.TrimSpace(record.SessionID) != expectedSessionID ||
+			record.PortfolioID != operationPortfolioID || record.UserID != operationUserID ||
+			record.VenueID <= 0 || record.Exchange <= 0 ||
+			record.Environment != int32(operationEnvironment) ||
+			record.Market != int32(domain.MarketSpot) ||
+			strings.TrimSpace(record.Symbol) == "" || record.CapturedAt.IsZero() ||
+			strings.TrimSpace(record.Facts.SnapshotID) != strings.TrimSpace(record.SnapshotID) {
+			return ErrConflict
+		}
+		factsJSON, err := json.Marshal(record.Facts)
+		if err != nil {
+			return fmt.Errorf("encode atomic Spot risk facts: %w", err)
+		}
+		res, err := tx.ExecContext(ctx, `
+			INSERT INTO spot_session_risk_facts (
+				snapshot_id, session_id, portfolio_id, venue_id, user_id,
+				exchange, environment, market, symbol, captured_at, facts_json
+			)
+			SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb
+			WHERE EXISTS (
+				SELECT 1 FROM venues
+				WHERE venue_id=$4 AND user_id=$5 AND portfolio_id=$3
+				  AND exchange=$6 AND environment=$7 AND market=$8
+			)`,
+			record.SnapshotID, expectedSessionID, operationPortfolioID, record.VenueID, operationUserID,
+			int16(record.Exchange), operationEnvironment, int16(record.Market),
+			strings.ToUpper(strings.TrimSpace(record.Symbol)), record.CapturedAt.UTC(), string(factsJSON),
+		)
+		if err != nil {
+			if isUniqueViolation(err) {
+				return ErrConflict
+			}
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
 			return ErrConflict
 		}
 	}

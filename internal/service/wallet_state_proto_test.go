@@ -2,6 +2,7 @@ package service
 
 import (
 	"math"
+	"math/big"
 	"testing"
 
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
@@ -293,6 +294,20 @@ func TestSpotWalletBootstrapValueUsesCanonicalFreeAndLocked(t *testing.T) {
 		math.Abs(info.WalletBalance-15_105) > 1e-9 ||
 		info.AvailableBalance != 100 {
 		t.Fatalf("spotOnlyBacktestVenueInfo() = %+v", info)
+	}
+}
+
+func TestFiniteSpotDecimalTextPreservesIntegerTrailingZeros(t *testing.T) {
+	value, ok := new(big.Rat).SetString("1000")
+	if !ok {
+		t.Fatal("failed to build exact test decimal")
+	}
+	got, err := finiteSpotDecimalText(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "1000" {
+		t.Fatalf("finiteSpotDecimalText(1000) = %q, want 1000", got)
 	}
 }
 

@@ -527,7 +527,7 @@ func (s *stubRepo) BeginStrategyLaunch(_ context.Context, _ domain.StrategyLaunc
 func (s *stubRepo) RecordLeverageAttempt(_ context.Context, _ domain.LeverageApplyAttempt) error {
 	return errors.New("not implemented")
 }
-func (s *stubRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetLeverageFact) error {
+func (s *stubRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetLeverageFact, _ []orderrisk.StoredSpotRiskFact) error {
 	return errors.New("not implemented")
 }
 func (s *stubRepo) FailStrategyLaunch(_ context.Context, _ string, _ domain.StrategyLaunchOperation, _ bool) error {

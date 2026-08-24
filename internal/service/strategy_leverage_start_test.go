@@ -15,9 +15,11 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/notification"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/core-service/internal/repository"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // A missing GET-only preview branch would make this test fail by mutating the
@@ -162,6 +164,49 @@ func TestStrategyLeverageCommitConfirmsStableOrderedTargetsBeforeOneAtomicCommit
 	if len(commits) != 1 || commits[0].session.Status != "pending" ||
 		commits[0].session.RuntimeID != "runtime-authoritative" || len(commits[0].facts) != 3 {
 		t.Fatalf("atomic commits = %+v", commits)
+	}
+}
+
+func TestCommitStrategySessionStartAtomicallyCarriesBacktestSpotRiskFacts(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentBacktest, nil)
+	spotVenue := domain.Venue{
+		VenueID: 22, UserID: serviceTestUserID, Environment: domain.EnvironmentBacktest,
+		Exchange: domain.ExchangeBinance, Market: domain.MarketSpot,
+		Status: domain.VenueStatusActive,
+	}
+	harness.repo.addPortfolioRoute(11, spotVenue)
+	req := strategyLeverageStartRequest("launch-spot", "session-spot", 11)
+	req.Session.Environment = int32(domain.EnvironmentBacktest)
+	req.RequiredRoutes = []*portfoliov1.RequiredRoute{{
+		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+	}}
+	req.RequiredSymbols = []*portfoliov1.RequiredSymbol{{
+		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+		Symbol: "BTCUSDT", OrderTarget: true, RequiredOrderTypes: []string{"MARKET"},
+	}}
+	req.SpotRiskSnapshots = []*portfoliov1.SpotRiskFactSnapshot{{
+		SnapshotId: spotRiskSnapshotID("session-spot", strategyRouteMetaFromVenue(11, spotVenue), "BTCUSDT"),
+		VenueId:    22, Exchange: int32(domain.ExchangeBinance),
+		Environment: int32(domain.EnvironmentBacktest), Market: int32(domain.MarketSpot),
+		Symbol: "BTCUSDT", CapturedAt: timestamppb.Now(),
+		Metadata: &portfoliov1.SpotSymbolMetadata{
+			Symbol: "BTCUSDT", Status: "TRADING", BaseAsset: "BTC", QuoteAsset: "USDT",
+			BaseAssetPrecision: 8, QuoteAssetPrecision: 8, SpotTradingAllowed: true,
+			PermissionSets: []*portfoliov1.SpotSymbolPermissionSet{{Alternatives: []string{"SPOT"}}},
+			OrderTypes:     []string{"MARKET"}, Filters: []*portfoliov1.SpotSymbolFilter{{
+				FilterType: "LOT_SIZE", MinQty: "0.00001", MaxQty: "1000", StepSize: "0.00001",
+			}},
+		},
+	}}
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+	if err != nil || !resp.GetOk() {
+		t.Fatalf("CommitStrategySessionStart response=%+v err=%v", resp, err)
+	}
+	commits := harness.repo.commitsSnapshot()
+	if len(commits) != 1 || len(commits[0].spotFacts) != 1 ||
+		commits[0].spotFacts[0].SnapshotID != req.SpotRiskSnapshots[0].GetSnapshotId() {
+		t.Fatalf("atomic Spot commit = %+v", commits)
 	}
 }
 
@@ -524,6 +569,21 @@ func TestStrategyLeverageCommitBacktestAndSpotOnlyBypassLeverageAdmission(t *tes
 		}
 		req := strategyLeverageStartRequest("launch-spot", "session-spot", 11, spot)
 		req.RequiredRoutes[0].Market = int32(domain.MarketSpot)
+		meta, metaErr := harness.repo.ResolveVenueRouteMeta(context.Background(), 11, domain.ExchangeBinance, domain.MarketSpot)
+		if metaErr != nil {
+			t.Fatalf("resolve Spot route: %v", metaErr)
+		}
+		req.SpotRiskSnapshots = []*portfoliov1.SpotRiskFactSnapshot{{
+			SnapshotId: spotRiskSnapshotID("session-spot", meta, "BTCUSDT"),
+			VenueId:    meta.VenueID, Exchange: int32(meta.Exchange),
+			Environment: int32(meta.Environment), Market: int32(domain.MarketSpot),
+			Symbol: "BTCUSDT", CapturedAt: timestamppb.Now(),
+			Metadata: &portfoliov1.SpotSymbolMetadata{
+				Symbol: "BTCUSDT", Status: "TRADING", BaseAsset: "BTC", QuoteAsset: "USDT",
+				BaseAssetPrecision: 8, QuoteAssetPrecision: 8, SpotTradingAllowed: true,
+				PermissionSets: []*portfoliov1.SpotSymbolPermissionSet{{Alternatives: []string{"SPOT"}}},
+			},
+		}}
 		resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
 		if err != nil || resp == nil || !resp.GetOk() {
 			t.Fatalf("Spot-only start = resp:%+v err:%v", resp, err)
@@ -533,7 +593,7 @@ func TestStrategyLeverageCommitBacktestAndSpotOnlyBypassLeverageAdmission(t *tes
 		}
 		begin, record, commit, _, _ := harness.repo.writeCounts()
 		committed := harness.repo.commitsSnapshot()[0]
-		if begin != 1 || record != 0 || commit != 1 || len(committed.facts) != 0 {
+		if begin != 1 || record != 0 || commit != 1 || len(committed.facts) != 0 || len(committed.spotFacts) != 1 {
 			t.Fatalf("Spot-only journal = Begin:%d Record:%d Commit:%d", begin, record, commit)
 		}
 	})
@@ -875,6 +935,7 @@ type strategyLeverageCommit struct {
 	operationID string
 	session     domain.StrategySession
 	facts       []domain.SessionTargetLeverageFact
+	spotFacts   []orderrisk.StoredSpotRiskFact
 }
 
 type strategyLeverageFailure struct {
@@ -1002,7 +1063,7 @@ func (r *strategyLeverageRepo) RecordLeverageAttempt(_ context.Context, attempt 
 	return nil
 }
 
-func (r *strategyLeverageRepo) CommitStrategyLaunch(_ context.Context, operationID string, session domain.StrategySession, facts []domain.SessionTargetLeverageFact) error {
+func (r *strategyLeverageRepo) CommitStrategyLaunch(_ context.Context, operationID string, session domain.StrategySession, facts []domain.SessionTargetLeverageFact, spotFacts []orderrisk.StoredSpotRiskFact) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.commitErr != nil {
@@ -1010,7 +1071,8 @@ func (r *strategyLeverageRepo) CommitStrategyLaunch(_ context.Context, operation
 	}
 	r.commits = append(r.commits, strategyLeverageCommit{
 		operationID: operationID, session: session,
-		facts: append([]domain.SessionTargetLeverageFact(nil), facts...),
+		facts:     append([]domain.SessionTargetLeverageFact(nil), facts...),
+		spotFacts: append([]orderrisk.StoredSpotRiskFact(nil), spotFacts...),
 	})
 	return nil
 }

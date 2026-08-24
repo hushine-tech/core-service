@@ -100,6 +100,19 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 	if issue != nil {
 		return strategyStartIssueResponse(issue), nil
 	}
+	spotFacts, issue, spotErr := s.validateStrategySpotRiskFacts(
+		ctx,
+		portfolio,
+		sessionReq.GetSessionId(),
+		req.GetRequiredSymbols(),
+		req.GetSpotRiskSnapshots(),
+	)
+	if spotErr != nil {
+		return nil, mapRepoErr(spotErr)
+	}
+	if issue != nil {
+		return strategyStartIssueResponse(issue), nil
+	}
 
 	now := time.Now().UTC()
 	operationID := strings.TrimSpace(req.GetLaunchOperationId())
@@ -140,7 +153,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 			facts = append(facts, fact)
 			results = append(results, strategyTargetResult(target, &previous, &previous, &previous, false, adapter.FuturesLeverageStatusUnchanged, "", "", false))
 		}
-		if err := s.repo.CommitStrategyLaunch(ctx, operationID, session, facts); err != nil {
+		if err := s.repo.CommitStrategyLaunch(ctx, operationID, session, facts, spotFacts); err != nil {
 			if cleanupErr := s.cleanupStrategyStartInternalFailure(ctx, operation, nil, "STRATEGY_START_COMMIT_FAILED", "atomic Session start commit failed"); cleanupErr != nil {
 				return nil, cleanupErr
 			}
@@ -265,7 +278,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 		results = append(results, strategyTargetResult(*target, &target.previous, &target.confirmed, &target.confirmed, true, adapter.FuturesLeverageStatusConfirmed, "", "", false))
 	}
 
-	if err := s.repo.CommitStrategyLaunch(ctx, operationID, session, facts); err != nil {
+	if err := s.repo.CommitStrategyLaunch(ctx, operationID, session, facts, spotFacts); err != nil {
 		if cleanupErr := s.cleanupStrategyStartInternalFailure(ctx, operation, changed, "STRATEGY_START_COMMIT_FAILED", "atomic Session start commit failed"); cleanupErr != nil {
 			return nil, cleanupErr
 		}

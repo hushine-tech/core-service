@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/lib/pq"
 )
 
@@ -199,6 +201,7 @@ func seedRecoverableStrategySession(
 			Symbol: symbol, EffectiveLeverage: 3, LeverageSource: "strategy_default",
 			PreviousLeverage: &previousLeverage, ConfirmedLeverage: 3, ConfirmedAt: time.Now().UTC(),
 		}},
+		nil,
 	); err != nil {
 		t.Fatalf("commit recoverable source launch: %v", err)
 	}
@@ -840,6 +843,7 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 		operationID,
 		strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
 		facts,
+		nil,
 	); err != nil {
 		t.Fatalf("commit strategy launch: %v", err)
 	}
@@ -884,12 +888,41 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 func TestCommitStrategyLaunchSpotOnlyPersistsNoFuturesFacts(t *testing.T) {
 	fixture := newStrategyLeverageFixture(t)
 	operationID := fmt.Sprintf("launch-spot-only-%d", time.Now().UnixNano())
+	spotVenue, err := fixture.repo.CreateVenue(fixture.ctx, domain.Venue{
+		UserID: fixture.user.ID, PortfolioID: &fixture.portfolioOne,
+		Exchange: domain.ExchangeBinance, Market: domain.MarketSpot,
+		Environment: domain.EnvironmentDemo, Status: domain.VenueStatusActive,
+		DisplayName: "atomic-spot-venue", APIKey: operationID + "-key",
+		CredentialInfo: operationID + "-secret", CredentialKeyVersion: "test",
+		CredentialFingerprint: operationID + "-fingerprint",
+	})
+	if err != nil {
+		t.Fatalf("create Spot venue: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = fixture.repo.db.ExecContext(context.Background(), `DELETE FROM venues WHERE venue_id=$1`, spotVenue.VenueID)
+	})
 	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
 	if err := fixture.repo.BeginStrategyLaunch(fixture.ctx, operation, nil); err != nil {
 		t.Fatalf("begin Spot-only launch: %v", err)
 	}
 	session := strategyLaunchSession(fixture, operationID, fixture.portfolioOne)
-	if err := fixture.repo.CommitStrategyLaunch(fixture.ctx, operationID, session, nil); err != nil {
+	capturedAt := time.Now().UTC()
+	snapshotID := operation.SessionID + "-spot-facts"
+	spotFacts := []orderrisk.StoredSpotRiskFact{{
+		SnapshotID: snapshotID, SessionID: operation.SessionID,
+		PortfolioID: fixture.portfolioOne, VenueID: spotVenue.VenueID, UserID: fixture.user.ID,
+		Exchange: int32(domain.ExchangeBinance), Environment: int32(domain.EnvironmentDemo),
+		Market: int32(domain.MarketSpot), Symbol: "BTCUSDT", CapturedAt: capturedAt,
+		Facts: orderrisk.SpotRiskFacts{
+			SnapshotID: snapshotID, CapturedAt: capturedAt, OrderTarget: true,
+			Metadata: adapter.SpotSymbolRule{
+				Symbol: "BTCUSDT", Status: "TRADING", BaseAsset: "BTC", QuoteAsset: "USDT",
+				SpotTradingAllowed: true, OrderTypes: []string{"MARKET"},
+			},
+		},
+	}}
+	if err := fixture.repo.CommitStrategyLaunch(fixture.ctx, operationID, session, nil, spotFacts); err != nil {
 		t.Fatalf("commit Spot-only launch: %v", err)
 	}
 
@@ -899,6 +932,13 @@ func TestCommitStrategyLaunchSpotOnlyPersistsNoFuturesFacts(t *testing.T) {
 	}
 	if len(got.TargetLeverageFacts) != 0 {
 		t.Fatalf("Spot-only coordinated Session facts = %+v, want none", got.TargetLeverageFacts)
+	}
+	stored, err := fixture.repo.LoadSpotRiskFact(fixture.ctx, snapshotID)
+	if err != nil {
+		t.Fatalf("load atomic Spot facts: %v", err)
+	}
+	if stored.SessionID != operation.SessionID || stored.VenueID != spotVenue.VenueID || stored.Symbol != "BTCUSDT" {
+		t.Fatalf("atomic Spot facts = %+v", stored)
 	}
 }
 
@@ -925,6 +965,7 @@ func TestCommitStrategyLaunchRollsBackSessionWhenFactsFail(t *testing.T) {
 		operationID,
 		strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
 		invalidFacts,
+		nil,
 	)
 	if err == nil {
 		t.Fatal("commit with invalid fact = nil, want database constraint error")
@@ -971,6 +1012,7 @@ func TestCommitStrategyLaunchRejectsRuntimeOwnershipMismatchWithoutMutation(t *t
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
 		}},
+		nil,
 	)
 	if err != ErrConflict {
 		t.Fatalf("runtime ownership mismatch error = %v, want ErrConflict", err)

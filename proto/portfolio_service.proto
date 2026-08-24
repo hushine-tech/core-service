@@ -1291,6 +1291,9 @@ message CommitStrategySessionStartRequest {
   // Empty means an ordinary start. Core validates ownership/binding before
   // atomically superseding a recoverable Session and its target admissions.
   string resume_session_id = 5;
+  // Immutable Spot facts produced by the read-only preparation phase. Core
+  // validates and persists them in the same transaction as the pending Session.
+  repeated SpotRiskFactSnapshot spot_risk_snapshots = 6;
 }
 
 message CommitStrategySessionStartResponse {

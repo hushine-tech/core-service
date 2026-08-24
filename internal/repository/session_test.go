@@ -487,6 +487,7 @@ func TestTerminalSessionUpdateReleasesTargetAdmissions(t *testing.T) {
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
 		}},
+		nil,
 	); err != nil {
 		t.Fatalf("commit strategy launch: %v", err)
 	}
@@ -546,6 +547,7 @@ func TestRecoverableSessionRetainsTargetAdmissions(t *testing.T) {
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
 		}},
+		nil,
 	); err != nil {
 		t.Fatalf("commit strategy launch: %v", err)
 	}
@@ -602,6 +604,7 @@ func TestRuntimeDeathFailsPendingSessionAndReleasesTargetAdmissions(t *testing.T
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
 		}},
+		nil,
 	); err != nil {
 		t.Fatalf("commit strategy launch: %v", err)
 	}
@@ -682,6 +685,7 @@ func TestReleaseSessionTargetAdmissionsHonorsSessionStatusBoundary(t *testing.T)
 					Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 					ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
 				}},
+				nil,
 			); err != nil {
 				t.Fatalf("commit strategy launch: %v", err)
 			}

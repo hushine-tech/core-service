@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/core-service/internal/repository"
 )
 
@@ -414,7 +415,7 @@ func (m *mockRepo) RecordLeverageAttempt(_ context.Context, _ domain.LeverageApp
 	return errors.New("not implemented")
 }
 
-func (m *mockRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetLeverageFact) error {
+func (m *mockRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetLeverageFact, _ []orderrisk.StoredSpotRiskFact) error {
 	return errors.New("not implemented")
 }
 

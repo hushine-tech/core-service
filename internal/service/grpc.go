@@ -3013,7 +3013,9 @@ func finiteSpotDecimalText(value *big.Rat) (string, error) {
 		candidate := value.FloatString(scale)
 		parsed, ok := new(big.Rat).SetString(candidate)
 		if ok && parsed.Cmp(value) == 0 {
-			candidate = strings.TrimRight(strings.TrimRight(candidate, "0"), ".")
+			if strings.Contains(candidate, ".") {
+				candidate = strings.TrimRight(strings.TrimRight(candidate, "0"), ".")
+			}
 			if candidate == "" {
 				candidate = "0"
 			}

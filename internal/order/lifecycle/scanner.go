@@ -6,6 +6,8 @@ import (
 	"math/big"
 	"strings"
 	"time"
+
+	orderfacts "github.com/hushine-tech/core-service/internal/order"
 )
 
 var ErrRecoveryCancellerUnavailable = errors.New("order recovery canceller unavailable")
@@ -40,8 +42,7 @@ type ScannerStore interface {
 }
 
 type OrderStateReader interface {
-	QueryOrder(ctx context.Context, order OpenOrder) (OrderState, error)
-	QueryTrades(ctx context.Context, order OpenOrder) ([]FillDelta, error)
+	QueryRecoverySnapshot(ctx context.Context, order OpenOrder) (OrderState, []FillDelta, error)
 }
 
 type OrderRecoveryCanceller interface {
@@ -114,7 +115,7 @@ func (s *Scanner) ScanOnce(ctx context.Context, now time.Time) (int, error) {
 			}
 			continue
 		}
-		state, err := s.reader.QueryOrder(ctx, order)
+		state, trades, err := s.reader.QueryRecoverySnapshot(ctx, order)
 		if err != nil {
 			s.backoffVenue(order.VenueID, now)
 			continue
@@ -122,11 +123,6 @@ func (s *Scanner) ScanOnce(ctx context.Context, now time.Time) (int, error) {
 		state = enrichOrderStateFromOpenOrder(order, state, now)
 		tradeOrder := enrichOpenOrderFromState(order, state)
 		if hasFillDelta(state) {
-			trades, err := s.reader.QueryTrades(ctx, tradeOrder)
-			if err != nil {
-				s.backoffVenue(order.VenueID, now)
-				continue
-			}
 			if !hasCompleteFillDetails(state, trades) {
 				continue
 			}
@@ -135,6 +131,8 @@ func (s *Scanner) ScanOnce(ctx context.Context, now time.Time) (int, error) {
 			if err != nil {
 				return written, err
 			}
+		} else if !hasCompleteFillDetails(state, nil) {
+			continue
 		}
 		if isTerminalOrderState(state) {
 			state.Status = terminalOrderStatus(state)
@@ -171,7 +169,7 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 		return 0, ErrRecoveryCancellerUnavailable
 	}
 	cancelResult, cancelErr := s.canceller.CancelOrder(ctx, order)
-	state, err := s.reader.QueryOrder(ctx, order)
+	state, trades, err := s.reader.QueryRecoverySnapshot(ctx, order)
 	if err != nil {
 		if cancelErr != nil {
 			return 0, cancelErr
@@ -189,12 +187,8 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 		state.UpdatedAt = now
 	}
 	tradeOrder := enrichOpenOrderFromState(order, state)
-	trades, err := s.reader.QueryTrades(ctx, tradeOrder)
-	if err != nil {
-		if cancelErr != nil {
-			return 0, cancelErr
-		}
-		return 0, err
+	if !hasCompleteFillDetails(state, trades) {
+		return 0, errors.New("force-close recovery facts remain incomplete")
 	}
 	written, err := s.writeFillEvents(ctx, tradeOrder, state, trades, EventSourceForceClose, now)
 	if err != nil {
@@ -381,20 +375,18 @@ func lifecycleQuantitySign(exact string) (int, bool) {
 }
 
 func hasCompleteFillDetails(state OrderState, trades []FillDelta) bool {
-	executed, ok := new(big.Rat).SetString(strings.TrimSpace(state.ExecutedQtyDecimal))
-	if !ok || executed.Sign() < 0 {
-		return false
-	}
-	if executed.Sign() == 0 {
-		return true
-	}
-	total := new(big.Rat)
+	fills := make([]orderfacts.RecoveryFillFacts, 0, len(trades))
 	for _, trade := range trades {
-		qty, ok := new(big.Rat).SetString(strings.TrimSpace(trade.QtyDecimal))
-		if !ok {
-			return false
-		}
-		total.Add(total, new(big.Rat).Abs(qty))
+		fills = append(fills, orderfacts.RecoveryFillFacts{
+			ExchangeTradeID: trade.ExchangeTradeID, QtyDecimal: trade.QtyDecimal,
+			FillPriceDecimal: trade.FillPriceDecimal, FeeDecimal: trade.FeeDecimal,
+			QuoteQtyDecimal: trade.QuoteQtyDecimal, FeeAsset: trade.FeeAsset, FeeMissing: trade.FeeMissing,
+		})
 	}
-	return total.Cmp(executed) >= 0
+	return orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryOrderFacts{
+		ExchangeOrderID: state.ExchangeOrderID, Symbol: state.Symbol,
+		OrigQtyDecimal: state.OrigQtyDecimal, ExecutedQtyDecimal: state.ExecutedQtyDecimal,
+		RemainingQtyDecimal: state.RemainingQtyDecimal, AvgPriceDecimal: state.AvgPriceDecimal,
+		PriceDecimal: state.PriceDecimal, CumulativeQuoteQtyDecimal: state.CumulativeQuoteQtyDecimal,
+	}, fills) == nil
 }

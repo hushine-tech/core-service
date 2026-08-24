@@ -65,6 +65,10 @@ type OrderAttempt struct {
 	RiskReasonsJSON       string
 	OrderID               string
 	ExchangeOrderID       string
+	RecoveryStartedAt     *time.Time
+	NextRecoveryAt        *time.Time
+	RecoveryDeadlineAt    *time.Time
+	RecoveryAttempts      int
 }
 
 type Order struct {
@@ -149,4 +153,8 @@ type Repository interface {
 	ResolveOpenOrderByExchangeRef(ctx context.Context, venueID int64, exchange, market int32, symbol, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error)
 	SaveLifecycleEvent(ctx context.Context, event lifecycle.Event) (lifecycle.Event, error)
 	ListLifecycleEvents(ctx context.Context, sessionID string, afterEventID int64, limit int) ([]lifecycle.Event, error)
+}
+
+type RecoveringAttemptStore interface {
+	ListDueRecoveringAttempts(ctx context.Context, now time.Time, limit int) ([]OrderAttempt, error)
 }

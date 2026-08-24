@@ -21,6 +21,41 @@ type orderStateReader struct {
 	}
 }
 
+func (r orderStateReader) QueryRecoverySnapshot(ctx context.Context, order adapter.QueryOrderRequest, _ adapter.QueryTradesRequest) (adapter.OrderState, []adapter.FillDelta, error) {
+	result, err := r.exec.Resolve(ctx, orderexecutor.RecoveryRequest{
+		PortfolioID:     order.PortfolioID,
+		Symbol:          order.Symbol,
+		ClientOrderID:   order.ClientOrderID,
+		ExchangeOrderID: order.ExchangeOrderID,
+	}, portfoliometa.Meta{
+		PortfolioID:    order.PortfolioID,
+		VenueID:        order.VenueID,
+		APIKey:         order.Credential.Metadata["api_key"],
+		APISecret:      order.Credential.Metadata["api_secret"],
+		CredentialJSON: string(order.Credential.Raw),
+	})
+	if err != nil {
+		return adapter.OrderState{}, nil, err
+	}
+	recovered := fromLegacyOrderResult(result)
+	state := adapter.OrderState{
+		ExchangeOrderID:           recovered.ExchangeOrderID,
+		ClientOrderID:             recovered.ClientOrderID,
+		Symbol:                    recovered.Symbol,
+		Status:                    recovered.Status,
+		OrigQtyDecimal:            recovered.OrigQtyDecimal,
+		ExecutedQtyDecimal:        recovered.ExecutedQtyDecimal,
+		RemainingQtyDecimal:       recovered.RemainingQtyDecimal,
+		AvgPriceDecimal:           recovered.AvgPriceDecimal,
+		PriceDecimal:              recovered.PriceDecimal,
+		CumulativeQuoteQtyDecimal: recovered.CumulativeQuoteQtyDecimal,
+	}
+	if result.FillPending {
+		return state, nil, fmt.Errorf("order fills pending: %s", result.ErrorMessage)
+	}
+	return state, recovered.Fills, nil
+}
+
 func (r orderStateReader) QueryOrder(ctx context.Context, req adapter.QueryOrderRequest) (adapter.OrderState, error) {
 	result, err := r.exec.Resolve(ctx, orderexecutor.RecoveryRequest{
 		PortfolioID:     req.PortfolioID,
@@ -77,8 +112,22 @@ type spotOrderStateReader struct {
 	httpClient *http.Client
 }
 
+func (r spotOrderStateReader) QueryRecoverySnapshot(ctx context.Context, order adapter.QueryOrderRequest, trades adapter.QueryTradesRequest) (adapter.OrderState, []adapter.FillDelta, error) {
+	state, err := r.QueryOrder(ctx, order)
+	if err != nil {
+		return adapter.OrderState{}, nil, err
+	}
+	trades.Symbol = firstNonEmpty(trades.Symbol, state.Symbol)
+	trades.ExchangeOrderID = firstNonEmpty(trades.ExchangeOrderID, state.ExchangeOrderID)
+	fills, err := r.QueryTrades(ctx, trades)
+	if err != nil {
+		return state, nil, err
+	}
+	return state, fills, nil
+}
+
 type spotTradeResponse struct {
-	ID              int64  `json:"id"`
+	ID              *int64 `json:"id"`
 	OrderID         int64  `json:"orderId"`
 	Price           string `json:"price"`
 	Qty             string `json:"qty"`
@@ -155,7 +204,7 @@ func (r spotOrderStateReader) QueryTrades(ctx context.Context, req adapter.Query
 	}
 	out := make([]adapter.FillDelta, 0, len(trades))
 	for _, trade := range trades {
-		if trade.ID < 0 {
+		if trade.ID == nil || *trade.ID < 0 {
 			return nil, fmt.Errorf("invalid spot trade id")
 		}
 		qtyDecimal, _, _, err := parseExactBinanceDecimal(trade.Qty, "spot trade qty", true)
@@ -183,7 +232,7 @@ func (r spotOrderStateReader) QueryTrades(ctx context.Context, req adapter.Query
 			tradeTime = time.UnixMilli(trade.Time).UTC()
 		}
 		out = append(out, adapter.FillDelta{
-			ExchangeTradeID:  strconv.FormatInt(trade.ID, 10),
+			ExchangeTradeID:  strconv.FormatInt(*trade.ID, 10),
 			ExchangeOrderID:  orderID,
 			Symbol:           symbol,
 			QtyDecimal:       qtyDecimal,
@@ -266,6 +315,10 @@ func isSpotOrderNotFound(body []byte) bool {
 }
 
 type simulatedOrderStateReader struct{}
+
+func (simulatedOrderStateReader) QueryRecoverySnapshot(context.Context, adapter.QueryOrderRequest, adapter.QueryTradesRequest) (adapter.OrderState, []adapter.FillDelta, error) {
+	return adapter.OrderState{}, nil, adapter.CapabilityUnsupported("order_state_reader")
+}
 
 func (simulatedOrderStateReader) QueryOrder(context.Context, adapter.QueryOrderRequest) (adapter.OrderState, error) {
 	return adapter.OrderState{}, adapter.CapabilityUnsupported("order_state_reader")

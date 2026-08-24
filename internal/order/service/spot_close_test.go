@@ -107,6 +107,10 @@ func TestInternalCloseAdmissionUsesDrainPolicyAndPersistedClientIdentity(t *test
 		Status: "FILLED", OrigQtyDecimal: "0.01000000",
 		ExecutedQtyDecimal: "0.01000000", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "50000", CumulativeQuoteQtyDecimal: "500",
+		Fills: []executor.FillResult{{
+			ExchangeTradeID: "trade-close-1", QtyDecimal: "0.01000000", FillPriceDecimal: "50000",
+			QuoteQtyDecimal: "500", FeeDecimal: "0",
+		}},
 	}}
 	guard := &stubAdmissionGuard{}
 	metaGetter := &stubMetaGetter{meta: meta}

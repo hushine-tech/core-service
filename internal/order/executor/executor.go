@@ -42,6 +42,7 @@ type FillResult struct {
 	QuoteQtyDecimal  string
 	FeeAsset         string
 	FeeMissing       bool
+	TradeTime        time.Time
 }
 
 // OrderResult captures the exchange execution outcome for one attempt.

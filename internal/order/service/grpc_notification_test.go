@@ -58,6 +58,10 @@ func TestPlaceOrderPublishesSucceededNotification(t *testing.T) {
 			AvgPriceDecimal:           "2500",
 			CumulativeQuoteQtyDecimal: "2500",
 			Status:                    "FILLED",
+			Fills: []executor.FillResult{{
+				ExchangeTradeID: "trade-1", QtyDecimal: "1", FillPriceDecimal: "2500",
+				QuoteQtyDecimal: "2500", FeeDecimal: "0",
+			}},
 		}},
 		repo,
 		pub,
@@ -193,6 +197,10 @@ func TestPlaceOrderSkipsOrderNotificationForBacktestEnvironment(t *testing.T) {
 				AvgPriceDecimal:           "2500",
 				CumulativeQuoteQtyDecimal: "2500",
 				Status:                    "FILLED",
+				Fills: []executor.FillResult{{
+					ExchangeTradeID: "trade-1", QtyDecimal: "1", FillPriceDecimal: "2500",
+					QuoteQtyDecimal: "2500", FeeDecimal: "0",
+				}},
 			},
 			want: attemptStatusAccepted,
 		},
@@ -246,6 +254,10 @@ func TestPlaceOrderNotificationFailureDoesNotBlockOrder(t *testing.T) {
 			AvgPriceDecimal:           "2500",
 			CumulativeQuoteQtyDecimal: "2500",
 			Status:                    "FILLED",
+			Fills: []executor.FillResult{{
+				ExchangeTradeID: "trade-1", QtyDecimal: "1", FillPriceDecimal: "2500",
+				QuoteQtyDecimal: "2500", FeeDecimal: "0",
+			}},
 		}},
 		repo,
 		pub,

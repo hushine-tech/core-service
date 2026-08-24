@@ -11,6 +11,8 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	exchangebinance "github.com/hushine-tech/core-service/internal/exchange/binance"
+	"github.com/hushine-tech/core-service/internal/exchange/binance/mockserver"
+	"github.com/hushine-tech/core-service/internal/logger"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
@@ -31,6 +33,10 @@ type stubMetaGetter struct {
 
 func (s *stubMetaGetter) Get(_ context.Context, _ int64, _ int32, _ int32) (portfoliometa.Meta, error) {
 	s.getCalls++
+	return s.meta, s.err
+}
+
+func (s *stubMetaGetter) GetForVenue(_ context.Context, _, _ int64, _, _, _ int32) (portfoliometa.Meta, error) {
 	return s.meta, s.err
 }
 
@@ -80,6 +86,23 @@ type stubRepo struct {
 	fills       []repository.OrderFill
 	events      []lifecycle.Event
 	finalizeErr error
+}
+
+func (s *stubRepo) ListDueRecoveringAttempts(_ context.Context, now time.Time, limit int) ([]repository.OrderAttempt, error) {
+	due := make([]repository.OrderAttempt, 0)
+	for _, attempt := range s.attempts {
+		if attempt.Status != attemptStatusRecovering {
+			continue
+		}
+		if attempt.RecoveryDeadlineAt != nil && !now.Before(*attempt.RecoveryDeadlineAt) ||
+			attempt.NextRecoveryAt == nil || !now.Before(*attempt.NextRecoveryAt) {
+			due = append(due, attempt)
+		}
+		if limit > 0 && len(due) == limit {
+			break
+		}
+	}
+	return due, nil
 }
 
 func (s *stubRepo) UpsertOrderIntent(_ context.Context, intent repository.OrderIntent) error {
@@ -698,8 +721,8 @@ func TestPlaceOrder_filledOrderCreatesAttemptOrderAndFill(t *testing.T) {
 		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
-			QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
-			QuoteQtyDecimal: "5002.5",
+			ExchangeTradeID: "trade-1", QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
+			QuoteQtyDecimal: "5002.5", FeeAsset: "USDT",
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
@@ -738,6 +761,47 @@ func TestPlaceOrder_filledOrderCreatesAttemptOrderAndFill(t *testing.T) {
 	}
 }
 
+func TestPlaceOrderFuturesMockserverRecoversPendingNewOrderThroughOneExactSnapshot(t *testing.T) {
+	mock := mockserver.New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+	mock.EnqueueScenario(mockserver.BinanceScenario{
+		Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", Side: "BUY", OrderType: "MARKET",
+		Events: []mockserver.BinanceOrderEventStep{{
+			Kind: mockserver.EventRESTTradesComplete,
+			Fills: []mockserver.BinanceFill{{
+				TradeID: "7001", Qty: 1, Price: 2500, Fee: 1, FeeAsset: "USDT",
+			}},
+		}},
+	})
+
+	route := exchangeadapter.Route{VenueID: 10, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry := exchangeadapter.NewRegistry()
+	registry.Register(route.Implementation(), exchangebinance.NewFactoryWithEndpoints(route, logger.Instance(), exchangebinance.Endpoints{RESTBaseURL: server.URL}))
+	meta := testOrderMeta(environmentDemo)
+	meta.APIKey = "test-key"
+	meta.APISecret = "test-secret"
+	repo := &stubRepo{}
+	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, executor.NewAdapterRouter(registry), repo)
+
+	resp, err := svc.PlaceOrder(context.Background(), testPlaceOrderRequest())
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if resp.GetAttemptStatus() != attemptStatusRecovered || resp.GetOrder() == nil || len(resp.GetFillDeltas()) != 1 {
+		t.Fatalf("response = %+v, want pending new-order recovered to exact authority", resp)
+	}
+	if mock.Count("POST", "/fapi/v1/order") != 1 || mock.Count("GET", "/fapi/v1/order") != 1 || mock.Count("GET", "/fapi/v1/userTrades") != 1 {
+		t.Fatalf("Futures calls post=%d order=%d trades=%d, want 1/1/1", mock.Count("POST", "/fapi/v1/order"), mock.Count("GET", "/fapi/v1/order"), mock.Count("GET", "/fapi/v1/userTrades"))
+	}
+	if len(repo.orders) != 1 || len(repo.fills) != 1 || len(repo.events) != 1 {
+		t.Fatalf("persisted orders=%+v fills=%+v events=%+v", repo.orders, repo.fills, repo.events)
+	}
+	if repo.orders[0].CumulativeQuoteQtyDecimal != "2500" || repo.fills[0].QuoteQtyDecimal != "2500" || repo.fills[0].FeeDecimal != "1" || repo.fills[0].FeeAsset != "USDT" || repo.fills[0].ExchangeTradeID != "7001" {
+		t.Fatalf("persisted exact recovery facts order=%+v fill=%+v", repo.orders[0], repo.fills[0])
+	}
+}
+
 func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
 	result := executor.OrderResult{
@@ -748,8 +812,8 @@ func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
-			QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
-			QuoteQtyDecimal: "5002.5",
+			ExchangeTradeID: "trade-1", QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
+			QuoteQtyDecimal: "5002.5", FeeAsset: "USDT",
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
@@ -818,6 +882,10 @@ func TestPlaceOrder_fillPendingRecoversWithoutPersistingIncompleteAuthority(t *t
 		repo.attempts[0].Status != attemptStatusRecovering || repo.attempts[0].RecoveryError == "" {
 		t.Fatalf("pending attempt lost recovery identity/status: %+v", repo.attempts)
 	}
+	if repo.attempts[0].RecoveryStartedAt == nil || repo.attempts[0].NextRecoveryAt == nil ||
+		repo.attempts[0].RecoveryDeadlineAt == nil || repo.attempts[0].RecoveryAttempts != 1 {
+		t.Fatalf("pending attempt lacks durable retry schedule: %+v", repo.attempts[0])
+	}
 }
 
 func TestBuildPersistedExecutionSetsRecoveryDeadlineForPartialOrder(t *testing.T) {
@@ -849,6 +917,10 @@ func TestBuildPersistedExecutionSetsRecoveryDeadlineForPartialOrder(t *testing.T
 		Status:          "PARTIALLY_FILLED",
 		OrigQtyDecimal:  "0.5", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0.3",
 		AvgPriceDecimal: "3000", CumulativeQuoteQtyDecimal: "600",
+		Fills: []executor.FillResult{{
+			ExchangeTradeID: "trade-partial", QtyDecimal: "0.2", FillPriceDecimal: "3000",
+			QuoteQtyDecimal: "600", FeeDecimal: "0",
+		}},
 	}, eventTime)
 	if err != nil {
 		t.Fatalf("buildPersistedExecution: %v", err)
@@ -961,7 +1033,7 @@ func TestPlaceOrder_executeErrorResolvesRecoveredOrder(t *testing.T) {
 		Side:            "BUY",
 		Status:          "FILLED",
 		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
-		AvgPriceDecimal: "50024.9", CumulativeQuoteQtyDecimal: "5002.49",
+		AvgPriceDecimal: "50024.8", CumulativeQuoteQtyDecimal: "5002.48",
 		Fills: []executor.FillResult{{
 			ExchangeTradeID:  "trade-1",
 			QtyDecimal:       "0.1",
@@ -992,8 +1064,36 @@ func TestPlaceOrder_executeErrorResolvesRecoveredOrder(t *testing.T) {
 	if len(repo.orders) != 1 || len(repo.fills) != 1 {
 		t.Fatalf("persisted counts orders=%d fills=%d", len(repo.orders), len(repo.fills))
 	}
-	if repo.orders[0].CumulativeQuoteQtyDecimal != "5002.49" || repo.fills[0].QuoteQtyDecimal != "5002.48" || repo.fills[0].FeeAsset != "USDT" {
+	if repo.orders[0].CumulativeQuoteQtyDecimal != "5002.48" || repo.fills[0].QuoteQtyDecimal != "5002.48" || repo.fills[0].FeeAsset != "USDT" {
 		t.Fatalf("recovered raw order/trade facts changed before persistence: order=%+v fill=%+v", repo.orders[0], repo.fills[0])
+	}
+}
+
+func TestPlaceOrderRecoveryDoesNotPersistInconsistentRawFacts(t *testing.T) {
+	meta := testOrderMeta(environmentDemo)
+	svc, repo := newTestSvc(meta, nil, executor.OrderResult{}, fmt.Errorf("rpc timeout"))
+	svc.routerExec.(*stubRouterExec).resolveResult = executor.OrderResult{
+		ExchangeOrderID: "ex-order-inconsistent", ClientOrderID: "coid-inconsistent",
+		Symbol: "BTCUSDT", Side: "BUY", Status: "FILLED",
+		OrigQtyDecimal: "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
+		AvgPriceDecimal: "50024.8", CumulativeQuoteQtyDecimal: "5002.49",
+		Fills: []executor.FillResult{{
+			ExchangeTradeID: "trade-inconsistent", QtyDecimal: "0.1", FillPriceDecimal: "50025",
+			QuoteQtyDecimal: "5002.48", FeeDecimal: "1.2", FeeAsset: "USDT",
+		}},
+	}
+	req := testPlaceOrderRequest()
+	req.Symbol, req.QtyDecimal, req.MarkPriceDecimal = "BTCUSDT", "0.1", "50000"
+	req.StrategyId, req.SessionId, req.IntentId = 9, "sess-1", "intent-inconsistent"
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PlaceOrder: %v", err)
+	}
+	if resp.GetAttemptStatus() != attemptStatusRecovering || resp.GetOrder() != nil || len(resp.GetFillDeltas()) != 0 {
+		t.Fatalf("inconsistent recovery response became authority: %+v", resp)
+	}
+	if len(repo.orders) != 0 || len(repo.fills) != 0 || len(repo.events) != 0 {
+		t.Fatalf("inconsistent recovery persisted authority: orders=%+v fills=%+v events=%+v", repo.orders, repo.fills, repo.events)
 	}
 }
 

@@ -247,6 +247,15 @@ func (r *pendingEventRecoveryReader) QueryTrades(_ context.Context, req exchange
 	return append([]exchangeadapter.FillDelta(nil), r.trades...), nil
 }
 
+func (r *pendingEventRecoveryReader) QueryRecoverySnapshot(ctx context.Context, order exchangeadapter.QueryOrderRequest, trades exchangeadapter.QueryTradesRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
+	state, err := r.QueryOrder(ctx, order)
+	if err != nil {
+		return exchangeadapter.OrderState{}, nil, err
+	}
+	fills, err := r.QueryTrades(ctx, trades)
+	return state, fills, err
+}
+
 func authoritativePendingEventRecoveryReader() *pendingEventRecoveryReader {
 	return &pendingEventRecoveryReader{
 		state: exchangeadapter.OrderState{
@@ -263,6 +272,25 @@ func authoritativePendingEventRecoveryReader() *pendingEventRecoveryReader {
 	}
 }
 
+func directPendingFuturesRecoveryFixture(reader *pendingEventRecoveryReader) (*UserDataStreamManager, *streamManagerStore, exchangeadapter.UserDataStreamRequest) {
+	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry := exchangeadapter.NewRegistry()
+	registry.Register(route.Implementation(), streamManagerFactory{stateReader: reader})
+	order := lifecycle.OpenOrder{
+		SessionID: "sess-1", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment),
+		Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1",
+		AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT",
+	}
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(route.Environment),
+		Exchange: int32(route.Exchange), Market: int32(route.Market), APIKey: "key", APISecret: "secret",
+	}}, store, UserDataStreamManagerConfig{})
+	return manager, store, exchangeadapter.UserDataStreamRequest{
+		PortfolioID: 10, VenueID: 20, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
+	}
+}
+
 func (reconnectStateReader) QueryTrades(context.Context, exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
 	return []exchangeadapter.FillDelta{{
 		ExchangeTradeID: "9001", ExchangeOrderID: "1001", Symbol: "BTCUSDT",
@@ -270,6 +298,15 @@ func (reconnectStateReader) QueryTrades(context.Context, exchangeadapter.QueryTr
 		QuoteQtyDecimal: "50000.00000000", FeeDecimal: "0.00001000", FeeAsset: "BNB",
 		TradeTime: time.UnixMilli(1700000000000).UTC(),
 	}}, nil
+}
+
+func (r reconnectStateReader) QueryRecoverySnapshot(ctx context.Context, order exchangeadapter.QueryOrderRequest, trades exchangeadapter.QueryTradesRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
+	state, err := r.QueryOrder(ctx, order)
+	if err != nil {
+		return exchangeadapter.OrderState{}, nil, err
+	}
+	fills, err := r.QueryTrades(ctx, trades)
+	return state, fills, err
 }
 
 func TestUserDataStreamManagerProvidesRouteRecoveryBeforeSpotReady(t *testing.T) {
@@ -553,6 +590,47 @@ func TestUserDataStreamManagerImmediatelyRecoversFuturesEventWithoutQuoteFacts(t
 	}
 }
 
+func TestUserDataStreamManagerPreservesMatchedFuturesLiquidationAndADLEventTypeAfterRESTRecovery(t *testing.T) {
+	for _, reason := range []string{"AUTO_CLOSE", "ADL"} {
+		t.Run(reason, func(t *testing.T) {
+			reader := authoritativePendingEventRecoveryReader()
+			manager, store, request := directPendingFuturesRecoveryFixture(reader)
+			event := futuresEventWithoutQuoteFacts()
+			event.Liquidation = true
+			event.LiquidationReason = reason
+			event.ExecutionType = "CALCULATED"
+
+			manager.recoverPendingFuturesUserDataEvent(context.Background(), request, event)
+
+			store.mu.Lock()
+			defer store.mu.Unlock()
+			if len(store.saved) != 2 || store.saved[0].ExchangeTradeID != "9001" || store.saved[0].EventType != "liquidation" {
+				t.Fatalf("saved lifecycle = %+v, want matched authoritative liquidation fill", store.saved)
+			}
+			if store.saved[0].EventSource != lifecycle.EventSourceRESTRecovery || store.saved[0].FillDelta.QuoteQtyDecimal != "399.99" {
+				t.Fatalf("liquidation facts = %+v, want raw REST recovery facts", store.saved[0])
+			}
+		})
+	}
+}
+
+func TestUserDataStreamManagerDoesNotMisclassifyUnmatchedRecoveryFillAsLiquidation(t *testing.T) {
+	reader := authoritativePendingEventRecoveryReader()
+	reader.trades[0].ExchangeTradeID = "9002"
+	manager, store, request := directPendingFuturesRecoveryFixture(reader)
+	event := futuresEventWithoutQuoteFacts()
+	event.Liquidation = true
+	event.LiquidationReason = "AUTO_CLOSE"
+
+	manager.recoverPendingFuturesUserDataEvent(context.Background(), request, event)
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.saved) != 2 || store.saved[0].EventType != "fill" {
+		t.Fatalf("unmatched recovery lifecycle = %+v, want ordinary fill", store.saved)
+	}
+}
+
 func TestUserDataStreamManagerDoesNotPersistIncompleteRESTRecoveryFacts(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -651,7 +729,11 @@ func TestUserDataStreamManagerKeepsFuturesStreamAndOrderRetryableWhenImmediateRe
 	}
 	<-stream.started
 	handle := <-stream.handlers
-	if err := handle(ctx, futuresEventWithoutQuoteFacts()); err != nil {
+	event := futuresEventWithoutQuoteFacts()
+	event.Liquidation = true
+	event.LiquidationReason = "ADL"
+	event.ExecutionType = "CALCULATED"
+	if err := handle(ctx, event); err != nil {
 		t.Fatalf("first handle returned stream-fatal error: %v", err)
 	}
 	store.mu.Lock()
@@ -663,12 +745,12 @@ func TestUserDataStreamManagerKeepsFuturesStreamAndOrderRetryableWhenImmediateRe
 		t.Fatalf("stream calls after recovery failure = %d, want 1", calls)
 	}
 
-	if err := handle(ctx, futuresEventWithoutQuoteFacts()); err != nil {
+	if err := handle(ctx, event); err != nil {
 		t.Fatalf("retry handle: %v", err)
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if reader.tradeCalls != 2 || len(store.saved) != 2 {
+	if reader.tradeCalls != 2 || len(store.saved) != 2 || store.saved[0].EventType != "liquidation" {
 		t.Fatalf("later retry did not recover order: trade_calls=%d saved=%+v", reader.tradeCalls, store.saved)
 	}
 }

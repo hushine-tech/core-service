@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
+	orderfacts "github.com/hushine-tech/core-service/internal/order"
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
@@ -35,7 +35,7 @@ func (r *AdapterRouter) Execute(ctx context.Context, req OrderRequest, meta port
 	if err != nil {
 		return OrderResult{}, err
 	}
-	return fromAdapterOrderResult(result), nil
+	return ensureCompleteOrderResult(fromAdapterOrderResult(result)), nil
 }
 
 func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta portfoliometa.Meta) (OrderResult, error) {
@@ -60,21 +60,21 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta p
 		ExchangeOrderID: req.ExchangeOrderID,
 		Credential:      credential,
 	}
-	state, err := reader.QueryOrder(ctx, query)
-	if err != nil {
-		return OrderResult{}, err
-	}
-	trades, err := reader.QueryTrades(ctx, exchangeadapter.QueryTradesRequest{
+	tradesQuery := exchangeadapter.QueryTradesRequest{
 		PortfolioID:     req.PortfolioID,
 		VenueID:         meta.VenueID,
 		Exchange:        route.Exchange,
 		Environment:     route.Environment,
 		Market:          route.Market,
-		Symbol:          firstNonEmpty(req.Symbol, state.Symbol),
-		ExchangeOrderID: firstNonEmpty(req.ExchangeOrderID, state.ExchangeOrderID),
+		Symbol:          req.Symbol,
+		ExchangeOrderID: req.ExchangeOrderID,
 		Credential:      credential,
-	})
+	}
+	state, trades, err := reader.QueryRecoverySnapshot(ctx, query, tradesQuery)
 	if err != nil {
+		if strings.TrimSpace(state.ExchangeOrderID) == "" {
+			return OrderResult{}, err
+		}
 		out := fromAdapterOrderState(state, nil)
 		out.FillPending = true
 		out.ErrorMessage = err.Error()
@@ -192,6 +192,7 @@ func fromAdapterOrderResult(result exchangeadapter.OrderResult) OrderResult {
 			QuoteQtyDecimal:  fill.QuoteQtyDecimal,
 			FeeAsset:         fill.FeeAsset,
 			FeeMissing:       fill.FeeMissing,
+			TradeTime:        fill.TradeTime,
 		})
 	}
 	return OrderResult{
@@ -225,6 +226,7 @@ func fromAdapterOrderState(state exchangeadapter.OrderState, trades []exchangead
 			QuoteQtyDecimal:  fill.QuoteQtyDecimal,
 			FeeAsset:         fill.FeeAsset,
 			FeeMissing:       fill.FeeMissing,
+			TradeTime:        fill.TradeTime,
 		})
 	}
 	return OrderResult{
@@ -260,25 +262,57 @@ func firstNonEmpty(values ...string) string {
 }
 
 func recoveredFillPendingMessage(state exchangeadapter.OrderState, trades []exchangeadapter.FillDelta) string {
-	executed, ok := new(big.Rat).SetString(strings.TrimSpace(state.ExecutedQtyDecimal))
-	if !ok || executed.Sign() < 0 {
-		return "order trades inconsistent: invalid exact executed quantity"
-	}
-	if executed.Sign() == 0 {
-		return ""
-	}
-	total := new(big.Rat)
+	fills := make([]orderfacts.RecoveryFillFacts, 0, len(trades))
 	for _, fill := range trades {
-		qty, ok := new(big.Rat).SetString(strings.TrimSpace(fill.QtyDecimal))
-		if !ok {
-			return "order trades pending: exact trade quantity missing"
-		}
-		total.Add(total, new(big.Rat).Abs(qty))
+		fills = append(fills, orderfacts.RecoveryFillFacts{
+			ExchangeTradeID: fill.ExchangeTradeID, QtyDecimal: fill.QtyDecimal,
+			FillPriceDecimal: fill.FillPriceDecimal, FeeDecimal: fill.FeeDecimal,
+			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing,
+		})
 	}
-	if total.Cmp(executed) != 0 {
-		return fmt.Sprintf("order trades inconsistent: executed_qty=%s trade_qty=%s", executed.RatString(), total.RatString())
+	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryOrderFacts{
+		ExchangeOrderID: state.ExchangeOrderID, Symbol: state.Symbol,
+		OrigQtyDecimal: state.OrigQtyDecimal, ExecutedQtyDecimal: state.ExecutedQtyDecimal,
+		RemainingQtyDecimal: state.RemainingQtyDecimal, AvgPriceDecimal: state.AvgPriceDecimal,
+		PriceDecimal: state.PriceDecimal, CumulativeQuoteQtyDecimal: state.CumulativeQuoteQtyDecimal,
+	}, fills); err != nil {
+		return err.Error()
 	}
 	return ""
+}
+
+func ensureCompleteOrderResult(result OrderResult) OrderResult {
+	if strings.TrimSpace(result.ExchangeOrderID) == "" || isFailedOrderStatus(result.Status) {
+		return result
+	}
+	fills := make([]orderfacts.RecoveryFillFacts, 0, len(result.Fills))
+	for _, fill := range result.Fills {
+		fills = append(fills, orderfacts.RecoveryFillFacts{
+			ExchangeTradeID: fill.ExchangeTradeID, QtyDecimal: fill.QtyDecimal,
+			FillPriceDecimal: fill.FillPriceDecimal, FeeDecimal: fill.FeeDecimal,
+			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing,
+		})
+	}
+	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryOrderFacts{
+		ExchangeOrderID: result.ExchangeOrderID, Symbol: result.Symbol,
+		OrigQtyDecimal: result.OrigQtyDecimal, ExecutedQtyDecimal: result.ExecutedQtyDecimal,
+		RemainingQtyDecimal: result.RemainingQtyDecimal, AvgPriceDecimal: result.AvgPriceDecimal,
+		PriceDecimal: result.PriceDecimal, CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
+	}, fills); err != nil {
+		result.Fills = nil
+		result.FillPending = true
+		result.ErrorMessage = err.Error()
+	}
+	return result
+}
+
+func isFailedOrderStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "FAILED", "REJECTED":
+		return true
+	default:
+		return false
+	}
 }
 
 func failedOrderResult(err error) OrderResult {

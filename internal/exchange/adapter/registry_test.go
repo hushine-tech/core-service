@@ -308,6 +308,11 @@ func (r *routeCapabilityRecorder) QueryTrades(context.Context, QueryTradesReques
 	return nil, nil
 }
 
+func (r *routeCapabilityRecorder) QueryRecoverySnapshot(context.Context, QueryOrderRequest, QueryTradesRequest) (OrderState, []FillDelta, error) {
+	r.calls++
+	return OrderState{}, nil, nil
+}
+
 func (r *routeCapabilityRecorder) CancelOrder(context.Context, CancelOrderRequest) (CancelOrderResult, error) {
 	r.calls++
 	return CancelOrderResult{}, nil

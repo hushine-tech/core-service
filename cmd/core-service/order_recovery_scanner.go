@@ -23,7 +23,7 @@ func runOrderRecoveryScanner(ctx context.Context, scanner orderRecoveryScanner, 
 			return
 		}
 		if written > 0 {
-			logger.Info(context.Background(), "system", fmt.Sprintf("order recovery scanner wrote lifecycle events: count=%d", written))
+			logger.Info(context.Background(), "system", fmt.Sprintf("order recovery scanner completed durable work: count=%d", written))
 		}
 	}
 

@@ -55,9 +55,10 @@ type stateReaderStub struct {
 	tradeErr  error
 	cancelErr error
 
-	queryHits  int
-	cancelHits int
-	tradeOrder OpenOrder
+	queryHits    int
+	snapshotHits int
+	cancelHits   int
+	tradeOrder   OpenOrder
 }
 
 func (r *stateReaderStub) QueryOrder(_ context.Context, _ OpenOrder) (OrderState, error) {
@@ -68,6 +69,39 @@ func (r *stateReaderStub) QueryOrder(_ context.Context, _ OpenOrder) (OrderState
 func (r *stateReaderStub) QueryTrades(_ context.Context, order OpenOrder) ([]FillDelta, error) {
 	r.tradeOrder = order
 	return r.trades, r.tradeErr
+}
+
+func (r *stateReaderStub) QueryRecoverySnapshot(_ context.Context, order OpenOrder) (OrderState, []FillDelta, error) {
+	r.snapshotHits++
+	r.tradeOrder = enrichOpenOrderFromState(order, r.state)
+	if r.queryErr != nil {
+		return OrderState{}, nil, r.queryErr
+	}
+	if r.tradeErr != nil {
+		return r.state, nil, r.tradeErr
+	}
+	return r.state, r.trades, nil
+}
+
+func TestScannerUsesOneCoherentRecoverySnapshot(t *testing.T) {
+	now := time.Now().UTC()
+	store := &scannerStoreStub{orders: []OpenOrder{{
+		SessionID: "sess-1", PortfolioID: 1, VenueID: 10, Exchange: 1, Market: 2,
+		IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
+		ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", Side: "BUY",
+	}}}
+	reader := &stateReaderStub{
+		state:  OrderState{ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", Status: "FILLED", OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0", AvgPriceDecimal: "2999.95", CumulativeQuoteQtyDecimal: "599.99", UpdatedAt: now},
+		trades: []FillDelta{{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "3000", QuoteQtyDecimal: "599.99", FeeDecimal: "0", TradeTime: now}},
+	}
+
+	written, err := NewScanner(store, reader, ScannerConfig{}).ScanOnce(context.Background(), now)
+	if err != nil {
+		t.Fatalf("ScanOnce: %v", err)
+	}
+	if written != 2 || reader.snapshotHits != 1 || reader.queryHits != 0 {
+		t.Fatalf("written=%d snapshot=%d query=%d, want 2/1/0", written, reader.snapshotHits, reader.queryHits)
+	}
 }
 
 func (r *stateReaderStub) CancelOrder(_ context.Context, _ OpenOrder) (CancelResult, error) {
@@ -120,6 +154,34 @@ func TestScannerWritesFillLifecycleEvent(t *testing.T) {
 	}
 	if store.resolvedOrderID != "order-1" {
 		t.Fatalf("resolved order_id=%q, want order-1", store.resolvedOrderID)
+	}
+}
+
+func TestScannerDoesNotWriteInconsistentRawRecoveryFacts(t *testing.T) {
+	now := time.Now().UTC()
+	store := &scannerStoreStub{orders: []OpenOrder{{
+		SessionID: "sess-1", PortfolioID: 1, VenueID: 10, Environment: 1, Exchange: 1, Market: 2,
+		Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
+		ExchangeOrderID: "ex-1", ClientOrderID: "client-1", Symbol: "ETHUSDT",
+	}}}
+	reader := &stateReaderStub{
+		state: OrderState{
+			ExchangeOrderID: "ex-1", ClientOrderID: "client-1", Symbol: "ETHUSDT", Status: "FILLED",
+			OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0",
+			AvgPriceDecimal: "2499.95", CumulativeQuoteQtyDecimal: "499.99", UpdatedAt: now,
+		},
+		trades: []FillDelta{{
+			ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT",
+			QtyDecimal: "0.2", FillPriceDecimal: "2500", QuoteQtyDecimal: "499.98",
+			FeeDecimal: "0.01", FeeAsset: "USDT", TradeTime: now,
+		}},
+	}
+	written, err := NewScanner(store, reader, ScannerConfig{}).ScanOnce(context.Background(), now)
+	if err != nil {
+		t.Fatalf("ScanOnce: %v", err)
+	}
+	if written != 0 || len(store.events) != 0 || store.resolvedOrderID != "" {
+		t.Fatalf("inconsistent raw facts became lifecycle authority: written=%d events=%+v resolved=%q", written, store.events, store.resolvedOrderID)
 	}
 }
 
@@ -239,7 +301,7 @@ func TestScannerMarksTerminalRecoveredOrderResolved(t *testing.T) {
 		},
 		trades: []FillDelta{
 			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "2990", FeeDecimal: "0", QuoteQtyDecimal: "598", TradeTime: now.Add(-time.Minute)},
-			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-2", Symbol: "ETHUSDT", QtyDecimal: "0.3", FillPriceDecimal: "3006.6667", FeeDecimal: "0", QuoteQtyDecimal: "902.00001", TradeTime: now},
+			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-2", Symbol: "ETHUSDT", QtyDecimal: "0.3", FillPriceDecimal: "3006.6667", FeeDecimal: "0", QuoteQtyDecimal: "902", TradeTime: now},
 		},
 	}
 
@@ -326,6 +388,7 @@ func TestScannerRestRecoveryCompletesPartialOrderWithMockBinance(t *testing.T) {
 				"origQty":"0.5",
 				"executedQty":"0.5",
 				"avgPrice":"3006",
+				"cumQuote":"1503",
 				"updateTime":%d
 			}`, now.UnixMilli())))
 		case "/fapi/v1/userTrades":
@@ -333,8 +396,8 @@ func TestScannerRestRecoveryCompletesPartialOrderWithMockBinance(t *testing.T) {
 				t.Fatalf("orderId = %q, want 9001", r.URL.Query().Get("orderId"))
 			}
 			_, _ = w.Write([]byte(fmt.Sprintf(`[
-				{"id":7001,"orderId":9001,"symbol":"ETHUSDT","price":"2990","qty":"0.2","commission":"0.1196","commissionAsset":"USDT","time":%d},
-				{"id":7002,"orderId":9001,"symbol":"ETHUSDT","price":"3016.66666667","qty":"0.3","commission":"0.1810","commissionAsset":"USDT","time":%d}
+				{"id":7001,"orderId":9001,"symbol":"ETHUSDT","price":"2990","qty":"0.2","quoteQty":"597.99","commission":"0.1196","commissionAsset":"USDT","time":%d},
+				{"id":7002,"orderId":9001,"symbol":"ETHUSDT","price":"3016.66666667","qty":"0.3","quoteQty":"905.01","commission":"0.1810","commissionAsset":"USDT","time":%d}
 			]`, now.Add(-time.Minute).UnixMilli(), now.UnixMilli())))
 		default:
 			t.Fatalf("unexpected mock Binance path: %s", r.URL.Path)
@@ -431,8 +494,8 @@ func TestScannerForceClosesExpiredRecoveryOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScanOnce: %v", err)
 	}
-	if reader.cancelHits != 1 || reader.queryHits != 1 {
-		t.Fatalf("cancel_hits=%d query_hits=%d, want 1/1", reader.cancelHits, reader.queryHits)
+	if reader.cancelHits != 1 || reader.snapshotHits != 1 {
+		t.Fatalf("cancel_hits=%d snapshot_hits=%d, want 1/1", reader.cancelHits, reader.snapshotHits)
 	}
 	if written != 2 || len(store.events) != 2 {
 		t.Fatalf("written=%d events=%d, want fill + terminal", written, len(store.events))
@@ -472,7 +535,7 @@ func TestScannerQueriesFinalStateWhenForceCloseCancelFails(t *testing.T) {
 		RecoveryDeadlineAt: now.Add(-time.Second),
 	}}}
 	reader := &stateReaderStub{
-		state:     OrderState{ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", Status: "CANCELED", UpdatedAt: now},
+		state:     OrderState{ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", Status: "CANCELED", OrigQtyDecimal: "0.5", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "0.5", AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0", UpdatedAt: now},
 		cancelErr: errors.New("cancel failed"),
 	}
 
@@ -480,8 +543,8 @@ func TestScannerQueriesFinalStateWhenForceCloseCancelFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScanOnce: %v", err)
 	}
-	if written != 1 || reader.cancelHits != 1 || reader.queryHits != 1 {
-		t.Fatalf("written=%d cancel_hits=%d query_hits=%d, want terminal after failed cancel", written, reader.cancelHits, reader.queryHits)
+	if written != 1 || reader.cancelHits != 1 || reader.snapshotHits != 1 {
+		t.Fatalf("written=%d cancel_hits=%d snapshot_hits=%d, want terminal after failed cancel", written, reader.cancelHits, reader.snapshotHits)
 	}
 	if store.events[0].EventType != "terminal" || store.events[0].OrderStatus != "RECOVERY_EXPIRED" {
 		t.Fatalf("terminal event = %+v", store.events[0])
@@ -560,8 +623,8 @@ func TestScannerBackoffsWhenForceCloseCancelAndQueryFail(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first ScanOnce: %v", err)
 	}
-	if written != 0 || reader.cancelHits != 1 || reader.queryHits != 1 {
-		t.Fatalf("written=%d cancel_hits=%d query_hits=%d, want failed force-close attempt", written, reader.cancelHits, reader.queryHits)
+	if written != 0 || reader.cancelHits != 1 || reader.snapshotHits != 1 {
+		t.Fatalf("written=%d cancel_hits=%d snapshot_hits=%d, want failed force-close attempt", written, reader.cancelHits, reader.snapshotHits)
 	}
 	if _, err := scanner.ScanOnce(context.Background(), now.Add(10*time.Second)); err != nil {
 		t.Fatalf("second ScanOnce: %v", err)
@@ -669,8 +732,8 @@ func TestScannerBackoffAfterVenueFailure(t *testing.T) {
 	if _, err := scanner.ScanOnce(context.Background(), now.Add(10*time.Second)); err != nil {
 		t.Fatalf("second ScanOnce: %v", err)
 	}
-	if reader.queryHits != 1 {
-		t.Fatalf("query hits = %d, want 1 due to venue backoff", reader.queryHits)
+	if reader.snapshotHits != 1 {
+		t.Fatalf("snapshot hits = %d, want 1 due to venue backoff", reader.snapshotHits)
 	}
 }
 
@@ -699,6 +762,7 @@ func (r *mockBinanceRESTReader) QueryOrder(ctx context.Context, order OpenOrder)
 		OrigQty       string `json:"origQty"`
 		ExecutedQty   string `json:"executedQty"`
 		AvgPrice      string `json:"avgPrice"`
+		CumQuote      string `json:"cumQuote"`
 		UpdateTime    int64  `json:"updateTime"`
 	}
 	if err := r.getJSON(ctx, "/fapi/v1/order", params, &raw); err != nil {
@@ -709,15 +773,16 @@ func (r *mockBinanceRESTReader) QueryOrder(ctx context.Context, order OpenOrder)
 		return OrderState{}, err
 	}
 	return OrderState{
-		ExchangeOrderID:     strconv.FormatInt(raw.OrderID, 10),
-		ClientOrderID:       raw.ClientOrderID,
-		Symbol:              raw.Symbol,
-		Status:              raw.Status,
-		OrigQtyDecimal:      raw.OrigQty,
-		ExecutedQtyDecimal:  raw.ExecutedQty,
-		RemainingQtyDecimal: remainingQty,
-		AvgPriceDecimal:     raw.AvgPrice,
-		UpdatedAt:           time.UnixMilli(raw.UpdateTime).UTC(),
+		ExchangeOrderID:           strconv.FormatInt(raw.OrderID, 10),
+		ClientOrderID:             raw.ClientOrderID,
+		Symbol:                    raw.Symbol,
+		Status:                    raw.Status,
+		OrigQtyDecimal:            raw.OrigQty,
+		ExecutedQtyDecimal:        raw.ExecutedQty,
+		RemainingQtyDecimal:       remainingQty,
+		AvgPriceDecimal:           raw.AvgPrice,
+		CumulativeQuoteQtyDecimal: raw.CumQuote,
+		UpdatedAt:                 time.UnixMilli(raw.UpdateTime).UTC(),
 	}, nil
 }
 
@@ -732,6 +797,7 @@ func (r *mockBinanceRESTReader) QueryTrades(ctx context.Context, order OpenOrder
 		Symbol          string `json:"symbol"`
 		Price           string `json:"price"`
 		Qty             string `json:"qty"`
+		QuoteQty        string `json:"quoteQty"`
 		Commission      string `json:"commission"`
 		CommissionAsset string `json:"commissionAsset"`
 		Time            int64  `json:"time"`
@@ -741,10 +807,6 @@ func (r *mockBinanceRESTReader) QueryTrades(ctx context.Context, order OpenOrder
 	}
 	out := make([]FillDelta, 0, len(raw))
 	for _, item := range raw {
-		quoteQty, err := multiplyMockBinanceDecimal(item.Qty, item.Price)
-		if err != nil {
-			return nil, err
-		}
 		out = append(out, FillDelta{
 			ExchangeTradeID:  strconv.FormatInt(item.ID, 10),
 			ExchangeOrderID:  strconv.FormatInt(item.OrderID, 10),
@@ -752,12 +814,21 @@ func (r *mockBinanceRESTReader) QueryTrades(ctx context.Context, order OpenOrder
 			QtyDecimal:       item.Qty,
 			FillPriceDecimal: item.Price,
 			FeeDecimal:       item.Commission,
-			QuoteQtyDecimal:  quoteQty,
+			QuoteQtyDecimal:  item.QuoteQty,
 			FeeAsset:         item.CommissionAsset,
 			TradeTime:        time.UnixMilli(item.Time).UTC(),
 		})
 	}
 	return out, nil
+}
+
+func (r *mockBinanceRESTReader) QueryRecoverySnapshot(ctx context.Context, order OpenOrder) (OrderState, []FillDelta, error) {
+	state, err := r.QueryOrder(ctx, order)
+	if err != nil {
+		return OrderState{}, nil, err
+	}
+	trades, err := r.QueryTrades(ctx, enrichOpenOrderFromState(order, state))
+	return state, trades, err
 }
 
 func (r *mockBinanceRESTReader) getJSON(ctx context.Context, path string, params url.Values, out any) error {

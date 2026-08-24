@@ -52,9 +52,51 @@ func NewBinanceExecutorWithBaseURL(baseURL string, logger elog.Logger, clientNam
 	}
 	return &BinanceExecutor{
 		baseURL:             strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		httpClient:          httpclient.New(&http.Client{Timeout: 10 * time.Second}, logger, clientName),
+		httpClient:          httpclient.New(&http.Client{Timeout: 10 * time.Second}, safeBinanceExtAPILogger{next: logger}, clientName),
 		tradeLookupAttempts: defaultTradeLookupAttempts,
 		tradeLookupDelay:    defaultTradeLookupDelay,
+	}
+}
+
+type safeBinanceExtAPILogger struct {
+	next interface {
+		ExtAPI(context.Context, elog.ExtAPILogEntry)
+	}
+}
+
+func (l safeBinanceExtAPILogger) ExtAPI(ctx context.Context, entry elog.ExtAPILogEntry) {
+	sensitiveValues := make([]string, 0, 2)
+	for key, value := range entry.RequestHeader {
+		if strings.EqualFold(key, "X-MBX-APIKEY") && strings.TrimSpace(value) != "" {
+			sensitiveValues = append(sensitiveValues, value)
+		}
+	}
+	if parsed, err := url.Parse(entry.FullURL); err == nil {
+		if signature := parsed.Query().Get("signature"); signature != "" {
+			sensitiveValues = append(sensitiveValues, signature)
+		}
+		parsed.RawQuery = ""
+		parsed.ForceQuery = false
+		entry.FullURL = parsed.String()
+	} else {
+		entry.FullURL = entry.URL
+	}
+	if body, err := url.ParseQuery(entry.RequestBody); err == nil {
+		if signature := body.Get("signature"); signature != "" {
+			sensitiveValues = append(sensitiveValues, signature)
+		}
+	}
+	if signature, ok := entry.RequestParams["signature"].(string); ok && signature != "" {
+		sensitiveValues = append(sensitiveValues, signature)
+	}
+	entry.RequestHeader = nil
+	entry.RequestParams = nil
+	entry.RequestBody = ""
+	for _, value := range sensitiveValues {
+		entry.ResponseBody = strings.ReplaceAll(entry.ResponseBody, value, "[REDACTED]")
+	}
+	if l.next != nil {
+		l.next.ExtAPI(ctx, entry)
 	}
 }
 
@@ -74,7 +116,7 @@ type binanceOrderResponse struct {
 }
 
 type binanceTradeResponse struct {
-	ID              int64  `json:"id"`
+	ID              *int64 `json:"id"`
 	OrderID         int64  `json:"orderId"`
 	Price           string `json:"price"`
 	Qty             string `json:"qty"`
@@ -492,6 +534,9 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 	}
 	out := make([]FillResult, 0, len(trades))
 	for _, trade := range trades {
+		if trade.ID == nil || *trade.ID < 0 {
+			return nil, fmt.Errorf("trade id is required")
+		}
 		qtyDecimal, err := executorCanonicalDecimal(trade.Qty, "trade quantity")
 		if err != nil {
 			return nil, err
@@ -523,7 +568,7 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 			return nil, fmt.Errorf("trade commission asset is required for nonzero commission")
 		}
 		out = append(out, FillResult{
-			ExchangeTradeID:  strconv.FormatInt(trade.ID, 10),
+			ExchangeTradeID:  strconv.FormatInt(*trade.ID, 10),
 			QtyDecimal:       qtyDecimal,
 			FillPriceDecimal: priceDecimal,
 			FeeDecimal:       fee,

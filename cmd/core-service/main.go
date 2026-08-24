@@ -280,6 +280,13 @@ func main() {
 		runOrderRecoveryScanner(ctx, orderRecoveryScanner, 15*time.Second)
 	}()
 	logger.Info(ctx, "system", "order recovery scanner enabled: batch=50 backoff=5s/60s deadline=14d")
+	attemptRecoveryScanner := ordersvc.NewAttemptRecoveryScanner(orderService, orderRepository, ordersvc.AttemptRecoveryScannerConfig{BatchSize: 50})
+	backgroundWG.Add(1)
+	go func() {
+		defer backgroundWG.Done()
+		runOrderRecoveryScanner(ctx, attemptRecoveryScanner, 15*time.Second)
+	}()
+	logger.Info(ctx, "system", "recovering attempt scanner enabled: batch=50 interval=15s deadline=14d")
 
 	// ── HTTP Server ───────────────────────────────────────────────────────────
 	httpAddr := cfg.Server.HTTPAddr

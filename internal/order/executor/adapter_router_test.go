@@ -128,12 +128,39 @@ type stubAdapterOrderStateReader struct {
 	trades []exchangeadapter.FillDelta
 }
 
+type snapshotAdapterOrderStateReader struct {
+	state         exchangeadapter.OrderState
+	trades        []exchangeadapter.FillDelta
+	orderCalls    int
+	tradeCalls    int
+	snapshotCalls int
+}
+
+func (r *snapshotAdapterOrderStateReader) QueryOrder(context.Context, exchangeadapter.QueryOrderRequest) (exchangeadapter.OrderState, error) {
+	r.orderCalls++
+	return r.state, nil
+}
+
+func (r *snapshotAdapterOrderStateReader) QueryTrades(context.Context, exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
+	r.tradeCalls++
+	return r.trades, nil
+}
+
+func (r *snapshotAdapterOrderStateReader) QueryRecoverySnapshot(context.Context, exchangeadapter.QueryOrderRequest, exchangeadapter.QueryTradesRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
+	r.snapshotCalls++
+	return r.state, r.trades, nil
+}
+
 func (r stubAdapterOrderStateReader) QueryOrder(context.Context, exchangeadapter.QueryOrderRequest) (exchangeadapter.OrderState, error) {
 	return r.state, nil
 }
 
 func (r stubAdapterOrderStateReader) QueryTrades(context.Context, exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
 	return r.trades, nil
+}
+
+func (r stubAdapterOrderStateReader) QueryRecoverySnapshot(context.Context, exchangeadapter.QueryOrderRequest, exchangeadapter.QueryTradesRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
+	return r.state, r.trades, nil
 }
 
 type recordingAdapterCanceller struct {
@@ -267,11 +294,7 @@ func TestAdapterRecoveryClientPreservesExactSpotStateAndFills(t *testing.T) {
 		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
 	}})
 	open := lifecycle.OpenOrder{PortfolioID: 1, VenueID: 10, Exchange: 1, Market: 1, Symbol: "ETHUSDT", ExchangeOrderID: "exact-order"}
-	state, err := client.QueryOrder(context.Background(), open)
-	if err != nil {
-		t.Fatal(err)
-	}
-	trades, err := client.QueryTrades(context.Background(), open)
+	state, trades, err := client.QueryRecoverySnapshot(context.Background(), open)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,6 +362,103 @@ func TestAdapterRouter_ResolveMarksInconsistentRecoveredTradesFillPending(t *tes
 	}
 	if result.ErrorMessage == "" {
 		t.Fatal("ErrorMessage is empty, want inconsistency reason")
+	}
+}
+
+func TestAdapterRouterResolveUsesOneCoherentRecoverySnapshot(t *testing.T) {
+	reader := &snapshotAdapterOrderStateReader{
+		state: exchangeadapter.OrderState{
+			ExchangeOrderID: "snapshot-order", ClientOrderID: "snapshot-client", Symbol: "ETHUSDT", Status: "FILLED",
+			OrigQtyDecimal: "0.5", ExecutedQtyDecimal: "0.5", RemainingQtyDecimal: "0",
+			AvgPriceDecimal: "2399.96", CumulativeQuoteQtyDecimal: "1199.98",
+		},
+		trades: []exchangeadapter.FillDelta{{
+			ExchangeTradeID: "snapshot-trade", ExchangeOrderID: "snapshot-order", Symbol: "ETHUSDT",
+			QtyDecimal: "0.5", FillPriceDecimal: "2400", QuoteQtyDecimal: "1199.98",
+			FeeDecimal: "0.08", FeeAsset: "USDT",
+		}},
+	}
+	registry := exchangeadapter.NewRegistry()
+	registry.Register(exchangeadapter.ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures,
+	}, stubAdapterFactory{orderStateReader: reader})
+	result, err := NewAdapterRouter(registry).Resolve(context.Background(), RecoveryRequest{
+		PortfolioID: 1, Symbol: "ETHUSDT", ClientOrderID: "snapshot-client", ExchangeOrderID: "snapshot-order",
+	}, portfoliometa.Meta{
+		PortfolioID: 1, VenueID: 10, UserID: 77, Environment: int32(domain.EnvironmentBacktest),
+		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
+	})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if result.FillPending || len(result.Fills) != 1 {
+		t.Fatalf("snapshot result = %+v", result)
+	}
+	if reader.snapshotCalls != 1 || reader.orderCalls != 0 || reader.tradeCalls != 0 {
+		t.Fatalf("recovery calls snapshot=%d order=%d trades=%d, want 1/0/0", reader.snapshotCalls, reader.orderCalls, reader.tradeCalls)
+	}
+}
+
+func TestAdapterRouterResolveRejectsIncompleteExactRecoveryFacts(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*exchangeadapter.OrderState, *[]exchangeadapter.FillDelta)
+	}{
+		{
+			name: "raw quote totals disagree",
+			mutate: func(_ *exchangeadapter.OrderState, trades *[]exchangeadapter.FillDelta) {
+				(*trades)[0].QuoteQtyDecimal = "499.98"
+			},
+		},
+		{
+			name: "trade id is missing",
+			mutate: func(_ *exchangeadapter.OrderState, trades *[]exchangeadapter.FillDelta) {
+				(*trades)[0].ExchangeTradeID = ""
+			},
+		},
+		{
+			name: "nonzero fee asset is missing",
+			mutate: func(_ *exchangeadapter.OrderState, trades *[]exchangeadapter.FillDelta) {
+				(*trades)[0].FeeAsset = ""
+			},
+		},
+		{
+			name: "original and remaining quantities disagree",
+			mutate: func(state *exchangeadapter.OrderState, _ *[]exchangeadapter.FillDelta) {
+				state.RemainingQtyDecimal = "0.1"
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state := exchangeadapter.OrderState{
+				ExchangeOrderID: "spot-order-2", ClientOrderID: "spot-client-2", Symbol: "ETHUSDT", Status: "FILLED",
+				OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0",
+				AvgPriceDecimal: "2499.95", CumulativeQuoteQtyDecimal: "499.99",
+			}
+			trades := []exchangeadapter.FillDelta{{
+				ExchangeTradeID: "spot-trade-2", ExchangeOrderID: "spot-order-2", Symbol: "ETHUSDT",
+				QtyDecimal: "0.2", FillPriceDecimal: "2500", QuoteQtyDecimal: "499.99",
+				FeeDecimal: "0.01", FeeAsset: "USDT",
+			}}
+			tt.mutate(&state, &trades)
+			registry := exchangeadapter.NewRegistry()
+			registry.Register(exchangeadapter.ImplementationRoute{
+				Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
+			}, stubAdapterFactory{orderStateReader: stubAdapterOrderStateReader{state: state, trades: trades}})
+			result, err := NewAdapterRouter(registry).Resolve(context.Background(), RecoveryRequest{
+				PortfolioID: 1, Symbol: "ETHUSDT", ClientOrderID: "spot-client-2", ExchangeOrderID: "spot-order-2",
+			}, portfoliometa.Meta{
+				PortfolioID: 1, VenueID: 10, UserID: 77, Environment: int32(domain.EnvironmentBacktest),
+				Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+			})
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if !result.FillPending || len(result.Fills) != 0 || result.ErrorMessage == "" {
+				t.Fatalf("incomplete recovery became settleable: %+v", result)
+			}
+		})
 	}
 }
 

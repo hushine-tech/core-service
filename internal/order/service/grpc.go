@@ -846,6 +846,30 @@ func (s *OrderGRPCService) resolveAttempt(
 	sessionID string,
 	market int32,
 ) (*orderv1.PlaceOrderResponse, error) {
+	return s.resolveAttemptAt(ctx, meta, attempt, strategyID, sessionID, market, time.Now().UTC())
+}
+
+func (s *OrderGRPCService) resolveAttemptAt(
+	ctx context.Context,
+	meta portfoliometa.Meta,
+	attempt repository.OrderAttempt,
+	strategyID int64,
+	sessionID string,
+	market int32,
+	now time.Time,
+) (*orderv1.PlaceOrderResponse, error) {
+	now = now.UTC()
+	if attempt.RecoveryDeadlineAt != nil && !now.Before(*attempt.RecoveryDeadlineAt) {
+		if err := s.expireAttemptRecovery(ctx, attempt, now); err != nil {
+			return buildRecoveryFailedResponse(attempt, err.Error()), nil
+		}
+		attempt.Status = attemptStatusRecoveryFailed
+		attempt.ErrorMessage = "order recovery deadline exceeded"
+		attempt.RecoveryError = attempt.ErrorMessage
+		attempt.Time = now
+		attempt.NextRecoveryAt = nil
+		return buildPlaceOrderResponse(attempt, nil, nil), nil
+	}
 	resolveReq := executor.RecoveryRequest{
 		PortfolioID:     attempt.PortfolioID,
 		Symbol:          attempt.Symbol,
@@ -858,14 +882,15 @@ func (s *OrderGRPCService) resolveAttempt(
 	))
 
 	attempt.Status = attemptStatusRecovering
-	attempt.Time = time.Now().UTC()
+	attempt.Time = now
+	scheduleAttemptRecovery(&attempt, attempt.Time)
 	if err := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); err != nil {
 		logger.Error(ctx, "system", fmt.Sprintf("mark recovering failed: attempt_id=%s err=%v", attempt.AttemptID, err))
 	}
 
 	result, err := s.routerExec.Resolve(ctx, resolveReq, meta)
 	if err != nil {
-		if err == executor.ErrOrderNotFound {
+		if err == executor.ErrOrderNotFound && strings.TrimSpace(attempt.ExchangeOrderID) == "" {
 			logger.Warn(ctx, "system", fmt.Sprintf(
 				"order recovery confirmed absent: intent_id=%s attempt_id=%s client_order_id=%s",
 				attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID,
@@ -873,33 +898,46 @@ func (s *OrderGRPCService) resolveAttempt(
 			attempt.Status = attemptStatusFailed
 			attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "attempt confirmed absent after recovery query")
 			attempt.RecoveryError = ""
-			attempt.Time = time.Now().UTC()
+			attempt.Time = now
+			attempt.NextRecoveryAt = nil
 			if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
 				return buildRecoveryFailedResponse(attempt, fmt.Sprintf("failed to persist confirmed absence: %v", finalizeErr)), nil
 			}
 			s.publishOrderNotification(ctx, attempt, nil)
 			return buildPlaceOrderResponse(attempt, nil, nil), nil
 		}
-		attempt.Status = attemptStatusRecoveryFailed
+		attempt.Status = attemptStatusRecovering
 		attempt.RecoveryError = err.Error()
-		attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "recovery query failed")
-		logger.Error(ctx, "system", fmt.Sprintf(
-			"order recovery query failed: intent_id=%s attempt_id=%s client_order_id=%s err=%v",
-			attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID, err,
+		attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "recovery query remains pending")
+		logger.Warn(ctx, "system", fmt.Sprintf(
+			"order recovery query pending: intent_id=%s attempt_id=%s client_order_id=%s exchange_order_id=%s err=%v",
+			attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID, attempt.ExchangeOrderID, err,
 		))
-		attempt.Time = time.Now().UTC()
+		attempt.Time = now
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
 			logger.Error(ctx, "system", fmt.Sprintf("persist recovery failure failed: attempt_id=%s err=%v", attempt.AttemptID, finalizeErr))
 		}
 		s.publishOrderNotification(ctx, attempt, nil)
-		return buildRecoveryFailedResponse(attempt, err.Error()), nil
+		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}
 
 	if strings.TrimSpace(result.ExchangeOrderID) == "" {
+		if strings.TrimSpace(attempt.ExchangeOrderID) != "" {
+			attempt.Status = attemptStatusRecovering
+			attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "recovery response omitted known exchange order identity")
+			attempt.RecoveryError = attempt.ErrorMessage
+			attempt.Time = now
+			if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
+				return buildRecoveryFailedResponse(attempt, finalizeErr.Error()), nil
+			}
+			s.publishOrderNotification(ctx, attempt, nil)
+			return buildPlaceOrderResponse(attempt, nil, nil), nil
+		}
 		attempt.Status = attemptStatusFailed
 		attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "attempt confirmed absent after recovery query")
 		attempt.RecoveryError = ""
-		attempt.Time = time.Now().UTC()
+		attempt.Time = now
+		attempt.NextRecoveryAt = nil
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
 			return buildRecoveryFailedResponse(attempt, fmt.Sprintf("failed to persist confirmed absence: %v", finalizeErr)), nil
 		}
@@ -907,11 +945,11 @@ func (s *OrderGRPCService) resolveAttempt(
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}
 	if result.FillPending {
-		attempt.ExchangeOrderID = result.ExchangeOrderID
+		attempt.ExchangeOrderID = nonEmpty(result.ExchangeOrderID, attempt.ExchangeOrderID)
 		attempt.Status = attemptStatusRecovering
 		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order facts are pending authoritative recovery")
 		attempt.RecoveryError = attempt.ErrorMessage
-		attempt.Time = time.Now().UTC()
+		attempt.Time = now
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
 			logger.Error(ctx, "system", fmt.Sprintf("persist pending recovery attempt failed: attempt_id=%s err=%v", attempt.AttemptID, finalizeErr))
 			return buildRecoveryFailedResponse(attempt, finalizeErr.Error()), nil
@@ -924,17 +962,18 @@ func (s *OrderGRPCService) resolveAttempt(
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}
 
-	persistedOrder, persistedFills, buildErr := buildPersistedExecution(meta, attempt, strategyID, sessionID, market, result, time.Now().UTC())
+	persistedOrder, persistedFills, buildErr := buildPersistedExecution(meta, attempt, strategyID, sessionID, market, result, now)
 	if buildErr != nil {
-		attempt.Status = attemptStatusRecoveryFailed
-		attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "recovered execution result exact decimal invalid")
+		attempt.Status = attemptStatusRecovering
+		attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "recovered execution facts remain incomplete")
 		attempt.RecoveryError = buildErr.Error()
-		attempt.Time = time.Now().UTC()
+		attempt.Time = now
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
 			logger.Error(ctx, "system", fmt.Sprintf("persist invalid recovered execution failed: attempt_id=%s err=%v", attempt.AttemptID, finalizeErr))
+			return buildRecoveryFailedResponse(attempt, finalizeErr.Error()), nil
 		}
 		s.publishOrderNotification(ctx, attempt, nil)
-		return buildRecoveryFailedResponse(attempt, buildErr.Error()), nil
+		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}
 	attempt.OrderID = persistedOrder.OrderID
 	attempt.ExchangeOrderID = persistedOrder.ExchangeOrderID
@@ -947,7 +986,8 @@ func (s *OrderGRPCService) resolveAttempt(
 		attempt.ErrorMessage = ""
 		attempt.RecoveryError = ""
 	}
-	attempt.Time = time.Now().UTC()
+	attempt.Time = now
+	attempt.NextRecoveryAt = nil
 	if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, persistedOrder, persistedFills); finalizeErr != nil {
 		logger.Error(ctx, "system", fmt.Sprintf(
 			"order recovery persist failed: intent_id=%s attempt_id=%s client_order_id=%s err=%v",
@@ -1224,43 +1264,69 @@ func buildPersistedExecution(
 }
 
 func validateExecutionDecimals(result executor.OrderResult) error {
-	fields := []struct {
-		name  string
-		value string
-	}{
-		{name: "orig_qty", value: result.OrigQtyDecimal},
-		{name: "executed_qty", value: result.ExecutedQtyDecimal},
-		{name: "remaining_qty", value: result.RemainingQtyDecimal},
-		{name: "avg_price", value: result.AvgPriceDecimal},
-		{name: "cumulative_quote_qty", value: result.CumulativeQuoteQtyDecimal},
+	fills := make([]ordermetrics.RecoveryFillFacts, 0, len(result.Fills))
+	for _, fill := range result.Fills {
+		fills = append(fills, ordermetrics.RecoveryFillFacts{
+			ExchangeTradeID: fill.ExchangeTradeID, QtyDecimal: fill.QtyDecimal,
+			FillPriceDecimal: fill.FillPriceDecimal, FeeDecimal: fill.FeeDecimal,
+			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing,
+		})
 	}
-	if result.PriceDecimal != nil {
-		fields = append(fields, struct {
-			name  string
-			value string
-		}{name: "price", value: *result.PriceDecimal})
+	return ordermetrics.ValidateRecoveryCompleteness(ordermetrics.RecoveryOrderFacts{
+		ExchangeOrderID: result.ExchangeOrderID, Symbol: result.Symbol,
+		OrigQtyDecimal: result.OrigQtyDecimal, ExecutedQtyDecimal: result.ExecutedQtyDecimal,
+		RemainingQtyDecimal: result.RemainingQtyDecimal, AvgPriceDecimal: result.AvgPriceDecimal,
+		PriceDecimal: result.PriceDecimal, CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
+	}, fills)
+}
+
+func scheduleAttemptRecovery(attempt *repository.OrderAttempt, now time.Time) {
+	now = now.UTC()
+	if attempt.RecoveryStartedAt == nil {
+		started := now
+		attempt.RecoveryStartedAt = &started
 	}
-	for _, field := range fields {
-		if _, err := orderrisk.CanonicalUnsignedDecimal(field.value); err != nil {
-			return fmt.Errorf("%s: %w", field.name, err)
+	if attempt.RecoveryDeadlineAt == nil {
+		deadline := attempt.RecoveryStartedAt.Add(defaultOrderRecoveryDeadline)
+		attempt.RecoveryDeadlineAt = &deadline
+	}
+	attempt.RecoveryAttempts++
+	delay := defaultOrderRecoveryNextCheckDelay
+	for retry := 1; retry < attempt.RecoveryAttempts && delay < time.Minute; retry++ {
+		delay *= 2
+		if delay > time.Minute {
+			delay = time.Minute
 		}
 	}
-	for index, fill := range result.Fills {
-		fillFields := []struct {
-			name  string
-			value string
-		}{
-			{name: "qty", value: fill.QtyDecimal},
-			{name: "fill_price", value: fill.FillPriceDecimal},
-			{name: "fee", value: fill.FeeDecimal},
-			{name: "quote_qty", value: fill.QuoteQtyDecimal},
-		}
-		for _, field := range fillFields {
-			if _, err := orderrisk.CanonicalUnsignedDecimal(field.value); err != nil {
-				return fmt.Errorf("fill[%d].%s: %w", index, field.name, err)
-			}
-		}
+	next := now.Add(delay)
+	attempt.NextRecoveryAt = &next
+}
+
+func (s *OrderGRPCService) deferAttemptRecovery(ctx context.Context, attempt repository.OrderAttempt, now time.Time, recoveryErr error) error {
+	attempt.Status = attemptStatusRecovering
+	attempt.Time = now.UTC()
+	scheduleAttemptRecovery(&attempt, attempt.Time)
+	attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "order recovery remains pending")
+	if recoveryErr != nil {
+		attempt.RecoveryError = recoveryErr.Error()
 	}
+	if err := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); err != nil {
+		return err
+	}
+	s.publishOrderNotification(ctx, attempt, nil)
+	return nil
+}
+
+func (s *OrderGRPCService) expireAttemptRecovery(ctx context.Context, attempt repository.OrderAttempt, now time.Time) error {
+	attempt.Status = attemptStatusRecoveryFailed
+	attempt.Time = now.UTC()
+	attempt.ErrorMessage = "order recovery deadline exceeded"
+	attempt.RecoveryError = attempt.ErrorMessage
+	attempt.NextRecoveryAt = nil
+	if err := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); err != nil {
+		return err
+	}
+	s.publishOrderNotification(ctx, attempt, nil)
 	return nil
 }
 
@@ -1348,7 +1414,16 @@ func structuredAttemptError(attempt repository.OrderAttempt) *orderv1.OrderError
 		spec.code = nonEmpty(stableErrorCode(message), "SPOT_RISK_REJECTED")
 		spec.filterType = spotFilterType(spec.code)
 		spec.source = "risk"
-	case attemptStatusUnknown, attemptStatusRecovering, attemptStatusRecoveryFailed:
+	case attemptStatusRecoveryFailed:
+		if message == "order recovery deadline exceeded" {
+			spec.code = "ORDER_RECOVERY_DEADLINE_EXCEEDED"
+			spec.source = "reconciliation"
+			break
+		}
+		spec.code = "ORDER_ACCEPTANCE_RECOVERY_REQUIRED"
+		spec.source = "reconciliation"
+		spec.retryable = true
+	case attemptStatusUnknown, attemptStatusRecovering:
 		spec.code = "ORDER_ACCEPTANCE_RECOVERY_REQUIRED"
 		spec.source = "reconciliation"
 		spec.retryable = true

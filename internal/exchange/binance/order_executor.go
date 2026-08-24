@@ -660,6 +660,7 @@ func fromLegacyOrderResult(result orderexecutor.OrderResult) adapter.OrderResult
 			QuoteQtyDecimal:  fill.QuoteQtyDecimal,
 			FeeAsset:         fill.FeeAsset,
 			FeeMissing:       fill.FeeMissing,
+			TradeTime:        fill.TradeTime,
 		})
 	}
 	return adapter.OrderResult{

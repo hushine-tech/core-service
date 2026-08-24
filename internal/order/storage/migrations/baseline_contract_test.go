@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestCurrentOrderMigrationSetIncludesSpotCloseOperations(t *testing.T) {
+func TestCurrentOrderMigrationSetIncludesRecoveryQueue(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -27,6 +27,7 @@ func TestCurrentOrderMigrationSetIncludesSpotCloseOperations(t *testing.T) {
 		"0001_current_schema_baseline.sql",
 		"0002_spot_order_route_identity.sql",
 		"0003_spot_close_operations.sql",
+		"0004_attempt_recovery_queue.sql",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("order migration set = %v, want %v", got, want)

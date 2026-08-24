@@ -2,12 +2,14 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,6 +22,94 @@ import (
 type noopExtAPILogger struct{}
 
 func (noopExtAPILogger) ExtAPI(context.Context, elog.ExtAPILogEntry) {}
+
+type captureBinanceLogger struct {
+	elog.Logger
+	mu      sync.Mutex
+	entries []elog.ExtAPILogEntry
+}
+
+func (l *captureBinanceLogger) ExtAPI(_ context.Context, entry elog.ExtAPILogEntry) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = append(l.entries, entry)
+}
+
+func (l *captureBinanceLogger) snapshot() []elog.ExtAPILogEntry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]elog.ExtAPILogEntry(nil), l.entries...)
+}
+
+func TestBinanceSignedRESTExtAPILogOmitsCredentialMaterial(t *testing.T) {
+	const apiKey = "SENTINEL-BINANCE-API-KEY"
+	const apiSecret = "SENTINEL-BINANCE-API-SECRET"
+	var signaturesMu sync.Mutex
+	var signatures []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var values url.Values
+		if r.Method == http.MethodPost {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Fatalf("read signed body: %v", err)
+			}
+			values, err = url.ParseQuery(string(body))
+			if err != nil {
+				t.Fatalf("parse signed body: %v", err)
+			}
+		} else {
+			values = r.URL.Query()
+		}
+		signaturesMu.Lock()
+		signatures = append(signatures, values.Get("signature"))
+		signaturesMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/fapi/v1/order":
+			_, _ = fmt.Fprintf(w, `{"orderId":91,"clientOrderId":"coid-91","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"0","price":"0","executedQty":"0","cumQuote":"0","status":"NEW","echoApiKey":%q,"echoSignature":%q}`, apiKey, values.Get("signature"))
+		case r.Method == http.MethodGet && r.URL.Path == "/fapi/v1/order":
+			_, _ = w.Write([]byte(`{"orderId":91,"clientOrderId":"coid-91","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2399.96","price":"0","executedQty":"0.5","cumQuote":"1199.98","status":"FILLED"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/fapi/v1/userTrades":
+			_, _ = w.Write([]byte(`[{"id":9101,"orderId":91,"price":"2400","qty":"0.5","quoteQty":"1199.98","commission":"0.08","commissionAsset":"USDT"}]`))
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	capture := &captureBinanceLogger{}
+	exec := NewBinanceExecutorWithBaseURL(srv.URL, capture, "binance_signed_test")
+	meta := portfoliometa.Meta{APIKey: apiKey, APISecret: apiSecret, PositionMode: "one_way"}
+	if _, err := exec.Execute(context.Background(), OrderRequest{
+		Symbol: "ETHUSDT", Side: "BUY", QtyDecimal: "0.5", MarkPriceDecimal: "2400", ClientOrderID: "coid-91",
+	}, meta); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if _, err := exec.Resolve(context.Background(), RecoveryRequest{
+		PortfolioID: 13, Symbol: "ETHUSDT", ExchangeOrderID: "91", ClientOrderID: "coid-91",
+	}, meta); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	entries := capture.snapshot()
+	if len(entries) != 3 {
+		t.Fatalf("ext_api entries = %d, want POST order + GET order + GET trades", len(entries))
+	}
+	signaturesMu.Lock()
+	wantAbsent := append([]string{apiKey, apiSecret}, signatures...)
+	signaturesMu.Unlock()
+	for index, entry := range entries {
+		serialized := fmt.Sprintf("%+v", entry)
+		for _, secret := range wantAbsent {
+			if secret != "" && strings.Contains(serialized, secret) {
+				t.Fatalf("entry[%d] leaked credential material %q: %+v", index, secret, entry)
+			}
+		}
+		if strings.Contains(entry.FullURL, "?") || len(entry.RequestHeader) != 0 || len(entry.RequestParams) != 0 || entry.RequestBody != "" {
+			t.Fatalf("entry[%d] retained signed request material: %+v", index, entry)
+		}
+	}
+}
 
 func TestBinanceExecutor_OneWayBuyPassesThrough(t *testing.T) {
 	t.Parallel()
@@ -673,7 +763,7 @@ func TestBinanceExecutor_ResolvePreservesRawFuturesQuoteAndCommissionAsset(t *te
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/fapi/v1/order":
-			_, _ = w.Write([]byte(`{"orderId":7,"clientOrderId":"coid-7","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","price":"0","executedQty":"0.5","cumQuote":"1199.99","status":"FILLED"}`))
+			_, _ = w.Write([]byte(`{"orderId":7,"clientOrderId":"coid-7","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2399.96","price":"0","executedQty":"0.5","cumQuote":"1199.98","status":"FILLED"}`))
 		case "/fapi/v1/userTrades":
 			_, _ = w.Write([]byte(`[{"id":71,"orderId":7,"price":"2400","qty":"0.5","quoteQty":"1199.98","commission":"0.08","commissionAsset":"USDT"}]`))
 		default:
@@ -688,7 +778,7 @@ func TestBinanceExecutor_ResolvePreservesRawFuturesQuoteAndCommissionAsset(t *te
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
 	}
-	if res.FillPending || res.CumulativeQuoteQtyDecimal != "1199.99" {
+	if res.FillPending || res.CumulativeQuoteQtyDecimal != "1199.98" {
 		t.Fatalf("raw order quote result = %+v", res)
 	}
 	if len(res.Fills) != 1 || res.Fills[0].QuoteQtyDecimal != "1199.98" || res.Fills[0].FeeAsset != "USDT" {
@@ -704,6 +794,7 @@ func TestBinanceExecutor_ResolveKeepsIncompleteFuturesTradeFactsPending(t *testi
 		{name: "missing quote quantity", trade: `{"id":81,"orderId":8,"price":"2400","qty":"0.5","commission":"0.08","commissionAsset":"USDT"}`},
 		{name: "malformed quote quantity", trade: `{"id":81,"orderId":8,"price":"2400","qty":"0.5","quoteQty":"bad","commission":"0.08","commissionAsset":"USDT"}`},
 		{name: "nonzero commission missing asset", trade: `{"id":81,"orderId":8,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08"}`},
+		{name: "missing trade id", trade: `{"orderId":8,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08","commissionAsset":"USDT"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

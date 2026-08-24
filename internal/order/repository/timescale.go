@@ -247,14 +247,16 @@ func (r *TimescaleRepository) CreateOrderAttempt(ctx context.Context, attempt Or
 			INSERT INTO order_attempts (
 				attempt_id, intent_id, time, updated_at, mark_price, client_order_id, status,
 				error_message, exchange_order_id, recovery_error, post_only, good_till_date,
-				reduce_only, risk_status, risk_reasons_json
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb)`,
+				reduce_only, risk_status, risk_reasons_json, recovery_started_at,
+				next_recovery_at, recovery_deadline_at, recovery_attempts
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19)`,
 		attempt.AttemptID, attempt.IntentID, attempt.Time, attempt.Time,
 		decimalBinds[2], nullableString(attempt.ClientOrderID),
 		attemptStatusCode(attempt.Status), attempt.ErrorMessage,
 		nullableString(attempt.ExchangeOrderID), attempt.RecoveryError,
 		attempt.PostOnly, nullableTimePtr(attempt.GoodTillDate), attempt.ReduceOnly,
-		attempt.RiskStatus, riskReasonsJSON(attempt.RiskReasonsJSON),
+		attempt.RiskStatus, riskReasonsJSON(attempt.RiskReasonsJSON), nullableTimePtr(attempt.RecoveryStartedAt),
+		nullableTimePtr(attempt.NextRecoveryAt), nullableTimePtr(attempt.RecoveryDeadlineAt), attempt.RecoveryAttempts,
 	)
 	return err
 }
@@ -297,13 +299,19 @@ func (r *TimescaleRepository) FinalizeOrderAttempt(ctx context.Context, attempt 
 			    good_till_date = $9,
 			    reduce_only = $10,
 			    risk_status = $11,
-			    risk_reasons_json = $12::jsonb
+			    risk_reasons_json = $12::jsonb,
+			    recovery_started_at = $13,
+			    next_recovery_at = $14,
+			    recovery_deadline_at = $15,
+			    recovery_attempts = $16
 			WHERE attempt_id = $1`,
 		attempt.AttemptID, attempt.Time, attemptStatusCode(attempt.Status), attempt.ErrorMessage,
 		nullableString(attempt.ClientOrderID), attempt.RecoveryError,
 		nullableString(attempt.ExchangeOrderID),
 		attempt.PostOnly, nullableTimePtr(attempt.GoodTillDate), attempt.ReduceOnly,
 		attempt.RiskStatus, riskReasonsJSON(attempt.RiskReasonsJSON),
+		nullableTimePtr(attempt.RecoveryStartedAt), nullableTimePtr(attempt.NextRecoveryAt),
+		nullableTimePtr(attempt.RecoveryDeadlineAt), attempt.RecoveryAttempts,
 	); err != nil {
 		return fmt.Errorf("update order_attempts: %w", err)
 	}
@@ -460,7 +468,8 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, port
 		       COALESCE(a.client_order_id, ''), COALESCE(a.recovery_error, ''),
 		       COALESCE(o.order_id, ''), COALESCE(a.exchange_order_id, ''),
 		       i.environment, i.exchange, i.market, i.position_side, i.order_type,
-		       a.post_only, a.good_till_date, a.reduce_only, a.risk_status, a.risk_reasons_json::text
+		       a.post_only, a.good_till_date, a.reduce_only, a.risk_status, a.risk_reasons_json::text,
+		       a.recovery_started_at, a.next_recovery_at, a.recovery_deadline_at, a.recovery_attempts
 		FROM order_attempts a
 		JOIN order_intents i ON i.intent_id = a.intent_id
 		LEFT JOIN orders o ON o.attempt_id = a.attempt_id
@@ -486,7 +495,7 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, port
 
 	var item OrderAttempt
 	var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
-	var goodTillDate sql.NullTime
+	var goodTillDate, recoveryStartedAt, nextRecoveryAt, recoveryDeadlineAt sql.NullTime
 	var requestedQtyDecimal, markPriceDecimal string
 	var requestedPriceDecimal sql.NullString
 	err := r.db.QueryRowContext(ctx, base, args...).Scan(
@@ -495,6 +504,7 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, port
 		&item.StrategyID, &item.SessionID, &item.ClientOrderID, &item.RecoveryError, &item.OrderID, &item.ExchangeOrderID,
 		&env, &exchange, &market, &positionSide, &orderType,
 		&item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RiskStatus, &item.RiskReasonsJSON,
+		&recoveryStartedAt, &nextRecoveryAt, &recoveryDeadlineAt, &item.RecoveryAttempts,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return OrderAttempt{}, ErrNotFound
@@ -513,7 +523,77 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, port
 	item.PositionSide = int32(positionSide)
 	item.OrderType = int32(orderType)
 	item.GoodTillDate = timePtrFromNull(goodTillDate)
+	item.RecoveryStartedAt = timePtrFromNull(recoveryStartedAt)
+	item.NextRecoveryAt = timePtrFromNull(nextRecoveryAt)
+	item.RecoveryDeadlineAt = timePtrFromNull(recoveryDeadlineAt)
 	return item, nil
+}
+
+func (r *TimescaleRepository) ListDueRecoveringAttempts(ctx context.Context, now time.Time, limit int) ([]OrderAttempt, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT a.time, a.attempt_id, a.intent_id, i.portfolio_id, i.venue_id, i.user_id,
+		       i.symbol, i.side, i.requested_qty::text, i.requested_price::text,
+		       COALESCE(a.mark_price::text, '0'), a.status, a.error_message,
+		       COALESCE(i.strategy_id, 0), COALESCE(i.session_id, ''),
+		       COALESCE(a.client_order_id, ''), COALESCE(a.recovery_error, ''),
+		       COALESCE(a.exchange_order_id, ''), i.environment, i.exchange, i.market,
+		       i.position_side, i.order_type, a.post_only, a.good_till_date, a.reduce_only,
+		       a.risk_status, a.risk_reasons_json::text, a.recovery_started_at,
+		       a.next_recovery_at, a.recovery_deadline_at, a.recovery_attempts
+		FROM order_attempts a
+		JOIN order_intents i ON i.intent_id = a.intent_id
+		LEFT JOIN orders o ON o.attempt_id = a.attempt_id
+		WHERE a.status = $1
+		  AND o.order_id IS NULL
+		  AND (
+		       a.next_recovery_at IS NULL OR a.next_recovery_at <= $2 OR
+		       (a.recovery_deadline_at IS NOT NULL AND a.recovery_deadline_at <= $2)
+		  )
+		ORDER BY COALESCE(a.next_recovery_at, a.time), a.attempt_id
+		LIMIT $3`, attemptStatusRecovering, now.UTC(), limit)
+	if err != nil {
+		return nil, fmt.Errorf("list due recovering attempts: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]OrderAttempt, 0)
+	for rows.Next() {
+		var item OrderAttempt
+		var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
+		var goodTillDate, recoveryStartedAt, nextRecoveryAt, recoveryDeadlineAt sql.NullTime
+		var requestedQtyDecimal, markPriceDecimal string
+		var requestedPriceDecimal sql.NullString
+		if err := rows.Scan(
+			&item.Time, &item.AttemptID, &item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID,
+			&item.Symbol, &sideCode, &requestedQtyDecimal, &requestedPriceDecimal, &markPriceDecimal,
+			&statusCode, &item.ErrorMessage, &item.StrategyID, &item.SessionID, &item.ClientOrderID,
+			&item.RecoveryError, &item.ExchangeOrderID, &env, &exchange, &market, &positionSide,
+			&orderType, &item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RiskStatus,
+			&item.RiskReasonsJSON, &recoveryStartedAt, &nextRecoveryAt, &recoveryDeadlineAt,
+			&item.RecoveryAttempts,
+		); err != nil {
+			return nil, fmt.Errorf("scan due recovering attempt: %w", err)
+		}
+		if err := assignAttemptDecimals(&item, requestedQtyDecimal, requestedPriceDecimal, markPriceDecimal); err != nil {
+			return nil, fmt.Errorf("scan due recovering attempt decimals: %w", err)
+		}
+		item.Side = orderSideText(sideCode)
+		item.Status = attemptStatusText(statusCode)
+		item.Environment = int32(env)
+		item.Exchange = int32(exchange)
+		item.Market = int32(market)
+		item.PositionSide = int32(positionSide)
+		item.OrderType = int32(orderType)
+		item.GoodTillDate = timePtrFromNull(goodTillDate)
+		item.RecoveryStartedAt = timePtrFromNull(recoveryStartedAt)
+		item.NextRecoveryAt = timePtrFromNull(nextRecoveryAt)
+		item.RecoveryDeadlineAt = timePtrFromNull(recoveryDeadlineAt)
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID string) (Order, error) {
@@ -741,7 +821,8 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 		       COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market, i.position_side, i.order_type,
 		       COALESCE(i.session_id, ''), COALESCE(a.client_order_id, ''), COALESCE(a.recovery_error, ''),
 		       COALESCE(o.order_id, ''), COALESCE(a.exchange_order_id, ''),
-		       a.post_only, a.good_till_date, a.reduce_only, a.risk_status, a.risk_reasons_json::text
+		       a.post_only, a.good_till_date, a.reduce_only, a.risk_status, a.risk_reasons_json::text,
+		       a.recovery_started_at, a.next_recovery_at, a.recovery_deadline_at, a.recovery_attempts
 		FROM order_attempts a
 		JOIN order_intents i ON i.intent_id = a.intent_id
 		LEFT JOIN orders o ON o.attempt_id = a.attempt_id ` + where + " ORDER BY a.time DESC"
@@ -756,7 +837,7 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 	for rows.Next() {
 		var item OrderAttempt
 		var sideCode, statusCode, env, exchange, market, positionSide, orderType int16
-		var goodTillDate sql.NullTime
+		var goodTillDate, recoveryStartedAt, nextRecoveryAt, recoveryDeadlineAt sql.NullTime
 		var requestedQtyDecimal, markPriceDecimal string
 		var requestedPriceDecimal sql.NullString
 		if err := rows.Scan(
@@ -765,6 +846,7 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 			&item.StrategyID, &env, &exchange, &market, &positionSide, &orderType,
 			&item.SessionID, &item.ClientOrderID, &item.RecoveryError, &item.OrderID, &item.ExchangeOrderID,
 			&item.PostOnly, &goodTillDate, &item.ReduceOnly, &item.RiskStatus, &item.RiskReasonsJSON,
+			&recoveryStartedAt, &nextRecoveryAt, &recoveryDeadlineAt, &item.RecoveryAttempts,
 		); err != nil {
 			return nil, 0, err
 		}
@@ -779,6 +861,9 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 		item.PositionSide = int32(positionSide)
 		item.OrderType = int32(orderType)
 		item.GoodTillDate = timePtrFromNull(goodTillDate)
+		item.RecoveryStartedAt = timePtrFromNull(recoveryStartedAt)
+		item.NextRecoveryAt = timePtrFromNull(nextRecoveryAt)
+		item.RecoveryDeadlineAt = timePtrFromNull(recoveryDeadlineAt)
 		out = append(out, item)
 	}
 	return out, total, rows.Err()

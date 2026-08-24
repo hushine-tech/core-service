@@ -124,6 +124,7 @@ func TestBinanceSpotOrderStateReaderRejectsIncompleteRawTradeFacts(t *testing.T)
 		{name: "missing quote quantity", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","commission":"0.01","commissionAsset":"USDT"}`},
 		{name: "malformed quote quantity", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"bad","commission":"0.01","commissionAsset":"USDT"}`},
 		{name: "nonzero commission missing asset", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01"}`},
+		{name: "missing trade id", trade: `{"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

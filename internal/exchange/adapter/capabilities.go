@@ -470,6 +470,7 @@ type OrderCapabilityProvider interface {
 type OrderStateReader interface {
 	QueryOrder(ctx context.Context, req QueryOrderRequest) (OrderState, error)
 	QueryTrades(ctx context.Context, req QueryTradesRequest) ([]FillDelta, error)
+	QueryRecoverySnapshot(ctx context.Context, order QueryOrderRequest, trades QueryTradesRequest) (OrderState, []FillDelta, error)
 }
 
 type OrderCanceller interface {

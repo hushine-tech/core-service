@@ -687,8 +687,8 @@ func TestExecutionResultInvalidExactDecimalsFailClosed(t *testing.T) {
 			if err != nil {
 				t.Fatalf("PlaceOrder: %v", err)
 			}
-			if resp.GetAttemptStatus() != attemptStatusRecoveryFailed || router.resolveCalls != 1 {
-				t.Fatalf("response=%+v resolve_calls=%d, want fail-closed recovery", resp, router.resolveCalls)
+			if resp.GetAttemptStatus() != attemptStatusRecovering || router.resolveCalls != 1 || !resp.GetError().GetRetryable() {
+				t.Fatalf("response=%+v resolve_calls=%d, want retryable fail-closed recovery", resp, router.resolveCalls)
 			}
 			if len(repo.orders) != 0 || len(repo.fills) != 0 || resp.GetOrder() != nil || len(resp.GetFillDeltas()) != 0 {
 				t.Fatalf("invalid exact execution was persisted: orders=%+v fills=%+v response=%+v", repo.orders, repo.fills, resp)

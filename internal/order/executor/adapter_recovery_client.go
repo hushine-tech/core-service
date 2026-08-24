@@ -55,72 +55,34 @@ func (c *AdapterRecoveryClient) ReadPortfolioSnapshot(ctx context.Context, portf
 	})
 }
 
-func (c *AdapterRecoveryClient) QueryOrder(ctx context.Context, order lifecycle.OpenOrder) (lifecycle.OrderState, error) {
-	meta, route, credential, err := c.resolve(ctx, order)
+func (c *AdapterRecoveryClient) QueryRecoverySnapshot(ctx context.Context, order lifecycle.OpenOrder) (lifecycle.OrderState, []lifecycle.FillDelta, error) {
+	meta, err := resolveRecoveryMeta(ctx, c.metaGetter, order.PortfolioID, order.VenueID, order.Exchange, order.Environment, order.Market)
 	if err != nil {
-		return lifecycle.OrderState{}, err
+		return lifecycle.OrderState{}, nil, err
 	}
-	reader, err := c.router.registry.OrderStateReader(route)
+	result, err := c.router.Resolve(ctx, RecoveryRequest{
+		PortfolioID: order.PortfolioID, Symbol: order.Symbol,
+		ClientOrderID: order.ClientOrderID, ExchangeOrderID: order.ExchangeOrderID,
+	}, meta)
 	if err != nil {
-		return lifecycle.OrderState{}, err
+		return lifecycle.OrderState{}, nil, err
 	}
-	state, err := reader.QueryOrder(ctx, exchangeadapter.QueryOrderRequest{
-		PortfolioID:     order.PortfolioID,
-		VenueID:         meta.VenueID,
-		Exchange:        route.Exchange,
-		Environment:     route.Environment,
-		Market:          route.Market,
-		Symbol:          order.Symbol,
-		ClientOrderID:   order.ClientOrderID,
-		ExchangeOrderID: order.ExchangeOrderID,
-		Credential:      credential,
-	})
-	if err != nil {
-		return lifecycle.OrderState{}, err
+	state := lifecycle.OrderState{
+		ExchangeOrderID: result.ExchangeOrderID, ClientOrderID: result.ClientOrderID,
+		Symbol: firstNonEmpty(result.Symbol, order.Symbol), Status: result.Status,
+		OrigQtyDecimal: result.OrigQtyDecimal, ExecutedQtyDecimal: result.ExecutedQtyDecimal,
+		RemainingQtyDecimal: result.RemainingQtyDecimal, AvgPriceDecimal: result.AvgPriceDecimal,
+		PriceDecimal: cloneStringPointer(result.PriceDecimal), CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
 	}
-	return lifecycle.OrderState{
-		ExchangeOrderID:           state.ExchangeOrderID,
-		ClientOrderID:             state.ClientOrderID,
-		Symbol:                    firstNonEmpty(state.Symbol, order.Symbol),
-		Status:                    state.Status,
-		OrigQtyDecimal:            state.OrigQtyDecimal,
-		ExecutedQtyDecimal:        state.ExecutedQtyDecimal,
-		RemainingQtyDecimal:       state.RemainingQtyDecimal,
-		AvgPriceDecimal:           state.AvgPriceDecimal,
-		PriceDecimal:              cloneStringPointer(state.PriceDecimal),
-		CumulativeQuoteQtyDecimal: state.CumulativeQuoteQtyDecimal,
-		UpdatedAt:                 state.UpdatedAt,
-	}, nil
-}
-
-func (c *AdapterRecoveryClient) QueryTrades(ctx context.Context, order lifecycle.OpenOrder) ([]lifecycle.FillDelta, error) {
-	meta, route, credential, err := c.resolve(ctx, order)
-	if err != nil {
-		return nil, err
+	if result.FillPending {
+		return state, nil, fmt.Errorf("order fills pending: %s", result.ErrorMessage)
 	}
-	reader, err := c.router.registry.OrderStateReader(route)
-	if err != nil {
-		return nil, err
-	}
-	trades, err := reader.QueryTrades(ctx, exchangeadapter.QueryTradesRequest{
-		PortfolioID:     order.PortfolioID,
-		VenueID:         meta.VenueID,
-		Exchange:        route.Exchange,
-		Environment:     route.Environment,
-		Market:          route.Market,
-		Symbol:          order.Symbol,
-		ExchangeOrderID: order.ExchangeOrderID,
-		Credential:      credential,
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]lifecycle.FillDelta, 0, len(trades))
-	for _, trade := range trades {
+	out := make([]lifecycle.FillDelta, 0, len(result.Fills))
+	for _, trade := range result.Fills {
 		out = append(out, lifecycle.FillDelta{
 			ExchangeTradeID:  trade.ExchangeTradeID,
-			ExchangeOrderID:  trade.ExchangeOrderID,
-			Symbol:           firstNonEmpty(trade.Symbol, order.Symbol),
+			ExchangeOrderID:  result.ExchangeOrderID,
+			Symbol:           firstNonEmpty(result.Symbol, order.Symbol),
 			QtyDecimal:       trade.QtyDecimal,
 			FillPriceDecimal: trade.FillPriceDecimal,
 			FeeDecimal:       trade.FeeDecimal,
@@ -130,7 +92,7 @@ func (c *AdapterRecoveryClient) QueryTrades(ctx context.Context, order lifecycle
 			TradeTime:        trade.TradeTime,
 		})
 	}
-	return out, nil
+	return state, out, nil
 }
 
 func (c *AdapterRecoveryClient) CancelOrder(ctx context.Context, order lifecycle.OpenOrder) (lifecycle.CancelResult, error) {

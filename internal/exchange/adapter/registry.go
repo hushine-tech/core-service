@@ -339,6 +339,18 @@ func (r boundOrderStateReader) QueryTrades(ctx context.Context, req QueryTradesR
 	return r.reader.QueryTrades(ctx, req)
 }
 
+func (r boundOrderStateReader) QueryRecoverySnapshot(ctx context.Context, order QueryOrderRequest, trades QueryTradesRequest) (OrderState, []FillDelta, error) {
+	orderRoute := Route{VenueID: order.VenueID, Exchange: order.Exchange, Environment: order.Environment, Market: order.Market}
+	if err := validateBoundRoute(r.route, orderRoute, order.Credential); err != nil {
+		return OrderState{}, nil, err
+	}
+	tradesRoute := Route{VenueID: trades.VenueID, Exchange: trades.Exchange, Environment: trades.Environment, Market: trades.Market}
+	if err := validateBoundRoute(r.route, tradesRoute, trades.Credential); err != nil {
+		return OrderState{}, nil, err
+	}
+	return r.reader.QueryRecoverySnapshot(ctx, order, trades)
+}
+
 func (r *Registry) OrderCanceller(route Route) (OrderCanceller, error) {
 	factory, err := r.factory(route)
 	if err != nil {

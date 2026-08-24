@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"strings"
 	"sync"
 	"time"
@@ -13,8 +12,8 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/logger"
+	orderfacts "github.com/hushine-tech/core-service/internal/order"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
-	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
 
 type UserDataStreamStore interface {
@@ -205,7 +204,16 @@ func (m *UserDataStreamManager) recoverSpotRouteRequest(ctx context.Context, req
 }
 
 func (m *UserDataStreamManager) recoverOrder(ctx context.Context, order lifecycle.OpenOrder) ([]domain.SpotRepairIdentity, error) {
-	state, err := m.recovery.QueryOrder(ctx, order)
+	return m.recoverOrderWithEventHint(ctx, order, recoveryEventHint{})
+}
+
+type recoveryEventHint struct {
+	exchangeTradeID string
+	eventType       string
+}
+
+func (m *UserDataStreamManager) recoverOrderWithEventHint(ctx context.Context, order lifecycle.OpenOrder, hint recoveryEventHint) ([]domain.SpotRepairIdentity, error) {
+	state, trades, err := m.recovery.QueryRecoverySnapshot(ctx, order)
 	if err != nil {
 		return nil, err
 	}
@@ -216,14 +224,6 @@ func (m *UserDataStreamManager) recoverOrder(ctx context.Context, order lifecycl
 	if state.UpdatedAt.IsZero() {
 		state.UpdatedAt = time.Now().UTC()
 	}
-	tradeOrder := order
-	tradeOrder.ExchangeOrderID = state.ExchangeOrderID
-	tradeOrder.ClientOrderID = state.ClientOrderID
-	tradeOrder.Symbol = state.Symbol
-	trades, err := m.recovery.QueryTrades(ctx, tradeOrder)
-	if err != nil {
-		return nil, err
-	}
 	if pendingMessage := recoveredLifecycleFillPendingMessage(state, trades); pendingMessage != "" {
 		return nil, fmt.Errorf("%s", pendingMessage)
 	}
@@ -232,7 +232,11 @@ func (m *UserDataStreamManager) recoverOrder(ctx context.Context, order lifecycl
 		if fill.TradeTime.IsZero() {
 			fill.TradeTime = state.UpdatedAt
 		}
-		event := reconnectLifecycleEvent(order, state, "fill", fill.TradeTime)
+		eventType := "fill"
+		if hint.eventType != "" && hint.exchangeTradeID == fill.ExchangeTradeID {
+			eventType = hint.eventType
+		}
+		event := reconnectLifecycleEvent(order, state, eventType, fill.TradeTime)
 		event.ExchangeTradeID = fill.ExchangeTradeID
 		event.FillDelta = fill
 		if err := lifecycle.ValidateEventRouteFacts(event); err != nil {
@@ -363,7 +367,12 @@ func (m *UserDataStreamManager) recoverPendingFuturesUserDataEvent(ctx context.C
 		return
 	}
 	if err == nil {
-		_, err = m.recoverOrder(ctx, order)
+		hint := recoveryEventHint{}
+		if event.Liquidation && strings.TrimSpace(event.ExchangeTradeID) != "" {
+			hint.exchangeTradeID = strings.TrimSpace(event.ExchangeTradeID)
+			hint.eventType = "liquidation"
+		}
+		_, err = m.recoverOrderWithEventHint(ctx, order, hint)
 	}
 	if err != nil {
 		logger.Warn(context.Background(), "system", fmt.Sprintf(
@@ -384,81 +393,23 @@ func (m *UserDataStreamManager) recoverPendingFuturesUserDataEvent(ctx context.C
 }
 
 func recoveredLifecycleFillPendingMessage(state lifecycle.OrderState, trades []lifecycle.FillDelta) string {
-	orig, err := recoveredExactDecimal(state.OrigQtyDecimal, "original quantity")
-	if err != nil || orig.Sign() <= 0 {
-		return "order recovery pending: invalid exact original quantity"
-	}
-	executed, err := recoveredExactDecimal(state.ExecutedQtyDecimal, "executed quantity")
-	if err != nil || executed.Cmp(orig) > 0 {
-		return "order recovery pending: invalid exact executed quantity"
-	}
-	remaining, err := recoveredExactDecimal(state.RemainingQtyDecimal, "remaining quantity")
-	if err != nil || new(big.Rat).Add(executed, remaining).Cmp(orig) != 0 {
-		return "order recovery pending: inconsistent exact remaining quantity"
-	}
-	avgPrice, err := recoveredExactDecimal(state.AvgPriceDecimal, "average price")
-	if err != nil || (executed.Sign() > 0 && avgPrice.Sign() <= 0) {
-		return "order recovery pending: invalid exact average price"
-	}
-	cumulativeQuote, err := recoveredExactDecimal(state.CumulativeQuoteQtyDecimal, "cumulative quote quantity")
-	if err != nil || (executed.Sign() > 0 && cumulativeQuote.Sign() <= 0) {
-		return "order recovery pending: invalid exact cumulative quote quantity"
-	}
-	if state.PriceDecimal != nil {
-		if _, err := recoveredExactDecimal(*state.PriceDecimal, "order price"); err != nil {
-			return "order recovery pending: invalid exact order price"
-		}
-	}
-	if executed.Sign() == 0 {
-		return ""
-	}
-	totalQty := new(big.Rat)
-	totalQuote := new(big.Rat)
+	fills := make([]orderfacts.RecoveryFillFacts, 0, len(trades))
 	for _, fill := range trades {
-		if strings.TrimSpace(fill.ExchangeTradeID) == "" {
-			return "order recovery pending: exchange trade identity missing"
-		}
-		qty, err := recoveredExactDecimal(fill.QtyDecimal, "trade quantity")
-		if err != nil || qty.Sign() <= 0 {
-			return "order recovery pending: invalid exact trade quantity"
-		}
-		price, err := recoveredExactDecimal(fill.FillPriceDecimal, "trade price")
-		if err != nil || price.Sign() <= 0 {
-			return "order recovery pending: invalid exact trade price"
-		}
-		quote, err := recoveredExactDecimal(fill.QuoteQtyDecimal, "trade quote quantity")
-		if err != nil || quote.Sign() <= 0 {
-			return "order recovery pending: invalid exact trade quote quantity"
-		}
-		fee, err := recoveredExactDecimal(fill.FeeDecimal, "trade fee")
-		if err != nil || fill.FeeMissing {
-			return "order recovery pending: invalid exact trade fee"
-		}
-		if fee.Sign() > 0 && strings.TrimSpace(fill.FeeAsset) == "" {
-			return "order recovery pending: trade fee asset missing"
-		}
-		totalQty.Add(totalQty, qty)
-		totalQuote.Add(totalQuote, quote)
+		fills = append(fills, orderfacts.RecoveryFillFacts{
+			ExchangeTradeID: fill.ExchangeTradeID, QtyDecimal: fill.QtyDecimal,
+			FillPriceDecimal: fill.FillPriceDecimal, FeeDecimal: fill.FeeDecimal,
+			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing,
+		})
 	}
-	if totalQty.Cmp(executed) != 0 {
-		return fmt.Sprintf("order trades inconsistent: executed_qty=%s trade_qty=%s", executed.RatString(), totalQty.RatString())
-	}
-	if totalQuote.Cmp(cumulativeQuote) != 0 {
-		return fmt.Sprintf("order trades inconsistent: cumulative_quote=%s trade_quote=%s", cumulativeQuote.RatString(), totalQuote.RatString())
+	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryOrderFacts{
+		ExchangeOrderID: state.ExchangeOrderID, Symbol: state.Symbol,
+		OrigQtyDecimal: state.OrigQtyDecimal, ExecutedQtyDecimal: state.ExecutedQtyDecimal,
+		RemainingQtyDecimal: state.RemainingQtyDecimal, AvgPriceDecimal: state.AvgPriceDecimal,
+		PriceDecimal: state.PriceDecimal, CumulativeQuoteQtyDecimal: state.CumulativeQuoteQtyDecimal,
+	}, fills); err != nil {
+		return err.Error()
 	}
 	return ""
-}
-
-func recoveredExactDecimal(raw, label string) (*big.Rat, error) {
-	exact, err := orderrisk.CanonicalUnsignedDecimal(raw)
-	if err != nil {
-		return nil, fmt.Errorf("invalid %s: %w", label, err)
-	}
-	value, ok := new(big.Rat).SetString(exact)
-	if !ok {
-		return nil, fmt.Errorf("invalid %s", label)
-	}
-	return value, nil
 }
 
 func spotLifecycleEventNeedsWalletRepair(event lifecycle.Event) bool {

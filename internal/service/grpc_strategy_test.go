@@ -917,6 +917,7 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 		RuntimeId:     "rt-hosted-1",
 		RuntimeSource: "hosted",
 		RuntimeName:   "default",
+		InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -955,9 +956,10 @@ func TestSaveSessionRequiresRuntimeID(t *testing.T) {
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-no-runtime",
-		PortfolioId: 42,
-		StrategyId:  7,
+		SessionId:     "sess-no-runtime",
+		PortfolioId:   42,
+		StrategyId:    7,
+		InitialStatus: "running",
 	})
 	st, _ := status.FromError(err)
 	if st.Code() != codes.InvalidArgument {
@@ -981,6 +983,7 @@ func TestSaveSessionAllowsDebuggingWithoutStrategy(t *testing.T) {
 		SessionType:    "debugging",
 		RuntimeVersion: "1.2.3",
 		SessionName:    "manual-debug",
+		InitialStatus:  "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession debugging: %v", err)
@@ -1012,12 +1015,13 @@ func TestSaveSessionRejectsBacktestWithoutStrategy(t *testing.T) {
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "bad-session-1",
-		PortfolioId: 42,
-		StrategyId:  0,
-		Environment: 0,
-		RuntimeId:   "rt-executor-1",
-		SessionType: "backtest",
+		SessionId:     "bad-session-1",
+		PortfolioId:   42,
+		StrategyId:    0,
+		Environment:   0,
+		RuntimeId:     "rt-executor-1",
+		SessionType:   "backtest",
+		InitialStatus: "running",
 	})
 	st, _ := status.FromError(err)
 	if st.Code() != codes.InvalidArgument {
@@ -1033,19 +1037,21 @@ func TestSaveSessionActivePortfolioConflict(t *testing.T) {
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-active-1",
-		PortfolioId: 42,
-		StrategyId:  7,
-		RuntimeId:   "rt-1",
+		SessionId:     "sess-active-1",
+		PortfolioId:   42,
+		StrategyId:    7,
+		RuntimeId:     "rt-1",
+		InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("first SaveSession: %v", err)
 	}
 	_, err = svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-active-2",
-		PortfolioId: 42,
-		StrategyId:  8,
-		RuntimeId:   "rt-2",
+		SessionId:     "sess-active-2",
+		PortfolioId:   42,
+		StrategyId:    8,
+		RuntimeId:     "rt-2",
+		InitialStatus: "running",
 	})
 	st, _ := status.FromError(err)
 	if st.Code() != codes.FailedPrecondition {
@@ -1087,6 +1093,24 @@ func TestSaveSessionPendingPersistsNonActiveStatus(t *testing.T) {
 	})
 	if status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("invalid initial_status code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+}
+
+func TestSaveSessionRequiresExplicitInitialStatus(t *testing.T) {
+	repo := newSessionStubRepo()
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
+		SessionId:   "sess-missing-initial-status",
+		PortfolioId: 42,
+		StrategyId:  7,
+		RuntimeId:   "rt-owning",
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("empty initial_status code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+	if _, ok := repo.sessions["sess-missing-initial-status"]; ok {
+		t.Fatal("empty initial_status persisted a Session")
 	}
 }
 
@@ -1176,7 +1200,7 @@ func TestRunningSessionCannotTransitionBackToPending(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId: "sess-no-pending-reentry", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-owning",
+		SessionId: "sess-no-pending-reentry", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-owning", InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -1193,7 +1217,7 @@ func TestUpdateSessionRejectsUnknownStatusWithoutMutation(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId: "sess-unknown-status", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-owning",
+		SessionId: "sess-unknown-status", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-owning", InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -1224,6 +1248,7 @@ func TestUpdateSessionRuntimeGuard(t *testing.T) {
 		RuntimeId:     "rt-owning",
 		RuntimeSource: "hosted",
 		RuntimeName:   "default",
+		InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -1258,10 +1283,11 @@ func TestUpdateSessionRuntimeGuardAllowsRecoverable(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-recoverable",
-		PortfolioId: 42,
-		StrategyId:  7,
-		RuntimeId:   "rt-owning",
+		SessionId:     "sess-recoverable",
+		PortfolioId:   42,
+		StrategyId:    7,
+		RuntimeId:     "rt-owning",
+		InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -1286,10 +1312,11 @@ func TestUpdateSessionRejectsTerminalSessionMutation(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-terminal",
-		PortfolioId: 42,
-		StrategyId:  7,
-		RuntimeId:   "rt-owning",
+		SessionId:     "sess-terminal",
+		PortfolioId:   42,
+		StrategyId:    7,
+		RuntimeId:     "rt-owning",
+		InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -1322,10 +1349,11 @@ func TestUpdateSessionAllowsIdempotentTerminalFinalization(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-terminal-final",
-		PortfolioId: 42,
-		StrategyId:  7,
-		RuntimeId:   "rt-owning",
+		SessionId:     "sess-terminal-final",
+		PortfolioId:   42,
+		StrategyId:    7,
+		RuntimeId:     "rt-owning",
+		InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -1374,10 +1402,11 @@ func TestUpdatePortfolioWalletStateAllowsStrategyEndForTerminalSession(t *testin
 	}}
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-wallet-terminal-end",
-		PortfolioId: 42,
-		StrategyId:  7,
-		RuntimeId:   "rt-owning",
+		SessionId:     "sess-wallet-terminal-end",
+		PortfolioId:   42,
+		StrategyId:    7,
+		RuntimeId:     "rt-owning",
+		InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -1439,8 +1468,8 @@ func TestMarkRuntimeSessionsRecoverable(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	for _, req := range []*portfoliov1.SaveSessionRequest{
-		{SessionId: "sess-r1", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-1"},
-		{SessionId: "sess-r2", PortfolioId: 43, StrategyId: 8, RuntimeId: "rt-2"},
+		{SessionId: "sess-r1", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-1", InitialStatus: "running"},
+		{SessionId: "sess-r2", PortfolioId: 43, StrategyId: 8, RuntimeId: "rt-2", InitialStatus: "running"},
 	} {
 		if _, err := svc.SaveSession(context.Background(), req); err != nil {
 			t.Fatalf("SaveSession(%s): %v", req.GetSessionId(), err)
@@ -1479,8 +1508,8 @@ func TestListRunningSessionsRuntimeFilter(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	for _, req := range []*portfoliov1.SaveSessionRequest{
-		{SessionId: "sess-r1", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-1"},
-		{SessionId: "sess-r2", PortfolioId: 43, StrategyId: 8, RuntimeId: "rt-2"},
+		{SessionId: "sess-r1", PortfolioId: 42, StrategyId: 7, RuntimeId: "rt-1", InitialStatus: "running"},
+		{SessionId: "sess-r2", PortfolioId: 43, StrategyId: 8, RuntimeId: "rt-2", InitialStatus: "running"},
 	} {
 		if _, err := svc.SaveSession(context.Background(), req); err != nil {
 			t.Fatalf("SaveSession(%s): %v", req.GetSessionId(), err)
@@ -1515,10 +1544,11 @@ func TestListSessionsIncludesRecoverableHistoricalSession(t *testing.T) {
 	repo := newSessionStubRepo()
 	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
 	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-history",
-		PortfolioId: 42,
-		StrategyId:  7,
-		RuntimeId:   "rt-old",
+		SessionId:     "sess-history",
+		PortfolioId:   42,
+		StrategyId:    7,
+		RuntimeId:     "rt-old",
+		InitialStatus: "running",
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)

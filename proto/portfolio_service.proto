@@ -863,7 +863,7 @@ message StrategySessionEntry {
   bool indicator_finalization_pending = 25;
   repeated SessionTargetLeverageFact target_leverage_facts = 26;
   // Durable identity of the atomic strategy launch that created this Session.
-  // Legacy Sessions created outside the launch protocol leave this empty.
+  // Sessions written directly through SaveSession leave this empty.
   string launch_operation_id = 27;
 }
 
@@ -881,8 +881,7 @@ message SaveSessionRequest {
   string session_type = 11;
   string runtime_version = 12;
   string session_name = 13;
-  // Empty preserves legacy running startup; runtime workers persist pending
-  // until their complete activation barrier succeeds.
+  // Required. Use pending before the activation barrier or running after it.
   string initial_status = 15;
   int64 user_id = 100;
 }
@@ -896,7 +895,7 @@ message UpdateSessionRequest {
   string error = 4;
   string runtime_id = 5;       // optional guard; when set, must match owning runtime
   optional bool indicator_finalization_pending = 6;
-  // Optional compare-and-set guard. Empty preserves legacy transition behavior.
+  // Optional compare-and-set guard. When set, the current status must match.
   string expected_status = 7;
 }
 
@@ -912,7 +911,7 @@ message GetSessionResponse {
 }
 
 message ListSessionsRequest {
-  // 0 means all portfolios owned by user_id; non-zero keeps legacy portfolio-scoped behavior.
+  // 0 lists all portfolios owned by user_id; non-zero filters to that portfolio.
   int64 portfolio_id = 1;
   int32 limit = 2;
   int32 offset = 3;
@@ -934,7 +933,7 @@ message ListSessionsResponse {
 }
 
 message ListRunningSessionsRequest {
-  string runtime_id = 1;       // optional filter; empty preserves legacy global listing
+  string runtime_id = 1;       // optional filter; when set, returns only sessions bound to this runtime
 }
 
 message ListRunningSessionsResponse {

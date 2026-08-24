@@ -67,6 +67,9 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 	if strings.TrimSpace(sessionReq.GetRuntimeId()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "runtime_id is required")
 	}
+	if strings.ToLower(strings.TrimSpace(sessionReq.GetInitialStatus())) != "pending" {
+		return nil, status.Error(codes.InvalidArgument, "initial_status must be pending for strategy start")
+	}
 
 	portfolio, err := s.repo.GetPortfolio(ctx, sessionReq.GetPortfolioId(), sessionReq.GetUserId())
 	if err != nil {

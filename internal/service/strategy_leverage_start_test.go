@@ -165,6 +165,29 @@ func TestStrategyLeverageCommitConfirmsStableOrderedTargetsBeforeOneAtomicCommit
 	}
 }
 
+func TestCommitStrategySessionStartRequiresPendingInitialStatus(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{
+		venueID: 22, fingerprint: "fingerprint-a",
+	}})
+	harness.leverage.current["BTCUSDT"] = 5
+	req := strategyLeverageStartRequest(
+		"launch-missing-initial-status",
+		"session-missing-initial-status",
+		11,
+		strategyLeverageSymbol("BTCUSDT", 5),
+	)
+	req.Session.InitialStatus = ""
+
+	_, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("empty initial_status code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+	begin, record, commit, fail, save := harness.repo.writeCounts()
+	if begin != 0 || record != 0 || commit != 0 || fail != 0 || save != 0 {
+		t.Fatalf("empty initial_status repository writes = Begin:%d Record:%d Commit:%d Fail:%d Save:%d, want all zero", begin, record, commit, fail, save)
+	}
+}
+
 func TestStrategyLeverageCommitForwardsExplicitResumeSessionBinding(t *testing.T) {
 	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{
 		venueID: 22, fingerprint: "fingerprint-a",
@@ -819,7 +842,7 @@ func strategyLeverageStartRequest(operationID, sessionID string, portfolioID int
 			SessionId: sessionID, UserId: serviceTestUserID, PortfolioId: portfolioID,
 			StrategyId: 41, Environment: int32(domain.EnvironmentDemo), Interval: "1m",
 			RuntimeId: "runtime-authoritative", RuntimeSource: "hosted", RuntimeName: "runtime-name",
-			RuntimeVersion: "1.0.0", SessionName: "worker-independent",
+			RuntimeVersion: "1.0.0", SessionName: "worker-independent", InitialStatus: "pending",
 		},
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
 			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),

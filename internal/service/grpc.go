@@ -3836,11 +3836,9 @@ func (s *PortfolioGRPCService) SaveSession(ctx context.Context, req *portfoliov1
 	}
 	initialStatus := strings.ToLower(strings.TrimSpace(req.GetInitialStatus()))
 	switch initialStatus {
-	case "":
-		initialStatus = "running"
-	case "pending":
+	case "pending", "running":
 	default:
-		return nil, status.Error(codes.InvalidArgument, "initial_status must be empty or pending")
+		return nil, status.Error(codes.InvalidArgument, "initial_status must be pending or running")
 	}
 	portfolio, err := s.repo.GetPortfolio(ctx, req.GetPortfolioId(), req.GetUserId())
 	if err != nil {

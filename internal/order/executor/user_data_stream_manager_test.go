@@ -21,6 +21,7 @@ type streamManagerStore struct {
 	savedCh    chan lifecycle.Event
 	routeCalls int
 	resolved   int
+	resolveErr error
 	mu         sync.Mutex
 }
 
@@ -52,32 +53,37 @@ func (s *streamManagerStore) ListOpenOrdersForRoute(_ context.Context, portfolio
 
 func (s *streamManagerStore) MarkRecoveryResolved(context.Context, string, lifecycle.OrderState, time.Time) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.resolveErr != nil {
+		return s.resolveErr
+	}
 	s.resolved++
-	s.mu.Unlock()
 	return nil
 }
 
 func (s *streamManagerStore) SaveRecoverySignal(_ context.Context, signal lifecycle.RecoverySignal) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index := range s.saved {
+		if s.saved[index].OrderID == signal.OrderID && s.saved[index].ExchangeTradeID == signal.ExchangeTradeID {
+			s.saved[index].EventType = signal.EventType
+			return nil
+		}
+	}
 	s.signals = append(s.signals, signal)
 	return nil
 }
 
-func (s *streamManagerStore) FindRecoverySignal(_ context.Context, orderID, tradeID string) (lifecycle.RecoverySignal, bool, error) {
+func (s *streamManagerStore) ListPendingRecoverySignals(_ context.Context, orderID string) ([]lifecycle.RecoverySignal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []lifecycle.RecoverySignal
 	for _, signal := range s.signals {
-		if signal.OrderID == orderID && signal.ExchangeTradeID == tradeID && signal.ConsumedAt == nil {
-			return signal, true, nil
+		if signal.OrderID == orderID {
+			out = append(out, signal)
 		}
 	}
-	return lifecycle.RecoverySignal{}, false, nil
-}
-
-func (s *streamManagerStore) ConsumeRecoverySignal(_ context.Context, orderID, tradeID string, consumedAt time.Time) error {
-	for index := range s.signals {
-		if s.signals[index].OrderID == orderID && s.signals[index].ExchangeTradeID == tradeID && s.signals[index].ConsumedAt == nil {
-			s.signals[index].ConsumedAt = &consumedAt
-		}
-	}
-	return nil
+	return out, nil
 }
 
 func (s *streamManagerStore) ResolveOpenOrderByExchangeRef(_ context.Context, venueID int64, exchange, market int32, symbol, exchangeOrderID, clientOrderID string) (lifecycle.OpenOrder, error) {
@@ -98,6 +104,13 @@ func (s *streamManagerStore) ResolveOpenOrderByExchangeRef(_ context.Context, ve
 func (s *streamManagerStore) SaveLifecycleEvent(_ context.Context, event lifecycle.Event) (lifecycle.Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for index, signal := range s.signals {
+		if signal.OrderID == event.OrderID && signal.ExchangeTradeID == event.ExchangeTradeID {
+			event.EventType = signal.EventType
+			s.signals = append(s.signals[:index], s.signals[index+1:]...)
+			break
+		}
+	}
 	event.EventID = int64(len(s.saved) + 1)
 	s.saved = append(s.saved, event)
 	if s.savedCh != nil {
@@ -302,7 +315,7 @@ func directPendingFuturesRecoveryFixture(reader *pendingEventRecoveryReader) (*U
 	registry := exchangeadapter.NewRegistry()
 	registry.Register(route.Implementation(), streamManagerFactory{stateReader: reader})
 	order := lifecycle.OpenOrder{
-		SessionID: "sess-1", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment),
+		SessionID: "sess-1", PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(route.Environment),
 		Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1",
 		AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT",
 		OrigQtyDecimal: "1",
@@ -323,7 +336,7 @@ func TestUserDataStreamManagerProvidesRouteRecoveryBeforeSpotReady(t *testing.T)
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
 	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reconnectStateReader{}})
 	order := lifecycle.OpenOrder{
-		SessionID: "sess-spot", PortfolioID: 10, VenueID: 20,
+		SessionID: "sess-spot", PortfolioID: 10, VenueID: 20, UserID: 30,
 		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
 		Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
 		ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
@@ -360,7 +373,7 @@ func TestUserDataStreamManagerRejectsCredentialsFromAnotherVenue(t *testing.T) {
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
 	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reconnectStateReader{}})
 	order := lifecycle.OpenOrder{
-		SessionID: "historical-session", PortfolioID: 10, VenueID: 20,
+		SessionID: "historical-session", PortfolioID: 10, VenueID: 20, UserID: 30,
 		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
 		Side: "BUY", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
 	}
@@ -381,7 +394,7 @@ func TestUserDataStreamManagerUsesVenueScopedCredentialsForHistoricalOrder(t *te
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
 	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reconnectStateReader{}})
 	order := lifecycle.OpenOrder{
-		SessionID: "historical-session", PortfolioID: 10, VenueID: 20,
+		SessionID: "historical-session", PortfolioID: 10, VenueID: 20, UserID: 30,
 		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
 		Side: "BUY", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
 	}
@@ -414,7 +427,7 @@ func TestUserDataStreamManagerRoutesReconnectThroughSpotCoordinator(t *testing.T
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
 	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reconnectStateReader{}})
 	order := lifecycle.OpenOrder{
-		SessionID: "sess-spot", PortfolioID: 10, VenueID: 20,
+		SessionID: "sess-spot", PortfolioID: 10, VenueID: 20, UserID: 30,
 		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
 		Side: "BUY", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
 	}
@@ -448,7 +461,7 @@ func TestRecoverSpotRouteQueriesEveryOpenOrderForExactRoute(t *testing.T) {
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
 	registry.Register(route.Implementation(), streamManagerFactory{stateReader: reconnectStateReader{}})
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
-		{SessionID: "sess-spot", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT", OrigQtyDecimal: "1.00000000"},
+		{SessionID: "sess-spot", PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT", OrigQtyDecimal: "1.00000000"},
 		{SessionID: "other", PortfolioID: 11, VenueID: 21, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-2", AttemptID: "attempt-2", OrderID: "order-2", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT"},
 	}}
 	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
@@ -484,6 +497,7 @@ func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
 			SessionID:       "sess-1",
 			PortfolioID:     10,
 			VenueID:         20,
+			UserID:          30,
 			Environment:     int32(domain.EnvironmentDemo),
 			Exchange:        int32(domain.ExchangeBinance),
 			Market:          int32(domain.MarketPerpetualFutures),
@@ -563,7 +577,7 @@ func TestUserDataStreamManagerImmediatelyRecoversFuturesEventWithoutQuoteFacts(t
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reader})
 	order := lifecycle.OpenOrder{
-		SessionID: "sess-1", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment),
+		SessionID: "sess-1", PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(route.Environment),
 		Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1",
 		AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT",
 	}
@@ -633,7 +647,7 @@ func TestForcedEventClassificationSurvivesRESTFailureAndScannerReconstruction(t 
 	event.ExecutionType = "CALCULATED"
 
 	manager.recoverPendingFuturesUserDataEvent(context.Background(), request, event)
-	if len(store.saved) != 0 || len(store.signals) != 1 || store.signals[0].ConsumedAt != nil {
+	if len(store.saved) != 0 || len(store.signals) != 1 {
 		t.Fatalf("failed immediate recovery state events=%+v signals=%+v, want one durable unconsumed classification", store.saved, store.signals)
 	}
 
@@ -645,25 +659,45 @@ func TestForcedEventClassificationSurvivesRESTFailureAndScannerReconstruction(t 
 	if written != 1 || len(store.saved) != 1 || store.saved[0].EventType != "liquidation" || store.saved[0].ExchangeTradeID != "9001" {
 		t.Fatalf("restarted recovery written=%d events=%+v", written, store.saved)
 	}
-	if store.signals[0].ConsumedAt == nil {
-		t.Fatalf("classification signal was not consumed after matching lifecycle save: %+v", store.signals)
+	if len(store.signals) != 0 {
+		t.Fatalf("classification signal was not deleted after matching lifecycle save: %+v", store.signals)
 	}
 }
 
-func TestUserDataStreamManagerDoesNotMisclassifyUnmatchedRecoveryFillAsLiquidation(t *testing.T) {
+func TestUserDataStreamManagerKeepsRecoveryPendingWhenSignalHasNoMatchingFill(t *testing.T) {
 	reader := authoritativePendingEventRecoveryReader()
 	reader.trades[0].ExchangeTradeID = "9002"
-	manager, store, request := directPendingFuturesRecoveryFixture(reader)
-	event := futuresEventWithoutQuoteFacts()
-	event.Liquidation = true
-	event.LiquidationReason = "AUTO_CLOSE"
+	manager, store, _ := directPendingFuturesRecoveryFixture(reader)
+	store.signals = append(store.signals, lifecycle.RecoverySignal{
+		OrderID: "order-1", VenueID: 20, Exchange: 1, Market: 2, Symbol: "ETHUSDT",
+		ExchangeOrderID: "1001", ExchangeTradeID: "9001", EventType: "liquidation",
+		ExchangeEventTime: time.UnixMilli(1700000000000).UTC(),
+	})
 
-	manager.recoverPendingFuturesUserDataEvent(context.Background(), request, event)
+	_, err := manager.recoverOrder(context.Background(), store.openOrders[0])
+	if err == nil {
+		t.Fatal("recovery with unmatched pending signal succeeded")
+	}
 
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if len(store.saved) != 2 || store.saved[0].EventType != "fill" {
-		t.Fatalf("unmatched recovery lifecycle = %+v, want ordinary fill", store.saved)
+	if len(store.saved) != 0 || store.resolved != 0 || len(store.signals) != 1 {
+		t.Fatalf("unmatched signal settled authority: events=%+v resolved=%d signals=%+v", store.saved, store.resolved, store.signals)
+	}
+}
+
+func TestUserDataStreamManagerTreatsLateSignalResolutionGuardAsRecoverable(t *testing.T) {
+	manager, store, _ := directPendingFuturesRecoveryFixture(authoritativePendingEventRecoveryReader())
+	store.resolveErr = lifecycle.ErrPendingRecoverySignal
+
+	identities, err := manager.recoverOrder(context.Background(), store.openOrders[0])
+	if err != nil {
+		t.Fatalf("recoverOrder: %v", err)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(identities) != 1 || len(store.saved) != 2 || store.resolved != 0 {
+		t.Fatalf("identities=%+v events=%+v resolved=%d, want durable unrelated facts without false resolution", identities, store.saved, store.resolved)
 	}
 }
 
@@ -706,7 +740,7 @@ func TestUserDataStreamManagerDoesNotPersistIncompleteRESTRecoveryFacts(t *testi
 			route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 			registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reader})
 			store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{{
-				SessionID: "sess-1", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment),
+				SessionID: "sess-1", PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(route.Environment),
 				Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1",
 				AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT",
 			}}}
@@ -748,7 +782,7 @@ func TestUserDataStreamManagerKeepsFuturesStreamAndOrderRetryableWhenImmediateRe
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 	registry.Register(route.Implementation(), streamManagerFactory{stream: stream, stateReader: reader})
 	order := lifecycle.OpenOrder{
-		SessionID: "sess-1", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment),
+		SessionID: "sess-1", PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(route.Environment),
 		Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1",
 		AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT",
 	}
@@ -810,7 +844,7 @@ func TestUserDataStreamManagerRepairsAuthoritativeSpotWalletAfterFill(t *testing
 	store := &streamManagerStore{
 		savedCh: make(chan lifecycle.Event, 1),
 		openOrders: []lifecycle.OpenOrder{{
-			SessionID: "spot-session", PortfolioID: 10, VenueID: 20,
+			SessionID: "spot-session", PortfolioID: 10, VenueID: 20, UserID: 30,
 			Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
 			Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
 			ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
@@ -852,8 +886,8 @@ func TestUserDataStreamManagerDeduplicatesActiveVenueStream(t *testing.T) {
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
-		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
-		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1002", ClientOrderID: "cid-2", Symbol: "ETHUSDT", Side: "BUY"},
+		{PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
+		{PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1002", ClientOrderID: "cid-2", Symbol: "ETHUSDT", Side: "BUY"},
 	}}
 	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
 		PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo),
@@ -889,7 +923,7 @@ func TestUserDataStreamManagerSkipsUnsupportedStreamCapability(t *testing.T) {
 	route := exchangeadapter.Route{Exchange: domain.ExchangeOKX, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 	registry.Register(route.Implementation(), streamManagerFactory{})
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
-		{PortfolioID: 10, VenueID: 20, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeOKX), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
+		{PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeOKX), Market: int32(domain.MarketPerpetualFutures), ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY"},
 	}}
 	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
 		PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(domain.EnvironmentDemo),

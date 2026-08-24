@@ -118,6 +118,7 @@ type binanceOrderResponse struct {
 type binanceTradeResponse struct {
 	ID              *int64 `json:"id"`
 	OrderID         *int64 `json:"orderId"`
+	Symbol          string `json:"symbol"`
 	Price           string `json:"price"`
 	Qty             string `json:"qty"`
 	QuoteQty        string `json:"quoteQty"`
@@ -577,6 +578,10 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 		if trade.Time == nil || *trade.Time <= 0 {
 			return nil, fmt.Errorf("trade time is required and must be positive")
 		}
+		tradeSymbol := strings.ToUpper(strings.TrimSpace(trade.Symbol))
+		if tradeSymbol == "" || tradeSymbol != strings.ToUpper(strings.TrimSpace(symbol)) {
+			return nil, fmt.Errorf("trade symbol is required and must match queried order")
+		}
 		qtyDecimal, err := executorCanonicalDecimal(trade.Qty, "trade quantity")
 		if err != nil {
 			return nil, err
@@ -610,7 +615,7 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 		out = append(out, FillResult{
 			ExchangeTradeID:  strconv.FormatInt(*trade.ID, 10),
 			ExchangeOrderID:  strconv.FormatInt(*trade.OrderID, 10),
-			Symbol:           symbol,
+			Symbol:           tradeSymbol,
 			QtyDecimal:       qtyDecimal,
 			FillPriceDecimal: priceDecimal,
 			FeeDecimal:       fee,

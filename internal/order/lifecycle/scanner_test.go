@@ -25,24 +25,18 @@ type scannerStoreStub struct {
 	resolvedState   OrderState
 	resolvedAt      time.Time
 	signals         []RecoverySignal
+	lateSignal      *RecoverySignal
+	injectAfterSave int
 }
 
-func (s *scannerStoreStub) FindRecoverySignal(_ context.Context, orderID, tradeID string) (RecoverySignal, bool, error) {
+func (s *scannerStoreStub) ListPendingRecoverySignals(_ context.Context, orderID string) ([]RecoverySignal, error) {
+	var out []RecoverySignal
 	for _, signal := range s.signals {
-		if signal.OrderID == orderID && signal.ExchangeTradeID == tradeID && signal.ConsumedAt == nil {
-			return signal, true, nil
+		if signal.OrderID == orderID {
+			out = append(out, signal)
 		}
 	}
-	return RecoverySignal{}, false, nil
-}
-
-func (s *scannerStoreStub) ConsumeRecoverySignal(_ context.Context, orderID, tradeID string, consumedAt time.Time) error {
-	for index := range s.signals {
-		if s.signals[index].OrderID == orderID && s.signals[index].ExchangeTradeID == tradeID && s.signals[index].ConsumedAt == nil {
-			s.signals[index].ConsumedAt = &consumedAt
-		}
-	}
-	return nil
+	return out, nil
 }
 
 func (s *scannerStoreStub) ListDueOpenOrders(_ context.Context, _ int) ([]OpenOrder, error) {
@@ -53,8 +47,19 @@ func (s *scannerStoreStub) SaveLifecycleEvent(_ context.Context, event Event) (E
 	if s.saveEventErr != nil {
 		return Event{}, s.saveEventErr
 	}
+	for index, signal := range s.signals {
+		if signal.OrderID == event.OrderID && signal.ExchangeTradeID == event.ExchangeTradeID {
+			event.EventType = signal.EventType
+			s.signals = append(s.signals[:index], s.signals[index+1:]...)
+			break
+		}
+	}
 	event.EventID = int64(len(s.events) + 1)
 	s.events = append(s.events, event)
+	if s.lateSignal != nil && len(s.events) == s.injectAfterSave {
+		s.signals = append(s.signals, *s.lateSignal)
+		s.lateSignal = nil
+	}
 	return event, nil
 }
 
@@ -89,8 +94,8 @@ func TestScannerConsumesForcedEventSignalOnlyAfterLifecycleSave(t *testing.T) {
 	if !errors.Is(err, store.saveEventErr) || written != 0 || len(store.events) != 0 {
 		t.Fatalf("written=%d events=%+v err=%v, want zero writes and lifecycle error", written, store.events, err)
 	}
-	if store.signals[0].ConsumedAt != nil {
-		t.Fatalf("signal consumed before matching lifecycle save: %+v", store.signals[0])
+	if len(store.signals) != 1 {
+		t.Fatalf("signal deleted before matching lifecycle save: %+v", store.signals)
 	}
 }
 
@@ -101,10 +106,57 @@ func (s *scannerStoreStub) MarkRecoveryExpired(_ context.Context, orderID string
 }
 
 func (s *scannerStoreStub) MarkRecoveryResolved(_ context.Context, orderID string, state OrderState, resolvedAt time.Time) error {
+	for _, signal := range s.signals {
+		if signal.OrderID == orderID {
+			return ErrPendingRecoverySignal
+		}
+	}
 	s.resolvedOrderID = orderID
 	s.resolvedState = state
 	s.resolvedAt = resolvedAt
 	return nil
+}
+
+func TestScannerDoesNotResolveWhenSignalArrivesAfterSnapshotList(t *testing.T) {
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	order := OpenOrder{
+		SessionID: "sess-late", PortfolioID: 1, VenueID: 10, UserID: 30,
+		Environment: 2, Exchange: 1, Market: 2, Side: "SELL",
+		IntentID: "intent-late", AttemptID: "attempt-late", OrderID: "order-late",
+		ExchangeOrderID: "ex-late", ClientOrderID: "client-late", Symbol: "ETHUSDT", OrigQtyDecimal: "0.2",
+	}
+	lateSignal := RecoverySignal{
+		OrderID: order.OrderID, VenueID: order.VenueID, Exchange: order.Exchange, Market: order.Market,
+		Symbol: order.Symbol, ExchangeOrderID: order.ExchangeOrderID, ExchangeTradeID: "9001",
+		EventType: "liquidation", ExchangeEventTime: now,
+	}
+	store := &scannerStoreStub{orders: []OpenOrder{order}, lateSignal: &lateSignal, injectAfterSave: 1}
+	reader := &stateReaderStub{
+		state: OrderState{
+			ExchangeOrderID: order.ExchangeOrderID, ClientOrderID: order.ClientOrderID,
+			Symbol: order.Symbol, Side: order.Side, Status: "FILLED",
+			OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0",
+			AvgPriceDecimal: "2500", CumulativeQuoteQtyDecimal: "500", UpdatedAt: now,
+		},
+		trades: []FillDelta{{
+			ExchangeTradeID: "9002", ExchangeOrderID: order.ExchangeOrderID, Symbol: order.Symbol,
+			QtyDecimal: "0.2", FillPriceDecimal: "2500", QuoteQtyDecimal: "500", FeeDecimal: "0", TradeTime: now,
+		}},
+	}
+
+	written, err := NewScanner(store, reader, ScannerConfig{}).ScanOnce(context.Background(), now)
+	if err != nil {
+		t.Fatalf("ScanOnce: %v", err)
+	}
+	if written != 2 || len(store.events) != 2 {
+		t.Fatalf("written=%d events=%+v, want unrelated fill and state durable", written, store.events)
+	}
+	if store.resolvedOrderID != "" {
+		t.Fatalf("late signal allowed recovery resolution: %q", store.resolvedOrderID)
+	}
+	if len(store.signals) != 1 || store.signals[0].ExchangeTradeID != "9001" {
+		t.Fatalf("late signal was lost: %+v", store.signals)
+	}
 }
 
 type stateReaderStub struct {
@@ -238,6 +290,41 @@ func TestScannerDoesNotWriteInconsistentRawRecoveryFacts(t *testing.T) {
 	}
 	if written != 0 || len(store.events) != 0 || store.resolvedOrderID != "" {
 		t.Fatalf("inconsistent raw facts became lifecycle authority: written=%d events=%+v resolved=%q", written, store.events, store.resolvedOrderID)
+	}
+}
+
+func TestScannerKeepsRecoveryPendingWhenSignalHasNoMatchingFill(t *testing.T) {
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	order := OpenOrder{
+		SessionID: "sess-1", PortfolioID: 1, VenueID: 10, Environment: 2, Exchange: 1, Market: 2,
+		Side: "SELL", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
+		ExchangeOrderID: "ex-1", ClientOrderID: "client-1", Symbol: "ETHUSDT", OrigQtyDecimal: "0.2",
+	}
+	store := &scannerStoreStub{
+		orders: []OpenOrder{order},
+		signals: []RecoverySignal{{
+			OrderID: "order-1", VenueID: 10, Exchange: 1, Market: 2, Symbol: "ETHUSDT",
+			ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-expected", EventType: "liquidation", ExchangeEventTime: now,
+		}},
+	}
+	reader := &stateReaderStub{
+		state: OrderState{
+			ExchangeOrderID: "ex-1", ClientOrderID: "client-1", Symbol: "ETHUSDT", Side: "SELL", Status: "FILLED",
+			OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0",
+			AvgPriceDecimal: "2500", CumulativeQuoteQtyDecimal: "500", UpdatedAt: now,
+		},
+		trades: []FillDelta{{
+			ExchangeTradeID: "trade-other", ExchangeOrderID: "ex-1", Symbol: "ETHUSDT",
+			QtyDecimal: "0.2", FillPriceDecimal: "2500", QuoteQtyDecimal: "500", FeeDecimal: "0", TradeTime: now,
+		}},
+	}
+
+	written, err := NewScanner(store, reader, ScannerConfig{}).ScanOnce(context.Background(), now)
+	if err != nil {
+		t.Fatalf("ScanOnce: %v", err)
+	}
+	if written != 0 || len(store.events) != 0 || store.resolvedOrderID != "" || len(store.signals) != 1 {
+		t.Fatalf("unmatched signal settled authority: written=%d events=%+v resolved=%q signal=%+v", written, store.events, store.resolvedOrderID, store.signals[0])
 	}
 }
 

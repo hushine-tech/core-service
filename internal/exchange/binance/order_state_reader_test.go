@@ -40,7 +40,7 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 				t.Fatalf("orderId = %q, want 2001", r.URL.Query().Get("orderId"))
 			}
 			_, _ = w.Write([]byte(`[{
-				"id":3001,
+				"symbol":"ETHUSDT","id":3001,
 				"orderId":2001,
 				"price":"2500.00",
 				"qty":"0.2",
@@ -99,7 +99,7 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 func TestBinanceSpotOrderStateReaderPreservesIndependentRawTradeQuote(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`[{"id":3003,"orderId":2003,"price":"2500.00","qty":"0.2",` +
+		_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":3003,"orderId":2003,"price":"2500.00","qty":"0.2",` +
 			`"quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}]`))
 	}))
 	defer srv.Close()
@@ -121,14 +121,16 @@ func TestBinanceSpotOrderStateReaderRejectsIncompleteRawTradeFacts(t *testing.T)
 		name  string
 		trade string
 	}{
-		{name: "missing quote quantity", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","commission":"0.01","commissionAsset":"USDT"}`},
-		{name: "malformed quote quantity", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"bad","commission":"0.01","commissionAsset":"USDT"}`},
-		{name: "nonzero commission missing asset", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01"}`},
-		{name: "missing trade id", trade: `{"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT"}`},
-		{name: "missing order id", trade: `{"id":3004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}`},
-		{name: "mismatched order id", trade: `{"id":3004,"orderId":9999,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}`},
-		{name: "missing trade time", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT"}`},
-		{name: "nonpositive trade time", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":0}`},
+		{name: "missing quote quantity", trade: `{"symbol":"ETHUSDT","id":3004,"orderId":2004,"price":"2500","qty":"0.2","commission":"0.01","commissionAsset":"USDT"}`},
+		{name: "malformed quote quantity", trade: `{"symbol":"ETHUSDT","id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"bad","commission":"0.01","commissionAsset":"USDT"}`},
+		{name: "nonzero commission missing asset", trade: `{"symbol":"ETHUSDT","id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01"}`},
+		{name: "missing trade id", trade: `{"symbol":"ETHUSDT","orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT"}`},
+		{name: "missing order id", trade: `{"symbol":"ETHUSDT","id":3004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}`},
+		{name: "mismatched order id", trade: `{"symbol":"ETHUSDT","id":3004,"orderId":9999,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}`},
+		{name: "missing trade time", trade: `{"symbol":"ETHUSDT","id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT"}`},
+		{name: "nonpositive trade time", trade: `{"symbol":"ETHUSDT","id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":0}`},
+		{name: "missing raw trade symbol", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}`},
+		{name: "mismatched raw trade symbol", trade: `{"symbol":"BTCUSDT","id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +191,7 @@ func TestBinanceSpotOrderStateReaderPreservesExactRecoveryFacts(t *testing.T) {
 			}`))
 		case "/api/v3/myTrades":
 			_, _ = w.Write([]byte(`[{
-				"id":3002,"orderId":2002,"price":"0.00000001",
+				"symbol":"ETHUSDT","id":3002,"orderId":2002,"price":"0.00000001",
 				"qty":"9007199254740993.00000000","quoteQty":"90071992.547409930000000000",
 				"commission":"0.00000001","commissionAsset":"BNB","time":1710000001000
 			}]`))
@@ -234,7 +236,7 @@ func TestBinanceSpotOrderStateReaderAcceptsTradeIDZero(t *testing.T) {
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
 		_, _ = w.Write([]byte(`[{
-			"id":0,"orderId":2001,"price":"2500.00","qty":"0.2","quoteQty":"500.00",
+			"symbol":"ETHUSDT","id":0,"orderId":2001,"price":"2500.00","qty":"0.2","quoteQty":"500.00",
 			"commission":"0.25","commissionAsset":"USDT","time":1710000001000
 		}]`))
 	}))

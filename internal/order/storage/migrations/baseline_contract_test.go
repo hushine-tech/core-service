@@ -41,7 +41,7 @@ func TestForcedEventRecoverySignalMigrationIsClassificationOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.ToLower(string(body))
-	for _, required := range []string{"create table if not exists order_recovery_signals", "primary key (order_id, exchange_trade_id)", "consumed_at", "exchange_event_time"} {
+	for _, required := range []string{"create table if not exists order_recovery_signals", "primary key (order_id, exchange_trade_id)", "exchange_event_time"} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("0005 missing %q", required)
 		}
@@ -50,6 +50,9 @@ func TestForcedEventRecoverySignalMigrationIsClassificationOnly(t *testing.T) {
 		if strings.Contains(text, forbidden) {
 			t.Fatalf("0005 contains monetary/reason field %q", forbidden)
 		}
+	}
+	if strings.Contains(text, "consumed_at") {
+		t.Fatal("0005 retains consumed signal history instead of deleting classified rows")
 	}
 }
 

@@ -430,22 +430,22 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 	var persistedOrder *repository.Order
 	var persistedFills []repository.OrderFill
 
+	if result.FillPending {
+		attempt.ExchangeOrderID = trustedRecoveryExchangeOrderID(attempt, result)
+		attempt.Status = attemptStatusRecovering
+		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order facts are pending authoritative recovery")
+		attempt.RecoveryError = attempt.ErrorMessage
+		return s.resolveAttempt(ctx, meta, attempt, req.GetStrategyId(), req.GetSessionId(), market)
+	}
 	if strings.TrimSpace(result.ExchangeOrderID) == "" {
 		attempt.Status = attemptStatusFailed
 		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "order attempt failed")
 		attempt.RecoveryError = ""
 	} else {
-		if result.FillPending {
-			attempt.ExchangeOrderID = result.ExchangeOrderID
-			attempt.Status = attemptStatusRecovering
-			attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order facts are pending authoritative recovery")
-			attempt.RecoveryError = attempt.ErrorMessage
-			return s.resolveAttempt(ctx, meta, attempt, req.GetStrategyId(), req.GetSessionId(), market)
-		}
 		var buildErr error
-		persistedOrder, persistedFills, buildErr = buildPersistedExecution(meta, attempt, req.GetStrategyId(), req.GetSessionId(), market, result, eventTime)
+		persistedOrder, persistedFills, buildErr = buildPersistedExecution(attempt, req.GetStrategyId(), req.GetSessionId(), market, result, eventTime)
 		if buildErr != nil {
-			attempt.ExchangeOrderID = result.ExchangeOrderID
+			attempt.ExchangeOrderID = trustedRecoveryExchangeOrderID(attempt, result)
 			attempt.Status = attemptStatusUnknown
 			attempt.ErrorMessage = fmt.Sprintf("execution result exact decimal invalid: %v", buildErr)
 			attempt.RecoveryError = attempt.ErrorMessage
@@ -473,7 +473,6 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 			))
 			attempt.Status = attemptStatusUnknown
 			attempt.OrderID = ""
-			attempt.ExchangeOrderID = ""
 			attempt.ErrorMessage = fmt.Sprintf("local finalize failed after exchange acceptance: %v", err)
 			attempt.RecoveryError = attempt.ErrorMessage
 			attempt.Time = time.Now().UTC()
@@ -855,7 +854,7 @@ func (s *OrderGRPCService) resolveAttemptAt(
 	now time.Time,
 ) (*orderv1.PlaceOrderResponse, error) {
 	now = now.UTC()
-	if meta.PortfolioID != attempt.PortfolioID || meta.VenueID != attempt.VenueID ||
+	if meta.PortfolioID != attempt.PortfolioID || meta.VenueID != attempt.VenueID || meta.UserID != attempt.UserID ||
 		meta.Exchange != attempt.Exchange || meta.Environment != attempt.Environment || meta.Market != attempt.Market || market != attempt.Market {
 		return nil, status.Error(codes.FailedPrecondition, "recovery metadata does not match persisted attempt route")
 	}
@@ -923,6 +922,23 @@ func (s *OrderGRPCService) resolveAttemptAt(
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}
 
+	if result.FillPending {
+		attempt.ExchangeOrderID = trustedRecoveryExchangeOrderID(attempt, result)
+		attempt.Status = attemptStatusRecovering
+		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order facts are pending authoritative recovery")
+		attempt.RecoveryError = attempt.ErrorMessage
+		attempt.Time = now
+		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
+			return nil, recoveryPersistenceError(attempt, "retry schedule", finalizeErr)
+		}
+		logger.Warn(ctx, "system", fmt.Sprintf(
+			"order recovery still pending authoritative facts: intent_id=%s attempt_id=%s client_order_id=%s exchange_order_id=%s err=%s",
+			attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID, attempt.ExchangeOrderID, attempt.ErrorMessage,
+		))
+		s.publishOrderNotification(ctx, attempt, nil)
+		return buildPlaceOrderResponse(attempt, nil, nil), nil
+	}
+
 	if strings.TrimSpace(result.ExchangeOrderID) == "" {
 		if strings.TrimSpace(attempt.ExchangeOrderID) != "" {
 			attempt.Status = attemptStatusRecovering
@@ -946,24 +962,7 @@ func (s *OrderGRPCService) resolveAttemptAt(
 		s.publishOrderNotification(ctx, attempt, nil)
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}
-	if result.FillPending {
-		attempt.ExchangeOrderID = nonEmpty(result.ExchangeOrderID, attempt.ExchangeOrderID)
-		attempt.Status = attemptStatusRecovering
-		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order facts are pending authoritative recovery")
-		attempt.RecoveryError = attempt.ErrorMessage
-		attempt.Time = now
-		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
-			return nil, recoveryPersistenceError(attempt, "retry schedule", finalizeErr)
-		}
-		logger.Warn(ctx, "system", fmt.Sprintf(
-			"order recovery still pending authoritative facts: intent_id=%s attempt_id=%s client_order_id=%s exchange_order_id=%s err=%s",
-			attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID, attempt.ExchangeOrderID, attempt.ErrorMessage,
-		))
-		s.publishOrderNotification(ctx, attempt, nil)
-		return buildPlaceOrderResponse(attempt, nil, nil), nil
-	}
-
-	persistedOrder, persistedFills, buildErr := buildPersistedExecution(meta, attempt, strategyID, sessionID, market, result, now)
+	persistedOrder, persistedFills, buildErr := buildPersistedExecution(attempt, strategyID, sessionID, market, result, now)
 	if buildErr != nil {
 		attempt.Status = attemptStatusRecovering
 		attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "recovered execution facts remain incomplete")
@@ -1169,7 +1168,6 @@ func orderNotificationTriggerTime(attempt repository.OrderAttempt, order *reposi
 }
 
 func buildPersistedExecution(
-	meta portfoliometa.Meta,
 	attempt repository.OrderAttempt,
 	strategyID int64,
 	sessionID string,
@@ -1194,7 +1192,7 @@ func buildPersistedExecution(
 		Time:                      now,
 		PortfolioID:               attempt.PortfolioID,
 		VenueID:                   attempt.VenueID,
-		UserID:                    meta.UserID,
+		UserID:                    attempt.UserID,
 		StrategyID:                strategyID,
 		SessionID:                 sessionID,
 		Environment:               attempt.Environment,
@@ -1229,7 +1227,7 @@ func buildPersistedExecution(
 			Time:             fill.TradeTime,
 			PortfolioID:      attempt.PortfolioID,
 			VenueID:          attempt.VenueID,
-			UserID:           meta.UserID,
+			UserID:           attempt.UserID,
 			Environment:      attempt.Environment,
 			Exchange:         attempt.Exchange,
 			Market:           market,
@@ -1268,6 +1266,28 @@ func validateExecutionDecimals(attempt repository.OrderAttempt, result executor.
 		RemainingQtyDecimal: result.RemainingQtyDecimal, AvgPriceDecimal: result.AvgPriceDecimal,
 		PriceDecimal: result.PriceDecimal, CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
 	}, fills)
+}
+
+func trustedRecoveryExchangeOrderID(attempt repository.OrderAttempt, result executor.OrderResult) string {
+	if trusted := strings.TrimSpace(attempt.ExchangeOrderID); trusted != "" {
+		return trusted
+	}
+	candidate := strings.TrimSpace(result.ExchangeOrderID)
+	if candidate == "" {
+		return ""
+	}
+	err := ordermetrics.ValidateRecoveryOrderIdentity(ordermetrics.RecoveryExpectedFacts{
+		ClientOrderID: attempt.ClientOrderID, Symbol: attempt.Symbol,
+		Side: attempt.Side, OrigQtyDecimal: attempt.RequestedQtyDecimal,
+	}, ordermetrics.RecoveryOrderFacts{
+		ExchangeOrderID: candidate, ClientOrderID: result.ClientOrderID,
+		Symbol: result.Symbol, Side: result.Side, Status: result.Status,
+		OrigQtyDecimal: result.OrigQtyDecimal,
+	})
+	if err != nil {
+		return ""
+	}
+	return candidate
 }
 
 func scheduleAttemptRecovery(attempt *repository.OrderAttempt, now time.Time) {

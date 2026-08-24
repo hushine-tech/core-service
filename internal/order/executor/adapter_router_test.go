@@ -242,6 +242,7 @@ func TestAdapterRecoveryClientCancelOrderUsesAdapterCapability(t *testing.T) {
 	result, err := client.CancelOrder(context.Background(), lifecycle.OpenOrder{
 		PortfolioID:     1,
 		VenueID:         10,
+		UserID:          77,
 		Exchange:        int32(domain.ExchangeBinance),
 		Market:          int32(domain.MarketPerpetualFutures),
 		Symbol:          "ETHUSDT",
@@ -280,10 +281,10 @@ func TestAdapterRecoveryClientPreservesExactSpotStateAndFills(t *testing.T) {
 		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
 	}, stubAdapterFactory{orderStateReader: reader})
 	client := NewAdapterRecoveryClient(registry, recoveryMetaGetterStub{meta: portfoliometa.Meta{
-		PortfolioID: 1, VenueID: 10, Environment: int32(domain.EnvironmentBacktest),
+		PortfolioID: 1, VenueID: 10, UserID: 77, Environment: int32(domain.EnvironmentBacktest),
 		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
 	}})
-	open := lifecycle.OpenOrder{PortfolioID: 1, VenueID: 10, Exchange: 1, Market: 1, Symbol: "ETHUSDT", Side: "BUY", OrigQtyDecimal: "9007199254740993.00000000", ClientOrderID: "exact-client", ExchangeOrderID: "exact-order"}
+	open := lifecycle.OpenOrder{PortfolioID: 1, VenueID: 10, UserID: 77, Exchange: 1, Market: 1, Symbol: "ETHUSDT", Side: "BUY", OrigQtyDecimal: "9007199254740993.00000000", ClientOrderID: "exact-client", ExchangeOrderID: "exact-order"}
 	state, trades, err := client.QueryRecoverySnapshot(context.Background(), open)
 	if err != nil {
 		t.Fatal(err)
@@ -295,6 +296,31 @@ func TestAdapterRecoveryClientPreservesExactSpotStateAndFills(t *testing.T) {
 	if len(trades) != 1 || trades[0].QtyDecimal != reader.trades[0].QtyDecimal ||
 		trades[0].QuoteQtyDecimal != reader.trades[0].QuoteQtyDecimal || trades[0].FeeAsset != "BNB" {
 		t.Fatalf("trades = %#v", trades)
+	}
+}
+
+func TestAdapterRecoveryClientRejectsPersistedOwnerMismatchBeforeSnapshot(t *testing.T) {
+	reader := &snapshotAdapterOrderStateReader{}
+	registry := exchangeadapter.NewRegistry()
+	registry.Register(exchangeadapter.ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
+	}, stubAdapterFactory{orderStateReader: reader})
+	client := NewAdapterRecoveryClient(registry, recoveryMetaGetterStub{meta: portfoliometa.Meta{
+		PortfolioID: 1, VenueID: 10, UserID: 88, Environment: int32(domain.EnvironmentBacktest),
+		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+	}})
+	open := lifecycle.OpenOrder{
+		PortfolioID: 1, VenueID: 10, UserID: 77, Environment: int32(domain.EnvironmentBacktest),
+		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot), Symbol: "ETHUSDT",
+		Side: "BUY", OrigQtyDecimal: "0.2", ClientOrderID: "client-1", ExchangeOrderID: "order-1",
+	}
+
+	state, fills, err := client.QueryRecoverySnapshot(context.Background(), open)
+	if err == nil {
+		t.Fatalf("state=%+v fills=%+v, want persisted owner mismatch rejection", state, fills)
+	}
+	if reader.snapshotCalls != 0 {
+		t.Fatalf("snapshot calls = %d, want 0 before owner validation", reader.snapshotCalls)
 	}
 }
 

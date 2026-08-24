@@ -463,6 +463,9 @@ func TestListOpenOrdersReturnsDueRecoveryFields(t *testing.T) {
 			continue
 		}
 		found = true
+		if got.UserID != userID {
+			t.Fatalf("open order user_id = %d, want persisted owner %d", got.UserID, userID)
+		}
 		if got.RecoveryStatus != "PARTIALLY_FILLED" || got.LastRecoveryError != "fee pending" {
 			t.Fatalf("open order recovery fields = %+v", got)
 		}
@@ -591,14 +594,14 @@ func TestResolveOpenOrderByExchangeRef(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveOpenOrderByExchangeRef by exchange id: %v", err)
 	}
-	if byExchange.OrderID != orderID || byExchange.ClientOrderID != clientOrderID || byExchange.PositionSide != 1 {
+	if byExchange.OrderID != orderID || byExchange.ClientOrderID != clientOrderID || byExchange.PositionSide != 1 || byExchange.UserID != userID {
 		t.Fatalf("unexpected exchange lookup result: %+v", byExchange)
 	}
 	byClient, err := repo.ResolveOpenOrderByExchangeRef(ctx, venueID, 1, 2, "ETHUSDT", "", clientOrderID)
 	if err != nil {
 		t.Fatalf("ResolveOpenOrderByExchangeRef by client id: %v", err)
 	}
-	if byClient.OrderID != orderID || byClient.ExchangeOrderID != exchangeOrderID {
+	if byClient.OrderID != orderID || byClient.ExchangeOrderID != exchangeOrderID || byClient.UserID != userID {
 		t.Fatalf("unexpected client lookup result: %+v", byClient)
 	}
 	_, err = repo.ResolveOpenOrderByExchangeRef(ctx, venueID, 1, 2, "ETHUSDT", "missing", "")

@@ -48,8 +48,8 @@ type spotUserDataOrderPayload struct {
 	TimeInForce          string `json:"f"`
 	ExecutionType        string `json:"x"`
 	OrderStatus          string `json:"X"`
-	ExchangeOrderID      int64  `json:"i"`
-	ExchangeTradeID      int64  `json:"t"`
+	ExchangeOrderID      *int64 `json:"i"`
+	ExchangeTradeID      *int64 `json:"t"`
 	OrigQty              string `json:"q"`
 	LastFilledQty        string `json:"l"`
 	LastFilledPrice      string `json:"L"`
@@ -75,8 +75,8 @@ type futuresUserDataOrderPayload struct {
 	TimeInForce          string `json:"f"`
 	ExecutionType        string `json:"x"`
 	OrderStatus          string `json:"X"`
-	ExchangeOrderID      int64  `json:"i"`
-	ExchangeTradeID      int64  `json:"t"`
+	ExchangeOrderID      *int64 `json:"i"`
+	ExchangeTradeID      *int64 `json:"t"`
 	OrigQty              string `json:"q"`
 	Price                string `json:"p"`
 	AveragePrice         string `json:"ap"`
@@ -125,6 +125,9 @@ func ParseFuturesUserDataOrderEvent(payload []byte) (UserDataOrderEvent, error) 
 }
 
 func normalizeSpotUserDataOrder(raw spotUserDataOrderPayload) (UserDataOrderEvent, error) {
+	if err := validateUserDataIDs(raw.ExchangeOrderID, raw.ExchangeTradeID, normalizeUserDataText(raw.ExecutionType) == "TRADE"); err != nil {
+		return UserDataOrderEvent{}, err
+	}
 	origQtyDecimal, origQtyRat, err := parseUserDataDecimal(raw.OrigQty, "orig qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
@@ -186,6 +189,10 @@ func normalizeSpotUserDataOrder(raw spotUserDataOrderPayload) (UserDataOrderEven
 }
 
 func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayload) (UserDataOrderEvent, error) {
+	liquidation, liquidationReason := futuresLiquidationReason(raw)
+	if err := validateUserDataIDs(raw.ExchangeOrderID, raw.ExchangeTradeID, normalizeUserDataText(raw.ExecutionType) == "TRADE" || liquidation); err != nil {
+		return UserDataOrderEvent{}, err
+	}
 	origQtyDecimal, origQtyRat, err := parseUserDataDecimal(raw.OrigQty, "orig qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
@@ -220,7 +227,6 @@ func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayl
 	if feeRat.Sign() > 0 && feeAsset == "" {
 		return UserDataOrderEvent{}, fmt.Errorf("fee asset is required for nonzero fee")
 	}
-	liquidation, liquidationReason := futuresLiquidationReason(raw)
 	return UserDataOrderEvent{
 		EventSource:                 userDataEventSourceWebsocket,
 		EventTime:                   time.UnixMilli(eventTime).UTC(),
@@ -292,9 +298,22 @@ func normalizeUserDataText(value string) string {
 	return strings.ToUpper(strings.TrimSpace(value))
 }
 
-func formatUserDataID(value int64) string {
-	if value < 0 {
+func validateUserDataIDs(orderID, tradeID *int64, requireTrade bool) error {
+	if orderID == nil || *orderID <= 0 {
+		return fmt.Errorf("exchange order id is required and must be positive")
+	}
+	if tradeID == nil {
+		return fmt.Errorf("exchange trade id presence is required")
+	}
+	if requireTrade && *tradeID < 0 {
+		return fmt.Errorf("exchange trade id is required for fill event")
+	}
+	return nil
+}
+
+func formatUserDataID(value *int64) string {
+	if value == nil || *value < 0 {
 		return ""
 	}
-	return strconv.FormatInt(value, 10)
+	return strconv.FormatInt(*value, 10)
 }

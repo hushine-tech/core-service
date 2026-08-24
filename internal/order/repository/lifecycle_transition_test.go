@@ -3,6 +3,7 @@ package repository
 import (
 	"database/sql/driver"
 	"testing"
+	"time"
 
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 )
@@ -36,13 +37,38 @@ func TestEvaluateOrderStateTransitionIsMonotonic(t *testing.T) {
 	}
 }
 
-func TestShouldBackfillOrderFillUsesExactPositiveQuantity(t *testing.T) {
-	event := lifecycle.Event{
-		OrderID: "order-1", ExchangeTradeID: "trade-1", EventType: "fill",
-		FillDelta: lifecycle.FillDelta{QtyDecimal: "0.000000000000000001"},
+func TestLifecycleFillCandidateIncludesMatchedLiquidation(t *testing.T) {
+	for _, eventType := range []string{"fill", "liquidation"} {
+		event := lifecycle.Event{
+			OrderID: "order-1", ExchangeTradeID: "trade-1", EventType: eventType,
+			EventSource: lifecycle.EventSourceRESTRecovery,
+			FillDelta:   lifecycle.FillDelta{QtyDecimal: "0.000000000000000001"},
+		}
+		if !isLifecycleFillCandidate(event) {
+			t.Fatalf("%s with exact positive quantity must create a canonical fill", eventType)
+		}
 	}
-	if !shouldBackfillOrderFill(event) {
-		t.Fatal("exact positive quantity must create a fill even when its display float is zero")
+}
+
+func TestPromoteLifecycleEventFromMatchingRecoverySignal(t *testing.T) {
+	now := time.Date(2026, 8, 24, 13, 0, 0, 0, time.UTC)
+	event := lifecycle.Event{
+		OrderID: "order-1", VenueID: 10, Exchange: 1, Market: 2, EventType: "fill",
+		ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1",
+		FillDelta: lifecycle.FillDelta{
+			ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", TradeTime: now,
+		},
+	}
+	signal := lifecycle.RecoverySignal{
+		OrderID: "order-1", VenueID: 10, Exchange: 1, Market: 2, Symbol: "ETHUSDT",
+		ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", EventType: "liquidation", ExchangeEventTime: now,
+	}
+	promoted, err := promoteLifecycleEventFromSignal(event, signal)
+	if err != nil {
+		t.Fatalf("promote matching signal: %v", err)
+	}
+	if promoted.EventType != "liquidation" {
+		t.Fatalf("event type = %q, want liquidation", promoted.EventType)
 	}
 }
 

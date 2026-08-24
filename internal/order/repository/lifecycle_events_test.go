@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -177,32 +178,194 @@ func TestSaveLifecycleEventPersistsFillDelta(t *testing.T) {
 	}
 }
 
-func TestRecoverySignalPersistsAcrossRepositoryViewsAndConsumesIdempotently(t *testing.T) {
+func TestSaveLifecycleEventPersistsLiquidationAsOneCanonicalFill(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
-	sessionID := fmt.Sprintf("recovery-signal-%d", time.Now().UnixNano())
+	sessionID := fmt.Sprintf("life-liquidation-%d", time.Now().UnixNano())
 	event := lifecycleTestEvent(sessionID, 1)
+	event.EventType = "liquidation"
 	seedLifecycleLinkedOrder(t, repo, ctx, event)
-	signal := lifecycle.RecoverySignal{
-		OrderID: event.OrderID, VenueID: event.VenueID, Exchange: event.Exchange, Market: event.Market,
-		Symbol: event.FillDelta.Symbol, ExchangeOrderID: event.ExchangeOrderID,
-		ExchangeTradeID: event.ExchangeTradeID, EventType: "liquidation", ExchangeEventTime: event.OccurredAt,
+
+	first, err := repo.SaveLifecycleEvent(ctx, event)
+	if err != nil {
+		t.Fatalf("SaveLifecycleEvent liquidation: %v", err)
 	}
-	if err := repo.SaveRecoverySignal(ctx, signal); err != nil {
-		t.Fatalf("SaveRecoverySignal: %v", err)
+	second, err := repo.SaveLifecycleEvent(ctx, event)
+	if err != nil {
+		t.Fatalf("replay liquidation: %v", err)
 	}
-	got, found, err := repo.FindRecoverySignal(ctx, signal.OrderID, signal.ExchangeTradeID)
-	if err != nil || !found || got.EventType != "liquidation" || got.ExchangeEventTime.IsZero() {
-		t.Fatalf("FindRecoverySignal found=%v signal=%+v err=%v", found, got, err)
+	if first.EventID == 0 || second.EventID != first.EventID {
+		t.Fatalf("replay event IDs = %d/%d, want one durable event", first.EventID, second.EventID)
 	}
-	consumedAt := event.OccurredAt.Add(time.Minute)
-	if err := repo.ConsumeRecoverySignal(ctx, signal.OrderID, signal.ExchangeTradeID, consumedAt); err != nil {
-		t.Fatalf("ConsumeRecoverySignal: %v", err)
+
+	events, err := repo.ListLifecycleEvents(ctx, sessionID, 0, 10)
+	if err != nil {
+		t.Fatalf("ListLifecycleEvents: %v", err)
 	}
-	if err := repo.ConsumeRecoverySignal(ctx, signal.OrderID, signal.ExchangeTradeID, consumedAt.Add(time.Minute)); err != nil {
-		t.Fatalf("idempotent ConsumeRecoverySignal: %v", err)
+	if len(events) != 1 || events[0].EventType != "liquidation" {
+		t.Fatalf("events = %+v, want one liquidation", events)
 	}
-	if _, found, err := repo.FindRecoverySignal(ctx, signal.OrderID, signal.ExchangeTradeID); err != nil || found {
-		t.Fatalf("consumed signal remained pending: found=%v err=%v", found, err)
+	fills, total, err := repo.QueryOrderFillsPaginated(ctx, event.PortfolioID+1000, event.PortfolioID, 0, sessionID, event.IntentID, event.AttemptID, event.OrderID, 10, 0)
+	if err != nil {
+		t.Fatalf("QueryOrderFillsPaginated: %v", err)
+	}
+	if total != 1 || len(fills) != 1 || fills[0].ExchangeTradeID != event.ExchangeTradeID {
+		t.Fatalf("fills total=%d rows=%+v, want one canonical liquidation fill", total, fills)
+	}
+}
+
+func TestRecoverySignalSerializesBothLifecycleInterleavings(t *testing.T) {
+	for _, signalFirst := range []bool{true, false} {
+		name := "fill first"
+		if signalFirst {
+			name = "signal first"
+		}
+		t.Run(name, func(t *testing.T) {
+			repo, ctx := lifecycleTestRepo(t)
+			sessionID := fmt.Sprintf("recovery-race-%t-%d", signalFirst, time.Now().UnixNano())
+			event := lifecycleTestEvent(sessionID, 1)
+			seedLifecycleLinkedOrder(t, repo, ctx, event)
+			signal := lifecycle.RecoverySignal{
+				OrderID: event.OrderID, VenueID: event.VenueID, Exchange: event.Exchange, Market: event.Market,
+				Symbol: event.FillDelta.Symbol, ExchangeOrderID: event.ExchangeOrderID,
+				ExchangeTradeID: event.ExchangeTradeID, EventType: "liquidation", ExchangeEventTime: event.OccurredAt,
+			}
+			if signalFirst {
+				if err := repo.SaveRecoverySignal(ctx, signal); err != nil {
+					t.Fatalf("SaveRecoverySignal first: %v", err)
+				}
+				if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
+					t.Fatalf("SaveLifecycleEvent second: %v", err)
+				}
+			} else {
+				if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
+					t.Fatalf("SaveLifecycleEvent first: %v", err)
+				}
+				if err := repo.SaveRecoverySignal(ctx, signal); err != nil {
+					t.Fatalf("SaveRecoverySignal second: %v", err)
+				}
+			}
+
+			events, err := repo.ListLifecycleEvents(ctx, sessionID, 0, 10)
+			if err != nil {
+				t.Fatalf("ListLifecycleEvents: %v", err)
+			}
+			if len(events) != 1 || events[0].EventType != "liquidation" {
+				t.Fatalf("events = %+v, want one promoted liquidation", events)
+			}
+			fills, total, err := repo.QueryOrderFillsPaginated(ctx, event.PortfolioID+1000, event.PortfolioID, 0, sessionID, event.IntentID, event.AttemptID, event.OrderID, 10, 0)
+			if err != nil {
+				t.Fatalf("QueryOrderFillsPaginated: %v", err)
+			}
+			if total != 1 || len(fills) != 1 || fills[0].ExchangeTradeID != event.ExchangeTradeID {
+				t.Fatalf("fills total=%d rows=%+v, want one canonical fill", total, fills)
+			}
+			pending, err := repo.ListPendingRecoverySignals(ctx, event.OrderID)
+			if err != nil || len(pending) != 0 {
+				t.Fatalf("pending signals = %+v err=%v, want consumed in promotion transaction", pending, err)
+			}
+		})
+	}
+}
+
+func TestRecoveryResolutionSerializesWithLateUnmatchedSignal(t *testing.T) {
+	for _, signalFirst := range []bool{true, false} {
+		name := "resolve first"
+		if signalFirst {
+			name = "signal first"
+		}
+		t.Run(name, func(t *testing.T) {
+			repo, ctx := lifecycleTestRepo(t)
+			sessionID := fmt.Sprintf("late-recovery-signal-%t-%d", signalFirst, time.Now().UnixNano())
+			event := lifecycleTestEvent(sessionID, 1)
+			seedLifecycleLinkedOrder(t, repo, ctx, event)
+			state := event.OrderState
+			state.Status = "FILLED"
+			state.RemainingQtyDecimal = "0"
+			state.UpdatedAt = event.OccurredAt
+			signal := lifecycle.RecoverySignal{
+				OrderID: event.OrderID, VenueID: event.VenueID, Exchange: event.Exchange, Market: event.Market,
+				Symbol: event.FillDelta.Symbol, ExchangeOrderID: event.ExchangeOrderID,
+				ExchangeTradeID: event.ExchangeTradeID + "-late", EventType: "liquidation", ExchangeEventTime: event.OccurredAt,
+			}
+
+			if signalFirst {
+				if err := repo.SaveRecoverySignal(ctx, signal); err != nil {
+					t.Fatalf("SaveRecoverySignal first: %v", err)
+				}
+				if err := repo.MarkRecoveryResolved(ctx, event.OrderID, state, state.UpdatedAt); !errors.Is(err, lifecycle.ErrPendingRecoverySignal) {
+					t.Fatalf("MarkRecoveryResolved err=%v, want ErrPendingRecoverySignal", err)
+				}
+			} else {
+				if err := repo.MarkRecoveryResolved(ctx, event.OrderID, state, state.UpdatedAt); err != nil {
+					t.Fatalf("MarkRecoveryResolved first: %v", err)
+				}
+				if err := repo.SaveRecoverySignal(ctx, signal); err != nil {
+					t.Fatalf("SaveRecoverySignal second: %v", err)
+				}
+			}
+
+			pending, err := repo.ListPendingRecoverySignals(ctx, event.OrderID)
+			if err != nil || len(pending) != 1 || pending[0].ExchangeTradeID != signal.ExchangeTradeID {
+				t.Fatalf("pending=%+v err=%v, want late unmatched signal retained", pending, err)
+			}
+			got, err := repo.FindOrderByAttempt(ctx, event.AttemptID)
+			if err != nil {
+				t.Fatalf("FindOrderByAttempt: %v", err)
+			}
+			if got.RecoveryStatus != "RECOVERING" || got.NextCheckAt == nil {
+				t.Fatalf("recovery fields=%+v, want durable retry eligibility", got)
+			}
+		})
+	}
+}
+
+func TestRecoveryStaysEligibleUntilEverySignalClassificationIsDurable(t *testing.T) {
+	repo, ctx := lifecycleTestRepo(t)
+	sessionID := fmt.Sprintf("recovery-signal-set-%d", time.Now().UnixNano())
+	first := lifecycleTestEvent(sessionID, 1)
+	seedLifecycleLinkedOrder(t, repo, ctx, first)
+	second := first
+	second.ExchangeTradeID = first.ExchangeTradeID + "-2"
+	second.FillDelta.ExchangeTradeID = second.ExchangeTradeID
+	second.FillDelta.QtyDecimal = "0.1"
+	second.FillDelta.QuoteQtyDecimal = "300.2"
+	second.FillDelta.TradeTime = first.FillDelta.TradeTime.Add(time.Millisecond)
+	second.OccurredAt = second.FillDelta.TradeTime
+	second.OrderState.OrigQtyDecimal = "0.2"
+	second.OrderState.ExecutedQtyDecimal = "0.2"
+	second.OrderState.CumulativeQuoteQtyDecimal = "600.3"
+	second.OrderState.UpdatedAt = second.OccurredAt
+	first.OrderState = second.OrderState
+	first.OrderState.UpdatedAt = first.OccurredAt
+
+	for _, event := range []lifecycle.Event{first, second} {
+		if err := repo.SaveRecoverySignal(ctx, lifecycle.RecoverySignal{
+			OrderID: event.OrderID, VenueID: event.VenueID, Exchange: event.Exchange, Market: event.Market,
+			Symbol: event.FillDelta.Symbol, ExchangeOrderID: event.ExchangeOrderID,
+			ExchangeTradeID: event.ExchangeTradeID, EventType: "liquidation", ExchangeEventTime: event.OccurredAt,
+		}); err != nil {
+			t.Fatalf("SaveRecoverySignal(%s): %v", event.ExchangeTradeID, err)
+		}
+	}
+	if _, err := repo.SaveLifecycleEvent(ctx, first); err != nil {
+		t.Fatalf("SaveLifecycleEvent first: %v", err)
+	}
+	got, err := repo.FindOrderByAttempt(ctx, first.AttemptID)
+	if err != nil {
+		t.Fatalf("FindOrderByAttempt after first fill: %v", err)
+	}
+	if got.RecoveryStatus != "RECOVERING" || got.NextCheckAt == nil {
+		t.Fatalf("remaining signal lost retry eligibility: %+v", got)
+	}
+	if err := repo.MarkRecoveryResolved(ctx, first.OrderID, first.OrderState, first.OccurredAt); !errors.Is(err, lifecycle.ErrPendingRecoverySignal) {
+		t.Fatalf("MarkRecoveryResolved err=%v, want pending signal guard", err)
+	}
+	if _, err := repo.SaveLifecycleEvent(ctx, second); err != nil {
+		t.Fatalf("SaveLifecycleEvent second: %v", err)
+	}
+	pending, err := repo.ListPendingRecoverySignals(ctx, first.OrderID)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending=%+v err=%v, want full signal set durably classified", pending, err)
 	}
 }
 

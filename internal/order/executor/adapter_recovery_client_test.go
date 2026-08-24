@@ -31,7 +31,7 @@ func TestAdapterRecoveryClientRejectsMetaFromAnotherVenue(t *testing.T) {
 	}})
 
 	_, _, _, err := client.resolve(context.Background(), lifecycle.OpenOrder{
-		PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment),
+		PortfolioID: 10, VenueID: 20, UserID: 30, Environment: int32(route.Environment),
 		Exchange: int32(route.Exchange), Market: int32(route.Market), Symbol: "BTCUSDT",
 	})
 	if err == nil {

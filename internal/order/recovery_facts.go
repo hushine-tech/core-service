@@ -45,39 +45,9 @@ type RecoveryFillFacts struct {
 }
 
 func ValidateRecoveryCompleteness(expected RecoveryExpectedFacts, state RecoveryOrderFacts, fills []RecoveryFillFacts) error {
-	if strings.TrimSpace(state.ExchangeOrderID) == "" {
-		return fmt.Errorf("exchange order identity is required")
-	}
-	if expected.ExchangeOrderID != "" && strings.TrimSpace(state.ExchangeOrderID) != strings.TrimSpace(expected.ExchangeOrderID) {
-		return fmt.Errorf("exchange order identity does not match expected order")
-	}
-	if expected.ClientOrderID != "" && strings.TrimSpace(state.ClientOrderID) != strings.TrimSpace(expected.ClientOrderID) {
-		return fmt.Errorf("client order identity does not match expected order")
-	}
-	if strings.TrimSpace(state.Symbol) == "" {
-		return fmt.Errorf("order symbol is required")
-	}
-	if expected.Symbol != "" && !strings.EqualFold(strings.TrimSpace(state.Symbol), strings.TrimSpace(expected.Symbol)) {
-		return fmt.Errorf("order symbol does not match expected order")
-	}
-	if !isRecoverySide(state.Side) {
-		return fmt.Errorf("order side is required and must be BUY or SELL")
-	}
-	if expected.Side != "" && !strings.EqualFold(strings.TrimSpace(state.Side), strings.TrimSpace(expected.Side)) {
-		return fmt.Errorf("order side does not match expected order")
-	}
-	if !isRecoveryStatus(state.Status) {
-		return fmt.Errorf("order status is required and must be supported")
-	}
-	orig, err := recoveryDecimal(state.OrigQtyDecimal, "original quantity")
-	if err != nil || orig.Sign() <= 0 {
-		return fmt.Errorf("original quantity must be a positive exact decimal")
-	}
-	if expected.OrigQtyDecimal != "" {
-		expectedOrig, expectedErr := recoveryDecimal(expected.OrigQtyDecimal, "expected original quantity")
-		if expectedErr != nil || orig.Cmp(expectedOrig) != 0 {
-			return fmt.Errorf("original quantity does not match expected order")
-		}
+	orig, err := validateRecoveryOrderIdentity(expected, state)
+	if err != nil {
+		return err
 	}
 	executed, err := recoveryDecimal(state.ExecutedQtyDecimal, "executed quantity")
 	if err != nil || executed.Cmp(orig) > 0 {
@@ -152,6 +122,51 @@ func ValidateRecoveryCompleteness(expected RecoveryExpectedFacts, state Recovery
 		return fmt.Errorf("fill quote total %s does not equal cumulative quote quantity %s", totalQuote.RatString(), cumulativeQuote.RatString())
 	}
 	return nil
+}
+
+// ValidateRecoveryOrderIdentity validates exchange-authored order identity and
+// the expected immutable order facts before an exchange order ID is trusted.
+func ValidateRecoveryOrderIdentity(expected RecoveryExpectedFacts, state RecoveryOrderFacts) error {
+	_, err := validateRecoveryOrderIdentity(expected, state)
+	return err
+}
+
+func validateRecoveryOrderIdentity(expected RecoveryExpectedFacts, state RecoveryOrderFacts) (*big.Rat, error) {
+	if strings.TrimSpace(state.ExchangeOrderID) == "" {
+		return nil, fmt.Errorf("exchange order identity is required")
+	}
+	if expected.ExchangeOrderID != "" && strings.TrimSpace(state.ExchangeOrderID) != strings.TrimSpace(expected.ExchangeOrderID) {
+		return nil, fmt.Errorf("exchange order identity does not match expected order")
+	}
+	if expected.ClientOrderID != "" && strings.TrimSpace(state.ClientOrderID) != strings.TrimSpace(expected.ClientOrderID) {
+		return nil, fmt.Errorf("client order identity does not match expected order")
+	}
+	if strings.TrimSpace(state.Symbol) == "" {
+		return nil, fmt.Errorf("order symbol is required")
+	}
+	if expected.Symbol != "" && !strings.EqualFold(strings.TrimSpace(state.Symbol), strings.TrimSpace(expected.Symbol)) {
+		return nil, fmt.Errorf("order symbol does not match expected order")
+	}
+	if !isRecoverySide(state.Side) {
+		return nil, fmt.Errorf("order side is required and must be BUY or SELL")
+	}
+	if expected.Side != "" && !strings.EqualFold(strings.TrimSpace(state.Side), strings.TrimSpace(expected.Side)) {
+		return nil, fmt.Errorf("order side does not match expected order")
+	}
+	if !isRecoveryStatus(state.Status) {
+		return nil, fmt.Errorf("order status is required and must be supported")
+	}
+	orig, err := recoveryDecimal(state.OrigQtyDecimal, "original quantity")
+	if err != nil || orig.Sign() <= 0 {
+		return nil, fmt.Errorf("original quantity must be a positive exact decimal")
+	}
+	if expected.OrigQtyDecimal != "" {
+		expectedOrig, expectedErr := recoveryDecimal(expected.OrigQtyDecimal, "expected original quantity")
+		if expectedErr != nil || orig.Cmp(expectedOrig) != 0 {
+			return nil, fmt.Errorf("original quantity does not match expected order")
+		}
+	}
+	return orig, nil
 }
 
 func isRecoverySide(side string) bool {

@@ -75,6 +75,58 @@ func TestParseSpotUserDataOrderEventPreservesTradeIDZero(t *testing.T) {
 	}
 }
 
+func TestParseUserDataOrderEventRejectsMissingOrderOrTradeID(t *testing.T) {
+	tests := []struct {
+		name  string
+		parse func([]byte) (UserDataOrderEvent, error)
+		body  string
+	}{
+		{
+			name:  "Spot missing order ID",
+			parse: ParseSpotUserDataOrderEvent,
+			body:  `{"e":"executionReport","E":1710000000123,"s":"ETHUSDT","c":"spot-missing-order","S":"BUY","o":"MARKET","f":"GTC","x":"TRADE","X":"FILLED","t":0,"q":"0.1","l":"0.1","L":"3000","Y":"300","z":"0.1","Z":"300","n":"0","N":null}`,
+		},
+		{
+			name:  "Spot missing trade ID",
+			parse: ParseSpotUserDataOrderEvent,
+			body:  `{"e":"executionReport","E":1710000000123,"s":"ETHUSDT","c":"spot-missing-trade","S":"BUY","o":"MARKET","f":"GTC","x":"TRADE","X":"FILLED","i":1,"q":"0.1","l":"0.1","L":"3000","Y":"300","z":"0.1","Z":"300","n":"0","N":null}`,
+		},
+		{
+			name:  "Futures missing order ID",
+			parse: ParseFuturesUserDataOrderEvent,
+			body:  `{"e":"ORDER_TRADE_UPDATE","E":1710000000456,"o":{"s":"ETHUSDT","c":"autoclose-missing-order","S":"SELL","ps":"BOTH","o":"MARKET","f":"GTC","x":"CALCULATED","X":"FILLED","t":0,"q":"0.2","p":"0","ap":"3100","l":"0.2","L":"3100","z":"0.2","n":"0","N":null}}`,
+		},
+		{
+			name:  "Futures missing trade ID",
+			parse: ParseFuturesUserDataOrderEvent,
+			body:  `{"e":"ORDER_TRADE_UPDATE","E":1710000000456,"o":{"s":"ETHUSDT","c":"autoclose-missing-trade","S":"SELL","ps":"BOTH","o":"MARKET","f":"GTC","x":"CALCULATED","X":"FILLED","i":1,"q":"0.2","p":"0","ap":"3100","l":"0.2","L":"3100","z":"0.2","n":"0","N":null}}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if event, err := tt.parse([]byte(tt.body)); err == nil {
+				t.Fatalf("event = %+v, want missing raw ID rejection", event)
+			}
+		})
+	}
+}
+
+func TestParseFuturesUserDataOrderEventPreservesTradeIDZero(t *testing.T) {
+	event, err := ParseFuturesUserDataOrderEvent([]byte(`{
+		"e":"ORDER_TRADE_UPDATE","E":1710000000456,"o":{
+			"s":"ETHUSDT","c":"autoclose-trade-zero","S":"SELL","ps":"BOTH",
+			"o":"MARKET","f":"GTC","x":"CALCULATED","X":"FILLED","i":1,"t":0,
+			"q":"0.2","p":"0","ap":"3100","l":"0.2","L":"3100","z":"0.2","n":"0","N":null
+		}
+	}`))
+	if err != nil {
+		t.Fatalf("ParseFuturesUserDataOrderEvent: %v", err)
+	}
+	if event.ExchangeTradeID != "0" {
+		t.Fatalf("exchange trade ID = %q, want Binance's valid first trade ID 0", event.ExchangeTradeID)
+	}
+}
+
 func TestParseSpotUserDataOrderEventPreservesExactExecutionFacts(t *testing.T) {
 	event, err := ParseSpotUserDataOrderEvent([]byte(`{
 		"e":"executionReport","E":1710000000123,"s":"ETHUSDT","c":"spot-exact-ws",

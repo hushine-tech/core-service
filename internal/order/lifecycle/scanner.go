@@ -16,6 +16,7 @@ type OpenOrder struct {
 	SessionID          string
 	PortfolioID        int64
 	VenueID            int64
+	UserID             int64
 	Environment        int32
 	Exchange           int32
 	Market             int32
@@ -37,8 +38,7 @@ type OpenOrder struct {
 
 type ScannerStore interface {
 	EventStore
-	FindRecoverySignal(ctx context.Context, orderID, exchangeTradeID string) (RecoverySignal, bool, error)
-	ConsumeRecoverySignal(ctx context.Context, orderID, exchangeTradeID string, consumedAt time.Time) error
+	ListPendingRecoverySignals(ctx context.Context, orderID string) ([]RecoverySignal, error)
 	ListDueOpenOrders(ctx context.Context, limit int) ([]OpenOrder, error)
 	MarkRecoveryExpired(ctx context.Context, orderID string, forceClosedAt time.Time, lastError string) error
 	MarkRecoveryResolved(ctx context.Context, orderID string, state OrderState, resolvedAt time.Time) error
@@ -125,11 +125,19 @@ func (s *Scanner) ScanOnce(ctx context.Context, now time.Time) (int, error) {
 		}
 		state.Status = strings.ToUpper(strings.TrimSpace(state.Status))
 		tradeOrder := order
+		signals, err := s.store.ListPendingRecoverySignals(ctx, order.OrderID)
+		if err != nil {
+			return written, err
+		}
+		eventTypes, err := MatchPendingRecoverySignals(signals, order, trades)
+		if err != nil {
+			continue
+		}
 		if hasFillDelta(state) {
 			if !hasCompleteFillDetails(order, state, trades) {
 				continue
 			}
-			writtenForOrder, err := s.writeFillEvents(ctx, tradeOrder, state, trades, EventSourceRESTRecovery, now)
+			writtenForOrder, err := s.writeFillEvents(ctx, tradeOrder, state, trades, eventTypes, EventSourceRESTRecovery, now)
 			written += writtenForOrder
 			if err != nil {
 				return written, err
@@ -145,6 +153,9 @@ func (s *Scanner) ScanOnce(ctx context.Context, now time.Time) (int, error) {
 				return written, err
 			}
 			if err := s.store.MarkRecoveryResolved(ctx, order.OrderID, state, state.UpdatedAt); err != nil {
+				if errors.Is(err, ErrPendingRecoverySignal) {
+					continue
+				}
 				return written, err
 			}
 		}
@@ -189,7 +200,15 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 	if !hasCompleteFillDetails(order, state, trades) {
 		return 0, errors.New("force-close recovery facts remain incomplete")
 	}
-	written, err := s.writeFillEvents(ctx, tradeOrder, state, trades, EventSourceForceClose, now)
+	signals, err := s.store.ListPendingRecoverySignals(ctx, order.OrderID)
+	if err != nil {
+		return 0, err
+	}
+	eventTypes, err := MatchPendingRecoverySignals(signals, order, trades)
+	if err != nil {
+		return 0, err
+	}
+	written, err := s.writeFillEvents(ctx, tradeOrder, state, trades, eventTypes, EventSourceForceClose, now)
 	if err != nil {
 		return written, err
 	}
@@ -255,19 +274,12 @@ func terminalOrderStatus(state OrderState) string {
 	return status
 }
 
-func (s *Scanner) writeFillEvents(ctx context.Context, order OpenOrder, state OrderState, trades []FillDelta, source string, now time.Time) (int, error) {
+func (s *Scanner) writeFillEvents(ctx context.Context, order OpenOrder, state OrderState, trades []FillDelta, eventTypes map[string]string, source string, now time.Time) (int, error) {
 	written := 0
 	for _, fill := range trades {
 		eventType := "fill"
-		signal, found, err := s.store.FindRecoverySignal(ctx, order.OrderID, fill.ExchangeTradeID)
-		if err != nil {
-			return written, err
-		}
-		if found {
-			if err := ValidateRecoverySignalMatch(signal, order, fill); err != nil {
-				return written, err
-			}
-			eventType = signal.EventType
+		if classified := eventTypes[fill.ExchangeTradeID]; classified != "" {
+			eventType = classified
 		}
 		event := Event{
 			SessionID:       order.SessionID,
@@ -295,11 +307,6 @@ func (s *Scanner) writeFillEvents(ctx context.Context, order OpenOrder, state Or
 		}
 		if _, err := s.store.SaveLifecycleEvent(ctx, event); err != nil {
 			return written, err
-		}
-		if found {
-			if err := s.store.ConsumeRecoverySignal(ctx, order.OrderID, fill.ExchangeTradeID, time.Now().UTC()); err != nil {
-				return written + 1, err
-			}
 		}
 		written++
 	}

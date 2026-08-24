@@ -81,6 +81,7 @@ func (r spotOrderStateReader) QueryRecoverySnapshot(ctx context.Context, req ada
 type spotTradeResponse struct {
 	ID              *int64 `json:"id"`
 	OrderID         *int64 `json:"orderId"`
+	Symbol          string `json:"symbol"`
 	Price           string `json:"price"`
 	Qty             string `json:"qty"`
 	QuoteQty        string `json:"quoteQty"`
@@ -165,6 +166,10 @@ func (r spotOrderStateReader) queryTrades(ctx context.Context, req adapter.Recov
 		if trade.Time == nil || *trade.Time <= 0 {
 			return nil, fmt.Errorf("spot trade time is required and must be positive")
 		}
+		tradeSymbol := strings.ToUpper(strings.TrimSpace(trade.Symbol))
+		if tradeSymbol == "" || tradeSymbol != symbol {
+			return nil, fmt.Errorf("spot trade symbol is required and must match queried order")
+		}
 		qtyDecimal, _, _, err := parseExactBinanceDecimal(trade.Qty, "spot trade qty", true)
 		if err != nil {
 			return nil, err
@@ -189,7 +194,7 @@ func (r spotOrderStateReader) queryTrades(ctx context.Context, req adapter.Recov
 		out = append(out, adapter.FillDelta{
 			ExchangeTradeID:  strconv.FormatInt(*trade.ID, 10),
 			ExchangeOrderID:  orderID,
-			Symbol:           symbol,
+			Symbol:           tradeSymbol,
 			QtyDecimal:       qtyDecimal,
 			FillPriceDecimal: priceDecimal,
 			FeeDecimal:       feeDecimal,

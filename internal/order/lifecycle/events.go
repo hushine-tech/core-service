@@ -1,10 +1,13 @@
 package lifecycle
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 )
+
+var ErrPendingRecoverySignal = errors.New("pending forced-event recovery signal")
 
 type FillDelta struct {
 	ExchangeTradeID  string    `json:"exchange_trade_id,omitempty"`
@@ -70,7 +73,6 @@ type RecoverySignal struct {
 	ExchangeTradeID   string
 	EventType         string
 	ExchangeEventTime time.Time
-	ConsumedAt        *time.Time
 }
 
 func ValidateRecoverySignalMatch(signal RecoverySignal, order OpenOrder, fill FillDelta) error {
@@ -82,6 +84,31 @@ func ValidateRecoverySignalMatch(signal RecoverySignal, order OpenOrder, fill Fi
 		return fmt.Errorf("recovery signal does not match authoritative fill route and identity")
 	}
 	return nil
+}
+
+// MatchPendingRecoverySignals requires every durable forced-event signal for
+// an order to have a fully validated fill in the same recovery snapshot.
+func MatchPendingRecoverySignals(signals []RecoverySignal, order OpenOrder, fills []FillDelta) (map[string]string, error) {
+	fillsByTradeID := make(map[string]FillDelta, len(fills))
+	for _, fill := range fills {
+		tradeID := strings.TrimSpace(fill.ExchangeTradeID)
+		if tradeID != "" {
+			fillsByTradeID[tradeID] = fill
+		}
+	}
+	eventTypes := make(map[string]string, len(signals))
+	for _, signal := range signals {
+		tradeID := strings.TrimSpace(signal.ExchangeTradeID)
+		fill, ok := fillsByTradeID[tradeID]
+		if !ok {
+			return nil, fmt.Errorf("pending recovery signal has no matching authoritative fill")
+		}
+		if err := ValidateRecoverySignalMatch(signal, order, fill); err != nil {
+			return nil, err
+		}
+		eventTypes[tradeID] = signal.EventType
+	}
+	return eventTypes, nil
 }
 
 const (

@@ -108,7 +108,7 @@ func TestSpotExactExecutionFactsSurvivePersistenceAndProtoMapping(t *testing.T) 
 			TradeTime: time.UnixMilli(1700000000001).UTC(),
 		}},
 	}
-	order, fills, err := buildPersistedExecution(meta, attempt, 9, "sess-exact", int32(domain.MarketSpot), result, time.Unix(1, 0).UTC())
+	order, fills, err := buildPersistedExecution(attempt, 9, "sess-exact", int32(domain.MarketSpot), result, time.Unix(1, 0).UTC())
 	if err != nil {
 		t.Fatalf("buildPersistedExecution: %v", err)
 	}
@@ -675,11 +675,12 @@ func TestExecutionResultInvalidExactDecimalsFailClosed(t *testing.T) {
 	}}
 
 	for _, tc := range []struct {
-		name   string
-		result executor.OrderResult
+		name          string
+		result        executor.OrderResult
+		wantTrustedID bool
 	}{
 		{name: "missing order quantity", result: invalidOrder},
-		{name: "missing fill fee", result: invalidFill},
+		{name: "missing fill fee", result: invalidFill, wantTrustedID: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router := &stubRouterExec{result: tc.result, resolveResult: tc.result}
@@ -696,8 +697,12 @@ func TestExecutionResultInvalidExactDecimalsFailClosed(t *testing.T) {
 			if len(repo.orders) != 0 || len(repo.fills) != 0 || resp.GetOrder() != nil || len(resp.GetFillDeltas()) != 0 {
 				t.Fatalf("invalid exact execution was persisted: orders=%+v fills=%+v response=%+v", repo.orders, repo.fills, resp)
 			}
-			if len(repo.attempts) != 1 || repo.attempts[0].ExchangeOrderID != tc.result.ExchangeOrderID {
-				t.Fatalf("invalid execution lost known exchange identity: attempts=%+v", repo.attempts)
+			wantExchangeOrderID := ""
+			if tc.wantTrustedID {
+				wantExchangeOrderID = tc.result.ExchangeOrderID
+			}
+			if len(repo.attempts) != 1 || repo.attempts[0].ExchangeOrderID != wantExchangeOrderID {
+				t.Fatalf("trusted exchange identity=%q attempts=%+v", wantExchangeOrderID, repo.attempts)
 			}
 		})
 	}

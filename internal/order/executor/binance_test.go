@@ -70,7 +70,7 @@ func TestBinanceSignedRESTExtAPILogOmitsCredentialMaterial(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/fapi/v1/order":
 			_, _ = w.Write([]byte(`{"orderId":91,"clientOrderId":"coid-91","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2399.96","price":"0","executedQty":"0.5","cumQuote":"1199.98","status":"FILLED"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/fapi/v1/userTrades":
-			_, _ = w.Write([]byte(`[{"id":9101,"orderId":91,"price":"2400","qty":"0.5","quoteQty":"1199.98","commission":"0.08","commissionAsset":"USDT","time":1700000000101}]`))
+			_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":9101,"orderId":91,"price":"2400","qty":"0.5","quoteQty":"1199.98","commission":"0.08","commissionAsset":"USDT","time":1700000000101}]`))
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 		}
@@ -118,7 +118,7 @@ func TestBinanceExecutor_OneWayBuyPassesThrough(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/fapi/v1/userTrades" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`[{"id":11,"orderId":1,"price":"2500","qty":"1.065","quoteQty":"2662.5","commission":"0.1","commissionAsset":"USDT","time":1700000000011}]`))
+			_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":11,"orderId":1,"price":"2500","qty":"1.065","quoteQty":"2662.5","commission":"0.1","commissionAsset":"USDT","time":1700000000011}]`))
 			return
 		}
 		body, err := io.ReadAll(r.Body)
@@ -182,7 +182,7 @@ func TestBinanceExecutor_OneWaySellPassesThrough(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/fapi/v1/userTrades" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`[{"id":12,"orderId":2,"price":"2400","qty":"0.5","quoteQty":"1200","commission":"0.05","commissionAsset":"USDT","time":1700000000012}]`))
+			_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":12,"orderId":2,"price":"2400","qty":"0.5","quoteQty":"1200","commission":"0.05","commissionAsset":"USDT","time":1700000000012}]`))
 			return
 		}
 		body, err := io.ReadAll(r.Body)
@@ -553,7 +553,7 @@ func TestBinanceExecutor_PartialTradeBackfillStaysFillPending(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet && r.URL.Path == "/fapi/v1/userTrades" {
-			_, _ = w.Write([]byte(`[{"id":31,"orderId":3,"price":"2400","qty":"0.2","quoteQty":"480","commission":"0.0192","commissionAsset":"USDT","time":1700000000031}]`))
+			_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":31,"orderId":3,"price":"2400","qty":"0.2","quoteQty":"480","commission":"0.0192","commissionAsset":"USDT","time":1700000000031}]`))
 			return
 		}
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -600,7 +600,7 @@ func TestBinanceExecutor_TradeLookupRetryEventuallySucceeds(t *testing.T) {
 				_, _ = w.Write([]byte(`[]`))
 				return
 			}
-			_, _ = w.Write([]byte(`[{"id":41,"orderId":4,"price":"2400","qty":"0.5","quoteQty":"1200","commission":"0.08","commissionAsset":"USDT","time":1700000000041}]`))
+			_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":41,"orderId":4,"price":"2400","qty":"0.5","quoteQty":"1200","commission":"0.08","commissionAsset":"USDT","time":1700000000041}]`))
 			return
 		}
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -650,7 +650,7 @@ func TestBinanceExecutor_ResolveUsesTradeLookupRetry(t *testing.T) {
 				_, _ = w.Write([]byte(`[]`))
 				return
 			}
-			_, _ = w.Write([]byte(`[{"id":51,"orderId":5,"price":"2400","qty":"0.5","quoteQty":"1200","commission":"0.08","commissionAsset":"USDT","time":1700000000051}]`))
+			_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":51,"orderId":5,"price":"2400","qty":"0.5","quoteQty":"1200","commission":"0.08","commissionAsset":"USDT","time":1700000000051}]`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"orderId":5,"clientOrderId":"coid-5","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","price":"0","executedQty":"0.5","cumQuote":"1200","status":"FILLED"}`))
@@ -733,7 +733,7 @@ func TestBinanceExecutor_NewOrderWithoutCumQuoteStaysFillPendingWithoutDerivedQu
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/fapi/v1/userTrades" {
 			tradeCalls.Add(1)
-			_, _ = w.Write([]byte(`[{"id":61,"orderId":6,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08","commissionAsset":"USDT"}]`))
+			_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":61,"orderId":6,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08","commissionAsset":"USDT"}]`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"orderId":6,"clientOrderId":"coid-6","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","price":"0","executedQty":"0.5","status":"FILLED"}`))
@@ -766,7 +766,7 @@ func TestBinanceExecutor_ResolvePreservesRawFuturesQuoteAndCommissionAsset(t *te
 		case "/fapi/v1/order":
 			_, _ = w.Write([]byte(`{"orderId":7,"clientOrderId":"coid-7","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2399.96","price":"0","executedQty":"0.5","cumQuote":"1199.98","status":"FILLED"}`))
 		case "/fapi/v1/userTrades":
-			_, _ = w.Write([]byte(`[{"id":71,"orderId":7,"price":"2400","qty":"0.5","quoteQty":"1199.98","commission":"0.08","commissionAsset":"USDT","time":1700000000123}]`))
+			_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","id":71,"orderId":7,"price":"2400","qty":"0.5","quoteQty":"1199.98","commission":"0.08","commissionAsset":"USDT","time":1700000000123}]`))
 		default:
 			t.Fatalf("unexpected path: %s", r.URL.Path)
 		}
@@ -826,10 +826,12 @@ func TestBinanceExecutor_ResolveKeepsIncompleteFuturesTradeFactsPending(t *testi
 		name  string
 		trade string
 	}{
-		{name: "missing quote quantity", trade: `{"id":81,"orderId":8,"price":"2400","qty":"0.5","commission":"0.08","commissionAsset":"USDT"}`},
-		{name: "malformed quote quantity", trade: `{"id":81,"orderId":8,"price":"2400","qty":"0.5","quoteQty":"bad","commission":"0.08","commissionAsset":"USDT"}`},
-		{name: "nonzero commission missing asset", trade: `{"id":81,"orderId":8,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08"}`},
-		{name: "missing trade id", trade: `{"orderId":8,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08","commissionAsset":"USDT"}`},
+		{name: "missing quote quantity", trade: `{"symbol":"ETHUSDT","id":81,"orderId":8,"price":"2400","qty":"0.5","commission":"0.08","commissionAsset":"USDT"}`},
+		{name: "malformed quote quantity", trade: `{"symbol":"ETHUSDT","id":81,"orderId":8,"price":"2400","qty":"0.5","quoteQty":"bad","commission":"0.08","commissionAsset":"USDT"}`},
+		{name: "nonzero commission missing asset", trade: `{"symbol":"ETHUSDT","id":81,"orderId":8,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08"}`},
+		{name: "missing trade id", trade: `{"symbol":"ETHUSDT","orderId":8,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08","commissionAsset":"USDT"}`},
+		{name: "missing raw trade symbol", trade: `{"id":81,"orderId":8,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08","commissionAsset":"USDT","time":1710000001000}`},
+		{name: "mismatched raw trade symbol", trade: `{"symbol":"BTCUSDT","id":81,"orderId":8,"price":"2400","qty":"0.5","quoteQty":"1199.99","commission":"0.08","commissionAsset":"USDT","time":1710000001000}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

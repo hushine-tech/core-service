@@ -75,6 +75,7 @@ type stubRouterExec struct {
 	executeCalls  int
 	resolveCalls  int
 	lastReq       executor.OrderRequest
+	lastResolve   executor.RecoveryRequest
 }
 
 const exchangeEchoClientOrderID = "$request-client-order-id"
@@ -91,6 +92,7 @@ func (r *stubRouterExec) Execute(_ context.Context, req executor.OrderRequest, _
 
 func (r *stubRouterExec) Resolve(_ context.Context, req executor.RecoveryRequest, _ portfoliometa.Meta) (executor.OrderResult, error) {
 	r.resolveCalls++
+	r.lastResolve = req
 	result := r.resolveResult
 	if result.ClientOrderID == exchangeEchoClientOrderID {
 		result.ClientOrderID = req.ClientOrderID
@@ -961,6 +963,7 @@ func TestPlaceOrder_fillPendingRecoversWithoutPersistingIncompleteAuthority(t *t
 	meta := testOrderMeta(environmentDemo)
 	result := executor.OrderResult{
 		ExchangeOrderID: "ex-order-missing-fee",
+		ClientOrderID:   exchangeEchoClientOrderID,
 		Symbol:          "ETHUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
@@ -1027,7 +1030,7 @@ func TestBuildPersistedExecutionSetsRecoveryDeadlineForPartialOrder(t *testing.T
 		ExchangeOrderID:     "ex-partial",
 	}
 	eventTime := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	order, _, err := buildPersistedExecution(meta, attempt, 9, "sess-partial", int32(domain.MarketPerpetualFutures), executor.OrderResult{
+	order, _, err := buildPersistedExecution(attempt, 9, "sess-partial", int32(domain.MarketPerpetualFutures), executor.OrderResult{
 		ExchangeOrderID: "ex-partial",
 		ClientOrderID:   "client-partial",
 		Symbol:          "ETHUSDT",
@@ -1102,7 +1105,7 @@ func TestPlaceOrder_failedAttemptDoesNotCreateOrderOrFill(t *testing.T) {
 	}
 }
 
-func TestPlaceOrderFinalizeFailureAfterExchangeAcceptDoesNotClaimDurableRecovery(t *testing.T) {
+func TestPlaceOrderFinalizeFailureAfterExchangeAcceptRetainsIdentityAndSchedulesRecovery(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
 	result := executor.OrderResult{
 		ExchangeOrderID: "ex-order-1",
@@ -1119,7 +1122,9 @@ func TestPlaceOrderFinalizeFailureAfterExchangeAcceptDoesNotClaimDurableRecovery
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
-	repo.finalizeErr = fmt.Errorf("db unavailable")
+	repo.finalizeErrs = []error{fmt.Errorf("accepted transaction failed")}
+	router := svc.routerExec.(*stubRouterExec)
+	router.resolveErr = context.DeadlineExceeded
 
 	req := testPlaceOrderRequest()
 	req.Symbol = "BTCUSDT"
@@ -1129,8 +1134,87 @@ func TestPlaceOrderFinalizeFailureAfterExchangeAcceptDoesNotClaimDurableRecovery
 	req.SessionId = "sess-1"
 	req.IntentId = "intent-1"
 	resp, err := svc.PlaceOrder(context.Background(), req)
-	if status.Code(err) != codes.Internal || resp != nil {
-		t.Fatalf("response=%+v code=%s err=%v, want explicit persistence failure without claimed recovery state", resp, status.Code(err), err)
+	if err != nil || resp.GetAttemptStatus() != attemptStatusRecovering {
+		t.Fatalf("response=%+v err=%v, want durable recovering state", resp, err)
+	}
+	if len(repo.attempts) != 1 || repo.attempts[0].ExchangeOrderID != "ex-order-1" || repo.attempts[0].OrderID != "" || repo.attempts[0].Status != attemptStatusRecovering {
+		t.Fatalf("attempt lost accepted identity or recovery eligibility: %+v", repo.attempts)
+	}
+	if router.resolveCalls != 1 || router.lastResolve.ExchangeOrderID != "ex-order-1" {
+		t.Fatalf("recovery request=%+v calls=%d, want trusted accepted exchange id", router.lastResolve, router.resolveCalls)
+	}
+}
+
+func TestPlaceOrderFillPendingWithoutExchangeIDRecoversByClientID(t *testing.T) {
+	meta := testOrderMeta(environmentDemo)
+	router := &stubRouterExec{
+		result:     executor.OrderResult{ClientOrderID: exchangeEchoClientOrderID, FillPending: true, ErrorMessage: "exchange id pending"},
+		resolveErr: context.DeadlineExceeded,
+	}
+	repo := &stubRepo{}
+	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, repo)
+	req := testPlaceOrderRequest()
+	req.Symbol, req.QtyDecimal, req.MarkPriceDecimal = "BTCUSDT", "0.1", "50000"
+
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil || resp.GetAttemptStatus() != attemptStatusRecovering {
+		t.Fatalf("response=%+v err=%v, want client-id recovery pending", resp, err)
+	}
+	if router.resolveCalls != 1 || router.lastResolve.ExchangeOrderID != "" || router.lastResolve.ClientOrderID == "" {
+		t.Fatalf("resolve request=%+v calls=%d, want client id without fabricated exchange id", router.lastResolve, router.resolveCalls)
+	}
+	if len(repo.attempts) != 1 || repo.attempts[0].ExchangeOrderID != "" || repo.attempts[0].Status != attemptStatusRecovering {
+		t.Fatalf("persisted attempt=%+v, want recoverable client-id identity", repo.attempts)
+	}
+}
+
+func TestPlaceOrderDoesNotAdoptPendingExchangeIDUntilRawOrderIdentityValidates(t *testing.T) {
+	meta := testOrderMeta(environmentDemo)
+	router := &stubRouterExec{
+		result: executor.OrderResult{
+			ExchangeOrderID: "untrusted-id", ClientOrderID: exchangeEchoClientOrderID,
+			Symbol: "ETHUSDT", Side: "BUY", Status: "NEW", OrigQtyDecimal: "0.1",
+			ExecutedQtyDecimal: "0", RemainingQtyDecimal: "0.1", AvgPriceDecimal: "0",
+			CumulativeQuoteQtyDecimal: "0", FillPending: true,
+		},
+		resolveErr: context.DeadlineExceeded,
+	}
+	repo := &stubRepo{}
+	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, repo)
+	req := testPlaceOrderRequest()
+	req.Symbol, req.QtyDecimal, req.MarkPriceDecimal = "BTCUSDT", "0.1", "50000"
+
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil || resp.GetAttemptStatus() != attemptStatusRecovering {
+		t.Fatalf("response=%+v err=%v, want recovery pending", resp, err)
+	}
+	if router.lastResolve.ExchangeOrderID != "" || len(repo.attempts) != 1 || repo.attempts[0].ExchangeOrderID != "" {
+		t.Fatalf("invalid raw identity was adopted: request=%+v attempts=%+v", router.lastResolve, repo.attempts)
+	}
+}
+
+func TestResolveAttemptNeverOverwritesTrustedExchangeOrderID(t *testing.T) {
+	meta := testOrderMeta(environmentDemo)
+	router := &stubRouterExec{resolveResult: executor.OrderResult{
+		ExchangeOrderID: "different-id", ClientOrderID: "client-trusted", Symbol: "BTCUSDT", Side: "BUY",
+		Status: "NEW", OrigQtyDecimal: "0.1", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "0.1",
+		AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0", FillPending: true,
+	}}
+	repo := &stubRepo{attempts: []repository.OrderAttempt{{
+		AttemptID: "attempt-trusted", IntentID: "intent-trusted", PortfolioID: meta.PortfolioID,
+		VenueID: meta.VenueID, UserID: meta.UserID, Environment: meta.Environment, Exchange: meta.Exchange, Market: meta.Market,
+		Symbol: "BTCUSDT", Side: "BUY", RequestedQtyDecimal: "0.1", ClientOrderID: "client-trusted",
+		ExchangeOrderID: "trusted-id", Status: attemptStatusRecovering,
+	}}}
+	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, repo)
+	attempt := repo.attempts[0]
+
+	resp, err := svc.resolveAttemptAt(context.Background(), meta, attempt, 9, "sess-trusted", attempt.Market, time.Now().UTC())
+	if err != nil || resp.GetAttemptStatus() != attemptStatusRecovering {
+		t.Fatalf("response=%+v err=%v", resp, err)
+	}
+	if repo.attempts[0].ExchangeOrderID != "trusted-id" || router.lastResolve.ExchangeOrderID != "trusted-id" {
+		t.Fatalf("trusted exchange id overwritten: request=%+v attempt=%+v", router.lastResolve, repo.attempts[0])
 	}
 }
 
@@ -1326,6 +1410,29 @@ func TestResolveOrderAttemptUsesPersistedVenueAfterActiveRouteRotation(t *testin
 	}
 	if getter.activeCalls != 0 || getter.persistedCalls != 1 {
 		t.Fatalf("metadata calls active=%d persisted=%d, want 0/1", getter.activeCalls, getter.persistedCalls)
+	}
+}
+
+func TestResolveOrderAttemptRejectsPersistedOwnerMismatchBeforeAdapter(t *testing.T) {
+	attempt := dueRecoveringAttempt(time.Now().UTC())
+	persisted := testOrderMeta(environmentDemo)
+	persisted.UserID = attempt.UserID + 1
+	repo := &stubRepo{attempts: []repository.OrderAttempt{attempt}}
+	router := &stubRouterExec{resolveResult: completeRecoveryResult()}
+	svc := NewOrderGRPCService(&rotatingMetaGetter{persisted: persisted}, router, repo)
+
+	resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{
+		PortfolioId: attempt.PortfolioID,
+		AttemptId:   attempt.AttemptID,
+	})
+	if err == nil || resp != nil {
+		t.Fatalf("resp=%+v err=%v, want persisted owner mismatch rejection", resp, err)
+	}
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("code = %v, want FailedPrecondition", status.Code(err))
+	}
+	if router.resolveCalls != 0 || repo.finalizeCalls != 0 || len(repo.orders) != 0 || len(repo.fills) != 0 {
+		t.Fatalf("owner mismatch side effects: resolve=%d finalize=%d orders=%+v fills=%+v", router.resolveCalls, repo.finalizeCalls, repo.orders, repo.fills)
 	}
 }
 

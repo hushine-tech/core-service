@@ -249,15 +249,6 @@ func cloneStringPointer(value *string) *string {
 	return &copyValue
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value = strings.TrimSpace(value); value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
 func recoveredFillPendingMessage(expected RecoveryRequest, state exchangeadapter.OrderState, trades []exchangeadapter.FillDelta) string {
 	fills := make([]orderfacts.RecoveryFillFacts, 0, len(trades))
 	for _, fill := range trades {

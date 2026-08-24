@@ -1001,7 +1001,7 @@ func (r *TimescaleRepository) ListOpenOrdersForRoute(ctx context.Context, portfo
 		return nil, fmt.Errorf("route-qualified open-order lookup requires portfolio, venue, exchange, and market")
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.intent_id,
+		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.user_id, i.intent_id,
 		       i.environment, i.exchange, i.market, i.position_side,
 		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
 		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
@@ -1064,7 +1064,7 @@ func (r *TimescaleRepository) ResolveOpenOrderByExchangeRef(ctx context.Context,
 		return lifecycle.OpenOrder{}, lifecycle.ErrOpenOrderNotFound
 	}
 	row := r.db.QueryRowContext(ctx, `
-		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.intent_id,
+		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.user_id, i.intent_id,
 		       i.environment, i.exchange, i.market, i.position_side,
 		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
 		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
@@ -1118,7 +1118,7 @@ func (r *TimescaleRepository) listOpenOrders(ctx context.Context, limit int, due
 		dueFilter = "AND (o.next_check_at IS NULL OR o.next_check_at <= NOW())"
 	}
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.intent_id,
+		SELECT COALESCE(i.session_id, ''), i.portfolio_id, i.venue_id, i.user_id, i.intent_id,
 		       i.environment, i.exchange, i.market, i.position_side,
 		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
 		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
@@ -1177,6 +1177,7 @@ func scanOpenOrder(scanner openOrderScanner) (lifecycle.OpenOrder, error) {
 		&item.SessionID,
 		&item.PortfolioID,
 		&item.VenueID,
+		&item.UserID,
 		&item.IntentID,
 		&item.Environment,
 		&item.Exchange,
@@ -1267,7 +1268,25 @@ func (r *TimescaleRepository) MarkRecoveryResolved(ctx context.Context, orderID 
 	hasAvgPrice := strings.TrimSpace(state.AvgPriceDecimal) != ""
 	hasPrice := decimalValues[4] != nil
 	hasCumulativeQuote := decimalValues[5] != nil
-	res, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin recovery resolution: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockRecoveryOrderTx(ctx, tx, orderID); err != nil {
+		return err
+	}
+	var hasPendingSignal bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM order_recovery_signals WHERE order_id=$1
+		)`, orderID).Scan(&hasPendingSignal); err != nil {
+		return fmt.Errorf("check pending recovery signals before resolution: %w", err)
+	}
+	if hasPendingSignal {
+		return lifecycle.ErrPendingRecoverySignal
+	}
+	res, err := tx.ExecContext(ctx, `
 		UPDATE orders
 		SET updated_at = $2,
 		    status = $3,
@@ -1306,6 +1325,9 @@ func (r *TimescaleRepository) MarkRecoveryResolved(ctx context.Context, orderID 
 	if rows, err := res.RowsAffected(); err == nil && rows == 0 {
 		return ErrNotFound
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit recovery resolution: %w", err)
+	}
 	return nil
 }
 
@@ -1330,6 +1352,25 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = time.Now().UTC()
 	}
+
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return lifecycle.Event{}, fmt.Errorf("begin lifecycle event: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockRecoveryOrderTx(ctx, tx, event.OrderID); err != nil {
+		return lifecycle.Event{}, err
+	}
+	signal, hasSignal, err := findPendingRecoverySignalTx(ctx, tx, event.OrderID, event.ExchangeTradeID)
+	if err != nil {
+		return lifecycle.Event{}, err
+	}
+	if hasSignal {
+		event, err = promoteLifecycleEventFromSignal(event, signal)
+		if err != nil {
+			return lifecycle.Event{}, err
+		}
+	}
 	fillJSON, err := json.Marshal(event.FillDelta)
 	if err != nil {
 		return lifecycle.Event{}, fmt.Errorf("marshal fill delta: %w", err)
@@ -1339,12 +1380,6 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		return lifecycle.Event{}, fmt.Errorf("marshal order state: %w", err)
 	}
 	eventIdentity := lifecycle.EventIdentityKey(event)
-
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return lifecycle.Event{}, fmt.Errorf("begin lifecycle event: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	stateApplied, stateRepeated, err := applyLifecycleOrderStateTx(ctx, tx, event)
 	if err != nil {
@@ -1360,6 +1395,14 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		} else if found {
 			event.EventID = existing.EventID
 			event.CreatedAt = existing.CreatedAt
+		}
+		if hasSignal && event.EventID != 0 {
+			if err := promoteLifecycleEventTypeTx(ctx, tx, event.EventID); err != nil {
+				return lifecycle.Event{}, err
+			}
+			if err := deleteRecoverySignalTx(ctx, tx, signal.OrderID, signal.ExchangeTradeID); err != nil {
+				return lifecycle.Event{}, err
+			}
 		}
 		if err := tx.Commit(); err != nil {
 			return lifecycle.Event{}, fmt.Errorf("commit duplicate lifecycle event: %w", err)
@@ -1409,6 +1452,14 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 	} else if err != nil {
 		return lifecycle.Event{}, fmt.Errorf("save lifecycle event: %w", err)
 	}
+	if hasSignal && event.EventID != 0 {
+		if err := promoteLifecycleEventTypeTx(ctx, tx, event.EventID); err != nil {
+			return lifecycle.Event{}, err
+		}
+		if err := deleteRecoverySignalTx(ctx, tx, signal.OrderID, signal.ExchangeTradeID); err != nil {
+			return lifecycle.Event{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return lifecycle.Event{}, fmt.Errorf("commit lifecycle event: %w", err)
 	}
@@ -1422,7 +1473,15 @@ func (r *TimescaleRepository) SaveRecoverySignal(ctx context.Context, signal lif
 		signal.ExchangeEventTime.IsZero() || signal.ExchangeEventTime.UnixMilli() <= 0 {
 		return fmt.Errorf("complete route-qualified recovery signal is required")
 	}
-	_, err := r.db.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin recovery signal: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockRecoveryOrderTx(ctx, tx, signal.OrderID); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO order_recovery_signals (
 			order_id, exchange_trade_id, venue_id, exchange, market, symbol,
 			exchange_order_id, event_type, exchange_event_time
@@ -1434,17 +1493,76 @@ func (r *TimescaleRepository) SaveRecoverySignal(ctx context.Context, signal lif
 	if err != nil {
 		return fmt.Errorf("save recovery signal: %w", err)
 	}
+	var eventID int64
+	err = tx.QueryRowContext(ctx, `
+		UPDATE order_lifecycle_events
+		SET event_type='liquidation'
+		WHERE order_id=$1 AND exchange_trade_id=$2
+		  AND venue_id=$3 AND exchange=$4 AND market=$5
+		  AND UPPER(symbol)=UPPER($6) AND exchange_order_id=$7
+		RETURNING event_id`,
+		signal.OrderID, signal.ExchangeTradeID, signal.VenueID, signal.Exchange, signal.Market,
+		signal.Symbol, signal.ExchangeOrderID,
+	).Scan(&eventID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("promote lifecycle recovery classification: %w", err)
+	}
+	signalPending := true
+	if err == nil {
+		var fillExists bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM order_fills
+				WHERE order_id=$1 AND exchange_trade_id=$2
+			)`, signal.OrderID, signal.ExchangeTradeID).Scan(&fillExists); err != nil {
+			return fmt.Errorf("verify promoted lifecycle fill: %w", err)
+		}
+		if fillExists {
+			if err := deleteRecoverySignalTx(ctx, tx, signal.OrderID, signal.ExchangeTradeID); err != nil {
+				return err
+			}
+			signalPending = false
+		}
+	}
+	if signalPending {
+		if err := retainRecoveryEligibilityTx(ctx, tx, signal.OrderID, false); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit recovery signal: %w", err)
+	}
 	return nil
 }
 
-func (r *TimescaleRepository) FindRecoverySignal(ctx context.Context, orderID, exchangeTradeID string) (lifecycle.RecoverySignal, bool, error) {
+func lockRecoveryOrderTx(ctx context.Context, tx *sql.Tx, orderID string) error {
+	orderID = strings.TrimSpace(orderID)
+	if orderID == "" {
+		return nil
+	}
+	var locked string
+	err := tx.QueryRowContext(ctx, `SELECT order_id FROM orders WHERE order_id=$1 FOR UPDATE`, orderID).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock recovery order: %w", err)
+	}
+	return nil
+}
+
+func findPendingRecoverySignalTx(ctx context.Context, tx *sql.Tx, orderID, exchangeTradeID string) (lifecycle.RecoverySignal, bool, error) {
+	orderID = strings.TrimSpace(orderID)
+	exchangeTradeID = strings.TrimSpace(exchangeTradeID)
+	if orderID == "" || exchangeTradeID == "" {
+		return lifecycle.RecoverySignal{}, false, nil
+	}
 	var signal lifecycle.RecoverySignal
-	err := r.db.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		SELECT order_id, venue_id, exchange, market, symbol, exchange_order_id,
 		       exchange_trade_id, event_type, exchange_event_time
 		FROM order_recovery_signals
-		WHERE order_id=$1 AND exchange_trade_id=$2 AND consumed_at IS NULL`,
-		strings.TrimSpace(orderID), strings.TrimSpace(exchangeTradeID),
+		WHERE order_id=$1 AND exchange_trade_id=$2`, orderID, exchangeTradeID,
 	).Scan(
 		&signal.OrderID, &signal.VenueID, &signal.Exchange, &signal.Market, &signal.Symbol,
 		&signal.ExchangeOrderID, &signal.ExchangeTradeID, &signal.EventType, &signal.ExchangeEventTime,
@@ -1453,27 +1571,88 @@ func (r *TimescaleRepository) FindRecoverySignal(ctx context.Context, orderID, e
 		return lifecycle.RecoverySignal{}, false, nil
 	}
 	if err != nil {
-		return lifecycle.RecoverySignal{}, false, fmt.Errorf("find recovery signal: %w", err)
+		return lifecycle.RecoverySignal{}, false, fmt.Errorf("find pending recovery signal in lifecycle transaction: %w", err)
 	}
 	return signal, true, nil
 }
 
-func (r *TimescaleRepository) ConsumeRecoverySignal(ctx context.Context, orderID, exchangeTradeID string, consumedAt time.Time) error {
-	if consumedAt.IsZero() {
-		return fmt.Errorf("recovery signal consumed_at is required")
+func promoteLifecycleEventFromSignal(event lifecycle.Event, signal lifecycle.RecoverySignal) (lifecycle.Event, error) {
+	order := lifecycle.OpenOrder{
+		OrderID: event.OrderID, VenueID: event.VenueID, Exchange: event.Exchange, Market: event.Market,
+		ExchangeOrderID: event.ExchangeOrderID, Symbol: event.FillDelta.Symbol,
 	}
-	_, err := r.db.ExecContext(ctx, `
-		UPDATE order_recovery_signals
-		SET consumed_at = COALESCE(consumed_at, $3)
-		WHERE order_id=$1 AND exchange_trade_id=$2`,
-		strings.TrimSpace(orderID), strings.TrimSpace(exchangeTradeID), consumedAt.UTC(),
-	)
-	if err != nil {
-		return fmt.Errorf("consume recovery signal: %w", err)
+	if err := lifecycle.ValidateRecoverySignalMatch(signal, order, event.FillDelta); err != nil {
+		return lifecycle.Event{}, err
+	}
+	event.EventType = signal.EventType
+	return event, nil
+}
+
+func promoteLifecycleEventTypeTx(ctx context.Context, tx *sql.Tx, eventID int64) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE order_lifecycle_events
+		SET event_type='liquidation'
+		WHERE event_id=$1`, eventID); err != nil {
+		return fmt.Errorf("promote lifecycle event classification: %w", err)
 	}
 	return nil
 }
 
+func deleteRecoverySignalTx(ctx context.Context, tx *sql.Tx, orderID, exchangeTradeID string) error {
+	orderID = strings.TrimSpace(orderID)
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM order_recovery_signals
+		WHERE order_id=$1 AND exchange_trade_id=$2`, orderID, strings.TrimSpace(exchangeTradeID)); err != nil {
+		return fmt.Errorf("delete recovery signal: %w", err)
+	}
+	return retainRecoveryEligibilityTx(ctx, tx, orderID, true)
+}
+
+func retainRecoveryEligibilityTx(ctx context.Context, tx *sql.Tx, orderID string, onlyIfSignalPending bool) error {
+	query := `
+		UPDATE orders
+		SET recovery_status='RECOVERING',
+		    recovery_started_at=COALESCE(recovery_started_at, NOW()),
+		    next_check_at=NOW(),
+		    last_recovery_error='pending forced-event recovery signal',
+		    updated_at=NOW()
+		WHERE order_id=$1`
+	if onlyIfSignalPending {
+		query += ` AND EXISTS (SELECT 1 FROM order_recovery_signals WHERE order_id=$1)`
+	}
+	if _, err := tx.ExecContext(ctx, query, strings.TrimSpace(orderID)); err != nil {
+		return fmt.Errorf("retain recovery eligibility for pending signal: %w", err)
+	}
+	return nil
+}
+
+func (r *TimescaleRepository) ListPendingRecoverySignals(ctx context.Context, orderID string) ([]lifecycle.RecoverySignal, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT order_id, venue_id, exchange, market, symbol, exchange_order_id,
+		       exchange_trade_id, event_type, exchange_event_time
+		FROM order_recovery_signals
+		WHERE order_id=$1
+		ORDER BY exchange_trade_id`, strings.TrimSpace(orderID))
+	if err != nil {
+		return nil, fmt.Errorf("list pending recovery signals: %w", err)
+	}
+	defer rows.Close()
+	var signals []lifecycle.RecoverySignal
+	for rows.Next() {
+		var signal lifecycle.RecoverySignal
+		if err := rows.Scan(
+			&signal.OrderID, &signal.VenueID, &signal.Exchange, &signal.Market, &signal.Symbol,
+			&signal.ExchangeOrderID, &signal.ExchangeTradeID, &signal.EventType, &signal.ExchangeEventTime,
+		); err != nil {
+			return nil, fmt.Errorf("scan pending recovery signal: %w", err)
+		}
+		signals = append(signals, signal)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list pending recovery signals rows: %w", err)
+	}
+	return signals, nil
+}
 func findLifecycleEventIdentityTx(ctx context.Context, tx *sql.Tx, event lifecycle.Event, symbol, eventIdentity string) (lifecycle.Event, bool, error) {
 	if strings.TrimSpace(eventIdentity) == "" {
 		return lifecycle.Event{}, false, nil
@@ -1699,16 +1878,10 @@ func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle
 	return true, nil
 }
 
-func shouldBackfillOrderFill(event lifecycle.Event) bool {
-	if !isLifecycleFillCandidate(event) {
-		return false
-	}
-	qty, err := lifecycleDecimalRat(event.FillDelta.QtyDecimal, "lifecycle fill qty")
-	return err == nil && qty.Sign() > 0
-}
-
 func isLifecycleFillCandidate(event lifecycle.Event) bool {
-	if !strings.EqualFold(strings.TrimSpace(event.EventType), "fill") {
+	switch strings.ToLower(strings.TrimSpace(event.EventType)) {
+	case "fill", "liquidation":
+	default:
 		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(event.EventSource), lifecycle.EventSourcePlaceOrder) {

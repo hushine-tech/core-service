@@ -19,8 +19,7 @@ import (
 type UserDataStreamStore interface {
 	lifecycle.UserDataIngestStore
 	SaveRecoverySignal(ctx context.Context, signal lifecycle.RecoverySignal) error
-	FindRecoverySignal(ctx context.Context, orderID, exchangeTradeID string) (lifecycle.RecoverySignal, bool, error)
-	ConsumeRecoverySignal(ctx context.Context, orderID, exchangeTradeID string, consumedAt time.Time) error
+	ListPendingRecoverySignals(ctx context.Context, orderID string) ([]lifecycle.RecoverySignal, error)
 	ListOpenOrders(ctx context.Context, limit int) ([]lifecycle.OpenOrder, error)
 	ListOpenOrdersForRoute(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) ([]lifecycle.OpenOrder, error)
 	MarkRecoveryResolved(ctx context.Context, orderID string, state lifecycle.OrderState, resolvedAt time.Time) error
@@ -145,6 +144,9 @@ func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecyc
 	if err != nil {
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
+	if err := validateRecoveryOwner(meta, order.UserID); err != nil {
+		return nil, exchangeadapter.UserDataStreamRequest{}, err
+	}
 	route := routeFromMeta(meta)
 	credential, err := m.router.parseCredential(ctx, route, meta)
 	if err != nil {
@@ -155,7 +157,7 @@ func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecyc
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
 	req := exchangeadapter.UserDataStreamRequest{
-		UserID:      meta.UserID,
+		UserID:      order.UserID,
 		PortfolioID: order.PortfolioID,
 		VenueID:     order.VenueID,
 		Exchange:    route.Exchange,
@@ -167,7 +169,7 @@ func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecyc
 		if m.cfg.SpotReconnectRepairer != nil {
 			req.Recover = func(recoveryCtx context.Context) error {
 				return m.cfg.SpotReconnectRepairer.ReconcileSpotReconnect(recoveryCtx, SpotReconnectRepairRequest{
-					RunID: uuid.NewString(), PortfolioID: order.PortfolioID, VenueID: req.VenueID, UserID: meta.UserID,
+					RunID: uuid.NewString(), PortfolioID: order.PortfolioID, VenueID: req.VenueID, UserID: order.UserID,
 					SessionID: order.SessionID, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
 					TriggeredAt: time.Now().UTC(),
 				})
@@ -215,18 +217,19 @@ func (m *UserDataStreamManager) recoverOrder(ctx context.Context, order lifecycl
 	if pendingMessage := recoveredLifecycleFillPendingMessage(order, state, trades); pendingMessage != "" {
 		return nil, fmt.Errorf("%s", pendingMessage)
 	}
+	signals, err := m.store.ListPendingRecoverySignals(ctx, order.OrderID)
+	if err != nil {
+		return nil, err
+	}
+	eventTypes, err := lifecycle.MatchPendingRecoverySignals(signals, order, trades)
+	if err != nil {
+		return nil, err
+	}
 	identities := make([]domain.SpotRepairIdentity, 0, len(trades)+1)
 	for _, fill := range trades {
 		eventType := "fill"
-		signal, found, err := m.store.FindRecoverySignal(ctx, order.OrderID, fill.ExchangeTradeID)
-		if err != nil {
-			return nil, err
-		}
-		if found {
-			if err := lifecycle.ValidateRecoverySignalMatch(signal, order, fill); err != nil {
-				return nil, err
-			}
-			eventType = signal.EventType
+		if classified := eventTypes[fill.ExchangeTradeID]; classified != "" {
+			eventType = classified
 		}
 		event := reconnectLifecycleEvent(order, state, eventType, fill.TradeTime)
 		event.ExchangeTradeID = fill.ExchangeTradeID
@@ -236,11 +239,6 @@ func (m *UserDataStreamManager) recoverOrder(ctx context.Context, order lifecycl
 		}
 		if _, err := m.store.SaveLifecycleEvent(ctx, event); err != nil {
 			return nil, err
-		}
-		if found {
-			if err := m.store.ConsumeRecoverySignal(ctx, order.OrderID, fill.ExchangeTradeID, time.Now().UTC()); err != nil {
-				return nil, err
-			}
 		}
 		identities = append(identities, domain.SpotRepairIdentity{
 			VenueID: order.VenueID, Exchange: domain.Exchange(order.Exchange), Market: domain.Market(order.Market),
@@ -266,6 +264,9 @@ func (m *UserDataStreamManager) recoverOrder(ctx context.Context, order lifecycl
 	}
 	if eventType == "terminal" {
 		if err := m.store.MarkRecoveryResolved(ctx, order.OrderID, state, state.UpdatedAt); err != nil {
+			if errors.Is(err, lifecycle.ErrPendingRecoverySignal) {
+				return identities, nil
+			}
 			return nil, err
 		}
 	}

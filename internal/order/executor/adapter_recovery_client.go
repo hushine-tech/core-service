@@ -11,7 +11,6 @@ import (
 )
 
 type RecoveryMetaGetter interface {
-	Get(ctx context.Context, portfolioID int64, exchange int32, market int32) (portfoliometa.Meta, error)
 	GetForVenue(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) (portfoliometa.Meta, error)
 }
 
@@ -55,6 +54,9 @@ func (c *AdapterRecoveryClient) ReadPortfolioSnapshot(ctx context.Context, portf
 func (c *AdapterRecoveryClient) QueryRecoverySnapshot(ctx context.Context, order lifecycle.OpenOrder) (lifecycle.OrderState, []lifecycle.FillDelta, error) {
 	meta, err := resolveRecoveryMeta(ctx, c.metaGetter, order.PortfolioID, order.VenueID, order.Exchange, order.Environment, order.Market)
 	if err != nil {
+		return lifecycle.OrderState{}, nil, err
+	}
+	if err := validateRecoveryOwner(meta, order.UserID); err != nil {
 		return lifecycle.OrderState{}, nil, err
 	}
 	result, err := c.router.Resolve(ctx, RecoveryRequest{
@@ -135,12 +137,22 @@ func (c *AdapterRecoveryClient) resolve(ctx context.Context, order lifecycle.Ope
 	if err != nil {
 		return portfoliometa.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
 	}
+	if err := validateRecoveryOwner(meta, order.UserID); err != nil {
+		return portfoliometa.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
+	}
 	route := routeFromMeta(meta)
 	credential, err := c.router.parseCredential(ctx, route, meta)
 	if err != nil {
 		return portfoliometa.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
 	}
 	return meta, route, credential, nil
+}
+
+func validateRecoveryOwner(meta portfoliometa.Meta, persistedUserID int64) error {
+	if persistedUserID <= 0 || meta.UserID != persistedUserID {
+		return fmt.Errorf("recovery venue owner does not match persisted order")
+	}
+	return nil
 }
 
 func resolveRecoveryMeta(

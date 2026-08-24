@@ -681,6 +681,7 @@ message SpotRiskFactSnapshot {
   string reference_price_decimal = 12;
   string average_price_decimal = 13;
   int32 average_price_mins = 14;
+  repeated SpotOpenOrderFact open_orders = 15;
 }
 
 message SpotAccountCapability {
@@ -1305,4 +1306,11 @@ message CommitStrategySessionStartResponse {
   // LEVERAGE_ROLLBACK_FAILED whenever rollback_failed is true; otherwise the
   // stable top-level expected-failure code, or empty on success.
   string code = 6;
+}
+
+message SpotOpenOrderFact {
+  string symbol = 1;
+  string side = 2;
+  string orig_qty_decimal = 3;
+  string executed_qty_decimal = 4;
 }

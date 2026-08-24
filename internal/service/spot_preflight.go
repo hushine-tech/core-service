@@ -218,6 +218,7 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 		factReferencePrice := ""
 		factAveragePrice := ""
 		var factAveragePriceMins int32
+		var factOpenOrders []orderrisk.SpotOpenOrder
 		if len(issues) == issueStart && required.OrderTarget && requirement.Route.Environment != domain.EnvironmentBacktest {
 			if riskReaderErr != nil || riskReader == nil {
 				issue := newSpotPreflightIssue(requirement.Route, meta.VenueID, required.Symbol, "SPOT_RISK_FACTS_UNAVAILABLE", "Spot risk facts reader is unavailable.")
@@ -241,6 +242,13 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 					factReferencePrice = strings.TrimSpace(fresh.ReferencePriceDecimal)
 					factAveragePrice = strings.TrimSpace(fresh.AveragePriceDecimal)
 					factAveragePriceMins = fresh.AveragePriceMins
+					factOpenOrders = make([]orderrisk.SpotOpenOrder, 0, len(fresh.OpenOrders))
+					for _, order := range fresh.OpenOrders {
+						factOpenOrders = append(factOpenOrders, orderrisk.SpotOpenOrder{
+							Symbol: order.Symbol, Side: order.Side,
+							OrigQtyDecimal: order.OrigQtyDecimal, ExecutedQtyDecimal: order.ExecutedQtyDecimal,
+						})
+					}
 				}
 			}
 		}
@@ -256,7 +264,7 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 				SymbolFilters:         append([]adapter.SymbolFilter(nil), factFilters.SymbolFilters...),
 				AssetFilters:          append([]adapter.AssetFilter(nil), factFilters.AssetFilters...),
 				ReferencePriceDecimal: factReferencePrice, AveragePriceDecimal: factAveragePrice,
-				AveragePriceMins: factAveragePriceMins,
+				AveragePriceMins: factAveragePriceMins, OpenOrders: factOpenOrders,
 			}
 			*factSink = append(*factSink, orderrisk.StoredSpotRiskFact{
 				SnapshotID: snapshotID, SessionID: strings.TrimSpace(sessionID),

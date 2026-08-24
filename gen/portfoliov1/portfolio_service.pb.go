@@ -4555,6 +4555,7 @@ type SpotRiskFactSnapshot struct {
 	ReferencePriceDecimal string                 `protobuf:"bytes,12,opt,name=reference_price_decimal,json=referencePriceDecimal,proto3" json:"reference_price_decimal,omitempty"`
 	AveragePriceDecimal   string                 `protobuf:"bytes,13,opt,name=average_price_decimal,json=averagePriceDecimal,proto3" json:"average_price_decimal,omitempty"`
 	AveragePriceMins      int32                  `protobuf:"varint,14,opt,name=average_price_mins,json=averagePriceMins,proto3" json:"average_price_mins,omitempty"`
+	OpenOrders            []*SpotOpenOrderFact   `protobuf:"bytes,15,rep,name=open_orders,json=openOrders,proto3" json:"open_orders,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -4685,6 +4686,13 @@ func (x *SpotRiskFactSnapshot) GetAveragePriceMins() int32 {
 		return x.AveragePriceMins
 	}
 	return 0
+}
+
+func (x *SpotRiskFactSnapshot) GetOpenOrders() []*SpotOpenOrderFact {
+	if x != nil {
+		return x.OpenOrders
+	}
+	return nil
 }
 
 type SpotAccountCapability struct {
@@ -10419,6 +10427,74 @@ func (x *CommitStrategySessionStartResponse) GetCode() string {
 	return ""
 }
 
+type SpotOpenOrderFact struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Symbol             string                 `protobuf:"bytes,1,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	Side               string                 `protobuf:"bytes,2,opt,name=side,proto3" json:"side,omitempty"`
+	OrigQtyDecimal     string                 `protobuf:"bytes,3,opt,name=orig_qty_decimal,json=origQtyDecimal,proto3" json:"orig_qty_decimal,omitempty"`
+	ExecutedQtyDecimal string                 `protobuf:"bytes,4,opt,name=executed_qty_decimal,json=executedQtyDecimal,proto3" json:"executed_qty_decimal,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *SpotOpenOrderFact) Reset() {
+	*x = SpotOpenOrderFact{}
+	mi := &file_portfolio_service_proto_msgTypes[138]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpotOpenOrderFact) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpotOpenOrderFact) ProtoMessage() {}
+
+func (x *SpotOpenOrderFact) ProtoReflect() protoreflect.Message {
+	mi := &file_portfolio_service_proto_msgTypes[138]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpotOpenOrderFact.ProtoReflect.Descriptor instead.
+func (*SpotOpenOrderFact) Descriptor() ([]byte, []int) {
+	return file_portfolio_service_proto_rawDescGZIP(), []int{138}
+}
+
+func (x *SpotOpenOrderFact) GetSymbol() string {
+	if x != nil {
+		return x.Symbol
+	}
+	return ""
+}
+
+func (x *SpotOpenOrderFact) GetSide() string {
+	if x != nil {
+		return x.Side
+	}
+	return ""
+}
+
+func (x *SpotOpenOrderFact) GetOrigQtyDecimal() string {
+	if x != nil {
+		return x.OrigQtyDecimal
+	}
+	return ""
+}
+
+func (x *SpotOpenOrderFact) GetExecutedQtyDecimal() string {
+	if x != nil {
+		return x.ExecutedQtyDecimal
+	}
+	return ""
+}
+
 var File_portfolio_service_proto protoreflect.FileDescriptor
 
 const file_portfolio_service_proto_rawDesc = "" +
@@ -10845,7 +10921,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\vfilter_type\x18\x01 \x01(\tR\n" +
 	"filterType\x12\x14\n" +
 	"\x05asset\x18\x02 \x01(\tR\x05asset\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\tR\x05limit\"\xab\x05\n" +
+	"\x05limit\x18\x03 \x01(\tR\x05limit\"\xed\x05\n" +
 	"\x14SpotRiskFactSnapshot\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12\x19\n" +
@@ -10863,7 +10939,9 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\rasset_filters\x18\v \x03(\v2\x1d.portfolio.v1.SpotAssetFilterR\fassetFilters\x126\n" +
 	"\x17reference_price_decimal\x18\f \x01(\tR\x15referencePriceDecimal\x122\n" +
 	"\x15average_price_decimal\x18\r \x01(\tR\x13averagePriceDecimal\x12,\n" +
-	"\x12average_price_mins\x18\x0e \x01(\x05R\x10averagePriceMins\"y\n" +
+	"\x12average_price_mins\x18\x0e \x01(\x05R\x10averagePriceMins\x12@\n" +
+	"\vopen_orders\x18\x0f \x03(\v2\x1f.portfolio.v1.SpotOpenOrderFactR\n" +
+	"openOrders\"y\n" +
 	"\x15SpotAccountCapability\x12\x1b\n" +
 	"\tcan_trade\x18\x01 \x01(\bR\bcanTrade\x12!\n" +
 	"\faccount_type\x18\x02 \x01(\tR\vaccountType\x12 \n" +
@@ -11379,7 +11457,12 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x16confirmed_target_facts\x18\x03 \x03(\v2'.portfolio.v1.SessionTargetLeverageFactR\x14confirmedTargetFacts\x12P\n" +
 	"\x0etarget_results\x18\x04 \x03(\v2).portfolio.v1.FuturesLeverageTargetResultR\rtargetResults\x12'\n" +
 	"\x0frollback_failed\x18\x05 \x01(\bR\x0erollbackFailed\x12\x12\n" +
-	"\x04code\x18\x06 \x01(\tR\x04code2\xd3'\n" +
+	"\x04code\x18\x06 \x01(\tR\x04code\"\x9b\x01\n" +
+	"\x11SpotOpenOrderFact\x12\x16\n" +
+	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x12\n" +
+	"\x04side\x18\x02 \x01(\tR\x04side\x12(\n" +
+	"\x10orig_qty_decimal\x18\x03 \x01(\tR\x0eorigQtyDecimal\x120\n" +
+	"\x14executed_qty_decimal\x18\x04 \x01(\tR\x12executedQtyDecimal2\xd3'\n" +
 	"\x10PortfolioService\x12O\n" +
 	"\n" +
 	"CreateUser\x12\x1f.portfolio.v1.CreateUserRequest\x1a .portfolio.v1.CreateUserResponse\x12g\n" +
@@ -11445,7 +11528,7 @@ func file_portfolio_service_proto_rawDescGZIP() []byte {
 	return file_portfolio_service_proto_rawDescData
 }
 
-var file_portfolio_service_proto_msgTypes = make([]protoimpl.MessageInfo, 138)
+var file_portfolio_service_proto_msgTypes = make([]protoimpl.MessageInfo, 139)
 var file_portfolio_service_proto_goTypes = []any{
 	(*User)(nil),                                      // 0: portfolio.v1.User
 	(*GetUserRequest)(nil),                            // 1: portfolio.v1.GetUserRequest
@@ -11585,21 +11668,22 @@ var file_portfolio_service_proto_goTypes = []any{
 	(*FuturesLeverageTargetResult)(nil),               // 135: portfolio.v1.FuturesLeverageTargetResult
 	(*CommitStrategySessionStartRequest)(nil),         // 136: portfolio.v1.CommitStrategySessionStartRequest
 	(*CommitStrategySessionStartResponse)(nil),        // 137: portfolio.v1.CommitStrategySessionStartResponse
-	(*timestamppb.Timestamp)(nil),                     // 138: google.protobuf.Timestamp
+	(*SpotOpenOrderFact)(nil),                         // 138: portfolio.v1.SpotOpenOrderFact
+	(*timestamppb.Timestamp)(nil),                     // 139: google.protobuf.Timestamp
 }
 var file_portfolio_service_proto_depIdxs = []int32{
-	138, // 0: portfolio.v1.User.created_at:type_name -> google.protobuf.Timestamp
+	139, // 0: portfolio.v1.User.created_at:type_name -> google.protobuf.Timestamp
 	0,   // 1: portfolio.v1.GetUserResponse.user:type_name -> portfolio.v1.User
 	0,   // 2: portfolio.v1.CreateUserResponse.user:type_name -> portfolio.v1.User
 	0,   // 3: portfolio.v1.VerifyUserPasswordResponse.user:type_name -> portfolio.v1.User
 	13,  // 4: portfolio.v1.ListPortfoliosResponse.portfolios:type_name -> portfolio.v1.PortfolioRegistryEntry
 	13,  // 5: portfolio.v1.GetPortfolioResponse.portfolio:type_name -> portfolio.v1.PortfolioRegistryEntry
-	138, // 6: portfolio.v1.CreatePortfolioResponse.created_at:type_name -> google.protobuf.Timestamp
-	138, // 7: portfolio.v1.PortfolioRegistryEntry.created_at:type_name -> google.protobuf.Timestamp
-	138, // 8: portfolio.v1.VenueEntry.created_at:type_name -> google.protobuf.Timestamp
-	138, // 9: portfolio.v1.VenueEntry.updated_at:type_name -> google.protobuf.Timestamp
-	138, // 10: portfolio.v1.VenueEntry.last_used_at:type_name -> google.protobuf.Timestamp
-	138, // 11: portfolio.v1.VenueEntry.archived_at:type_name -> google.protobuf.Timestamp
+	139, // 6: portfolio.v1.CreatePortfolioResponse.created_at:type_name -> google.protobuf.Timestamp
+	139, // 7: portfolio.v1.PortfolioRegistryEntry.created_at:type_name -> google.protobuf.Timestamp
+	139, // 8: portfolio.v1.VenueEntry.created_at:type_name -> google.protobuf.Timestamp
+	139, // 9: portfolio.v1.VenueEntry.updated_at:type_name -> google.protobuf.Timestamp
+	139, // 10: portfolio.v1.VenueEntry.last_used_at:type_name -> google.protobuf.Timestamp
+	139, // 11: portfolio.v1.VenueEntry.archived_at:type_name -> google.protobuf.Timestamp
 	46,  // 12: portfolio.v1.CreateVenueRequest.futures:type_name -> portfolio.v1.FuturesWallet
 	50,  // 13: portfolio.v1.CreateVenueRequest.spot:type_name -> portfolio.v1.SpotWallet
 	14,  // 14: portfolio.v1.CreateVenueResponse.venue:type_name -> portfolio.v1.VenueEntry
@@ -11620,12 +11704,12 @@ var file_portfolio_service_proto_depIdxs = []int32{
 	41,  // 29: portfolio.v1.GetPortfolioSnapshotResponse.snapshot:type_name -> portfolio.v1.PortfolioSnapshot
 	46,  // 30: portfolio.v1.UpdatePortfolioWalletStateRequest.futures:type_name -> portfolio.v1.FuturesWallet
 	50,  // 31: portfolio.v1.UpdatePortfolioWalletStateRequest.spot:type_name -> portfolio.v1.SpotWallet
-	138, // 32: portfolio.v1.UpdatePortfolioWalletStateRequest.snapshot_time:type_name -> google.protobuf.Timestamp
+	139, // 32: portfolio.v1.UpdatePortfolioWalletStateRequest.snapshot_time:type_name -> google.protobuf.Timestamp
 	45,  // 33: portfolio.v1.UpdatePortfolioWalletStateResponse.wallet:type_name -> portfolio.v1.PortfolioWalletState
-	138, // 34: portfolio.v1.PortfolioSnapshot.updated_at:type_name -> google.protobuf.Timestamp
+	139, // 34: portfolio.v1.PortfolioSnapshot.updated_at:type_name -> google.protobuf.Timestamp
 	42,  // 35: portfolio.v1.PortfolioSnapshot.venues:type_name -> portfolio.v1.VenueSnapshot
 	45,  // 36: portfolio.v1.PortfolioSnapshot.wallet:type_name -> portfolio.v1.PortfolioWalletState
-	138, // 37: portfolio.v1.VenueSnapshot.updated_at:type_name -> google.protobuf.Timestamp
+	139, // 37: portfolio.v1.VenueSnapshot.updated_at:type_name -> google.protobuf.Timestamp
 	43,  // 38: portfolio.v1.VenueSnapshot.balances:type_name -> portfolio.v1.BalanceEntry
 	44,  // 39: portfolio.v1.VenueSnapshot.positions:type_name -> portfolio.v1.PositionEntry
 	45,  // 40: portfolio.v1.VenueSnapshot.wallet:type_name -> portfolio.v1.PortfolioWalletState
@@ -11634,167 +11718,168 @@ var file_portfolio_service_proto_depIdxs = []int32{
 	56,  // 43: portfolio.v1.VenueSnapshot.spot_risk_snapshot:type_name -> portfolio.v1.SpotRiskFactSnapshot
 	46,  // 44: portfolio.v1.PortfolioWalletState.futures:type_name -> portfolio.v1.FuturesWallet
 	50,  // 45: portfolio.v1.PortfolioWalletState.spot:type_name -> portfolio.v1.SpotWallet
-	138, // 46: portfolio.v1.PortfolioWalletState.updated_at:type_name -> google.protobuf.Timestamp
+	139, // 46: portfolio.v1.PortfolioWalletState.updated_at:type_name -> google.protobuf.Timestamp
 	47,  // 47: portfolio.v1.FuturesWallet.positions:type_name -> portfolio.v1.FuturesPosition
 	48,  // 48: portfolio.v1.FuturesWallet.risk_metadata:type_name -> portfolio.v1.FuturesRiskMetadata
 	49,  // 49: portfolio.v1.FuturesRiskMetadata.brackets:type_name -> portfolio.v1.FuturesRiskBracket
 	51,  // 50: portfolio.v1.SpotWallet.assets:type_name -> portfolio.v1.SpotAsset
 	52,  // 51: portfolio.v1.SpotSymbolMetadata.permission_sets:type_name -> portfolio.v1.SpotSymbolPermissionSet
 	54,  // 52: portfolio.v1.SpotSymbolMetadata.filters:type_name -> portfolio.v1.SpotSymbolFilter
-	138, // 53: portfolio.v1.SpotRiskFactSnapshot.captured_at:type_name -> google.protobuf.Timestamp
+	139, // 53: portfolio.v1.SpotRiskFactSnapshot.captured_at:type_name -> google.protobuf.Timestamp
 	53,  // 54: portfolio.v1.SpotRiskFactSnapshot.metadata:type_name -> portfolio.v1.SpotSymbolMetadata
 	54,  // 55: portfolio.v1.SpotRiskFactSnapshot.exchange_filters:type_name -> portfolio.v1.SpotSymbolFilter
 	54,  // 56: portfolio.v1.SpotRiskFactSnapshot.symbol_filters:type_name -> portfolio.v1.SpotSymbolFilter
 	55,  // 57: portfolio.v1.SpotRiskFactSnapshot.asset_filters:type_name -> portfolio.v1.SpotAssetFilter
-	58,  // 58: portfolio.v1.ListSymbolsResponse.entries:type_name -> portfolio.v1.SymbolCatalogEntry
-	138, // 59: portfolio.v1.StrategyEntry.created_at:type_name -> google.protobuf.Timestamp
-	61,  // 60: portfolio.v1.CreateStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
-	61,  // 61: portfolio.v1.ListStrategiesResponse.strategies:type_name -> portfolio.v1.StrategyEntry
-	61,  // 62: portfolio.v1.GetStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
-	61,  // 63: portfolio.v1.PortfolioStrategyEntry.strategy:type_name -> portfolio.v1.StrategyEntry
-	138, // 64: portfolio.v1.PortfolioStrategyEntry.mounted_at:type_name -> google.protobuf.Timestamp
-	79,  // 65: portfolio.v1.ListPortfolioStrategiesResponse.entries:type_name -> portfolio.v1.PortfolioStrategyEntry
-	138, // 66: portfolio.v1.StrategySessionEntry.started_at:type_name -> google.protobuf.Timestamp
-	138, // 67: portfolio.v1.StrategySessionEntry.completed_at:type_name -> google.protobuf.Timestamp
-	138, // 68: portfolio.v1.StrategySessionEntry.created_at:type_name -> google.protobuf.Timestamp
-	134, // 69: portfolio.v1.StrategySessionEntry.target_leverage_facts:type_name -> portfolio.v1.SessionTargetLeverageFact
-	83,  // 70: portfolio.v1.GetSessionResponse.session:type_name -> portfolio.v1.StrategySessionEntry
-	83,  // 71: portfolio.v1.ListSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
-	83,  // 72: portfolio.v1.ListRunningSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
-	98,  // 73: portfolio.v1.ListSessionSnapshotsResponse.items:type_name -> portfolio.v1.SnapshotEntry
-	138, // 74: portfolio.v1.SnapshotEntry.time:type_name -> google.protobuf.Timestamp
-	99,  // 75: portfolio.v1.StrategyIndicatorChunkV2.scalar_values:type_name -> portfolio.v1.NullableDoubleV2
-	100, // 76: portfolio.v1.StrategyIndicatorChunkV2.markers:type_name -> portfolio.v1.StrategyIndicatorMarkerV2
-	101, // 77: portfolio.v1.SaveStrategyIndicatorsV2Request.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinitionV2
-	102, // 78: portfolio.v1.SaveStrategyIndicatorsV2Request.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkV2
-	103, // 79: portfolio.v1.FinalizeStrategyIndicatorChunksV2Request.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkFinalizationV2
-	101, // 80: portfolio.v1.ListStrategyIndicatorsV2Response.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinitionV2
-	102, // 81: portfolio.v1.ListStrategyIndicatorChunksV2Response.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkV2
-	116, // 82: portfolio.v1.ListReconciliationRunsResponse.items:type_name -> portfolio.v1.ReconciliationRunEntry
-	138, // 83: portfolio.v1.ReconciliationRunEntry.time:type_name -> google.protobuf.Timestamp
-	117, // 84: portfolio.v1.ReconciliationRunEntry.field_diffs:type_name -> portfolio.v1.FieldDiffEntry
-	117, // 85: portfolio.v1.ReconciliationRunEntry.advisory_diffs:type_name -> portfolio.v1.FieldDiffEntry
-	138, // 86: portfolio.v1.NotificationChannel.bound_at:type_name -> google.protobuf.Timestamp
-	138, // 87: portfolio.v1.NotificationChannel.last_delivery_at:type_name -> google.protobuf.Timestamp
-	119, // 88: portfolio.v1.GetNotificationSettingsResponse.preferences:type_name -> portfolio.v1.NotificationPreferences
-	118, // 89: portfolio.v1.GetNotificationSettingsResponse.plan:type_name -> portfolio.v1.NotificationPlan
-	120, // 90: portfolio.v1.GetNotificationSettingsResponse.telegram:type_name -> portfolio.v1.NotificationChannel
-	119, // 91: portfolio.v1.UpdateNotificationPreferencesRequest.preferences:type_name -> portfolio.v1.NotificationPreferences
-	122, // 92: portfolio.v1.UpdateNotificationPreferencesResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	138, // 93: portfolio.v1.CreateNotificationBindCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	122, // 94: portfolio.v1.ConfirmNotificationBindingResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	122, // 95: portfolio.v1.UnbindNotificationChannelResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	122, // 96: portfolio.v1.SendTestNotificationResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	138, // 97: portfolio.v1.SessionTargetLeverageFact.confirmed_at:type_name -> google.protobuf.Timestamp
-	138, // 98: portfolio.v1.SessionTargetLeverageFact.created_at:type_name -> google.protobuf.Timestamp
-	84,  // 99: portfolio.v1.CommitStrategySessionStartRequest.session:type_name -> portfolio.v1.SaveSessionRequest
-	29,  // 100: portfolio.v1.CommitStrategySessionStartRequest.required_routes:type_name -> portfolio.v1.RequiredRoute
-	30,  // 101: portfolio.v1.CommitStrategySessionStartRequest.required_symbols:type_name -> portfolio.v1.RequiredSymbol
-	56,  // 102: portfolio.v1.CommitStrategySessionStartRequest.spot_risk_snapshots:type_name -> portfolio.v1.SpotRiskFactSnapshot
-	31,  // 103: portfolio.v1.CommitStrategySessionStartResponse.issues:type_name -> portfolio.v1.PreflightIssue
-	134, // 104: portfolio.v1.CommitStrategySessionStartResponse.confirmed_target_facts:type_name -> portfolio.v1.SessionTargetLeverageFact
-	135, // 105: portfolio.v1.CommitStrategySessionStartResponse.target_results:type_name -> portfolio.v1.FuturesLeverageTargetResult
-	3,   // 106: portfolio.v1.PortfolioService.CreateUser:input_type -> portfolio.v1.CreateUserRequest
-	5,   // 107: portfolio.v1.PortfolioService.VerifyUserPassword:input_type -> portfolio.v1.VerifyUserPasswordRequest
-	1,   // 108: portfolio.v1.PortfolioService.GetUser:input_type -> portfolio.v1.GetUserRequest
-	11,  // 109: portfolio.v1.PortfolioService.CreatePortfolio:input_type -> portfolio.v1.CreatePortfolioRequest
-	7,   // 110: portfolio.v1.PortfolioService.ListPortfolios:input_type -> portfolio.v1.ListPortfoliosRequest
-	9,   // 111: portfolio.v1.PortfolioService.GetPortfolio:input_type -> portfolio.v1.GetPortfolioRequest
-	15,  // 112: portfolio.v1.PortfolioService.CreateVenue:input_type -> portfolio.v1.CreateVenueRequest
-	17,  // 113: portfolio.v1.PortfolioService.ListVenues:input_type -> portfolio.v1.ListVenuesRequest
-	19,  // 114: portfolio.v1.PortfolioService.GetVenue:input_type -> portfolio.v1.GetVenueRequest
-	21,  // 115: portfolio.v1.PortfolioService.GetVenueOnlineInfo:input_type -> portfolio.v1.GetVenueOnlineInfoRequest
-	23,  // 116: portfolio.v1.PortfolioService.BindVenue:input_type -> portfolio.v1.BindVenueRequest
-	25,  // 117: portfolio.v1.PortfolioService.ReleaseVenue:input_type -> portfolio.v1.ReleaseVenueRequest
-	27,  // 118: portfolio.v1.PortfolioService.ArchiveVenue:input_type -> portfolio.v1.ArchiveVenueRequest
-	32,  // 119: portfolio.v1.PortfolioService.PreflightStrategySession:input_type -> portfolio.v1.PreflightStrategySessionRequest
-	136, // 120: portfolio.v1.PortfolioService.CommitStrategySessionStart:input_type -> portfolio.v1.CommitStrategySessionStartRequest
-	35,  // 121: portfolio.v1.PortfolioService.GetProductCapabilities:input_type -> portfolio.v1.GetProductCapabilitiesRequest
-	37,  // 122: portfolio.v1.PortfolioService.GetPortfolioSnapshot:input_type -> portfolio.v1.GetPortfolioSnapshotRequest
-	39,  // 123: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:input_type -> portfolio.v1.UpdatePortfolioWalletStateRequest
-	59,  // 124: portfolio.v1.PortfolioService.ListSymbols:input_type -> portfolio.v1.ListSymbolsRequest
-	62,  // 125: portfolio.v1.PortfolioService.CreateStrategy:input_type -> portfolio.v1.CreateStrategyRequest
-	64,  // 126: portfolio.v1.PortfolioService.ListStrategies:input_type -> portfolio.v1.ListStrategiesRequest
-	66,  // 127: portfolio.v1.PortfolioService.GetStrategy:input_type -> portfolio.v1.GetStrategyRequest
-	68,  // 128: portfolio.v1.PortfolioService.ArchiveStrategy:input_type -> portfolio.v1.ArchiveStrategyRequest
-	70,  // 129: portfolio.v1.PortfolioService.MountStrategy:input_type -> portfolio.v1.MountStrategyRequest
-	72,  // 130: portfolio.v1.PortfolioService.UnmountStrategy:input_type -> portfolio.v1.UnmountStrategyRequest
-	74,  // 131: portfolio.v1.PortfolioService.ActivateStrategy:input_type -> portfolio.v1.ActivateStrategyRequest
-	76,  // 132: portfolio.v1.PortfolioService.DeactivateStrategy:input_type -> portfolio.v1.DeactivateStrategyRequest
-	78,  // 133: portfolio.v1.PortfolioService.ListPortfolioStrategies:input_type -> portfolio.v1.ListPortfolioStrategiesRequest
-	81,  // 134: portfolio.v1.PortfolioService.GetActiveStrategy:input_type -> portfolio.v1.GetActiveStrategyRequest
-	84,  // 135: portfolio.v1.PortfolioService.SaveSession:input_type -> portfolio.v1.SaveSessionRequest
-	86,  // 136: portfolio.v1.PortfolioService.UpdateSession:input_type -> portfolio.v1.UpdateSessionRequest
-	88,  // 137: portfolio.v1.PortfolioService.GetSession:input_type -> portfolio.v1.GetSessionRequest
-	90,  // 138: portfolio.v1.PortfolioService.ListSessions:input_type -> portfolio.v1.ListSessionsRequest
-	92,  // 139: portfolio.v1.PortfolioService.ListRunningSessions:input_type -> portfolio.v1.ListRunningSessionsRequest
-	94,  // 140: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:input_type -> portfolio.v1.MarkRuntimeSessionsRecoverableRequest
-	96,  // 141: portfolio.v1.PortfolioService.ListSessionSnapshots:input_type -> portfolio.v1.ListSessionSnapshotsRequest
-	112, // 142: portfolio.v1.PortfolioService.ListReconciliationRuns:input_type -> portfolio.v1.ListReconciliationRunsRequest
-	114, // 143: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:input_type -> portfolio.v1.GetSessionReconciliationSummaryRequest
-	104, // 144: portfolio.v1.PortfolioService.SaveStrategyIndicatorsV2:input_type -> portfolio.v1.SaveStrategyIndicatorsV2Request
-	106, // 145: portfolio.v1.PortfolioService.FinalizeStrategyIndicatorChunksV2:input_type -> portfolio.v1.FinalizeStrategyIndicatorChunksV2Request
-	108, // 146: portfolio.v1.PortfolioService.ListStrategyIndicatorsV2:input_type -> portfolio.v1.ListStrategyIndicatorsV2Request
-	110, // 147: portfolio.v1.PortfolioService.ListStrategyIndicatorChunksV2:input_type -> portfolio.v1.ListStrategyIndicatorChunksV2Request
-	121, // 148: portfolio.v1.PortfolioService.GetNotificationSettings:input_type -> portfolio.v1.GetNotificationSettingsRequest
-	123, // 149: portfolio.v1.PortfolioService.UpdateNotificationPreferences:input_type -> portfolio.v1.UpdateNotificationPreferencesRequest
-	125, // 150: portfolio.v1.PortfolioService.CreateNotificationBindCode:input_type -> portfolio.v1.CreateNotificationBindCodeRequest
-	127, // 151: portfolio.v1.PortfolioService.ConfirmNotificationBinding:input_type -> portfolio.v1.ConfirmNotificationBindingRequest
-	129, // 152: portfolio.v1.PortfolioService.UnbindNotificationChannel:input_type -> portfolio.v1.UnbindNotificationChannelRequest
-	131, // 153: portfolio.v1.PortfolioService.SendTestNotification:input_type -> portfolio.v1.SendTestNotificationRequest
-	4,   // 154: portfolio.v1.PortfolioService.CreateUser:output_type -> portfolio.v1.CreateUserResponse
-	6,   // 155: portfolio.v1.PortfolioService.VerifyUserPassword:output_type -> portfolio.v1.VerifyUserPasswordResponse
-	2,   // 156: portfolio.v1.PortfolioService.GetUser:output_type -> portfolio.v1.GetUserResponse
-	12,  // 157: portfolio.v1.PortfolioService.CreatePortfolio:output_type -> portfolio.v1.CreatePortfolioResponse
-	8,   // 158: portfolio.v1.PortfolioService.ListPortfolios:output_type -> portfolio.v1.ListPortfoliosResponse
-	10,  // 159: portfolio.v1.PortfolioService.GetPortfolio:output_type -> portfolio.v1.GetPortfolioResponse
-	16,  // 160: portfolio.v1.PortfolioService.CreateVenue:output_type -> portfolio.v1.CreateVenueResponse
-	18,  // 161: portfolio.v1.PortfolioService.ListVenues:output_type -> portfolio.v1.ListVenuesResponse
-	20,  // 162: portfolio.v1.PortfolioService.GetVenue:output_type -> portfolio.v1.GetVenueResponse
-	22,  // 163: portfolio.v1.PortfolioService.GetVenueOnlineInfo:output_type -> portfolio.v1.GetVenueOnlineInfoResponse
-	24,  // 164: portfolio.v1.PortfolioService.BindVenue:output_type -> portfolio.v1.BindVenueResponse
-	26,  // 165: portfolio.v1.PortfolioService.ReleaseVenue:output_type -> portfolio.v1.ReleaseVenueResponse
-	28,  // 166: portfolio.v1.PortfolioService.ArchiveVenue:output_type -> portfolio.v1.ArchiveVenueResponse
-	33,  // 167: portfolio.v1.PortfolioService.PreflightStrategySession:output_type -> portfolio.v1.PreflightStrategySessionResponse
-	137, // 168: portfolio.v1.PortfolioService.CommitStrategySessionStart:output_type -> portfolio.v1.CommitStrategySessionStartResponse
-	36,  // 169: portfolio.v1.PortfolioService.GetProductCapabilities:output_type -> portfolio.v1.GetProductCapabilitiesResponse
-	38,  // 170: portfolio.v1.PortfolioService.GetPortfolioSnapshot:output_type -> portfolio.v1.GetPortfolioSnapshotResponse
-	40,  // 171: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:output_type -> portfolio.v1.UpdatePortfolioWalletStateResponse
-	60,  // 172: portfolio.v1.PortfolioService.ListSymbols:output_type -> portfolio.v1.ListSymbolsResponse
-	63,  // 173: portfolio.v1.PortfolioService.CreateStrategy:output_type -> portfolio.v1.CreateStrategyResponse
-	65,  // 174: portfolio.v1.PortfolioService.ListStrategies:output_type -> portfolio.v1.ListStrategiesResponse
-	67,  // 175: portfolio.v1.PortfolioService.GetStrategy:output_type -> portfolio.v1.GetStrategyResponse
-	69,  // 176: portfolio.v1.PortfolioService.ArchiveStrategy:output_type -> portfolio.v1.ArchiveStrategyResponse
-	71,  // 177: portfolio.v1.PortfolioService.MountStrategy:output_type -> portfolio.v1.MountStrategyResponse
-	73,  // 178: portfolio.v1.PortfolioService.UnmountStrategy:output_type -> portfolio.v1.UnmountStrategyResponse
-	75,  // 179: portfolio.v1.PortfolioService.ActivateStrategy:output_type -> portfolio.v1.ActivateStrategyResponse
-	77,  // 180: portfolio.v1.PortfolioService.DeactivateStrategy:output_type -> portfolio.v1.DeactivateStrategyResponse
-	80,  // 181: portfolio.v1.PortfolioService.ListPortfolioStrategies:output_type -> portfolio.v1.ListPortfolioStrategiesResponse
-	82,  // 182: portfolio.v1.PortfolioService.GetActiveStrategy:output_type -> portfolio.v1.GetActiveStrategyResponse
-	85,  // 183: portfolio.v1.PortfolioService.SaveSession:output_type -> portfolio.v1.SaveSessionResponse
-	87,  // 184: portfolio.v1.PortfolioService.UpdateSession:output_type -> portfolio.v1.UpdateSessionResponse
-	89,  // 185: portfolio.v1.PortfolioService.GetSession:output_type -> portfolio.v1.GetSessionResponse
-	91,  // 186: portfolio.v1.PortfolioService.ListSessions:output_type -> portfolio.v1.ListSessionsResponse
-	93,  // 187: portfolio.v1.PortfolioService.ListRunningSessions:output_type -> portfolio.v1.ListRunningSessionsResponse
-	95,  // 188: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:output_type -> portfolio.v1.MarkRuntimeSessionsRecoverableResponse
-	97,  // 189: portfolio.v1.PortfolioService.ListSessionSnapshots:output_type -> portfolio.v1.ListSessionSnapshotsResponse
-	113, // 190: portfolio.v1.PortfolioService.ListReconciliationRuns:output_type -> portfolio.v1.ListReconciliationRunsResponse
-	115, // 191: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:output_type -> portfolio.v1.GetSessionReconciliationSummaryResponse
-	105, // 192: portfolio.v1.PortfolioService.SaveStrategyIndicatorsV2:output_type -> portfolio.v1.SaveStrategyIndicatorsV2Response
-	107, // 193: portfolio.v1.PortfolioService.FinalizeStrategyIndicatorChunksV2:output_type -> portfolio.v1.FinalizeStrategyIndicatorChunksV2Response
-	109, // 194: portfolio.v1.PortfolioService.ListStrategyIndicatorsV2:output_type -> portfolio.v1.ListStrategyIndicatorsV2Response
-	111, // 195: portfolio.v1.PortfolioService.ListStrategyIndicatorChunksV2:output_type -> portfolio.v1.ListStrategyIndicatorChunksV2Response
-	122, // 196: portfolio.v1.PortfolioService.GetNotificationSettings:output_type -> portfolio.v1.GetNotificationSettingsResponse
-	124, // 197: portfolio.v1.PortfolioService.UpdateNotificationPreferences:output_type -> portfolio.v1.UpdateNotificationPreferencesResponse
-	126, // 198: portfolio.v1.PortfolioService.CreateNotificationBindCode:output_type -> portfolio.v1.CreateNotificationBindCodeResponse
-	128, // 199: portfolio.v1.PortfolioService.ConfirmNotificationBinding:output_type -> portfolio.v1.ConfirmNotificationBindingResponse
-	130, // 200: portfolio.v1.PortfolioService.UnbindNotificationChannel:output_type -> portfolio.v1.UnbindNotificationChannelResponse
-	132, // 201: portfolio.v1.PortfolioService.SendTestNotification:output_type -> portfolio.v1.SendTestNotificationResponse
-	154, // [154:202] is the sub-list for method output_type
-	106, // [106:154] is the sub-list for method input_type
-	106, // [106:106] is the sub-list for extension type_name
-	106, // [106:106] is the sub-list for extension extendee
-	0,   // [0:106] is the sub-list for field type_name
+	138, // 58: portfolio.v1.SpotRiskFactSnapshot.open_orders:type_name -> portfolio.v1.SpotOpenOrderFact
+	58,  // 59: portfolio.v1.ListSymbolsResponse.entries:type_name -> portfolio.v1.SymbolCatalogEntry
+	139, // 60: portfolio.v1.StrategyEntry.created_at:type_name -> google.protobuf.Timestamp
+	61,  // 61: portfolio.v1.CreateStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
+	61,  // 62: portfolio.v1.ListStrategiesResponse.strategies:type_name -> portfolio.v1.StrategyEntry
+	61,  // 63: portfolio.v1.GetStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
+	61,  // 64: portfolio.v1.PortfolioStrategyEntry.strategy:type_name -> portfolio.v1.StrategyEntry
+	139, // 65: portfolio.v1.PortfolioStrategyEntry.mounted_at:type_name -> google.protobuf.Timestamp
+	79,  // 66: portfolio.v1.ListPortfolioStrategiesResponse.entries:type_name -> portfolio.v1.PortfolioStrategyEntry
+	139, // 67: portfolio.v1.StrategySessionEntry.started_at:type_name -> google.protobuf.Timestamp
+	139, // 68: portfolio.v1.StrategySessionEntry.completed_at:type_name -> google.protobuf.Timestamp
+	139, // 69: portfolio.v1.StrategySessionEntry.created_at:type_name -> google.protobuf.Timestamp
+	134, // 70: portfolio.v1.StrategySessionEntry.target_leverage_facts:type_name -> portfolio.v1.SessionTargetLeverageFact
+	83,  // 71: portfolio.v1.GetSessionResponse.session:type_name -> portfolio.v1.StrategySessionEntry
+	83,  // 72: portfolio.v1.ListSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
+	83,  // 73: portfolio.v1.ListRunningSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
+	98,  // 74: portfolio.v1.ListSessionSnapshotsResponse.items:type_name -> portfolio.v1.SnapshotEntry
+	139, // 75: portfolio.v1.SnapshotEntry.time:type_name -> google.protobuf.Timestamp
+	99,  // 76: portfolio.v1.StrategyIndicatorChunkV2.scalar_values:type_name -> portfolio.v1.NullableDoubleV2
+	100, // 77: portfolio.v1.StrategyIndicatorChunkV2.markers:type_name -> portfolio.v1.StrategyIndicatorMarkerV2
+	101, // 78: portfolio.v1.SaveStrategyIndicatorsV2Request.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinitionV2
+	102, // 79: portfolio.v1.SaveStrategyIndicatorsV2Request.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkV2
+	103, // 80: portfolio.v1.FinalizeStrategyIndicatorChunksV2Request.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkFinalizationV2
+	101, // 81: portfolio.v1.ListStrategyIndicatorsV2Response.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinitionV2
+	102, // 82: portfolio.v1.ListStrategyIndicatorChunksV2Response.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkV2
+	116, // 83: portfolio.v1.ListReconciliationRunsResponse.items:type_name -> portfolio.v1.ReconciliationRunEntry
+	139, // 84: portfolio.v1.ReconciliationRunEntry.time:type_name -> google.protobuf.Timestamp
+	117, // 85: portfolio.v1.ReconciliationRunEntry.field_diffs:type_name -> portfolio.v1.FieldDiffEntry
+	117, // 86: portfolio.v1.ReconciliationRunEntry.advisory_diffs:type_name -> portfolio.v1.FieldDiffEntry
+	139, // 87: portfolio.v1.NotificationChannel.bound_at:type_name -> google.protobuf.Timestamp
+	139, // 88: portfolio.v1.NotificationChannel.last_delivery_at:type_name -> google.protobuf.Timestamp
+	119, // 89: portfolio.v1.GetNotificationSettingsResponse.preferences:type_name -> portfolio.v1.NotificationPreferences
+	118, // 90: portfolio.v1.GetNotificationSettingsResponse.plan:type_name -> portfolio.v1.NotificationPlan
+	120, // 91: portfolio.v1.GetNotificationSettingsResponse.telegram:type_name -> portfolio.v1.NotificationChannel
+	119, // 92: portfolio.v1.UpdateNotificationPreferencesRequest.preferences:type_name -> portfolio.v1.NotificationPreferences
+	122, // 93: portfolio.v1.UpdateNotificationPreferencesResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	139, // 94: portfolio.v1.CreateNotificationBindCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	122, // 95: portfolio.v1.ConfirmNotificationBindingResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	122, // 96: portfolio.v1.UnbindNotificationChannelResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	122, // 97: portfolio.v1.SendTestNotificationResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	139, // 98: portfolio.v1.SessionTargetLeverageFact.confirmed_at:type_name -> google.protobuf.Timestamp
+	139, // 99: portfolio.v1.SessionTargetLeverageFact.created_at:type_name -> google.protobuf.Timestamp
+	84,  // 100: portfolio.v1.CommitStrategySessionStartRequest.session:type_name -> portfolio.v1.SaveSessionRequest
+	29,  // 101: portfolio.v1.CommitStrategySessionStartRequest.required_routes:type_name -> portfolio.v1.RequiredRoute
+	30,  // 102: portfolio.v1.CommitStrategySessionStartRequest.required_symbols:type_name -> portfolio.v1.RequiredSymbol
+	56,  // 103: portfolio.v1.CommitStrategySessionStartRequest.spot_risk_snapshots:type_name -> portfolio.v1.SpotRiskFactSnapshot
+	31,  // 104: portfolio.v1.CommitStrategySessionStartResponse.issues:type_name -> portfolio.v1.PreflightIssue
+	134, // 105: portfolio.v1.CommitStrategySessionStartResponse.confirmed_target_facts:type_name -> portfolio.v1.SessionTargetLeverageFact
+	135, // 106: portfolio.v1.CommitStrategySessionStartResponse.target_results:type_name -> portfolio.v1.FuturesLeverageTargetResult
+	3,   // 107: portfolio.v1.PortfolioService.CreateUser:input_type -> portfolio.v1.CreateUserRequest
+	5,   // 108: portfolio.v1.PortfolioService.VerifyUserPassword:input_type -> portfolio.v1.VerifyUserPasswordRequest
+	1,   // 109: portfolio.v1.PortfolioService.GetUser:input_type -> portfolio.v1.GetUserRequest
+	11,  // 110: portfolio.v1.PortfolioService.CreatePortfolio:input_type -> portfolio.v1.CreatePortfolioRequest
+	7,   // 111: portfolio.v1.PortfolioService.ListPortfolios:input_type -> portfolio.v1.ListPortfoliosRequest
+	9,   // 112: portfolio.v1.PortfolioService.GetPortfolio:input_type -> portfolio.v1.GetPortfolioRequest
+	15,  // 113: portfolio.v1.PortfolioService.CreateVenue:input_type -> portfolio.v1.CreateVenueRequest
+	17,  // 114: portfolio.v1.PortfolioService.ListVenues:input_type -> portfolio.v1.ListVenuesRequest
+	19,  // 115: portfolio.v1.PortfolioService.GetVenue:input_type -> portfolio.v1.GetVenueRequest
+	21,  // 116: portfolio.v1.PortfolioService.GetVenueOnlineInfo:input_type -> portfolio.v1.GetVenueOnlineInfoRequest
+	23,  // 117: portfolio.v1.PortfolioService.BindVenue:input_type -> portfolio.v1.BindVenueRequest
+	25,  // 118: portfolio.v1.PortfolioService.ReleaseVenue:input_type -> portfolio.v1.ReleaseVenueRequest
+	27,  // 119: portfolio.v1.PortfolioService.ArchiveVenue:input_type -> portfolio.v1.ArchiveVenueRequest
+	32,  // 120: portfolio.v1.PortfolioService.PreflightStrategySession:input_type -> portfolio.v1.PreflightStrategySessionRequest
+	136, // 121: portfolio.v1.PortfolioService.CommitStrategySessionStart:input_type -> portfolio.v1.CommitStrategySessionStartRequest
+	35,  // 122: portfolio.v1.PortfolioService.GetProductCapabilities:input_type -> portfolio.v1.GetProductCapabilitiesRequest
+	37,  // 123: portfolio.v1.PortfolioService.GetPortfolioSnapshot:input_type -> portfolio.v1.GetPortfolioSnapshotRequest
+	39,  // 124: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:input_type -> portfolio.v1.UpdatePortfolioWalletStateRequest
+	59,  // 125: portfolio.v1.PortfolioService.ListSymbols:input_type -> portfolio.v1.ListSymbolsRequest
+	62,  // 126: portfolio.v1.PortfolioService.CreateStrategy:input_type -> portfolio.v1.CreateStrategyRequest
+	64,  // 127: portfolio.v1.PortfolioService.ListStrategies:input_type -> portfolio.v1.ListStrategiesRequest
+	66,  // 128: portfolio.v1.PortfolioService.GetStrategy:input_type -> portfolio.v1.GetStrategyRequest
+	68,  // 129: portfolio.v1.PortfolioService.ArchiveStrategy:input_type -> portfolio.v1.ArchiveStrategyRequest
+	70,  // 130: portfolio.v1.PortfolioService.MountStrategy:input_type -> portfolio.v1.MountStrategyRequest
+	72,  // 131: portfolio.v1.PortfolioService.UnmountStrategy:input_type -> portfolio.v1.UnmountStrategyRequest
+	74,  // 132: portfolio.v1.PortfolioService.ActivateStrategy:input_type -> portfolio.v1.ActivateStrategyRequest
+	76,  // 133: portfolio.v1.PortfolioService.DeactivateStrategy:input_type -> portfolio.v1.DeactivateStrategyRequest
+	78,  // 134: portfolio.v1.PortfolioService.ListPortfolioStrategies:input_type -> portfolio.v1.ListPortfolioStrategiesRequest
+	81,  // 135: portfolio.v1.PortfolioService.GetActiveStrategy:input_type -> portfolio.v1.GetActiveStrategyRequest
+	84,  // 136: portfolio.v1.PortfolioService.SaveSession:input_type -> portfolio.v1.SaveSessionRequest
+	86,  // 137: portfolio.v1.PortfolioService.UpdateSession:input_type -> portfolio.v1.UpdateSessionRequest
+	88,  // 138: portfolio.v1.PortfolioService.GetSession:input_type -> portfolio.v1.GetSessionRequest
+	90,  // 139: portfolio.v1.PortfolioService.ListSessions:input_type -> portfolio.v1.ListSessionsRequest
+	92,  // 140: portfolio.v1.PortfolioService.ListRunningSessions:input_type -> portfolio.v1.ListRunningSessionsRequest
+	94,  // 141: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:input_type -> portfolio.v1.MarkRuntimeSessionsRecoverableRequest
+	96,  // 142: portfolio.v1.PortfolioService.ListSessionSnapshots:input_type -> portfolio.v1.ListSessionSnapshotsRequest
+	112, // 143: portfolio.v1.PortfolioService.ListReconciliationRuns:input_type -> portfolio.v1.ListReconciliationRunsRequest
+	114, // 144: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:input_type -> portfolio.v1.GetSessionReconciliationSummaryRequest
+	104, // 145: portfolio.v1.PortfolioService.SaveStrategyIndicatorsV2:input_type -> portfolio.v1.SaveStrategyIndicatorsV2Request
+	106, // 146: portfolio.v1.PortfolioService.FinalizeStrategyIndicatorChunksV2:input_type -> portfolio.v1.FinalizeStrategyIndicatorChunksV2Request
+	108, // 147: portfolio.v1.PortfolioService.ListStrategyIndicatorsV2:input_type -> portfolio.v1.ListStrategyIndicatorsV2Request
+	110, // 148: portfolio.v1.PortfolioService.ListStrategyIndicatorChunksV2:input_type -> portfolio.v1.ListStrategyIndicatorChunksV2Request
+	121, // 149: portfolio.v1.PortfolioService.GetNotificationSettings:input_type -> portfolio.v1.GetNotificationSettingsRequest
+	123, // 150: portfolio.v1.PortfolioService.UpdateNotificationPreferences:input_type -> portfolio.v1.UpdateNotificationPreferencesRequest
+	125, // 151: portfolio.v1.PortfolioService.CreateNotificationBindCode:input_type -> portfolio.v1.CreateNotificationBindCodeRequest
+	127, // 152: portfolio.v1.PortfolioService.ConfirmNotificationBinding:input_type -> portfolio.v1.ConfirmNotificationBindingRequest
+	129, // 153: portfolio.v1.PortfolioService.UnbindNotificationChannel:input_type -> portfolio.v1.UnbindNotificationChannelRequest
+	131, // 154: portfolio.v1.PortfolioService.SendTestNotification:input_type -> portfolio.v1.SendTestNotificationRequest
+	4,   // 155: portfolio.v1.PortfolioService.CreateUser:output_type -> portfolio.v1.CreateUserResponse
+	6,   // 156: portfolio.v1.PortfolioService.VerifyUserPassword:output_type -> portfolio.v1.VerifyUserPasswordResponse
+	2,   // 157: portfolio.v1.PortfolioService.GetUser:output_type -> portfolio.v1.GetUserResponse
+	12,  // 158: portfolio.v1.PortfolioService.CreatePortfolio:output_type -> portfolio.v1.CreatePortfolioResponse
+	8,   // 159: portfolio.v1.PortfolioService.ListPortfolios:output_type -> portfolio.v1.ListPortfoliosResponse
+	10,  // 160: portfolio.v1.PortfolioService.GetPortfolio:output_type -> portfolio.v1.GetPortfolioResponse
+	16,  // 161: portfolio.v1.PortfolioService.CreateVenue:output_type -> portfolio.v1.CreateVenueResponse
+	18,  // 162: portfolio.v1.PortfolioService.ListVenues:output_type -> portfolio.v1.ListVenuesResponse
+	20,  // 163: portfolio.v1.PortfolioService.GetVenue:output_type -> portfolio.v1.GetVenueResponse
+	22,  // 164: portfolio.v1.PortfolioService.GetVenueOnlineInfo:output_type -> portfolio.v1.GetVenueOnlineInfoResponse
+	24,  // 165: portfolio.v1.PortfolioService.BindVenue:output_type -> portfolio.v1.BindVenueResponse
+	26,  // 166: portfolio.v1.PortfolioService.ReleaseVenue:output_type -> portfolio.v1.ReleaseVenueResponse
+	28,  // 167: portfolio.v1.PortfolioService.ArchiveVenue:output_type -> portfolio.v1.ArchiveVenueResponse
+	33,  // 168: portfolio.v1.PortfolioService.PreflightStrategySession:output_type -> portfolio.v1.PreflightStrategySessionResponse
+	137, // 169: portfolio.v1.PortfolioService.CommitStrategySessionStart:output_type -> portfolio.v1.CommitStrategySessionStartResponse
+	36,  // 170: portfolio.v1.PortfolioService.GetProductCapabilities:output_type -> portfolio.v1.GetProductCapabilitiesResponse
+	38,  // 171: portfolio.v1.PortfolioService.GetPortfolioSnapshot:output_type -> portfolio.v1.GetPortfolioSnapshotResponse
+	40,  // 172: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:output_type -> portfolio.v1.UpdatePortfolioWalletStateResponse
+	60,  // 173: portfolio.v1.PortfolioService.ListSymbols:output_type -> portfolio.v1.ListSymbolsResponse
+	63,  // 174: portfolio.v1.PortfolioService.CreateStrategy:output_type -> portfolio.v1.CreateStrategyResponse
+	65,  // 175: portfolio.v1.PortfolioService.ListStrategies:output_type -> portfolio.v1.ListStrategiesResponse
+	67,  // 176: portfolio.v1.PortfolioService.GetStrategy:output_type -> portfolio.v1.GetStrategyResponse
+	69,  // 177: portfolio.v1.PortfolioService.ArchiveStrategy:output_type -> portfolio.v1.ArchiveStrategyResponse
+	71,  // 178: portfolio.v1.PortfolioService.MountStrategy:output_type -> portfolio.v1.MountStrategyResponse
+	73,  // 179: portfolio.v1.PortfolioService.UnmountStrategy:output_type -> portfolio.v1.UnmountStrategyResponse
+	75,  // 180: portfolio.v1.PortfolioService.ActivateStrategy:output_type -> portfolio.v1.ActivateStrategyResponse
+	77,  // 181: portfolio.v1.PortfolioService.DeactivateStrategy:output_type -> portfolio.v1.DeactivateStrategyResponse
+	80,  // 182: portfolio.v1.PortfolioService.ListPortfolioStrategies:output_type -> portfolio.v1.ListPortfolioStrategiesResponse
+	82,  // 183: portfolio.v1.PortfolioService.GetActiveStrategy:output_type -> portfolio.v1.GetActiveStrategyResponse
+	85,  // 184: portfolio.v1.PortfolioService.SaveSession:output_type -> portfolio.v1.SaveSessionResponse
+	87,  // 185: portfolio.v1.PortfolioService.UpdateSession:output_type -> portfolio.v1.UpdateSessionResponse
+	89,  // 186: portfolio.v1.PortfolioService.GetSession:output_type -> portfolio.v1.GetSessionResponse
+	91,  // 187: portfolio.v1.PortfolioService.ListSessions:output_type -> portfolio.v1.ListSessionsResponse
+	93,  // 188: portfolio.v1.PortfolioService.ListRunningSessions:output_type -> portfolio.v1.ListRunningSessionsResponse
+	95,  // 189: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:output_type -> portfolio.v1.MarkRuntimeSessionsRecoverableResponse
+	97,  // 190: portfolio.v1.PortfolioService.ListSessionSnapshots:output_type -> portfolio.v1.ListSessionSnapshotsResponse
+	113, // 191: portfolio.v1.PortfolioService.ListReconciliationRuns:output_type -> portfolio.v1.ListReconciliationRunsResponse
+	115, // 192: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:output_type -> portfolio.v1.GetSessionReconciliationSummaryResponse
+	105, // 193: portfolio.v1.PortfolioService.SaveStrategyIndicatorsV2:output_type -> portfolio.v1.SaveStrategyIndicatorsV2Response
+	107, // 194: portfolio.v1.PortfolioService.FinalizeStrategyIndicatorChunksV2:output_type -> portfolio.v1.FinalizeStrategyIndicatorChunksV2Response
+	109, // 195: portfolio.v1.PortfolioService.ListStrategyIndicatorsV2:output_type -> portfolio.v1.ListStrategyIndicatorsV2Response
+	111, // 196: portfolio.v1.PortfolioService.ListStrategyIndicatorChunksV2:output_type -> portfolio.v1.ListStrategyIndicatorChunksV2Response
+	122, // 197: portfolio.v1.PortfolioService.GetNotificationSettings:output_type -> portfolio.v1.GetNotificationSettingsResponse
+	124, // 198: portfolio.v1.PortfolioService.UpdateNotificationPreferences:output_type -> portfolio.v1.UpdateNotificationPreferencesResponse
+	126, // 199: portfolio.v1.PortfolioService.CreateNotificationBindCode:output_type -> portfolio.v1.CreateNotificationBindCodeResponse
+	128, // 200: portfolio.v1.PortfolioService.ConfirmNotificationBinding:output_type -> portfolio.v1.ConfirmNotificationBindingResponse
+	130, // 201: portfolio.v1.PortfolioService.UnbindNotificationChannel:output_type -> portfolio.v1.UnbindNotificationChannelResponse
+	132, // 202: portfolio.v1.PortfolioService.SendTestNotification:output_type -> portfolio.v1.SendTestNotificationResponse
+	155, // [155:203] is the sub-list for method output_type
+	107, // [107:155] is the sub-list for method input_type
+	107, // [107:107] is the sub-list for extension type_name
+	107, // [107:107] is the sub-list for extension extendee
+	0,   // [0:107] is the sub-list for field type_name
 }
 
 func init() { file_portfolio_service_proto_init() }
@@ -11817,7 +11902,7 @@ func file_portfolio_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_portfolio_service_proto_rawDesc), len(file_portfolio_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   138,
+			NumMessages:   139,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

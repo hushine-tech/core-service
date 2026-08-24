@@ -86,7 +86,7 @@ func TestSpotRiskFactSnapshotDescriptorFieldNumbers(t *testing.T) {
 		"snapshot_id": 1, "venue_id": 2, "exchange": 3, "environment": 4, "market": 5,
 		"symbol": 6, "captured_at": 7, "metadata": 8, "exchange_filters": 9,
 		"symbol_filters": 10, "asset_filters": 11, "reference_price_decimal": 12,
-		"average_price_decimal": 13, "average_price_mins": 14,
+		"average_price_decimal": 13, "average_price_mins": 14, "open_orders": 15,
 	})
 	assertMessageFieldNumbers(t, portfoliov1.File_portfolio_service_proto.Messages().ByName("SpotAssetFilter"), map[string]protoreflect.FieldNumber{
 		"filter_type": 1, "asset": 2, "limit": 3,

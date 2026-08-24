@@ -197,6 +197,9 @@ func TestCommitStrategySessionStartAtomicallyCarriesBacktestSpotRiskFacts(t *tes
 				FilterType: "LOT_SIZE", MinQty: "0.00001", MaxQty: "1000", StepSize: "0.00001",
 			}},
 		},
+		OpenOrders: []*portfoliov1.SpotOpenOrderFact{{
+			Symbol: "BTCUSDT", Side: "BUY", OrigQtyDecimal: "0.01", ExecutedQtyDecimal: "0.002",
+		}},
 	}}
 
 	resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
@@ -205,7 +208,9 @@ func TestCommitStrategySessionStartAtomicallyCarriesBacktestSpotRiskFacts(t *tes
 	}
 	commits := harness.repo.commitsSnapshot()
 	if len(commits) != 1 || len(commits[0].spotFacts) != 1 ||
-		commits[0].spotFacts[0].SnapshotID != req.SpotRiskSnapshots[0].GetSnapshotId() {
+		commits[0].spotFacts[0].SnapshotID != req.SpotRiskSnapshots[0].GetSnapshotId() ||
+		len(commits[0].spotFacts[0].Facts.OpenOrders) != 1 ||
+		commits[0].spotFacts[0].Facts.OpenOrders[0].ExecutedQtyDecimal != "0.002" {
 		t.Fatalf("atomic Spot commit = %+v", commits)
 	}
 }

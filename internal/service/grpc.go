@@ -3260,6 +3260,12 @@ func toProtoSpotRiskFact(record orderrisk.StoredSpotRiskFact) *portfoliov1.SpotR
 			FilterType: filter.FilterType, Asset: filter.Asset, Limit: filter.Limit,
 		})
 	}
+	for _, order := range facts.OpenOrders {
+		out.OpenOrders = append(out.OpenOrders, &portfoliov1.SpotOpenOrderFact{
+			Symbol: order.Symbol, Side: order.Side,
+			OrigQtyDecimal: order.OrigQtyDecimal, ExecutedQtyDecimal: order.ExecutedQtyDecimal,
+		})
+	}
 	return out
 }
 

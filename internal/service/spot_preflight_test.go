@@ -392,6 +392,11 @@ func TestPreflightDemoSpotCarriesAuthoritativeReferencePriceToWorker(t *testing.
 	harness := newSpotPreflightHarness(t, domain.EnvironmentDemo, config.SpotUSDTFlags{Demo: true}, validSpotRulesSnapshot(
 		domain.EnvironmentDemo, validSpotRule("BTCUSDT", "BTC"),
 	), nil)
+	facts := harness.risk.snapshots["BTCUSDT"]
+	facts.OpenOrders = []adapter.SpotOpenOrderFact{{
+		Symbol: "BTCUSDT", Side: "BUY", OrigQtyDecimal: "0.01", ExecutedQtyDecimal: "0",
+	}}
+	harness.risk.snapshots["BTCUSDT"] = facts
 	req := spotPreflightRequest(requiredSpotTarget("BTCUSDT", "MARKET"))
 	req.SessionId = "session-demo-risk-facts"
 
@@ -402,8 +407,13 @@ func TestPreflightDemoSpotCarriesAuthoritativeReferencePriceToWorker(t *testing.
 	if !resp.GetOk() || len(resp.GetSpotRiskSnapshots()) != 1 {
 		t.Fatalf("response=%+v", resp)
 	}
-	if got := resp.GetSpotRiskSnapshots()[0].GetReferencePriceDecimal(); got != "50000" {
+	snapshot := resp.GetSpotRiskSnapshots()[0]
+	if got := snapshot.GetReferencePriceDecimal(); got != "50000" {
 		t.Fatalf("reference_price_decimal=%q, want authoritative adapter value", got)
+	}
+	openOrdersField := snapshot.ProtoReflect().Descriptor().Fields().ByName("open_orders")
+	if openOrdersField == nil || snapshot.ProtoReflect().Get(openOrdersField).List().Len() != 1 {
+		t.Fatalf("open_orders were not carried into the immutable worker snapshot: %+v", snapshot)
 	}
 	if harness.risk.calls != 1 || len(harness.risk.requests) != 1 || harness.risk.requests[0].Symbol != "BTCUSDT" {
 		t.Fatalf("risk-fact requests=%+v, want one BTCUSDT request", harness.risk.requests)

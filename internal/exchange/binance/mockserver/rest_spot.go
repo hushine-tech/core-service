@@ -171,6 +171,10 @@ func (s *Server) handleSpotOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPost:
+		if err := validateOrderContract(domain.MarketSpot, params); err != nil {
+			writeBinanceError(w, http.StatusBadRequest, -1116, err.Error())
+			return
+		}
 		if s.handleOrderScenePreflight(w, r) {
 			return
 		}

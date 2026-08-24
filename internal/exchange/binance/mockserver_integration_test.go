@@ -3,6 +3,7 @@ package binance
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,39 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 		wantGTD         bool
 	}{
 		{
+			name:            "spot GTC passes GTC",
+			market:          domain.MarketSpot,
+			side:            "BUY",
+			orderType:       "LIMIT",
+			timeInForce:     "GTC",
+			price:           &limitPrice,
+			path:            "/api/v3/order",
+			wantType:        "LIMIT",
+			wantTimeInForce: "GTC",
+		},
+		{
+			name:            "spot IOC passes IOC",
+			market:          domain.MarketSpot,
+			side:            "BUY",
+			orderType:       "LIMIT",
+			timeInForce:     "IOC",
+			price:           &limitPrice,
+			path:            "/api/v3/order",
+			wantType:        "LIMIT",
+			wantTimeInForce: "IOC",
+		},
+		{
+			name:            "spot FOK passes FOK",
+			market:          domain.MarketSpot,
+			side:            "BUY",
+			orderType:       "LIMIT",
+			timeInForce:     "FOK",
+			price:           &limitPrice,
+			path:            "/api/v3/order",
+			wantType:        "LIMIT",
+			wantTimeInForce: "FOK",
+		},
+		{
 			name:        "spot post-only maps to LIMIT_MAKER",
 			market:      domain.MarketSpot,
 			side:        "SELL",
@@ -42,6 +76,17 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 			price:       &limitPrice,
 			path:        "/api/v3/order",
 			wantType:    "LIMIT_MAKER",
+		},
+		{
+			name:            "futures GTC passes GTC",
+			market:          domain.MarketPerpetualFutures,
+			side:            "BUY",
+			orderType:       "LIMIT",
+			timeInForce:     "GTC",
+			price:           &limitPrice,
+			path:            "/fapi/v1/order",
+			wantType:        "LIMIT",
+			wantTimeInForce: "GTC",
 		},
 		{
 			name:            "futures post-only maps to GTX",
@@ -173,6 +218,169 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 				t.Fatalf("goodTillDate missing; params=%v", record.Params)
 			}
 		})
+	}
+}
+
+func TestBinanceFactoryMockMapsSpotAndFuturesOrderOutcomes(t *testing.T) {
+	limitPrice := 2000.0
+	tests := []struct {
+		name         string
+		market       domain.Market
+		scene        int
+		orderType    string
+		timeInForce  string
+		postOnly     bool
+		goodTillDate bool
+		wantStatus   string
+		wantExecuted float64
+	}{
+		{name: "spot market full fill", market: domain.MarketSpot, scene: 1, orderType: "MARKET", wantStatus: "FILLED", wantExecuted: 1},
+		{name: "spot GTC full fill", market: domain.MarketSpot, scene: 1, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "FILLED", wantExecuted: 1},
+		{name: "spot IOC full fill", market: domain.MarketSpot, scene: 1, orderType: "LIMIT", timeInForce: "IOC", wantStatus: "FILLED", wantExecuted: 1},
+		{name: "spot FOK full fill", market: domain.MarketSpot, scene: 1, orderType: "LIMIT", timeInForce: "FOK", wantStatus: "FILLED", wantExecuted: 1},
+		{name: "spot post only rests", market: domain.MarketSpot, scene: 1, orderType: "LIMIT", timeInForce: "GTC", postOnly: true, wantStatus: "NEW", wantExecuted: 0},
+		{name: "spot GTC partial remains open", market: domain.MarketSpot, scene: 2, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "PARTIALLY_FILLED", wantExecuted: 0.2},
+		{name: "spot IOC partial expires", market: domain.MarketSpot, scene: 2, orderType: "LIMIT", timeInForce: "IOC", wantStatus: "EXPIRED", wantExecuted: 0.2},
+		{name: "spot FOK expires without fill", market: domain.MarketSpot, scene: 2, orderType: "LIMIT", timeInForce: "FOK", wantStatus: "EXPIRED", wantExecuted: 0},
+		{name: "spot post only would take expires", market: domain.MarketSpot, scene: 5, orderType: "LIMIT", timeInForce: "GTC", postOnly: true, wantStatus: "EXPIRED", wantExecuted: 0},
+		{name: "spot GTC rests without liquidity", market: domain.MarketSpot, scene: 6, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "NEW", wantExecuted: 0},
+		{name: "spot exchange rejection becomes failed", market: domain.MarketSpot, scene: 7, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "FAILED", wantExecuted: 0},
+		{name: "spot rate limit becomes failed", market: domain.MarketSpot, scene: 8, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "FAILED", wantExecuted: 0},
+		{name: "futures market full fill", market: domain.MarketPerpetualFutures, scene: 1, orderType: "MARKET", wantStatus: "FILLED", wantExecuted: 1},
+		{name: "futures GTC full fill", market: domain.MarketPerpetualFutures, scene: 1, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "FILLED", wantExecuted: 1},
+		{name: "futures IOC full fill", market: domain.MarketPerpetualFutures, scene: 1, orderType: "LIMIT", timeInForce: "IOC", wantStatus: "FILLED", wantExecuted: 1},
+		{name: "futures FOK full fill", market: domain.MarketPerpetualFutures, scene: 1, orderType: "LIMIT", timeInForce: "FOK", wantStatus: "FILLED", wantExecuted: 1},
+		{name: "futures GTD full fill", market: domain.MarketPerpetualFutures, scene: 1, orderType: "LIMIT", timeInForce: "GTD", goodTillDate: true, wantStatus: "FILLED", wantExecuted: 1},
+		{name: "futures post only rests", market: domain.MarketPerpetualFutures, scene: 1, orderType: "LIMIT", timeInForce: "GTC", postOnly: true, wantStatus: "NEW", wantExecuted: 0},
+		{name: "futures GTC partial remains open", market: domain.MarketPerpetualFutures, scene: 2, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "PARTIALLY_FILLED", wantExecuted: 0.2},
+		{name: "futures IOC partial expires", market: domain.MarketPerpetualFutures, scene: 2, orderType: "LIMIT", timeInForce: "IOC", wantStatus: "EXPIRED", wantExecuted: 0.2},
+		{name: "futures FOK expires without fill", market: domain.MarketPerpetualFutures, scene: 2, orderType: "LIMIT", timeInForce: "FOK", wantStatus: "EXPIRED", wantExecuted: 0},
+		{name: "futures post only would take expires", market: domain.MarketPerpetualFutures, scene: 5, orderType: "LIMIT", timeInForce: "GTC", postOnly: true, wantStatus: "EXPIRED", wantExecuted: 0},
+		{name: "futures GTD rests without liquidity", market: domain.MarketPerpetualFutures, scene: 6, orderType: "LIMIT", timeInForce: "GTD", goodTillDate: true, wantStatus: "NEW", wantExecuted: 0},
+		{name: "futures exchange rejection becomes failed", market: domain.MarketPerpetualFutures, scene: 7, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "FAILED", wantExecuted: 0},
+		{name: "futures rate limit becomes failed", market: domain.MarketPerpetualFutures, scene: 8, orderType: "LIMIT", timeInForce: "GTC", wantStatus: "FAILED", wantExecuted: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := mockserver.New()
+			server := mock.StartHTTP(t)
+			defer server.Close()
+			setBinanceMockScene(t, server.URL, tt.scene)
+
+			route := adapter.Route{
+				Exchange:    domain.ExchangeBinance,
+				Environment: domain.EnvironmentDemo,
+				Market:      tt.market,
+			}
+			factory := NewFactoryWithEndpoints(route, logger.Instance(), Endpoints{RESTBaseURL: server.URL})
+			exec, err := factory.OrderExecutor()
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := adapter.OrderRequest{
+				PortfolioID: 1,
+				VenueID:     2,
+				Exchange:    domain.ExchangeBinance,
+				Environment: domain.EnvironmentDemo,
+				Market:      tt.market,
+				Symbol:      "ETHUSDT",
+				Side:        "BUY",
+				PositionSide: func() string {
+					if tt.market == domain.MarketPerpetualFutures {
+						return "LONG"
+					}
+					return ""
+				}(),
+				OrderType:   tt.orderType,
+				TimeInForce: tt.timeInForce,
+				PostOnly:    tt.postOnly,
+				Qty:         1,
+				MarkPrice:   limitPrice,
+				Credential: adapter.ParsedCredential{Metadata: map[string]string{
+					"api_key":    "key",
+					"api_secret": "secret",
+				}},
+			}
+			if tt.orderType == "LIMIT" {
+				req.Price = &limitPrice
+			}
+			if tt.goodTillDate {
+				goodTillDate := time.Now().UTC().Add(time.Hour)
+				req.GoodTillDate = &goodTillDate
+			}
+
+			result, err := exec.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Status != tt.wantStatus || result.ExecutedQty != tt.wantExecuted {
+				t.Fatalf("result = status %s executed %v, want status %s executed %v; result=%+v", result.Status, result.ExecutedQty, tt.wantStatus, tt.wantExecuted, result)
+			}
+			if tt.wantStatus == "FAILED" && strings.TrimSpace(result.ErrorMessage) == "" {
+				t.Fatalf("FAILED result must include an error message: %+v", result)
+			}
+		})
+	}
+}
+
+func TestBinanceFactoryMockPropagatesSpotAndFuturesTimeout(t *testing.T) {
+	for _, market := range []domain.Market{domain.MarketSpot, domain.MarketPerpetualFutures} {
+		t.Run(market.String(), func(t *testing.T) {
+			mock := mockserver.NewWithConfig(mockserver.Config{Scene9Delay: 50 * time.Millisecond})
+			server := mock.StartHTTP(t)
+			defer server.Close()
+			setBinanceMockScene(t, server.URL, 9)
+
+			route := adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: market}
+			factory := NewFactoryWithEndpoints(route, logger.Instance(), Endpoints{RESTBaseURL: server.URL})
+			exec, err := factory.OrderExecutor()
+			if err != nil {
+				t.Fatal(err)
+			}
+			price := 2000.0
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+			defer cancel()
+			_, err = exec.PlaceOrder(ctx, adapter.OrderRequest{
+				PortfolioID: 1,
+				VenueID:     2,
+				Exchange:    domain.ExchangeBinance,
+				Environment: domain.EnvironmentDemo,
+				Market:      market,
+				Symbol:      "ETHUSDT",
+				Side:        "BUY",
+				OrderType:   "LIMIT",
+				TimeInForce: "GTC",
+				Qty:         1,
+				Price:       &price,
+				Credential: adapter.ParsedCredential{Metadata: map[string]string{
+					"api_key":    "key",
+					"api_secret": "secret",
+				}},
+			})
+			if err == nil {
+				t.Fatal("PlaceOrder error = nil, want timeout transport error")
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), "deadline") {
+				t.Fatalf("PlaceOrder error = %q, want deadline error", err)
+			}
+		})
+	}
+}
+
+func setBinanceMockScene(t *testing.T, baseURL string, scene int) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/mock/scene?scene="+strconv.Itoa(scene), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("set mock scene status = %d, want %d", resp.StatusCode, http.StatusAccepted)
 	}
 }
 

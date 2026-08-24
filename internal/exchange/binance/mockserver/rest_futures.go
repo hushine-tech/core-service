@@ -37,6 +37,10 @@ func (s *Server) handleFuturesOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodPost:
+		if err := validateOrderContract(domain.MarketPerpetualFutures, params); err != nil {
+			writeBinanceError(w, http.StatusBadRequest, -1116, err.Error())
+			return
+		}
 		if s.handleOrderScenePreflight(w, r) {
 			return
 		}

@@ -480,6 +480,54 @@ func unsupportedMethod(w http.ResponseWriter, method string) {
 	writeBinanceError(w, http.StatusMethodNotAllowed, -1003, fmt.Sprintf("unsupported method %s", method))
 }
 
+func validateOrderContract(market domain.Market, params url.Values) error {
+	orderType := strings.ToUpper(strings.TrimSpace(params.Get("type")))
+	tif := strings.ToUpper(strings.TrimSpace(params.Get("timeInForce")))
+
+	switch orderType {
+	case "MARKET":
+		if tif != "" {
+			return fmt.Errorf("timeInForce is not valid for MARKET orders")
+		}
+		return nil
+	case "LIMIT_MAKER":
+		if market != domain.MarketSpot {
+			return fmt.Errorf("LIMIT_MAKER is only valid for spot orders")
+		}
+		if tif != "" {
+			return fmt.Errorf("timeInForce is not valid for LIMIT_MAKER orders")
+		}
+		return nil
+	case "LIMIT":
+		if tif == "" {
+			return fmt.Errorf("timeInForce is required for LIMIT orders")
+		}
+	default:
+		return fmt.Errorf("invalid order type %q", orderType)
+	}
+
+	if market == domain.MarketSpot {
+		switch tif {
+		case "GTC", "IOC", "FOK":
+			return nil
+		default:
+			return fmt.Errorf("timeInForce %s is not valid for spot LIMIT orders", tif)
+		}
+	}
+
+	switch tif {
+	case "GTC", "IOC", "FOK", "GTX":
+		return nil
+	case "GTD":
+		if strings.TrimSpace(params.Get("goodTillDate")) == "" {
+			return fmt.Errorf("goodTillDate is required for futures GTD orders")
+		}
+		return nil
+	default:
+		return fmt.Errorf("timeInForce %s is not valid for futures LIMIT orders", tif)
+	}
+}
+
 type delayedSceneAction struct {
 	orderID string
 	delay   time.Duration

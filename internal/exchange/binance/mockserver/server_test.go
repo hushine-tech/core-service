@@ -400,19 +400,32 @@ func TestMockServerSceneMatrixFuturesOrders(t *testing.T) {
 		{name: "scene1_fok_filled", scene: 1, orderType: "LIMIT", tif: "FOK", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
 		{name: "scene1_ioc_filled", scene: 1, orderType: "LIMIT", tif: "IOC", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
 		{name: "scene1_gtc_filled", scene: 1, orderType: "LIMIT", tif: "GTC", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
+		{name: "scene1_gtd_filled", scene: 1, orderType: "LIMIT", tif: "GTD", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
 		{name: "scene1_gtx_posts", scene: 1, orderType: "LIMIT", tif: "GTX", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
 		{name: "scene2_gtc_partial_open", scene: 2, orderType: "LIMIT", tif: "GTC", wantStatus: "PARTIALLY_FILLED", wantExec: "0.2", wantHTTP: http.StatusOK},
 		{name: "scene2_gtd_partial_open", scene: 2, orderType: "LIMIT", tif: "GTD", wantStatus: "PARTIALLY_FILLED", wantExec: "0.2", wantHTTP: http.StatusOK},
 		{name: "scene2_fok_expires_without_fill", scene: 2, orderType: "LIMIT", tif: "FOK", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
 		{name: "scene2_ioc_partial_expires", scene: 2, orderType: "LIMIT", tif: "IOC", wantStatus: "EXPIRED", wantExec: "0.2", wantHTTP: http.StatusOK},
 		{name: "scene2_market_partial_expires", scene: 2, orderType: "MARKET", wantStatus: "EXPIRED", wantExec: "0.2", wantHTTP: http.StatusOK},
+		{name: "scene2_gtx_posts", scene: 2, orderType: "LIMIT", tif: "GTX", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
 		{name: "scene3_gtc_partial_then_scheduled", scene: 3, orderType: "LIMIT", tif: "GTC", wantStatus: "PARTIALLY_FILLED", wantExec: "0.2", wantHTTP: http.StatusOK},
+		{name: "scene3_gtd_partial_then_scheduled", scene: 3, orderType: "LIMIT", tif: "GTD", wantStatus: "PARTIALLY_FILLED", wantExec: "0.2", wantHTTP: http.StatusOK},
+		{name: "scene3_fok_expires_without_fill", scene: 3, orderType: "LIMIT", tif: "FOK", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene3_ioc_partial_expires", scene: 3, orderType: "LIMIT", tif: "IOC", wantStatus: "EXPIRED", wantExec: "0.2", wantHTTP: http.StatusOK},
 		{name: "scene4_gtc_resting", scene: 4, orderType: "LIMIT", tif: "GTC", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_gtd_resting", scene: 4, orderType: "LIMIT", tif: "GTD", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_fok_expires", scene: 4, orderType: "LIMIT", tif: "FOK", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_ioc_expires", scene: 4, orderType: "LIMIT", tif: "IOC", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_gtx_rests", scene: 4, orderType: "LIMIT", tif: "GTX", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
 		{name: "scene4_market_expires", scene: 4, orderType: "MARKET", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
 		{name: "scene5_post_only_expires", scene: 5, orderType: "LIMIT", tif: "GTX", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
 		{name: "scene5_non_post_only_fills", scene: 5, orderType: "LIMIT", tif: "GTC", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
 		{name: "scene6_gtc_no_liquidity_rests", scene: 6, orderType: "LIMIT", tif: "GTC", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene6_gtd_no_liquidity_rests", scene: 6, orderType: "LIMIT", tif: "GTD", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene6_fok_no_liquidity_expires", scene: 6, orderType: "LIMIT", tif: "FOK", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
 		{name: "scene6_ioc_no_liquidity_expires", scene: 6, orderType: "LIMIT", tif: "IOC", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene6_gtx_no_liquidity_rests", scene: 6, orderType: "LIMIT", tif: "GTX", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene6_market_no_liquidity_expires", scene: 6, orderType: "MARKET", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
 		{name: "scene7_rejected", scene: 7, orderType: "LIMIT", tif: "GTC", wantHTTP: http.StatusBadRequest},
 		{name: "scene8_rate_limited", scene: 8, orderType: "LIMIT", tif: "GTC", wantHTTP: http.StatusTooManyRequests},
 	}
@@ -437,6 +450,131 @@ func TestMockServerSceneMatrixFuturesOrders(t *testing.T) {
 			}
 			if order["executedQty"] != tt.wantExec {
 				t.Fatalf("executedQty = %v, want %s; order=%+v", order["executedQty"], tt.wantExec, order)
+			}
+		})
+	}
+}
+
+func TestMockServerSceneMatrixSpotOrders(t *testing.T) {
+	tests := []struct {
+		name       string
+		scene      int
+		orderType  string
+		tif        string
+		wantStatus string
+		wantExec   string
+		wantHTTP   int
+	}{
+		{name: "scene1_market_filled", scene: 1, orderType: "MARKET", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
+		{name: "scene1_gtc_filled", scene: 1, orderType: "LIMIT", tif: "GTC", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
+		{name: "scene1_ioc_filled", scene: 1, orderType: "LIMIT", tif: "IOC", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
+		{name: "scene1_fok_filled", scene: 1, orderType: "LIMIT", tif: "FOK", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
+		{name: "scene1_limit_maker_posts", scene: 1, orderType: "LIMIT_MAKER", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene2_market_partial_expires", scene: 2, orderType: "MARKET", wantStatus: "EXPIRED", wantExec: "0.2", wantHTTP: http.StatusOK},
+		{name: "scene2_gtc_partial_open", scene: 2, orderType: "LIMIT", tif: "GTC", wantStatus: "PARTIALLY_FILLED", wantExec: "0.2", wantHTTP: http.StatusOK},
+		{name: "scene2_ioc_partial_expires", scene: 2, orderType: "LIMIT", tif: "IOC", wantStatus: "EXPIRED", wantExec: "0.2", wantHTTP: http.StatusOK},
+		{name: "scene2_fok_expires_without_fill", scene: 2, orderType: "LIMIT", tif: "FOK", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene2_limit_maker_posts", scene: 2, orderType: "LIMIT_MAKER", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene3_gtc_partial_then_scheduled", scene: 3, orderType: "LIMIT", tif: "GTC", wantStatus: "PARTIALLY_FILLED", wantExec: "0.2", wantHTTP: http.StatusOK},
+		{name: "scene3_ioc_partial_expires", scene: 3, orderType: "LIMIT", tif: "IOC", wantStatus: "EXPIRED", wantExec: "0.2", wantHTTP: http.StatusOK},
+		{name: "scene3_fok_expires_without_fill", scene: 3, orderType: "LIMIT", tif: "FOK", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_market_expires", scene: 4, orderType: "MARKET", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_gtc_rests", scene: 4, orderType: "LIMIT", tif: "GTC", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_ioc_expires", scene: 4, orderType: "LIMIT", tif: "IOC", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_fok_expires", scene: 4, orderType: "LIMIT", tif: "FOK", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene4_limit_maker_rests", scene: 4, orderType: "LIMIT_MAKER", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene5_limit_maker_expires", scene: 5, orderType: "LIMIT_MAKER", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene5_non_post_only_fills", scene: 5, orderType: "LIMIT", tif: "GTC", wantStatus: "FILLED", wantExec: "1", wantHTTP: http.StatusOK},
+		{name: "scene6_market_no_liquidity_expires", scene: 6, orderType: "MARKET", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene6_gtc_no_liquidity_rests", scene: 6, orderType: "LIMIT", tif: "GTC", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene6_ioc_no_liquidity_expires", scene: 6, orderType: "LIMIT", tif: "IOC", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene6_fok_no_liquidity_expires", scene: 6, orderType: "LIMIT", tif: "FOK", wantStatus: "EXPIRED", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene6_limit_maker_no_liquidity_rests", scene: 6, orderType: "LIMIT_MAKER", wantStatus: "NEW", wantExec: "0", wantHTTP: http.StatusOK},
+		{name: "scene7_rejected", scene: 7, orderType: "LIMIT", tif: "GTC", wantHTTP: http.StatusBadRequest},
+		{name: "scene8_rate_limited", scene: 8, orderType: "LIMIT", tif: "GTC", wantHTTP: http.StatusTooManyRequests},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := NewWithConfig(Config{Scene3Delay: time.Hour})
+			server := mock.StartHTTP(t)
+			defer server.Close()
+			setMockScene(t, server.URL, tt.scene)
+
+			resp, order := placeMockSpotOrder(t, server.URL, server.Client(), tt.orderType, tt.tif)
+			defer resp.Body.Close()
+			if resp.StatusCode != tt.wantHTTP {
+				t.Fatalf("HTTP status = %d, want %d; order=%+v", resp.StatusCode, tt.wantHTTP, order)
+			}
+			if tt.wantHTTP != http.StatusOK {
+				return
+			}
+			if order["status"] != tt.wantStatus {
+				t.Fatalf("status = %v, want %s; order=%+v", order["status"], tt.wantStatus, order)
+			}
+			if order["executedQty"] != tt.wantExec {
+				t.Fatalf("executedQty = %v, want %s; order=%+v", order["executedQty"], tt.wantExec, order)
+			}
+		})
+	}
+}
+
+func TestMockServerRejectsMarketSpecificOrderContracts(t *testing.T) {
+	tests := []struct {
+		name   string
+		market domain.Market
+		params url.Values
+	}{
+		{
+			name:   "spot rejects futures GTD",
+			market: domain.MarketSpot,
+			params: mockLimitOrderParams("GTD"),
+		},
+		{
+			name:   "spot rejects futures GTX",
+			market: domain.MarketSpot,
+			params: mockLimitOrderParams("GTX"),
+		},
+		{
+			name:   "spot LIMIT_MAKER rejects time in force",
+			market: domain.MarketSpot,
+			params: mockOrderParams("LIMIT_MAKER", "GTC"),
+		},
+		{
+			name:   "futures rejects spot LIMIT_MAKER",
+			market: domain.MarketPerpetualFutures,
+			params: mockOrderParams("LIMIT_MAKER", ""),
+		},
+		{
+			name:   "futures GTD requires good till date",
+			market: domain.MarketPerpetualFutures,
+			params: mockLimitOrderParams("GTD"),
+		},
+		{
+			name:   "spot MARKET rejects time in force",
+			market: domain.MarketSpot,
+			params: mockOrderParams("MARKET", "GTC"),
+		},
+		{
+			name:   "futures MARKET rejects time in force",
+			market: domain.MarketPerpetualFutures,
+			params: mockOrderParams("MARKET", "IOC"),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := New()
+			server := mock.StartHTTP(t)
+			defer server.Close()
+
+			resp := placeRawMockOrder(t, server.URL, server.Client(), tt.market, tt.params)
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("HTTP status = %d, want %d", resp.StatusCode, http.StatusBadRequest)
+			}
+			if mock.OrderCount() != 0 {
+				t.Fatalf("order count = %d, want 0 after rejected contract", mock.OrderCount())
 			}
 		})
 	}
@@ -491,16 +629,25 @@ func TestMockServerScene3EmitsDelayedWebsocketFinalFill(t *testing.T) {
 }
 
 func TestMockServerScene9DelaysLongEnoughForClientTimeout(t *testing.T) {
-	mock := NewWithConfig(Config{Scene9Delay: 50 * time.Millisecond})
-	server := mock.StartHTTP(t)
-	defer server.Close()
-	setMockScene(t, server.URL, 9)
+	for _, market := range []domain.Market{domain.MarketSpot, domain.MarketPerpetualFutures} {
+		t.Run(market.String(), func(t *testing.T) {
+			mock := NewWithConfig(Config{Scene9Delay: 50 * time.Millisecond})
+			server := mock.StartHTTP(t)
+			defer server.Close()
+			setMockScene(t, server.URL, 9)
 
-	client := &http.Client{Timeout: 5 * time.Millisecond}
-	resp, _ := placeMockFuturesOrder(t, server.URL, client, "LIMIT", "GTC")
-	if resp != nil {
-		_ = resp.Body.Close()
-		t.Fatalf("scene 9 response status = %d, want client timeout", resp.StatusCode)
+			client := &http.Client{Timeout: 5 * time.Millisecond}
+			var resp *http.Response
+			if market == domain.MarketSpot {
+				resp, _ = placeMockSpotOrder(t, server.URL, client, "LIMIT", "GTC")
+			} else {
+				resp, _ = placeMockFuturesOrder(t, server.URL, client, "LIMIT", "GTC")
+			}
+			if resp != nil {
+				_ = resp.Body.Close()
+				t.Fatalf("scene 9 response status = %d, want client timeout", resp.StatusCode)
+			}
+		})
 	}
 }
 
@@ -518,20 +665,22 @@ func setMockScene(t *testing.T, baseURL string, scene int) {
 
 func placeMockFuturesOrder(t *testing.T, baseURL string, client *http.Client, orderType, tif string) (*http.Response, map[string]any) {
 	t.Helper()
-	form := url.Values{}
-	form.Set("symbol", "ETHUSDT")
-	form.Set("side", "BUY")
+	form := mockOrderParams(orderType, tif)
 	form.Set("positionSide", "LONG")
-	form.Set("type", orderType)
-	if tif != "" {
-		form.Set("timeInForce", tif)
+	if tif == "GTD" {
+		form.Set("goodTillDate", strconv.FormatInt(time.Now().Add(time.Hour).UnixMilli(), 10))
 	}
-	form.Set("quantity", "1")
-	form.Set("price", "2000")
-	form.Set("newClientOrderId", "cid-"+formatIntForTest(time.Now().Nanosecond()))
-	form.Set("timestamp", "1700000000000")
-	form.Set("signature", "sig")
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/fapi/v1/order?"+form.Encode(), nil)
+	return placeMockOrder(t, baseURL, client, "/fapi/v1/order", form)
+}
+
+func placeMockSpotOrder(t *testing.T, baseURL string, client *http.Client, orderType, tif string) (*http.Response, map[string]any) {
+	t.Helper()
+	return placeMockOrder(t, baseURL, client, "/api/v3/order", mockOrderParams(orderType, tif))
+}
+
+func placeMockOrder(t *testing.T, baseURL string, client *http.Client, path string, form url.Values) (*http.Response, map[string]any) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, baseURL+path+"?"+form.Encode(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,6 +701,47 @@ func placeMockFuturesOrder(t *testing.T, baseURL string, client *http.Client, or
 		t.Fatal(err)
 	}
 	return resp, order
+}
+
+func mockLimitOrderParams(tif string) url.Values {
+	return mockOrderParams("LIMIT", tif)
+}
+
+func mockOrderParams(orderType, tif string) url.Values {
+	form := url.Values{}
+	form.Set("symbol", "ETHUSDT")
+	form.Set("side", "BUY")
+	form.Set("type", orderType)
+	if tif != "" {
+		form.Set("timeInForce", tif)
+	}
+	form.Set("quantity", "1")
+	if orderType != "MARKET" {
+		form.Set("price", "2000")
+	}
+	form.Set("newClientOrderId", "cid-"+formatIntForTest(time.Now().Nanosecond()))
+	form.Set("timestamp", "1700000000000")
+	form.Set("signature", "sig")
+	return form
+}
+
+func placeRawMockOrder(t *testing.T, baseURL string, client *http.Client, market domain.Market, params url.Values) *http.Response {
+	t.Helper()
+	path := "/api/v3/order"
+	if market == domain.MarketPerpetualFutures {
+		path = "/fapi/v1/order"
+		params.Set("positionSide", "LONG")
+	}
+	req, err := http.NewRequest(http.MethodPost, baseURL+path+"?"+params.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-MBX-APIKEY", "key")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
 }
 
 func getMockFuturesSymbolConfig(t *testing.T, baseURL string, client *http.Client) (*http.Response, []map[string]any) {

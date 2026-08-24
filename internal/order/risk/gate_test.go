@@ -44,6 +44,7 @@ func (r staticSymbolRulesReader) ReadSymbolRules(context.Context, SnapshotReques
 
 type staticSessionConfigReader struct {
 	leverage float64
+	lastReq  SessionConfigRequest
 }
 
 type countingSpotFactsReader struct {
@@ -59,7 +60,8 @@ func (r *countingSpotFactsReader) ReadSpotRiskFacts(
 	return r.facts, nil
 }
 
-func (r staticSessionConfigReader) ReadSessionConfig(context.Context, SessionConfigRequest) (SessionConfig, error) {
+func (r *staticSessionConfigReader) ReadSessionConfig(_ context.Context, req SessionConfigRequest) (SessionConfig, error) {
+	r.lastReq = req
 	return SessionConfig{Leverage: r.leverage}, nil
 }
 
@@ -71,6 +73,7 @@ func (failingSymbolRulesReader) ReadSymbolRules(context.Context, SnapshotRequest
 
 func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) {
 	price := 2500.0
+	sessionReader := &staticSessionConfigReader{leverage: 1}
 	gate := NewDefaultGate(DefaultGateConfig{
 		CapabilityReader: staticCapabilityReader{capability: adapter.OrderCapability{
 			Market:      domain.MarketPerpetualFutures,
@@ -87,7 +90,7 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 			MinQty:      0.001,
 			MinNotional: 5,
 		}}},
-		SessionConfigReader: staticSessionConfigReader{leverage: 1},
+		SessionConfigReader: sessionReader,
 	})
 
 	decision, err := gate.Review(context.Background(), ReviewRequest{
@@ -98,7 +101,7 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 		Environment: int32(domain.EnvironmentDemo),
 		Exchange:    int32(domain.ExchangeBinance),
 		Market:      int32(domain.MarketPerpetualFutures),
-		Symbol:      "ETHUSDT",
+		Symbol:      " ethusdt ",
 		Side:        "BUY",
 		Qty:         0.2,
 		Price:       &price,
@@ -111,6 +114,9 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 	}
 	if decision.Status != DecisionAllow {
 		t.Fatalf("decision status = %s, want %s; violations=%+v", decision.Status, DecisionAllow, decision.Violations)
+	}
+	if sessionReader.lastReq.Symbol != "ETHUSDT" {
+		t.Fatalf("Session config symbol = %q, want ETHUSDT", sessionReader.lastReq.Symbol)
 	}
 }
 

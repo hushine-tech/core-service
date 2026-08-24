@@ -167,7 +167,6 @@ func strategyLaunchSession(
 		SessionType:    "demo",
 		RuntimeVersion: "test",
 		SessionName:    "strategy leverage session",
-		Leverage:       99,
 		StartedAt:      time.Now().UTC(),
 	}
 }
@@ -855,18 +854,6 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 	if got.LaunchOperationID != operationID {
 		t.Fatalf("committed Session launch operation = %q, want %q", got.LaunchOperationID, operationID)
 	}
-	if got.Leverage != 0 {
-		t.Fatalf("mixed target Session scalar leverage = %g, want 0", got.Leverage)
-	}
-	var storedScalar float64
-	if err := fixture.repo.db.QueryRowContext(fixture.ctx,
-		`SELECT leverage FROM strategy_sessions WHERE session_id = $1`, operation.SessionID,
-	).Scan(&storedScalar); err != nil {
-		t.Fatalf("load stored deprecated scalar: %v", err)
-	}
-	if storedScalar != 0 {
-		t.Fatalf("stored coordinated Session scalar leverage = %g, want 0", storedScalar)
-	}
 	if len(got.TargetLeverageFacts) != 2 || got.TargetLeverageFacts[0].Symbol != "BTCUSDT" || got.TargetLeverageFacts[1].Symbol != "ETHUSDT" {
 		t.Fatalf("committed Session facts = %+v", got.TargetLeverageFacts)
 	}
@@ -894,7 +881,7 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 	}
 }
 
-func TestCommitStrategyLaunchSpotOnlyPersistsZeroDeprecatedScalar(t *testing.T) {
+func TestCommitStrategyLaunchSpotOnlyPersistsNoFuturesFacts(t *testing.T) {
 	fixture := newStrategyLeverageFixture(t)
 	operationID := fmt.Sprintf("launch-spot-only-%d", time.Now().UnixNano())
 	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
@@ -902,7 +889,6 @@ func TestCommitStrategyLaunchSpotOnlyPersistsZeroDeprecatedScalar(t *testing.T) 
 		t.Fatalf("begin Spot-only launch: %v", err)
 	}
 	session := strategyLaunchSession(fixture, operationID, fixture.portfolioOne)
-	session.Leverage = 99
 	if err := fixture.repo.CommitStrategyLaunch(fixture.ctx, operationID, session, nil); err != nil {
 		t.Fatalf("commit Spot-only launch: %v", err)
 	}
@@ -911,8 +897,8 @@ func TestCommitStrategyLaunchSpotOnlyPersistsZeroDeprecatedScalar(t *testing.T) 
 	if err != nil {
 		t.Fatalf("read Spot-only Session: %v", err)
 	}
-	if got.Leverage != 0 || len(got.TargetLeverageFacts) != 0 {
-		t.Fatalf("Spot-only coordinated Session = scalar:%g facts:%+v, want zero/no facts", got.Leverage, got.TargetLeverageFacts)
+	if len(got.TargetLeverageFacts) != 0 {
+		t.Fatalf("Spot-only coordinated Session facts = %+v, want none", got.TargetLeverageFacts)
 	}
 }
 
@@ -1371,26 +1357,6 @@ func TestFailStrategyLaunchReleasesOnlySafePersistedRollbackStatuses(t *testing.
 				}
 			}
 		})
-	}
-}
-
-func TestHistoricalSessionWithoutFactsKeepsLegacyScalar(t *testing.T) {
-	fixture := newStrategyLeverageFixture(t)
-	sessionID := fmt.Sprintf("legacy-scalar-%d", time.Now().UnixNano())
-	session := strategyLaunchSession(fixture, "legacy-scalar", fixture.portfolioOne)
-	session.SessionID = sessionID
-	session.Status = "pending"
-	session.Leverage = 7
-	if err := fixture.repo.SaveSession(fixture.ctx, session); err != nil {
-		t.Fatalf("save historical scalar Session: %v", err)
-	}
-
-	got, err := fixture.repo.GetSession(fixture.ctx, sessionID, fixture.user.ID)
-	if err != nil {
-		t.Fatalf("get historical scalar Session: %v", err)
-	}
-	if got.Leverage != 7 || len(got.TargetLeverageFacts) != 0 {
-		t.Fatalf("historical Session leverage = scalar:%g facts:%+v, want 7/no facts", got.Leverage, got.TargetLeverageFacts)
 	}
 }
 

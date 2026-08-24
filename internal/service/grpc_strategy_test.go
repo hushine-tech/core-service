@@ -112,7 +112,7 @@ func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixed
 	mixed := domain.StrategySession{
 		SessionID: "session-mixed-facts", PortfolioID: 11, UserID: strategyTestUserID,
 		StrategyID: 41, Environment: domain.EnvironmentDemo, Status: "pending",
-		RuntimeID: "runtime-1", LaunchOperationID: "launch-mixed-facts", Leverage: 99,
+		RuntimeID: "runtime-1", LaunchOperationID: "launch-mixed-facts",
 		TargetLeverageFacts: []domain.SessionTargetLeverageFact{
 			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default", PreviousLeverage: &previousBTC, ConfirmedLeverage: 5},
 			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", EffectiveLeverage: 10, LeverageSource: "order_target", PreviousLeverage: &previousETH, ConfirmedLeverage: 10},
@@ -148,8 +148,8 @@ func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixed
 			if err != nil {
 				t.Fatal(err)
 			}
-			if entry.GetLeverage() != 0 || len(entry.GetTargetLeverageFacts()) != 2 {
-				t.Fatalf("mixed Session scalar/facts = %g/%+v", entry.GetLeverage(), entry.GetTargetLeverageFacts())
+			if len(entry.GetTargetLeverageFacts()) != 2 {
+				t.Fatalf("mixed Session facts = %+v", entry.GetTargetLeverageFacts())
 			}
 			if entry.GetLaunchOperationId() != "launch-mixed-facts" {
 				t.Fatalf("mixed Session launch operation = %q", entry.GetLaunchOperationId())
@@ -161,23 +161,14 @@ func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixed
 		})
 	}
 
-	historical := toProtoSession(domain.StrategySession{SessionID: "historical", Leverage: 7})
-	if historical.GetLeverage() != 7 || len(historical.GetTargetLeverageFacts()) != 0 {
-		t.Fatalf("historical Session scalar/facts = %g/%+v", historical.GetLeverage(), historical.GetTargetLeverageFacts())
-	}
 }
 
-func TestGetSessionPreservesStoredDeprecatedLeverageZeroAndHistoricalPositive(t *testing.T) {
+func TestGetSessionSpotSessionHasNoFuturesLeverageFacts(t *testing.T) {
 	repo := newSessionStubRepo()
 	repo.sessions["coordinated-spot"] = domain.StrategySession{
 		SessionID: "coordinated-spot", PortfolioID: 11, UserID: strategyTestUserID,
 		StrategyID: 41, Environment: domain.EnvironmentDemo, Status: "pending",
-		RuntimeID: "runtime-1", LaunchOperationID: "launch-spot", Leverage: 0,
-	}
-	repo.sessions["historical-futures"] = domain.StrategySession{
-		SessionID: "historical-futures", PortfolioID: 11, UserID: strategyTestUserID,
-		StrategyID: 41, Environment: domain.EnvironmentDemo, Status: "finished",
-		RuntimeID: "runtime-1", Leverage: 7,
+		RuntimeID: "runtime-1", LaunchOperationID: "launch-spot",
 	}
 	service := NewPortfolioGRPCService(repo, nil, nil, nil)
 
@@ -187,18 +178,8 @@ func TestGetSessionPreservesStoredDeprecatedLeverageZeroAndHistoricalPositive(t 
 	if err != nil {
 		t.Fatalf("GetSession coordinated Spot: %v", err)
 	}
-	if got := spot.GetSession(); got.GetLeverage() != 0 || len(got.GetTargetLeverageFacts()) != 0 || got.GetLaunchOperationId() != "launch-spot" {
-		t.Fatalf("coordinated Spot scalar/facts/launch = %g/%+v/%q, want 0/empty/launch-spot", got.GetLeverage(), got.GetTargetLeverageFacts(), got.GetLaunchOperationId())
-	}
-
-	historical, err := service.GetSession(context.Background(), &portfoliov1.GetSessionRequest{
-		SessionId: "historical-futures", UserId: strategyTestUserID,
-	})
-	if err != nil {
-		t.Fatalf("GetSession historical Futures: %v", err)
-	}
-	if got := historical.GetSession(); got.GetLeverage() != 7 || len(got.GetTargetLeverageFacts()) != 0 {
-		t.Fatalf("historical Futures scalar/facts = %g/%+v, want 7/empty", got.GetLeverage(), got.GetTargetLeverageFacts())
+	if got := spot.GetSession(); len(got.GetTargetLeverageFacts()) != 0 || got.GetLaunchOperationId() != "launch-spot" {
+		t.Fatalf("coordinated Spot facts/launch = %+v/%q, want empty/launch-spot", got.GetTargetLeverageFacts(), got.GetLaunchOperationId())
 	}
 }
 
@@ -916,7 +897,6 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 		RuntimeId:     "rt-hosted-1",
 		RuntimeSource: "hosted",
 		RuntimeName:   "default",
-		Leverage:      6,
 	})
 	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
@@ -938,10 +918,6 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 	if got.GetSession().GetRuntimeName() != "default" {
 		t.Fatalf("runtime_name = %q, want default", got.GetSession().GetRuntimeName())
 	}
-	if got.GetSession().GetLeverage() != 6 {
-		t.Fatalf("leverage = %g, want 6", got.GetSession().GetLeverage())
-	}
-
 	list, err := svc.ListSessions(context.Background(), &portfoliov1.ListSessionsRequest{
 		PortfolioId: 42,
 		UserId:      strategyTestUserID,
@@ -951,9 +927,6 @@ func TestSaveGetListSessionCarriesRuntimeName(t *testing.T) {
 	}
 	if len(list.GetSessions()) != 1 || list.GetSessions()[0].GetRuntimeId() != "rt-hosted-1" {
 		t.Fatalf("session list did not carry runtime binding: %+v", list.GetSessions())
-	}
-	if list.GetSessions()[0].GetLeverage() != 6 {
-		t.Fatalf("session list leverage = %g, want 6", list.GetSessions()[0].GetLeverage())
 	}
 }
 

@@ -2,6 +2,7 @@ package risk
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -149,11 +150,37 @@ func (r VenueWalletSnapshotReader) ReadSnapshot(ctx context.Context, req Snapsho
 }
 
 func (r StrategySessionConfigReader) ReadSessionConfig(ctx context.Context, req SessionConfigRequest) (SessionConfig, error) {
-	session, err := r.reader.GetSession(ctx, strings.TrimSpace(req.SessionID), req.UserID)
+	sessionID := strings.TrimSpace(req.SessionID)
+	symbol := strings.ToUpper(strings.TrimSpace(req.Symbol))
+	session, err := r.reader.GetSession(ctx, sessionID, req.UserID)
 	if err != nil {
 		return SessionConfig{}, err
 	}
-	return SessionConfig{Leverage: session.Leverage}, nil
+	if strings.TrimSpace(session.SessionID) != sessionID ||
+		session.PortfolioID != req.PortfolioID || session.UserID != req.UserID ||
+		int32(session.Environment) != req.Environment {
+		return SessionConfig{}, fmt.Errorf("session %q does not match request ownership or route", sessionID)
+	}
+
+	matches := make([]domain.SessionTargetLeverageFact, 0, 1)
+	for _, fact := range session.TargetLeverageFacts {
+		if strings.TrimSpace(fact.SessionID) == sessionID &&
+			fact.VenueID == req.VenueID && int32(fact.Exchange) == req.Exchange &&
+			int32(fact.Environment) == req.Environment && int32(fact.Market) == req.Market &&
+			strings.ToUpper(strings.TrimSpace(fact.Symbol)) == symbol {
+			matches = append(matches, fact)
+		}
+	}
+	if len(matches) == 0 {
+		return SessionConfig{}, fmt.Errorf("session %q has no confirmed leverage fact for target %q", sessionID, symbol)
+	}
+	if len(matches) > 1 {
+		return SessionConfig{}, fmt.Errorf("session %q has ambiguous confirmed leverage facts for target %q", sessionID, symbol)
+	}
+	if matches[0].ConfirmedLeverage <= 0 {
+		return SessionConfig{}, fmt.Errorf("session %q has invalid confirmed leverage for target %q", sessionID, symbol)
+	}
+	return SessionConfig{Leverage: float64(matches[0].ConfirmedLeverage)}, nil
 }
 
 func snapshotFromOnlineInfo(info domain.OnlinePortfolioInfo) Snapshot {

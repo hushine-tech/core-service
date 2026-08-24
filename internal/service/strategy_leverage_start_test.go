@@ -486,7 +486,7 @@ func TestStrategyLeverageCommitBacktestAndSpotOnlyBypassLeverageAdmission(t *tes
 			t.Fatalf("Backtest journal = Begin:%d Record:%d Commit:%d", begin, record, commit)
 		}
 		committed := harness.repo.commitsSnapshot()[0]
-		if committed.session.Environment != domain.EnvironmentBacktest || committed.session.Leverage != 0 || len(committed.facts) != 1 ||
+		if committed.session.Environment != domain.EnvironmentBacktest || len(committed.facts) != 1 ||
 			committed.facts[0].ConfirmedLeverage != 7 || committed.facts[0].LeverageSource != "strategy_default" {
 			t.Fatalf("Backtest committed facts = %+v", committed)
 		}
@@ -510,7 +510,7 @@ func TestStrategyLeverageCommitBacktestAndSpotOnlyBypassLeverageAdmission(t *tes
 		}
 		begin, record, commit, _, _ := harness.repo.writeCounts()
 		committed := harness.repo.commitsSnapshot()[0]
-		if begin != 1 || record != 0 || commit != 1 || committed.session.Leverage != 0 || len(committed.facts) != 0 {
+		if begin != 1 || record != 0 || commit != 1 || len(committed.facts) != 0 {
 			t.Fatalf("Spot-only journal = Begin:%d Record:%d Commit:%d", begin, record, commit)
 		}
 	})
@@ -797,7 +797,6 @@ func strategyLeveragePreflightRequest(leverage uint32, symbols ...string) *portf
 	}
 	return &portfoliov1.PreflightStrategySessionRequest{
 		UserId: serviceTestUserID, PortfolioId: 11,
-		Leverage: float64(leverage), // proves the legacy scalar cannot authorize mutation
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
 			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
 		}},
@@ -821,7 +820,6 @@ func strategyLeverageStartRequest(operationID, sessionID string, portfolioID int
 			StrategyId: 41, Environment: int32(domain.EnvironmentDemo), Interval: "1m",
 			RuntimeId: "runtime-authoritative", RuntimeSource: "hosted", RuntimeName: "runtime-name",
 			RuntimeVersion: "1.0.0", SessionName: "worker-independent",
-			Leverage: 99, // legacy scalar is never authoritative
 		},
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
 			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),

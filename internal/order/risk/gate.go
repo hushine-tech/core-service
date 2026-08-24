@@ -115,6 +115,7 @@ func (g *DefaultGate) Review(ctx context.Context, req ReviewRequest) (Decision, 
 		config, err := g.sessionConfigReader.ReadSessionConfig(ctx, SessionConfigRequest{
 			RouteKey:  routeKey(req),
 			SessionID: strings.TrimSpace(req.SessionID),
+			Symbol:    strings.ToUpper(strings.TrimSpace(req.Symbol)),
 		})
 		if err != nil {
 			return Decision{}, err

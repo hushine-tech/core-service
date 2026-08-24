@@ -3810,7 +3810,6 @@ func (s *PortfolioGRPCService) SaveSession(ctx context.Context, req *portfoliov1
 		SessionType:    sessionType,
 		RuntimeVersion: normalizeServiceRuntimeVersion(req.GetRuntimeVersion()),
 		SessionName:    strings.TrimSpace(req.GetSessionName()),
-		Leverage:       normalizeSessionLeverage(req.GetLeverage()),
 		StartedAt:      time.Now().UTC(),
 	}
 	if req.GetStartTimeMs() != 0 {
@@ -4839,13 +4838,9 @@ func toProtoSession(s domain.StrategySession) *portfoliov1.StrategySessionEntry 
 		ErrorDetailJson:              s.ErrorDetailJSON,
 		IndicatorFinalizationPending: s.IndicatorFinalizationPending,
 	}
-	if len(s.TargetLeverageFacts) == 0 {
-		e.Leverage = s.Leverage
-	} else {
-		e.TargetLeverageFacts = make([]*portfoliov1.SessionTargetLeverageFact, 0, len(s.TargetLeverageFacts))
-		for _, fact := range s.TargetLeverageFacts {
-			e.TargetLeverageFacts = append(e.TargetLeverageFacts, toProtoSessionTargetLeverageFact(fact))
-		}
+	e.TargetLeverageFacts = make([]*portfoliov1.SessionTargetLeverageFact, 0, len(s.TargetLeverageFacts))
+	for _, fact := range s.TargetLeverageFacts {
+		e.TargetLeverageFacts = append(e.TargetLeverageFacts, toProtoSessionTargetLeverageFact(fact))
 	}
 	if !s.StartedAt.IsZero() {
 		e.StartedAt = timestamppb.New(s.StartedAt)
@@ -4868,13 +4863,6 @@ func normalizeServiceRuntimeVersion(version string) string {
 		return defaultRuntimeVersion
 	}
 	return version
-}
-
-func normalizeSessionLeverage(leverage float64) float64 {
-	if leverage <= 0 {
-		return 1
-	}
-	return leverage
 }
 
 func normalizeServiceRuntimeProfile(profile string) string {

@@ -1586,7 +1586,6 @@ func TestPreflightStrategySessionReportsRequestedFuturesLeverageWithoutSetting(t
 	resp, err := svc.PreflightStrategySession(context.Background(), &portfoliov1.PreflightStrategySessionRequest{
 		UserId:      serviceTestUserID,
 		PortfolioId: portfolioID,
-		Leverage:    1,
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
 			Exchange: int32(domain.ExchangeBinance),
 			Market:   int32(domain.MarketPerpetualFutures),
@@ -1673,7 +1672,6 @@ func TestPreflightStrategySessionReportsLeverageReadFailure(t *testing.T) {
 	resp, err := svc.PreflightStrategySession(context.Background(), &portfoliov1.PreflightStrategySessionRequest{
 		UserId:      serviceTestUserID,
 		PortfolioId: portfolioID,
-		Leverage:    1,
 		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
 			Exchange:          int32(domain.ExchangeBinance),
 			Market:            int32(domain.MarketPerpetualFutures),

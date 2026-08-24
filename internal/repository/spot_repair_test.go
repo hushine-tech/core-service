@@ -32,7 +32,7 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 	sessionID := fmt.Sprintf("spot-repair-session-%d", seed)
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID: sessionID, PortfolioID: portfolioID, UserID: user.ID,
-		Environment: domain.EnvironmentDemo, Status: "running", RuntimeID: "runtime-keep", Leverage: 1,
+		Environment: domain.EnvironmentDemo, Status: "running", RuntimeID: "runtime-keep",
 	}); err != nil {
 		t.Fatal(err)
 	}

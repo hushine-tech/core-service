@@ -1337,7 +1337,7 @@ const sessionSelectColumns = `
 	session_id, portfolio_id, user_id, strategy_id, environment, status, interval,
 	start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
 	runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name,
-	leverage, indicator_finalization_pending, started_at, completed_at, created_at,
+	indicator_finalization_pending, started_at, completed_at, created_at,
 	COALESCE((
 		SELECT operation_id
 		FROM strategy_launch_operations
@@ -1345,13 +1345,6 @@ const sessionSelectColumns = `
 		ORDER BY created_at DESC
 		LIMIT 1
 	), '') AS launch_operation_id`
-
-func normalizeSessionLeverage(leverage float64) float64 {
-	if leverage <= 0 {
-		return 1
-	}
-	return leverage
-}
 
 func (r *TimescaleRepository) BeginStrategyLaunch(
 	ctx context.Context,
@@ -1853,8 +1846,7 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 		session.StrategyID = operationStrategyID.Int64
 	}
 	session.Status = "pending"
-	session.Leverage = 0
-	if err := saveSessionTx(ctx, tx, session, false); err != nil {
+	if err := saveSessionTx(ctx, tx, session); err != nil {
 		return err
 	}
 
@@ -2334,13 +2326,13 @@ func (r *TimescaleRepository) SaveSession(ctx context.Context, s domain.Strategy
 		return err
 	}
 	defer tx.Rollback() //nolint:errcheck
-	if err := saveSessionTx(ctx, tx, s, true); err != nil {
+	if err := saveSessionTx(ctx, tx, s); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func saveSessionTx(ctx context.Context, tx *sql.Tx, s domain.StrategySession, preserveLegacyLeverage bool) error {
+func saveSessionTx(ctx context.Context, tx *sql.Tx, s domain.StrategySession) error {
 	env := s.Environment
 	if env != domain.EnvironmentDemo && env != domain.EnvironmentLive {
 		env = domain.EnvironmentBacktest
@@ -2362,27 +2354,23 @@ func saveSessionTx(ctx context.Context, tx *sql.Tx, s domain.StrategySession, pr
 	if errorDetailJSON == "" {
 		errorDetailJSON = "{}"
 	}
-	leverage := float64(0)
-	if preserveLegacyLeverage {
-		leverage = normalizeSessionLeverage(s.Leverage)
-	}
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO strategy_sessions (
 			session_id, portfolio_id, user_id, strategy_id, environment, status, interval,
 			start_time_ms, end_time_ms, bars_processed, error, error_code, error_message, error_detail_json,
 			runtime_id, runtime_source, runtime_name, session_type, runtime_version, session_name,
-			leverage, indicator_finalization_pending, started_at, completed_at
+			indicator_finalization_pending, started_at, completed_at
 		)
-		SELECT $1, a.portfolio_id, a.user_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
+		SELECT $1, a.portfolio_id, a.user_id, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20, $21
 		FROM portfolios a
-		WHERE a.portfolio_id = $23
+		WHERE a.portfolio_id = $22
 		  AND a.environment = $3`,
 		s.SessionID, strategyID, int16(env), statusCode, s.Interval,
 		s.StartTimeMs, s.EndTimeMs, s.BarsProcessed, s.Error,
 		s.ErrorCode, s.ErrorMessage, errorDetailJSON,
 		s.RuntimeID, s.RuntimeSource, s.RuntimeName,
 		normalizeSessionType(env, s.SessionType), normalizeRuntimeVersion(s.RuntimeVersion), s.SessionName,
-		leverage, s.IndicatorFinalizationPending, startedAt, completedAt, s.PortfolioID)
+		s.IndicatorFinalizationPending, startedAt, completedAt, s.PortfolioID)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ErrConflict
@@ -3426,7 +3414,7 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 		&sess.SessionID, &sess.PortfolioID, &sess.UserID, &strategyID, &env, &statusCode, &sess.Interval,
 		&startMs, &endMs, &sess.BarsProcessed, &sess.Error, &errorCode, &errorMessage, &errorDetailJSON,
 		&runtimeID, &runtimeSource, &runtimeName, &sessionType, &runtimeVersion, &sessionName,
-		&sess.Leverage, &sess.IndicatorFinalizationPending,
+		&sess.IndicatorFinalizationPending,
 		&startedAt, &completedAt, &sess.CreatedAt, &sess.LaunchOperationID,
 	); err != nil {
 		if err == sql.ErrNoRows {
@@ -3494,12 +3482,6 @@ func (r *TimescaleRepository) attachSessionTargetLeverageFacts(
 		return err
 	}
 	session.TargetLeverageFacts = facts
-	if len(facts) > 0 {
-		// New Sessions use per-target facts. Returning zero in the deprecated
-		// scalar prevents callers from inventing a false session-wide value for
-		// mixed target leverage.
-		session.Leverage = 0
-	}
 	return nil
 }
 

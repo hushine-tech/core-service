@@ -54,6 +54,7 @@ type SnapshotRequest struct {
 type SessionConfigRequest struct {
 	RouteKey
 	SessionID string
+	Symbol    string
 }
 
 type SessionConfig struct {

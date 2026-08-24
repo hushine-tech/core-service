@@ -60,7 +60,6 @@ func TestCurrentPortfolioBaselineContainsFinalContracts(t *testing.T) {
 		"'telegram'::text",
 		"finalized boolean default false not null",
 		"error_code text default ''::text not null",
-		"leverage double precision default 1 not null",
 		"indicator_finalization_pending boolean default false not null",
 		"protocol_version smallint default 2 not null",
 		"times_ms bigint[] not null",
@@ -154,34 +153,6 @@ func TestStrategyOwnedFuturesLeverageMigrationDefinesDurableLifecycle(t *testing
 	)[0]
 	if strings.Contains(launchTableSQL, "foreign key (session_id)") {
 		t.Fatal("failed launch operations must not require a Session foreign key")
-	}
-}
-
-func TestDeprecatedSessionLeverageZeroMigrationPreservesLegacyDefault(t *testing.T) {
-	baseline := readCurrentBaseline(t)
-	for _, required := range []string{
-		"leverage double precision default 1 not null",
-		"chk_strategy_sessions_leverage check ((leverage >= (0)::double precision))",
-	} {
-		if !strings.Contains(baseline, required) {
-			t.Fatalf("current baseline missing deprecated leverage contract %q", required)
-		}
-	}
-
-	sql := readMigration(t, "0008_strategy_session_deprecated_leverage_zero.sql")
-	for _, required := range []string{
-		"drop constraint if exists chk_strategy_sessions_leverage",
-		"add constraint chk_strategy_sessions_leverage",
-		"check (leverage >= 0)",
-	} {
-		if !strings.Contains(sql, required) {
-			t.Fatalf("deprecated leverage migration missing %q", required)
-		}
-	}
-	for _, forbidden := range []string{"update strategy_sessions", "default 0"} {
-		if strings.Contains(sql, forbidden) {
-			t.Fatalf("deprecated leverage migration must not contain %q", forbidden)
-		}
 	}
 }
 

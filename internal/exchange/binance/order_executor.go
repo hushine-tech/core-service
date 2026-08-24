@@ -413,7 +413,7 @@ func validateBinanceGoodTillDate(goodTillDate *time.Time, now time.Time) error {
 }
 
 type spotOrderResponse struct {
-	OrderID             int64  `json:"orderId"`
+	OrderID             *int64 `json:"orderId"`
 	ClientOrderID       string `json:"clientOrderId"`
 	Symbol              string `json:"symbol"`
 	Side                string `json:"side"`
@@ -541,8 +541,8 @@ func spotOrderResultFromResponse(req adapter.OrderRequest, raw spotOrderResponse
 		false,
 	)
 	exchangeOrderID := ""
-	if raw.OrderID != 0 {
-		exchangeOrderID = strconv.FormatInt(raw.OrderID, 10)
+	if raw.OrderID != nil && *raw.OrderID > 0 {
+		exchangeOrderID = strconv.FormatInt(*raw.OrderID, 10)
 	}
 	fillPending := executedQtyErr == nil && executedQtyRat != nil && executedQtyRat.Sign() > 0
 	fillErrMessage := ""
@@ -554,14 +554,29 @@ func spotOrderResultFromResponse(req adapter.OrderRequest, raw spotOrderResponse
 		fillPending = true
 		fillErrMessage = validationErr.Error()
 	}
+	clientOrderID := strings.TrimSpace(raw.ClientOrderID)
+	symbol := strings.ToUpper(strings.TrimSpace(raw.Symbol))
+	side := strings.ToUpper(strings.TrimSpace(raw.Side))
+	status := strings.ToUpper(strings.TrimSpace(raw.Status))
+	if exchangeOrderID == "" || clientOrderID == "" || symbol == "" || side == "" || status == "" {
+		fillPending = true
+		fillErrMessage = "binance raw Spot order identity/status is incomplete"
+	}
+	_, _, expectedOrigQty, expectedOrigQtyErr := parseExactBinanceDecimal(req.QtyDecimal, "expected spot orig_qty", true)
+	if strings.TrimSpace(req.ClientOrderID) != "" && clientOrderID != strings.TrimSpace(req.ClientOrderID) ||
+		symbol != strings.ToUpper(strings.TrimSpace(req.Symbol)) || side != strings.ToUpper(strings.TrimSpace(req.Side)) ||
+		origQtyErr == nil && (expectedOrigQtyErr != nil || origQtyRat.Cmp(expectedOrigQty) != 0) {
+		fillPending = true
+		fillErrMessage = "binance raw Spot order identity does not match request"
+	}
 	return adapter.OrderResult{
 		ExchangeOrderID:           exchangeOrderID,
-		ClientOrderID:             firstNonEmpty(raw.ClientOrderID, req.ClientOrderID),
-		Symbol:                    firstNonEmpty(raw.Symbol, req.Symbol),
-		Side:                      firstNonEmpty(raw.Side, req.Side),
+		ClientOrderID:             clientOrderID,
+		Symbol:                    symbol,
+		Side:                      side,
 		OrderType:                 strings.ToUpper(firstNonEmpty(raw.Type, req.OrderType)),
 		TimeInForce:               strings.ToUpper(firstNonEmpty(raw.TimeInForce, req.TimeInForce)),
-		Status:                    strings.ToUpper(firstNonEmpty(raw.Status, "NEW")),
+		Status:                    status,
 		OrigQtyDecimal:            origQtyDecimal,
 		ExecutedQtyDecimal:        executedQtyDecimal,
 		RemainingQtyDecimal:       remainingQtyDecimal,

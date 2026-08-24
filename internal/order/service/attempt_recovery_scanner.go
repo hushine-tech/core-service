@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/repository"
 )
 
@@ -17,10 +16,6 @@ type AttemptRecoveryScanner struct {
 	service *OrderGRPCService
 	store   repository.RecoveringAttemptStore
 	cfg     AttemptRecoveryScannerConfig
-}
-
-type venueScopedAttemptRecoveryMetaGetter interface {
-	GetForVenue(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) (portfoliometa.Meta, error)
 }
 
 func NewAttemptRecoveryScanner(service *OrderGRPCService, store repository.RecoveringAttemptStore, cfg AttemptRecoveryScannerConfig) *AttemptRecoveryScanner {
@@ -48,14 +43,7 @@ func (s *AttemptRecoveryScanner) ScanOnce(ctx context.Context, now time.Time) (i
 			completed++
 			continue
 		}
-		scoped, ok := s.service.metaGetter.(venueScopedAttemptRecoveryMetaGetter)
-		if !ok {
-			if err := s.service.deferAttemptRecovery(ctx, attempt, now, fmt.Errorf("venue-scoped recovery metadata is unavailable")); err != nil {
-				return completed, err
-			}
-			continue
-		}
-		meta, err := scoped.GetForVenue(ctx, attempt.PortfolioID, attempt.VenueID, attempt.Exchange, attempt.Environment, attempt.Market)
+		meta, err := s.service.metaGetter.GetForVenue(ctx, attempt.PortfolioID, attempt.VenueID, attempt.Exchange, attempt.Environment, attempt.Market)
 		if err != nil {
 			if deferErr := s.service.deferAttemptRecovery(ctx, attempt, now, err); deferErr != nil {
 				return completed, deferErr

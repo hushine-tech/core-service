@@ -121,18 +121,20 @@ const (
 )
 
 type BinanceScenario struct {
-	Market       domain.Market
-	Symbol       string
-	Side         string
-	PositionSide string
-	OrderType    string
-	TimeInForce  string
-	PostOnly     bool
-	ReduceOnly   bool
-	OrigQty      float64
-	Price        float64
-	Status       string
-	Events       []BinanceOrderEventStep
+	Market                    domain.Market
+	Symbol                    string
+	Side                      string
+	PositionSide              string
+	OrderType                 string
+	TimeInForce               string
+	PostOnly                  bool
+	ReduceOnly                bool
+	OrigQty                   float64
+	Price                     float64
+	AveragePriceDecimal       string
+	CumulativeQuoteQtyDecimal string
+	Status                    string
+	Events                    []BinanceOrderEventStep
 }
 
 type BinanceOrderEventStep struct {
@@ -142,12 +144,14 @@ type BinanceOrderEventStep struct {
 }
 
 type BinanceFill struct {
-	TradeID  string
-	Qty      float64
-	Price    float64
-	Fee      float64
-	FeeAsset string
-	Time     time.Time
+	TradeID         string
+	Qty             float64
+	Price           float64
+	Fee             float64
+	QuoteQtyDecimal string
+	FeeDecimal      string
+	FeeAsset        string
+	Time            time.Time
 }
 
 type BinanceOrderEvent struct {

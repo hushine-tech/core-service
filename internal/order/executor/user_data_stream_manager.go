@@ -18,6 +18,9 @@ import (
 
 type UserDataStreamStore interface {
 	lifecycle.UserDataIngestStore
+	SaveRecoverySignal(ctx context.Context, signal lifecycle.RecoverySignal) error
+	FindRecoverySignal(ctx context.Context, orderID, exchangeTradeID string) (lifecycle.RecoverySignal, bool, error)
+	ConsumeRecoverySignal(ctx context.Context, orderID, exchangeTradeID string, consumedAt time.Time) error
 	ListOpenOrders(ctx context.Context, limit int) ([]lifecycle.OpenOrder, error)
 	ListOpenOrdersForRoute(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) ([]lifecycle.OpenOrder, error)
 	MarkRecoveryResolved(ctx context.Context, orderID string, state lifecycle.OrderState, resolvedAt time.Time) error
@@ -204,37 +207,26 @@ func (m *UserDataStreamManager) recoverSpotRouteRequest(ctx context.Context, req
 }
 
 func (m *UserDataStreamManager) recoverOrder(ctx context.Context, order lifecycle.OpenOrder) ([]domain.SpotRepairIdentity, error) {
-	return m.recoverOrderWithEventHint(ctx, order, recoveryEventHint{})
-}
-
-type recoveryEventHint struct {
-	exchangeTradeID string
-	eventType       string
-}
-
-func (m *UserDataStreamManager) recoverOrderWithEventHint(ctx context.Context, order lifecycle.OpenOrder, hint recoveryEventHint) ([]domain.SpotRepairIdentity, error) {
 	state, trades, err := m.recovery.QueryRecoverySnapshot(ctx, order)
 	if err != nil {
 		return nil, err
 	}
-	state.ExchangeOrderID = firstNonEmptyString(state.ExchangeOrderID, order.ExchangeOrderID)
-	state.ClientOrderID = firstNonEmptyString(state.ClientOrderID, order.ClientOrderID)
-	state.Symbol = firstNonEmptyString(state.Symbol, order.Symbol)
 	state.Status = strings.ToUpper(strings.TrimSpace(state.Status))
-	if state.UpdatedAt.IsZero() {
-		state.UpdatedAt = time.Now().UTC()
-	}
-	if pendingMessage := recoveredLifecycleFillPendingMessage(state, trades); pendingMessage != "" {
+	if pendingMessage := recoveredLifecycleFillPendingMessage(order, state, trades); pendingMessage != "" {
 		return nil, fmt.Errorf("%s", pendingMessage)
 	}
 	identities := make([]domain.SpotRepairIdentity, 0, len(trades)+1)
 	for _, fill := range trades {
-		if fill.TradeTime.IsZero() {
-			fill.TradeTime = state.UpdatedAt
-		}
 		eventType := "fill"
-		if hint.eventType != "" && hint.exchangeTradeID == fill.ExchangeTradeID {
-			eventType = hint.eventType
+		signal, found, err := m.store.FindRecoverySignal(ctx, order.OrderID, fill.ExchangeTradeID)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			if err := lifecycle.ValidateRecoverySignalMatch(signal, order, fill); err != nil {
+				return nil, err
+			}
+			eventType = signal.EventType
 		}
 		event := reconnectLifecycleEvent(order, state, eventType, fill.TradeTime)
 		event.ExchangeTradeID = fill.ExchangeTradeID
@@ -244,6 +236,11 @@ func (m *UserDataStreamManager) recoverOrderWithEventHint(ctx context.Context, o
 		}
 		if _, err := m.store.SaveLifecycleEvent(ctx, event); err != nil {
 			return nil, err
+		}
+		if found {
+			if err := m.store.ConsumeRecoverySignal(ctx, order.OrderID, fill.ExchangeTradeID, time.Now().UTC()); err != nil {
+				return nil, err
+			}
 		}
 		identities = append(identities, domain.SpotRepairIdentity{
 			VenueID: order.VenueID, Exchange: domain.Exchange(order.Exchange), Market: domain.Market(order.Market),
@@ -281,7 +278,7 @@ func reconnectLifecycleEvent(order lifecycle.OpenOrder, state lifecycle.OrderSta
 		Environment: order.Environment, Exchange: order.Exchange, Market: order.Market,
 		PositionSide: order.PositionSide, Side: order.Side,
 		IntentID: order.IntentID, AttemptID: order.AttemptID, OrderID: order.OrderID,
-		ExchangeOrderID: firstNonEmptyString(state.ExchangeOrderID, order.ExchangeOrderID),
+		ExchangeOrderID: state.ExchangeOrderID,
 		EventType:       eventType, EventSource: lifecycle.EventSourceRESTRecovery,
 		OrderStatus: state.Status, OrderState: state, OccurredAt: occurredAt,
 	}
@@ -294,15 +291,6 @@ func isTerminalReconnectState(state lifecycle.OrderState) bool {
 	default:
 		return false
 	}
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStreamKey, stream exchangeadapter.UserDataStream, req exchangeadapter.UserDataStreamRequest) {
@@ -367,12 +355,16 @@ func (m *UserDataStreamManager) recoverPendingFuturesUserDataEvent(ctx context.C
 		return
 	}
 	if err == nil {
-		hint := recoveryEventHint{}
 		if event.Liquidation && strings.TrimSpace(event.ExchangeTradeID) != "" {
-			hint.exchangeTradeID = strings.TrimSpace(event.ExchangeTradeID)
-			hint.eventType = "liquidation"
+			err = m.store.SaveRecoverySignal(ctx, lifecycle.RecoverySignal{
+				OrderID: order.OrderID, VenueID: order.VenueID, Exchange: order.Exchange, Market: order.Market,
+				Symbol: order.Symbol, ExchangeOrderID: order.ExchangeOrderID,
+				ExchangeTradeID: strings.TrimSpace(event.ExchangeTradeID), EventType: "liquidation", ExchangeEventTime: event.EventTime,
+			})
 		}
-		_, err = m.recoverOrderWithEventHint(ctx, order, hint)
+		if err == nil {
+			_, err = m.recoverOrder(ctx, order)
+		}
 	}
 	if err != nil {
 		logger.Warn(context.Background(), "system", fmt.Sprintf(
@@ -392,17 +384,21 @@ func (m *UserDataStreamManager) recoverPendingFuturesUserDataEvent(ctx context.C
 	}
 }
 
-func recoveredLifecycleFillPendingMessage(state lifecycle.OrderState, trades []lifecycle.FillDelta) string {
+func recoveredLifecycleFillPendingMessage(expected lifecycle.OpenOrder, state lifecycle.OrderState, trades []lifecycle.FillDelta) string {
 	fills := make([]orderfacts.RecoveryFillFacts, 0, len(trades))
 	for _, fill := range trades {
 		fills = append(fills, orderfacts.RecoveryFillFacts{
-			ExchangeTradeID: fill.ExchangeTradeID, QtyDecimal: fill.QtyDecimal,
+			ExchangeTradeID: fill.ExchangeTradeID, ExchangeOrderID: fill.ExchangeOrderID, Symbol: fill.Symbol, QtyDecimal: fill.QtyDecimal,
 			FillPriceDecimal: fill.FillPriceDecimal, FeeDecimal: fill.FeeDecimal,
-			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing,
+			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing, TradeTime: fill.TradeTime,
 		})
 	}
-	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryOrderFacts{
-		ExchangeOrderID: state.ExchangeOrderID, Symbol: state.Symbol,
+	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryExpectedFacts{
+		ExchangeOrderID: expected.ExchangeOrderID, ClientOrderID: expected.ClientOrderID,
+		Symbol: expected.Symbol, Side: expected.Side, OrigQtyDecimal: expected.OrigQtyDecimal,
+	}, orderfacts.RecoveryOrderFacts{
+		ExchangeOrderID: state.ExchangeOrderID, ClientOrderID: state.ClientOrderID,
+		Symbol: state.Symbol, Side: state.Side, Status: state.Status,
 		OrigQtyDecimal: state.OrigQtyDecimal, ExecutedQtyDecimal: state.ExecutedQtyDecimal,
 		RemainingQtyDecimal: state.RemainingQtyDecimal, AvgPriceDecimal: state.AvgPriceDecimal,
 		PriceDecimal: state.PriceDecimal, CumulativeQuoteQtyDecimal: state.CumulativeQuoteQtyDecimal,

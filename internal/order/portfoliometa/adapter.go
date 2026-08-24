@@ -16,11 +16,8 @@ import (
 
 type PortfolioRepository interface {
 	ResolveVenueRouteMeta(ctx context.Context, portfolioID int64, exchange portfoliodomain.Exchange, market portfoliodomain.Market) (portfoliodomain.VenueRouteMeta, error)
-	GetSession(ctx context.Context, sessionID string, userID int64) (portfoliodomain.StrategySession, error)
-}
-
-type venueScopedPortfolioRepository interface {
 	ResolveVenueRouteMetaByVenue(ctx context.Context, portfolioID, venueID int64, exchange portfoliodomain.Exchange, environment portfoliodomain.Environment, market portfoliodomain.Market) (portfoliodomain.VenueRouteMeta, error)
+	GetSession(ctx context.Context, sessionID string, userID int64) (portfoliodomain.StrategySession, error)
 }
 
 type Adapter struct {
@@ -47,22 +44,14 @@ func (a *Adapter) GetForVenue(ctx context.Context, portfolioID, venueID int64, e
 	if portfolioID <= 0 || venueID <= 0 {
 		return Meta{}, status.Error(codes.InvalidArgument, "portfolio_id and venue_id are required")
 	}
-	var (
-		meta portfoliodomain.VenueRouteMeta
-		err  error
+	meta, err := a.repo.ResolveVenueRouteMetaByVenue(
+		ctx,
+		portfolioID,
+		venueID,
+		portfoliodomain.Exchange(exchange),
+		portfoliodomain.Environment(environment),
+		portfoliodomain.Market(market),
 	)
-	if scoped, ok := a.repo.(venueScopedPortfolioRepository); ok {
-		meta, err = scoped.ResolveVenueRouteMetaByVenue(
-			ctx,
-			portfolioID,
-			venueID,
-			portfoliodomain.Exchange(exchange),
-			portfoliodomain.Environment(environment),
-			portfoliodomain.Market(market),
-		)
-	} else {
-		meta, err = a.repo.ResolveVenueRouteMeta(ctx, portfolioID, portfoliodomain.Exchange(exchange), portfoliodomain.Market(market))
-	}
 	if err != nil {
 		return Meta{}, mapRouteMetaError(err, "no matching venue route for persisted order")
 	}

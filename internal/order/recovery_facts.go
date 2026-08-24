@@ -4,13 +4,25 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 )
 
 // RecoveryOrderFacts and RecoveryFillFacts are the exchange-authored facts that
 // must be complete before an execution or recovery result can become canonical.
+type RecoveryExpectedFacts struct {
+	ExchangeOrderID string
+	ClientOrderID   string
+	Symbol          string
+	Side            string
+	OrigQtyDecimal  string
+}
+
 type RecoveryOrderFacts struct {
 	ExchangeOrderID           string
+	ClientOrderID             string
 	Symbol                    string
+	Side                      string
+	Status                    string
 	OrigQtyDecimal            string
 	ExecutedQtyDecimal        string
 	RemainingQtyDecimal       string
@@ -21,24 +33,51 @@ type RecoveryOrderFacts struct {
 
 type RecoveryFillFacts struct {
 	ExchangeTradeID  string
+	ExchangeOrderID  string
+	Symbol           string
 	QtyDecimal       string
 	FillPriceDecimal string
 	FeeDecimal       string
 	QuoteQtyDecimal  string
 	FeeAsset         string
 	FeeMissing       bool
+	TradeTime        time.Time
 }
 
-func ValidateRecoveryCompleteness(state RecoveryOrderFacts, fills []RecoveryFillFacts) error {
+func ValidateRecoveryCompleteness(expected RecoveryExpectedFacts, state RecoveryOrderFacts, fills []RecoveryFillFacts) error {
 	if strings.TrimSpace(state.ExchangeOrderID) == "" {
 		return fmt.Errorf("exchange order identity is required")
+	}
+	if expected.ExchangeOrderID != "" && strings.TrimSpace(state.ExchangeOrderID) != strings.TrimSpace(expected.ExchangeOrderID) {
+		return fmt.Errorf("exchange order identity does not match expected order")
+	}
+	if expected.ClientOrderID != "" && strings.TrimSpace(state.ClientOrderID) != strings.TrimSpace(expected.ClientOrderID) {
+		return fmt.Errorf("client order identity does not match expected order")
 	}
 	if strings.TrimSpace(state.Symbol) == "" {
 		return fmt.Errorf("order symbol is required")
 	}
+	if expected.Symbol != "" && !strings.EqualFold(strings.TrimSpace(state.Symbol), strings.TrimSpace(expected.Symbol)) {
+		return fmt.Errorf("order symbol does not match expected order")
+	}
+	if !isRecoverySide(state.Side) {
+		return fmt.Errorf("order side is required and must be BUY or SELL")
+	}
+	if expected.Side != "" && !strings.EqualFold(strings.TrimSpace(state.Side), strings.TrimSpace(expected.Side)) {
+		return fmt.Errorf("order side does not match expected order")
+	}
+	if !isRecoveryStatus(state.Status) {
+		return fmt.Errorf("order status is required and must be supported")
+	}
 	orig, err := recoveryDecimal(state.OrigQtyDecimal, "original quantity")
 	if err != nil || orig.Sign() <= 0 {
 		return fmt.Errorf("original quantity must be a positive exact decimal")
+	}
+	if expected.OrigQtyDecimal != "" {
+		expectedOrig, expectedErr := recoveryDecimal(expected.OrigQtyDecimal, "expected original quantity")
+		if expectedErr != nil || orig.Cmp(expectedOrig) != 0 {
+			return fmt.Errorf("original quantity does not match expected order")
+		}
 	}
 	executed, err := recoveryDecimal(state.ExecutedQtyDecimal, "executed quantity")
 	if err != nil || executed.Cmp(orig) > 0 {
@@ -65,9 +104,24 @@ func ValidateRecoveryCompleteness(state RecoveryOrderFacts, fills []RecoveryFill
 
 	totalQty := new(big.Rat)
 	totalQuote := new(big.Rat)
+	tradeIDs := make(map[string]struct{}, len(fills))
 	for index, fill := range fills {
-		if strings.TrimSpace(fill.ExchangeTradeID) == "" {
+		tradeID := strings.TrimSpace(fill.ExchangeTradeID)
+		if tradeID == "" {
 			return fmt.Errorf("fill[%d] exchange trade identity is required", index)
+		}
+		if _, duplicate := tradeIDs[tradeID]; duplicate {
+			return fmt.Errorf("fill[%d] duplicate exchange trade identity %q", index, tradeID)
+		}
+		tradeIDs[tradeID] = struct{}{}
+		if strings.TrimSpace(fill.ExchangeOrderID) != strings.TrimSpace(state.ExchangeOrderID) {
+			return fmt.Errorf("fill[%d] exchange order identity does not match order", index)
+		}
+		if !strings.EqualFold(strings.TrimSpace(fill.Symbol), strings.TrimSpace(state.Symbol)) {
+			return fmt.Errorf("fill[%d] symbol does not match order", index)
+		}
+		if fill.TradeTime.IsZero() || fill.TradeTime.UnixMilli() <= 0 {
+			return fmt.Errorf("fill[%d] trade time must be positive exchange time", index)
 		}
 		qty, err := recoveryDecimal(fill.QtyDecimal, "fill quantity")
 		if err != nil || qty.Sign() <= 0 {
@@ -98,6 +152,24 @@ func ValidateRecoveryCompleteness(state RecoveryOrderFacts, fills []RecoveryFill
 		return fmt.Errorf("fill quote total %s does not equal cumulative quote quantity %s", totalQuote.RatString(), cumulativeQuote.RatString())
 	}
 	return nil
+}
+
+func isRecoverySide(side string) bool {
+	switch strings.ToUpper(strings.TrimSpace(side)) {
+	case "BUY", "SELL":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRecoveryStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "NEW", "PARTIALLY_FILLED", "FILLED", "CANCELED", "PENDING_CANCEL", "REJECTED", "EXPIRED", "EXPIRED_IN_MATCH":
+		return true
+	default:
+		return false
+	}
 }
 
 func recoveryDecimal(raw, label string) (*big.Rat, error) {

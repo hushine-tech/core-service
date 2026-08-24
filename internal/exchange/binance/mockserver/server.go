@@ -33,23 +33,27 @@ type Server struct {
 }
 
 type mockOrder struct {
-	OrderID       string
-	ClientOrderID string
-	Market        domain.Market
-	Symbol        string
-	Side          string
-	PositionSide  string
-	OrderType     string
-	TimeInForce   string
-	OrigQty       float64
-	Price         float64
-	Status        string
-	ExecutedQty   float64
-	AvgPrice      float64
-	Fills         []BinanceFill
-	ReduceOnly    bool
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	OrderID                   string
+	ClientOrderID             string
+	Market                    domain.Market
+	Symbol                    string
+	Side                      string
+	PositionSide              string
+	OrderType                 string
+	TimeInForce               string
+	OrigQty                   float64
+	Price                     float64
+	OrigQtyDecimal            string
+	PriceDecimal              string
+	AveragePriceDecimal       string
+	CumulativeQuoteQtyDecimal string
+	Status                    string
+	ExecutedQty               float64
+	AvgPrice                  float64
+	Fills                     []BinanceFill
+	ReduceOnly                bool
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
 }
 
 type RequestRecord struct {
@@ -203,20 +207,24 @@ func (s *Server) allocateOrder(market domain.Market, params url.Values, scenario
 	id := strconv.FormatInt(s.nextOrderID, 10)
 	s.nextOrderID++
 	order := &mockOrder{
-		OrderID:       id,
-		ClientOrderID: clientOrderID,
-		Market:        market,
-		Symbol:        symbol,
-		Side:          side,
-		PositionSide:  positionSide,
-		OrderType:     orderType,
-		TimeInForce:   timeInForce,
-		OrigQty:       origQty,
-		Price:         price,
-		Status:        status,
-		ReduceOnly:    strings.EqualFold(params.Get("reduceOnly"), "true") || scenario.ReduceOnly,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		OrderID:                   id,
+		ClientOrderID:             clientOrderID,
+		Market:                    market,
+		Symbol:                    symbol,
+		Side:                      side,
+		PositionSide:              positionSide,
+		OrderType:                 orderType,
+		TimeInForce:               timeInForce,
+		OrigQty:                   origQty,
+		Price:                     price,
+		OrigQtyDecimal:            params.Get("quantity"),
+		PriceDecimal:              params.Get("price"),
+		AveragePriceDecimal:       scenario.AveragePriceDecimal,
+		CumulativeQuoteQtyDecimal: scenario.CumulativeQuoteQtyDecimal,
+		Status:                    status,
+		ReduceOnly:                strings.EqualFold(params.Get("reduceOnly"), "true") || scenario.ReduceOnly,
+		CreatedAt:                 now,
+		UpdatedAt:                 now,
 	}
 	if scenario.hasBehavior() {
 		for _, step := range scenario.Events {

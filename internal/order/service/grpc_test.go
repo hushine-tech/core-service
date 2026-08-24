@@ -2,12 +2,15 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
+	"github.com/hushine-tech/core-service/internal/capability"
+	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	exchangebinance "github.com/hushine-tech/core-service/internal/exchange/binance"
@@ -29,6 +32,25 @@ type stubMetaGetter struct {
 	validateErr       error
 	getCalls          int
 	validatedSessions []string
+}
+
+type rotatingMetaGetter struct {
+	active, persisted           portfoliometa.Meta
+	activeCalls, persistedCalls int
+}
+
+func (g *rotatingMetaGetter) Get(context.Context, int64, int32, int32) (portfoliometa.Meta, error) {
+	g.activeCalls++
+	return g.active, nil
+}
+
+func (g *rotatingMetaGetter) GetForVenue(context.Context, int64, int64, int32, int32, int32) (portfoliometa.Meta, error) {
+	g.persistedCalls++
+	return g.persisted, nil
+}
+
+func (*rotatingMetaGetter) ValidateActiveSession(context.Context, portfoliometa.Meta, int64, string) error {
+	return nil
 }
 
 func (s *stubMetaGetter) Get(_ context.Context, _ int64, _ int32, _ int32) (portfoliometa.Meta, error) {
@@ -55,15 +77,25 @@ type stubRouterExec struct {
 	lastReq       executor.OrderRequest
 }
 
+const exchangeEchoClientOrderID = "$request-client-order-id"
+
 func (r *stubRouterExec) Execute(_ context.Context, req executor.OrderRequest, _ portfoliometa.Meta) (executor.OrderResult, error) {
 	r.executeCalls++
 	r.lastReq = req
-	return r.result, r.err
+	result := r.result
+	if result.ClientOrderID == exchangeEchoClientOrderID {
+		result.ClientOrderID = req.ClientOrderID
+	}
+	return result, r.err
 }
 
-func (r *stubRouterExec) Resolve(_ context.Context, _ executor.RecoveryRequest, _ portfoliometa.Meta) (executor.OrderResult, error) {
+func (r *stubRouterExec) Resolve(_ context.Context, req executor.RecoveryRequest, _ portfoliometa.Meta) (executor.OrderResult, error) {
 	r.resolveCalls++
-	return r.resolveResult, r.resolveErr
+	result := r.resolveResult
+	if result.ClientOrderID == exchangeEchoClientOrderID {
+		result.ClientOrderID = req.ClientOrderID
+	}
+	return result, r.resolveErr
 }
 
 type stubRiskGate struct {
@@ -80,12 +112,14 @@ func (g *stubRiskGate) Review(_ context.Context, req orderrisk.ReviewRequest) (o
 }
 
 type stubRepo struct {
-	intents     []repository.OrderIntent
-	attempts    []repository.OrderAttempt
-	orders      []repository.Order
-	fills       []repository.OrderFill
-	events      []lifecycle.Event
-	finalizeErr error
+	intents       []repository.OrderIntent
+	attempts      []repository.OrderAttempt
+	orders        []repository.Order
+	fills         []repository.OrderFill
+	events        []lifecycle.Event
+	finalizeErr   error
+	finalizeErrs  []error
+	finalizeCalls int
 }
 
 func (s *stubRepo) ListDueRecoveringAttempts(_ context.Context, now time.Time, limit int) ([]repository.OrderAttempt, error) {
@@ -122,6 +156,10 @@ func (s *stubRepo) CreateOrderAttempt(_ context.Context, attempt repository.Orde
 }
 
 func (s *stubRepo) FinalizeOrderAttempt(_ context.Context, attempt repository.OrderAttempt, order *repository.Order, fills []repository.OrderFill) error {
+	s.finalizeCalls++
+	if len(s.finalizeErrs) >= s.finalizeCalls && s.finalizeErrs[s.finalizeCalls-1] != nil {
+		return s.finalizeErrs[s.finalizeCalls-1]
+	}
 	if s.finalizeErr != nil {
 		return s.finalizeErr
 	}
@@ -397,6 +435,7 @@ func TestLimitOrderDefaultsGTC(t *testing.T) {
 	price := "2499"
 	router := &stubRouterExec{result: executor.OrderResult{
 		ExchangeOrderID: "limit-order-1",
+		ClientOrderID:   exchangeEchoClientOrderID,
 		Symbol:          "ETHUSDT",
 		Side:            "BUY",
 		Status:          "NEW",
@@ -480,6 +519,7 @@ func TestPlaceOrder_PassesAdvancedOrderContractToExecutor(t *testing.T) {
 	price := "2499"
 	router := &stubRouterExec{result: executor.OrderResult{
 		ExchangeOrderID: "gtd-order-1",
+		ClientOrderID:   exchangeEchoClientOrderID,
 		Symbol:          "ETHUSDT",
 		Side:            "BUY",
 		Status:          "NEW",
@@ -715,14 +755,16 @@ func TestPlaceOrder_filledOrderCreatesAttemptOrderAndFill(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
 	result := executor.OrderResult{
 		ExchangeOrderID: "ex-order-1",
+		ClientOrderID:   exchangeEchoClientOrderID,
 		Symbol:          "BTCUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
 		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
-			ExchangeTradeID: "trade-1", QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
+			ExchangeTradeID: "trade-1", ExchangeOrderID: "ex-order-1", Symbol: "BTCUSDT", QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
 			QuoteQtyDecimal: "5002.5", FeeAsset: "USDT",
+			TradeTime: time.UnixMilli(1700000000007).UTC(),
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
@@ -802,22 +844,98 @@ func TestPlaceOrderFuturesMockserverRecoversPendingNewOrderThroughOneExactSnapsh
 	}
 }
 
+func TestPlaceOrderMockserverPreservesExactFactsAcrossMarketsAndTimeInForce(t *testing.T) {
+	tradeTime := time.Date(2026, 8, 20, 9, 15, 0, 123000000, time.UTC)
+	price := "2500"
+	gtd := time.Unix(1893456000, 0).UTC()
+	tests := []struct {
+		name       string
+		market     domain.Market
+		orderType  string
+		tif        string
+		wantPath   string
+		goodTillAt *time.Time
+	}{
+		{name: "Spot MARKET", market: domain.MarketSpot, orderType: "MARKET", wantPath: "/api/v3/order"},
+		{name: "Futures GTC", market: domain.MarketPerpetualFutures, orderType: "LIMIT", tif: "GTC", wantPath: "/fapi/v1/order"},
+		{name: "Spot IOC", market: domain.MarketSpot, orderType: "LIMIT", tif: "IOC", wantPath: "/api/v3/order"},
+		{name: "Futures FOK", market: domain.MarketPerpetualFutures, orderType: "LIMIT", tif: "FOK", wantPath: "/fapi/v1/order"},
+		{name: "Futures GTD", market: domain.MarketPerpetualFutures, orderType: "LIMIT", tif: "GTD", wantPath: "/fapi/v1/order", goodTillAt: &gtd},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mock := mockserver.New()
+			server := mock.StartHTTP(t)
+			defer server.Close()
+			mock.EnqueueScenario(mockserver.BinanceScenario{
+				Market: tt.market, Symbol: "ETHUSDT", Side: "BUY", OrderType: tt.orderType, TimeInForce: tt.tif,
+				AveragePriceDecimal: "2499.95", CumulativeQuoteQtyDecimal: "499.99",
+				Events: []mockserver.BinanceOrderEventStep{{Kind: mockserver.EventRESTTradesComplete, Fills: []mockserver.BinanceFill{{
+					TradeID: "7001", Qty: 0.2, Price: 2500, Fee: 0.08,
+					QuoteQtyDecimal: "499.99", FeeDecimal: "0.08",
+					FeeAsset: "USDT", Time: tradeTime,
+				}}}},
+			})
+
+			route := exchangeadapter.Route{VenueID: 10, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: tt.market}
+			registry := exchangeadapter.NewRegistry()
+			registry.Register(route.Implementation(), exchangebinance.NewFactoryWithEndpoints(route, logger.Instance(), exchangebinance.Endpoints{RESTBaseURL: server.URL}))
+			meta := testOrderMeta(environmentDemo)
+			meta.Market, meta.APIKey, meta.APISecret = int32(tt.market), "test-key", "test-secret"
+			repo := &stubRepo{}
+			svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, executor.NewAdapterRouter(registry), repo)
+			if tt.market == domain.MarketSpot {
+				svc.SetProductCapabilityPolicy(capability.NewPolicy(config.SpotUSDTFlags{Demo: true}))
+				setTrustedUSDTSpotFacts(svc, "ETHUSDT")
+			}
+			req := testPlaceOrderRequest()
+			req.Market, req.QtyDecimal, req.MarkPriceDecimal = int32(tt.market), "0.2", "2500"
+			req.OrderType, req.TimeInForce, req.GoodTillDate = tt.orderType, tt.tif, nil
+			if tt.orderType == "LIMIT" {
+				req.PriceDecimal = &price
+			}
+			if tt.goodTillAt != nil {
+				req.GoodTillDate = timestamppb.New(*tt.goodTillAt)
+			}
+
+			resp, err := svc.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			if resp.GetAttemptStatus() != attemptStatusRecovered || len(repo.orders) != 1 || len(repo.fills) != 1 || len(repo.events) != 1 {
+				t.Fatalf("response=%+v orders=%+v fills=%+v events=%+v", resp, repo.orders, repo.fills, repo.events)
+			}
+			order, fill, event := repo.orders[0], repo.fills[0], repo.events[0]
+			if order.CumulativeQuoteQtyDecimal != "499.99" || order.AvgPriceDecimal != "2499.95" ||
+				fill.QuoteQtyDecimal != "499.99" || fill.FillPriceDecimal != "2500" || fill.FeeDecimal != "0.08" ||
+				fill.FeeAsset != "USDT" || fill.ExchangeTradeID != "7001" || !fill.Time.Equal(tradeTime) || !event.OccurredAt.Equal(tradeTime) {
+				t.Fatalf("exact authority changed: order=%+v fill=%+v event=%+v", order, fill, event)
+			}
+			if mock.Count("POST", tt.wantPath) != 1 || mock.Count("GET", tt.wantPath) != 1 {
+				t.Fatalf("order calls POST=%d GET=%d, want one placement and one snapshot", mock.Count("POST", tt.wantPath), mock.Count("GET", tt.wantPath))
+			}
+		})
+	}
+}
+
 func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
+	marketTime := time.Date(2026, 6, 1, 0, 43, 0, 0, time.UTC)
 	result := executor.OrderResult{
 		ExchangeOrderID: "ex-order-1",
+		ClientOrderID:   exchangeEchoClientOrderID,
 		Symbol:          "BTCUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
 		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
-			ExchangeTradeID: "trade-1", QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
+			ExchangeTradeID: "trade-1", ExchangeOrderID: "ex-order-1", Symbol: "BTCUSDT", QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
 			QuoteQtyDecimal: "5002.5", FeeAsset: "USDT",
+			TradeTime: marketTime,
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
-	marketTime := time.Date(2026, 6, 1, 0, 43, 0, 0, time.UTC)
 
 	req := testPlaceOrderRequest()
 	req.Symbol = "BTCUSDT"
@@ -918,8 +1036,9 @@ func TestBuildPersistedExecutionSetsRecoveryDeadlineForPartialOrder(t *testing.T
 		OrigQtyDecimal:  "0.5", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0.3",
 		AvgPriceDecimal: "3000", CumulativeQuoteQtyDecimal: "600",
 		Fills: []executor.FillResult{{
-			ExchangeTradeID: "trade-partial", QtyDecimal: "0.2", FillPriceDecimal: "3000",
+			ExchangeTradeID: "trade-partial", ExchangeOrderID: "ex-partial", Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "3000",
 			QuoteQtyDecimal: "600", FeeDecimal: "0",
+			TradeTime: eventTime,
 		}},
 	}, eventTime)
 	if err != nil {
@@ -983,18 +1102,20 @@ func TestPlaceOrder_failedAttemptDoesNotCreateOrderOrFill(t *testing.T) {
 	}
 }
 
-func TestPlaceOrder_finalizeFailureAfterExchangeAcceptReturnsRecoverableState(t *testing.T) {
+func TestPlaceOrderFinalizeFailureAfterExchangeAcceptDoesNotClaimDurableRecovery(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
 	result := executor.OrderResult{
 		ExchangeOrderID: "ex-order-1",
+		ClientOrderID:   exchangeEchoClientOrderID,
 		Symbol:          "BTCUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
 		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
+			ExchangeTradeID: "trade-1", ExchangeOrderID: "ex-order-1", Symbol: "BTCUSDT",
 			QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
-			QuoteQtyDecimal: "5002.5",
+			QuoteQtyDecimal: "5002.5", FeeAsset: "USDT", TradeTime: time.UnixMilli(1700000000008).UTC(),
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
@@ -1008,17 +1129,8 @@ func TestPlaceOrder_finalizeFailureAfterExchangeAcceptReturnsRecoverableState(t 
 	req.SessionId = "sess-1"
 	req.IntentId = "intent-1"
 	resp, err := svc.PlaceOrder(context.Background(), req)
-	if err != nil {
-		t.Fatalf("unexpected gRPC error: %v", err)
-	}
-	if resp.GetAttemptStatus() != attemptStatusRecoveryFailed {
-		t.Fatalf("attempt_status = %q, want %s", resp.GetAttemptStatus(), attemptStatusRecoveryFailed)
-	}
-	if resp.GetOrder() != nil {
-		t.Fatalf("expected unresolved response without local order, got %+v", resp.GetOrder())
-	}
-	if resp.GetErrorMessage() == "" {
-		t.Fatal("expected recovery failure message")
+	if status.Code(err) != codes.Internal || resp != nil {
+		t.Fatalf("response=%+v code=%s err=%v, want explicit persistence failure without claimed recovery state", resp, status.Code(err), err)
 	}
 }
 
@@ -1028,7 +1140,7 @@ func TestPlaceOrder_executeErrorResolvesRecoveredOrder(t *testing.T) {
 	router := svc.routerExec.(*stubRouterExec)
 	router.resolveResult = executor.OrderResult{
 		ExchangeOrderID: "ex-order-2",
-		ClientOrderID:   "coid-2",
+		ClientOrderID:   exchangeEchoClientOrderID,
 		Symbol:          "BTCUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
@@ -1036,11 +1148,14 @@ func TestPlaceOrder_executeErrorResolvesRecoveredOrder(t *testing.T) {
 		AvgPriceDecimal: "50024.8", CumulativeQuoteQtyDecimal: "5002.48",
 		Fills: []executor.FillResult{{
 			ExchangeTradeID:  "trade-1",
+			ExchangeOrderID:  "ex-order-2",
+			Symbol:           "BTCUSDT",
 			QtyDecimal:       "0.1",
 			FillPriceDecimal: "50025",
 			FeeDecimal:       "1.2",
 			QuoteQtyDecimal:  "5002.48",
 			FeeAsset:         "USDT",
+			TradeTime:        time.UnixMilli(1700000000009).UTC(),
 		}},
 	}
 
@@ -1070,30 +1185,65 @@ func TestPlaceOrder_executeErrorResolvesRecoveredOrder(t *testing.T) {
 }
 
 func TestPlaceOrderRecoveryDoesNotPersistInconsistentRawFacts(t *testing.T) {
-	meta := testOrderMeta(environmentDemo)
-	svc, repo := newTestSvc(meta, nil, executor.OrderResult{}, fmt.Errorf("rpc timeout"))
-	svc.routerExec.(*stubRouterExec).resolveResult = executor.OrderResult{
-		ExchangeOrderID: "ex-order-inconsistent", ClientOrderID: "coid-inconsistent",
-		Symbol: "BTCUSDT", Side: "BUY", Status: "FILLED",
-		OrigQtyDecimal: "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
-		AvgPriceDecimal: "50024.8", CumulativeQuoteQtyDecimal: "5002.49",
-		Fills: []executor.FillResult{{
-			ExchangeTradeID: "trade-inconsistent", QtyDecimal: "0.1", FillPriceDecimal: "50025",
-			QuoteQtyDecimal: "5002.48", FeeDecimal: "1.2", FeeAsset: "USDT",
-		}},
+	valid := func() executor.OrderResult {
+		return executor.OrderResult{
+			ExchangeOrderID: "ex-order-expected", ClientOrderID: exchangeEchoClientOrderID,
+			Symbol: "BTCUSDT", Side: "BUY", Status: "FILLED",
+			OrigQtyDecimal: "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
+			AvgPriceDecimal: "50024.8", CumulativeQuoteQtyDecimal: "5002.48",
+			Fills: []executor.FillResult{{
+				ExchangeTradeID: "trade-expected", ExchangeOrderID: "ex-order-expected", Symbol: "BTCUSDT",
+				QtyDecimal: "0.1", FillPriceDecimal: "50025", QuoteQtyDecimal: "5002.48",
+				FeeDecimal: "1.2", FeeAsset: "USDT", TradeTime: time.UnixMilli(1700000000010).UTC(),
+			}},
+		}
 	}
-	req := testPlaceOrderRequest()
-	req.Symbol, req.QtyDecimal, req.MarkPriceDecimal = "BTCUSDT", "0.1", "50000"
-	req.StrategyId, req.SessionId, req.IntentId = 9, "sess-1", "intent-inconsistent"
-	resp, err := svc.PlaceOrder(context.Background(), req)
-	if err != nil {
-		t.Fatalf("PlaceOrder: %v", err)
+	tests := []struct {
+		name   string
+		mutate func(*executor.OrderResult)
+	}{
+		{name: "missing order id", mutate: func(got *executor.OrderResult) { got.ExchangeOrderID = "" }},
+		{name: "mismatched order id", mutate: func(got *executor.OrderResult) { got.ExchangeOrderID = "other-order" }},
+		{name: "missing client id", mutate: func(got *executor.OrderResult) { got.ClientOrderID = "" }},
+		{name: "mismatched client id", mutate: func(got *executor.OrderResult) { got.ClientOrderID = "other-client" }},
+		{name: "missing symbol", mutate: func(got *executor.OrderResult) { got.Symbol = "" }},
+		{name: "mismatched symbol", mutate: func(got *executor.OrderResult) { got.Symbol = "ETHUSDT" }},
+		{name: "missing side", mutate: func(got *executor.OrderResult) { got.Side = "" }},
+		{name: "mismatched side", mutate: func(got *executor.OrderResult) { got.Side = "SELL" }},
+		{name: "mismatched original quantity", mutate: func(got *executor.OrderResult) { got.OrigQtyDecimal = "0.2" }},
+		{name: "missing status", mutate: func(got *executor.OrderResult) { got.Status = "" }},
+		{name: "unsupported status", mutate: func(got *executor.OrderResult) { got.Status = "MYSTERY" }},
+		{name: "missing fill order id", mutate: func(got *executor.OrderResult) { got.Fills[0].ExchangeOrderID = "" }},
+		{name: "mismatched fill order id", mutate: func(got *executor.OrderResult) { got.Fills[0].ExchangeOrderID = "other-order" }},
+		{name: "missing fill symbol", mutate: func(got *executor.OrderResult) { got.Fills[0].Symbol = "" }},
+		{name: "mismatched fill symbol", mutate: func(got *executor.OrderResult) { got.Fills[0].Symbol = "ETHUSDT" }},
+		{name: "missing fill time", mutate: func(got *executor.OrderResult) { got.Fills[0].TradeTime = time.Time{} }},
+		{name: "duplicate trade id", mutate: func(got *executor.OrderResult) { got.Fills = append(got.Fills, got.Fills[0]) }},
+		{name: "inconsistent raw quote total", mutate: func(got *executor.OrderResult) { got.CumulativeQuoteQtyDecimal = "5002.49" }},
 	}
-	if resp.GetAttemptStatus() != attemptStatusRecovering || resp.GetOrder() != nil || len(resp.GetFillDeltas()) != 0 {
-		t.Fatalf("inconsistent recovery response became authority: %+v", resp)
-	}
-	if len(repo.orders) != 0 || len(repo.fills) != 0 || len(repo.events) != 0 {
-		t.Fatalf("inconsistent recovery persisted authority: orders=%+v fills=%+v events=%+v", repo.orders, repo.fills, repo.events)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			initial := valid()
+			initial.FillPending, initial.Fills, initial.ErrorMessage = true, nil, "authoritative recovery required"
+			resolved := valid()
+			tt.mutate(&resolved)
+			router := &stubRouterExec{result: initial, resolveResult: resolved}
+			repo := &stubRepo{}
+			svc := NewOrderGRPCService(&stubMetaGetter{meta: testOrderMeta(environmentDemo)}, router, repo)
+			req := testPlaceOrderRequest()
+			req.Symbol, req.QtyDecimal, req.MarkPriceDecimal = "BTCUSDT", "0.1", "50000"
+			req.StrategyId, req.SessionId, req.IntentId = 9, "sess-1", "intent-inconsistent"
+			resp, err := svc.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			if resp.GetAttemptStatus() != attemptStatusRecovering || resp.GetOrder() != nil || len(resp.GetFillDeltas()) != 0 || router.resolveCalls != 1 {
+				t.Fatalf("incomplete recovery response became authority: response=%+v resolve_calls=%d", resp, router.resolveCalls)
+			}
+			if len(repo.orders) != 0 || len(repo.fills) != 0 || len(repo.events) != 0 {
+				t.Fatalf("incomplete recovery persisted authority: orders=%+v fills=%+v events=%+v", repo.orders, repo.fills, repo.events)
+			}
+		})
 	}
 }
 
@@ -1151,6 +1301,78 @@ func TestResolveOrderAttempt_riskRejectedIsTerminal(t *testing.T) {
 	}
 	if router.resolveCalls != 0 {
 		t.Fatalf("router resolve calls = %d, want 0", router.resolveCalls)
+	}
+}
+
+func TestResolveOrderAttemptUsesPersistedVenueAfterActiveRouteRotation(t *testing.T) {
+	persisted := testOrderMeta(environmentDemo)
+	persisted.VenueID = 10
+	active := persisted
+	active.VenueID = 20
+	getter := &rotatingMetaGetter{active: active, persisted: persisted}
+	repo := &stubRepo{attempts: []repository.OrderAttempt{dueRecoveringAttempt(time.Now().UTC())}}
+	router := &stubRouterExec{resolveResult: completeRecoveryResult()}
+	svc := NewOrderGRPCService(getter, router, repo)
+
+	resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{
+		PortfolioId: 1,
+		AttemptId:   "attempt-91",
+	})
+	if err != nil {
+		t.Fatalf("ResolveOrderAttempt: %v", err)
+	}
+	if resp.GetAttemptStatus() != attemptStatusRecovered {
+		t.Fatalf("attempt_status = %q, want %q", resp.GetAttemptStatus(), attemptStatusRecovered)
+	}
+	if getter.activeCalls != 0 || getter.persistedCalls != 1 {
+		t.Fatalf("metadata calls active=%d persisted=%d, want 0/1", getter.activeCalls, getter.persistedCalls)
+	}
+}
+
+func TestResolveOrderAttemptRecoveryFailedIsIdempotentTerminal(t *testing.T) {
+	attempt := dueRecoveringAttempt(time.Now().UTC())
+	attempt.Status = attemptStatusRecoveryFailed
+	repo := &stubRepo{attempts: []repository.OrderAttempt{attempt}}
+	getter := &rotatingMetaGetter{active: testOrderMeta(environmentDemo), persisted: testOrderMeta(environmentDemo)}
+	router := &stubRouterExec{}
+	pub := &recordingNotificationPublisher{}
+	svc := NewOrderGRPCService(getter, router, repo, pub)
+
+	resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{PortfolioId: 1, AttemptId: attempt.AttemptID})
+	if err != nil {
+		t.Fatalf("ResolveOrderAttempt: %v", err)
+	}
+	if resp.GetAttemptStatus() != attemptStatusRecoveryFailed || getter.activeCalls != 0 || getter.persistedCalls != 0 ||
+		router.resolveCalls != 0 || repo.finalizeCalls != 0 || len(pub.events) != 0 {
+		t.Fatalf("terminal requery caused side effects: resp=%+v getter=%+v router=%+v finalize=%d notifications=%+v", resp, getter, router, repo.finalizeCalls, pub.events)
+	}
+}
+
+func TestResolveOrderAttemptDoesNotClaimRecoveryWhenSchedulePersistenceFails(t *testing.T) {
+	tests := []struct {
+		name         string
+		finalizeErrs []error
+		resolveErr   error
+		wantCalls    int
+	}{
+		{name: "initial schedule", finalizeErrs: []error{errors.New("schedule write failed")}, wantCalls: 0},
+		{name: "retry schedule", finalizeErrs: []error{nil, errors.New("retry write failed")}, resolveErr: errors.New("REST unavailable"), wantCalls: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			attempt := dueRecoveringAttempt(time.Now().UTC())
+			repo := &stubRepo{attempts: []repository.OrderAttempt{attempt}, finalizeErrs: tt.finalizeErrs}
+			router := &stubRouterExec{resolveErr: tt.resolveErr}
+			pub := &recordingNotificationPublisher{}
+			svc := NewOrderGRPCService(&stubMetaGetter{meta: testOrderMeta(environmentDemo)}, router, repo, pub)
+			resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{PortfolioId: 1, AttemptId: attempt.AttemptID})
+			if err == nil || resp != nil {
+				t.Fatalf("resp=%+v err=%v, want explicit persistence error", resp, err)
+			}
+			if router.resolveCalls != tt.wantCalls || len(pub.events) != 0 || len(repo.orders) != 0 || len(repo.fills) != 0 {
+				t.Fatalf("persistence failure side effects resolve=%d notifications=%+v orders=%+v fills=%+v", router.resolveCalls, pub.events, repo.orders, repo.fills)
+			}
+		})
 	}
 }
 

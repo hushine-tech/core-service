@@ -138,8 +138,9 @@ func completeRecoveryResult() executor.OrderResult {
 		OrigQtyDecimal: "0.5", ExecutedQtyDecimal: "0.5", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "2399.96", CumulativeQuoteQtyDecimal: "1199.98",
 		Fills: []executor.FillResult{{
-			ExchangeTradeID: "9101", QtyDecimal: "0.5", FillPriceDecimal: "2400",
+			ExchangeTradeID: "9101", ExchangeOrderID: "91", Symbol: "ETHUSDT", QtyDecimal: "0.5", FillPriceDecimal: "2400",
 			QuoteQtyDecimal: "1199.98", FeeDecimal: "0.08", FeeAsset: "USDT",
+			TradeTime: time.UnixMilli(1700000009101).UTC(),
 		}},
 	}
 }

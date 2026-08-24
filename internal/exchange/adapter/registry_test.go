@@ -298,17 +298,7 @@ func (p *fixedOrderCapabilityProvider) OrderCapability(context.Context, ParsedCr
 	return p.capability, nil
 }
 
-func (r *routeCapabilityRecorder) QueryOrder(context.Context, QueryOrderRequest) (OrderState, error) {
-	r.calls++
-	return OrderState{}, nil
-}
-
-func (r *routeCapabilityRecorder) QueryTrades(context.Context, QueryTradesRequest) ([]FillDelta, error) {
-	r.calls++
-	return nil, nil
-}
-
-func (r *routeCapabilityRecorder) QueryRecoverySnapshot(context.Context, QueryOrderRequest, QueryTradesRequest) (OrderState, []FillDelta, error) {
+func (r *routeCapabilityRecorder) QueryRecoverySnapshot(context.Context, RecoverySnapshotRequest) (OrderState, []FillDelta, error) {
 	r.calls++
 	return OrderState{}, nil, nil
 }
@@ -354,7 +344,7 @@ func TestRegistryRejectsMismatchedStateCancelStreamAndLeverageBeforeImplementati
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = stateReader.QueryOrder(context.Background(), QueryOrderRequest{
+	_, _, err = stateReader.QueryRecoverySnapshot(context.Background(), RecoverySnapshotRequest{
 		VenueID: mismatch.VenueID, Exchange: mismatch.Exchange, Environment: mismatch.Environment, Market: mismatch.Market,
 	})
 	if !errors.Is(err, ErrRouteMismatch) {

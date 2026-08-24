@@ -30,12 +30,16 @@ type OrderRequest struct {
 type RecoveryRequest struct {
 	PortfolioID     int64
 	Symbol          string
+	Side            string
+	OrigQtyDecimal  string
 	ClientOrderID   string
 	ExchangeOrderID string
 }
 
 type FillResult struct {
 	ExchangeTradeID  string
+	ExchangeOrderID  string
+	Symbol           string
 	QtyDecimal       string
 	FillPriceDecimal string
 	FeeDecimal       string

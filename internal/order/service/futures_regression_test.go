@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
@@ -17,7 +18,7 @@ func TestFuturesMarketLimitRiskLifecycleControlUnchanged(t *testing.T) {
 		meta := testOrderMeta(environmentBacktest)
 		router := &stubRouterExec{result: executor.OrderResult{
 			ExchangeOrderID:           "futures-market-order",
-			ClientOrderID:             "futures-market-client",
+			ClientOrderID:             exchangeEchoClientOrderID,
 			Symbol:                    "ETHUSDT",
 			Side:                      "BUY",
 			Status:                    "FILLED",
@@ -28,11 +29,14 @@ func TestFuturesMarketLimitRiskLifecycleControlUnchanged(t *testing.T) {
 			CumulativeQuoteQtyDecimal: "2500.00000000",
 			Fills: []executor.FillResult{{
 				ExchangeTradeID:  "futures-market-trade",
+				ExchangeOrderID:  "futures-market-order",
+				Symbol:           "ETHUSDT",
 				QtyDecimal:       "1.00000000",
 				FillPriceDecimal: "2500.00000000",
 				QuoteQtyDecimal:  "2500.00000000",
 				FeeDecimal:       "1.00000000",
 				FeeAsset:         "USDT",
+				TradeTime:        time.UnixMilli(1700000000003).UTC(),
 			}},
 		}}
 		repo := &stubRepo{}
@@ -74,6 +78,7 @@ func TestFuturesMarketLimitRiskLifecycleControlUnchanged(t *testing.T) {
 		price := "2600.00000000"
 		router := &stubRouterExec{result: executor.OrderResult{
 			ExchangeOrderID:           "futures-limit-order",
+			ClientOrderID:             exchangeEchoClientOrderID,
 			Symbol:                    "ETHUSDT",
 			Side:                      "SELL",
 			Status:                    "NEW",

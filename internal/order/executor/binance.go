@@ -101,7 +101,7 @@ func (l safeBinanceExtAPILogger) ExtAPI(ctx context.Context, entry elog.ExtAPILo
 }
 
 type binanceOrderResponse struct {
-	OrderID       int64  `json:"orderId"`
+	OrderID       *int64 `json:"orderId"`
 	ClientOrderID string `json:"clientOrderId"`
 	Symbol        string `json:"symbol"`
 	Side          string `json:"side"`
@@ -117,12 +117,13 @@ type binanceOrderResponse struct {
 
 type binanceTradeResponse struct {
 	ID              *int64 `json:"id"`
-	OrderID         int64  `json:"orderId"`
+	OrderID         *int64 `json:"orderId"`
 	Price           string `json:"price"`
 	Qty             string `json:"qty"`
 	QuoteQty        string `json:"quoteQty"`
 	Commission      string `json:"commission"`
 	CommissionAsset string `json:"commissionAsset"`
+	Time            *int64 `json:"time"`
 }
 
 func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
@@ -178,7 +179,7 @@ func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta po
 		return failed(req, fmt.Sprintf("binance error %d: %s", orderResp.Code, orderResp.Msg)), nil
 	}
 
-	result, err := e.orderResultFromResponse(ctx, orderResp, req, meta)
+	result, err := e.orderResultFromResponse(ctx, orderResp, req, "", meta)
 	if err != nil {
 		return failed(req, err.Error()), nil
 	}
@@ -326,8 +327,10 @@ func (e *BinanceExecutor) Resolve(ctx context.Context, req RecoveryRequest, meta
 	return e.orderResultFromResponse(ctx, orderResp, OrderRequest{
 		PortfolioID:   req.PortfolioID,
 		Symbol:        req.Symbol,
+		Side:          req.Side,
+		QtyDecimal:    req.OrigQtyDecimal,
 		ClientOrderID: req.ClientOrderID,
-	}, meta)
+	}, req.ExchangeOrderID, meta)
 }
 
 func normalizeBinanceOrderSide(side string, positionMode string) (string, string, error) {
@@ -376,7 +379,7 @@ func failed(req OrderRequest, msg string) OrderResult {
 	}
 }
 
-func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp binanceOrderResponse, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
+func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp binanceOrderResponse, req OrderRequest, expectedExchangeOrderID string, meta portfoliometa.Meta) (OrderResult, error) {
 	avgPrice, err := executorCanonicalDecimal(orderResp.AvgPrice, "average price")
 	if err != nil {
 		return OrderResult{}, err
@@ -407,13 +410,44 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	}
 
 	status := strings.ToUpper(strings.TrimSpace(orderResp.Status))
-	if status == "" {
-		status = "NEW"
+	exchangeOrderID := ""
+	if orderResp.OrderID != nil && *orderResp.OrderID > 0 {
+		exchangeOrderID = strconv.FormatInt(*orderResp.OrderID, 10)
 	}
+	clientOrderID := strings.TrimSpace(orderResp.ClientOrderID)
+	symbol := strings.ToUpper(strings.TrimSpace(orderResp.Symbol))
+	side := strings.ToUpper(strings.TrimSpace(orderResp.Side))
 
 	var fills []FillResult
 	missingFeeMessage := ""
 	fillPending := false
+	if exchangeOrderID == "" || clientOrderID == "" || symbol == "" || side == "" || status == "" {
+		missingFeeMessage = "binance raw order identity/status is incomplete"
+		fillPending = true
+	}
+	if expectedExchangeOrderID != "" && exchangeOrderID != strings.TrimSpace(expectedExchangeOrderID) {
+		missingFeeMessage = "binance raw exchange order identity does not match request"
+		fillPending = true
+	}
+	if req.ClientOrderID != "" && clientOrderID != strings.TrimSpace(req.ClientOrderID) {
+		missingFeeMessage = "binance raw client order identity does not match request"
+		fillPending = true
+	}
+	if req.Symbol != "" && symbol != strings.ToUpper(strings.TrimSpace(req.Symbol)) {
+		missingFeeMessage = "binance raw symbol does not match request"
+		fillPending = true
+	}
+	if req.Side != "" && side != strings.ToUpper(strings.TrimSpace(req.Side)) {
+		missingFeeMessage = "binance raw side does not match request"
+		fillPending = true
+	}
+	if req.QtyDecimal != "" {
+		expectedQty, expectedErr := executorDecimalRat(req.QtyDecimal, "expected original quantity")
+		if expectedErr != nil || origQty.Cmp(expectedQty) != 0 {
+			missingFeeMessage = "binance raw original quantity does not match request"
+			fillPending = true
+		}
+	}
 	cumulativeQuoteQtyDecimal, quoteErr := executorCanonicalDecimal(orderResp.CumQuote, "cumulative quote quantity")
 	if quoteErr != nil {
 		missingFeeMessage = fmt.Sprintf("binance raw cumulative quote data unavailable: %v", quoteErr)
@@ -421,7 +455,7 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	}
 	if executedQty.Sign() > 0 && !fillPending {
 		var tradeErr error
-		fills, tradeErr = e.queryTradesUntilComplete(ctx, strings.ToUpper(req.Symbol), orderResp.OrderID, executedQty, meta)
+		fills, tradeErr = e.queryTradesUntilComplete(ctx, symbol, *orderResp.OrderID, executedQty, meta)
 		if tradeErr != nil {
 			missingFeeMessage = fmt.Sprintf("binance trade fee data not available after confirmed execution: %v", tradeErr)
 			fillPending = true
@@ -430,10 +464,10 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	}
 
 	return OrderResult{
-		ExchangeOrderID:           strconv.FormatInt(orderResp.OrderID, 10),
-		ClientOrderID:             nonEmptyStr(orderResp.ClientOrderID, req.ClientOrderID),
-		Symbol:                    nonEmptyStr(orderResp.Symbol, req.Symbol),
-		Side:                      nonEmptyStr(orderResp.Side, req.Side),
+		ExchangeOrderID:           exchangeOrderID,
+		ClientOrderID:             clientOrderID,
+		Symbol:                    symbol,
+		Side:                      side,
 		OrderType:                 strings.ToUpper(strings.TrimSpace(req.OrderType)),
 		TimeInForce:               strings.ToUpper(strings.TrimSpace(req.TimeInForce)),
 		Status:                    status,
@@ -537,6 +571,12 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 		if trade.ID == nil || *trade.ID < 0 {
 			return nil, fmt.Errorf("trade id is required")
 		}
+		if trade.OrderID == nil || *trade.OrderID <= 0 || *trade.OrderID != orderID {
+			return nil, fmt.Errorf("trade order id is required and must match queried order")
+		}
+		if trade.Time == nil || *trade.Time <= 0 {
+			return nil, fmt.Errorf("trade time is required and must be positive")
+		}
 		qtyDecimal, err := executorCanonicalDecimal(trade.Qty, "trade quantity")
 		if err != nil {
 			return nil, err
@@ -569,11 +609,14 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 		}
 		out = append(out, FillResult{
 			ExchangeTradeID:  strconv.FormatInt(*trade.ID, 10),
+			ExchangeOrderID:  strconv.FormatInt(*trade.OrderID, 10),
+			Symbol:           symbol,
 			QtyDecimal:       qtyDecimal,
 			FillPriceDecimal: priceDecimal,
 			FeeDecimal:       fee,
 			QuoteQtyDecimal:  quoteQtyDecimal,
 			FeeAsset:         feeAsset,
+			TradeTime:        time.UnixMilli(*trade.Time).UTC(),
 		})
 	}
 	return out, nil

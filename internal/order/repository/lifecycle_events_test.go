@@ -177,6 +177,35 @@ func TestSaveLifecycleEventPersistsFillDelta(t *testing.T) {
 	}
 }
 
+func TestRecoverySignalPersistsAcrossRepositoryViewsAndConsumesIdempotently(t *testing.T) {
+	repo, ctx := lifecycleTestRepo(t)
+	sessionID := fmt.Sprintf("recovery-signal-%d", time.Now().UnixNano())
+	event := lifecycleTestEvent(sessionID, 1)
+	seedLifecycleLinkedOrder(t, repo, ctx, event)
+	signal := lifecycle.RecoverySignal{
+		OrderID: event.OrderID, VenueID: event.VenueID, Exchange: event.Exchange, Market: event.Market,
+		Symbol: event.FillDelta.Symbol, ExchangeOrderID: event.ExchangeOrderID,
+		ExchangeTradeID: event.ExchangeTradeID, EventType: "liquidation", ExchangeEventTime: event.OccurredAt,
+	}
+	if err := repo.SaveRecoverySignal(ctx, signal); err != nil {
+		t.Fatalf("SaveRecoverySignal: %v", err)
+	}
+	got, found, err := repo.FindRecoverySignal(ctx, signal.OrderID, signal.ExchangeTradeID)
+	if err != nil || !found || got.EventType != "liquidation" || got.ExchangeEventTime.IsZero() {
+		t.Fatalf("FindRecoverySignal found=%v signal=%+v err=%v", found, got, err)
+	}
+	consumedAt := event.OccurredAt.Add(time.Minute)
+	if err := repo.ConsumeRecoverySignal(ctx, signal.OrderID, signal.ExchangeTradeID, consumedAt); err != nil {
+		t.Fatalf("ConsumeRecoverySignal: %v", err)
+	}
+	if err := repo.ConsumeRecoverySignal(ctx, signal.OrderID, signal.ExchangeTradeID, consumedAt.Add(time.Minute)); err != nil {
+		t.Fatalf("idempotent ConsumeRecoverySignal: %v", err)
+	}
+	if _, found, err := repo.FindRecoverySignal(ctx, signal.OrderID, signal.ExchangeTradeID); err != nil || found {
+		t.Fatalf("consumed signal remained pending: found=%v err=%v", found, err)
+	}
+}
+
 func TestSaveLifecycleEventDeduplicatesExchangeTrade(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 	sessionID := fmt.Sprintf("life-dedupe-%d", time.Now().UnixNano())

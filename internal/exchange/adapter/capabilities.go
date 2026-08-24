@@ -321,25 +321,16 @@ type OrderResult struct {
 	FillPending               bool
 }
 
-type QueryOrderRequest struct {
+type RecoverySnapshotRequest struct {
 	PortfolioID     int64
 	VenueID         int64
 	Exchange        domain.Exchange
 	Environment     domain.Environment
 	Market          domain.Market
 	Symbol          string
+	Side            string
+	OrigQtyDecimal  string
 	ClientOrderID   string
-	ExchangeOrderID string
-	Credential      ParsedCredential
-}
-
-type QueryTradesRequest struct {
-	PortfolioID     int64
-	VenueID         int64
-	Exchange        domain.Exchange
-	Environment     domain.Environment
-	Market          domain.Market
-	Symbol          string
 	ExchangeOrderID string
 	Credential      ParsedCredential
 }
@@ -348,6 +339,7 @@ type OrderState struct {
 	ExchangeOrderID           string
 	ClientOrderID             string
 	Symbol                    string
+	Side                      string
 	Status                    string
 	OrigQtyDecimal            string
 	ExecutedQtyDecimal        string
@@ -468,9 +460,7 @@ type OrderCapabilityProvider interface {
 }
 
 type OrderStateReader interface {
-	QueryOrder(ctx context.Context, req QueryOrderRequest) (OrderState, error)
-	QueryTrades(ctx context.Context, req QueryTradesRequest) ([]FillDelta, error)
-	QueryRecoverySnapshot(ctx context.Context, order QueryOrderRequest, trades QueryTradesRequest) (OrderState, []FillDelta, error)
+	QueryRecoverySnapshot(ctx context.Context, req RecoverySnapshotRequest) (OrderState, []FillDelta, error)
 }
 
 type OrderCanceller interface {

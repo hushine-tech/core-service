@@ -25,6 +25,7 @@ func TestSpotOrderUsesExactDecimalEndToEnd(t *testing.T) {
 	priceDecimal := "49999.990000000000000000"
 	router := &stubRouterExec{result: executor.OrderResult{
 		ExchangeOrderID:           "exact-1",
+		ClientOrderID:             exchangeEchoClientOrderID,
 		Symbol:                    "BTCUSDT",
 		Side:                      "BUY",
 		Status:                    "NEW",
@@ -92,18 +93,19 @@ func TestSpotExactExecutionFactsSurvivePersistenceAndProtoMapping(t *testing.T) 
 		AttemptID: "attempt-exact-result", IntentID: "intent-exact-result", PortfolioID: 1,
 		VenueID: meta.VenueID, UserID: meta.UserID, Environment: environmentDemo,
 		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
-		Symbol: "ETHUSDT", Side: "BUY",
+		Symbol: "ETHUSDT", Side: "BUY", ClientOrderID: "exact-client",
 		RequestedQtyDecimal: "9007199254740993.00000000",
 	}
 	result := executor.OrderResult{
-		ExchangeOrderID: "exact-order", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
+		ExchangeOrderID: "exact-order", ClientOrderID: "exact-client", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
 		OrigQtyDecimal: "9007199254740993.00000000", ExecutedQtyDecimal: "9007199254740993.00000000",
 		RemainingQtyDecimal: "0", AvgPriceDecimal: "0.00000001",
 		PriceDecimal: &price, CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
 		Fills: []executor.FillResult{{
-			ExchangeTradeID: "exact-trade", QtyDecimal: "9007199254740993.00000000",
+			ExchangeTradeID: "exact-trade", ExchangeOrderID: "exact-order", Symbol: "ETHUSDT", QtyDecimal: "9007199254740993.00000000",
 			FillPriceDecimal: "0.00000001", FeeDecimal: "0.00000001",
 			QuoteQtyDecimal: "90071992.547409930000000000", FeeAsset: "BNB",
+			TradeTime: time.UnixMilli(1700000000001).UTC(),
 		}},
 	}
 	order, fills, err := buildPersistedExecution(meta, attempt, 9, "sess-exact", int32(domain.MarketSpot), result, time.Unix(1, 0).UTC())
@@ -195,8 +197,8 @@ func TestPlaceOrderCapabilityPolicyAndFuturesIsolation(t *testing.T) {
 	t.Run("live futures remains admitted", func(t *testing.T) {
 		metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentLive)}
 		router := &stubRouterExec{result: executor.OrderResult{
-			ExchangeOrderID: "f-live", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW",
-			OrigQtyDecimal: "1.25", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1.25",
+			ExchangeOrderID: "f-live", ClientOrderID: exchangeEchoClientOrderID, Symbol: "ETHUSDT", Side: "BUY", Status: "NEW",
+			OrigQtyDecimal: "1", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1",
 			AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0",
 		}}
 		repo := &stubRepo{}
@@ -477,8 +479,8 @@ func TestPlaceOrderReusesTrustedSpotFactsForRiskReview(t *testing.T) {
 	meta.Market = marketSpot
 	metaGetter := &stubMetaGetter{meta: meta}
 	router := &stubRouterExec{result: executor.OrderResult{
-		ExchangeOrderID: "spot-trusted-facts", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW",
-		OrigQtyDecimal: "1.25", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1.25",
+		ExchangeOrderID: "spot-trusted-facts", ClientOrderID: exchangeEchoClientOrderID, Symbol: "ETHUSDT", Side: "BUY", Status: "NEW",
+		OrigQtyDecimal: "1", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1",
 		AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0",
 	}}
 	repo := &stubRepo{}
@@ -659,7 +661,7 @@ func TestExactDecimalRequestRejectsMissingOrInvalidValuesWithoutSideEffects(t *t
 
 func TestExecutionResultInvalidExactDecimalsFailClosed(t *testing.T) {
 	validOrder := executor.OrderResult{
-		ExchangeOrderID: "exchange-invalid-exact", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
+		ExchangeOrderID: "exchange-invalid-exact", ClientOrderID: exchangeEchoClientOrderID, Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
 		OrigQtyDecimal: "1", ExecutedQtyDecimal: "1", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "2500", CumulativeQuoteQtyDecimal: "2500",
 	}
@@ -667,8 +669,9 @@ func TestExecutionResultInvalidExactDecimalsFailClosed(t *testing.T) {
 	invalidOrder.OrigQtyDecimal = ""
 	invalidFill := validOrder
 	invalidFill.Fills = []executor.FillResult{{
-		ExchangeTradeID: "trade-invalid-exact", QtyDecimal: "1", FillPriceDecimal: "2500",
+		ExchangeTradeID: "trade-invalid-exact", ExchangeOrderID: "exchange-invalid-exact", Symbol: "ETHUSDT", QtyDecimal: "1", FillPriceDecimal: "2500",
 		FeeDecimal: "", QuoteQtyDecimal: "2500", FeeAsset: "USDT",
+		TradeTime: time.UnixMilli(1700000000002).UTC(),
 	}}
 
 	for _, tc := range []struct {
@@ -692,6 +695,9 @@ func TestExecutionResultInvalidExactDecimalsFailClosed(t *testing.T) {
 			}
 			if len(repo.orders) != 0 || len(repo.fills) != 0 || resp.GetOrder() != nil || len(resp.GetFillDeltas()) != 0 {
 				t.Fatalf("invalid exact execution was persisted: orders=%+v fills=%+v response=%+v", repo.orders, repo.fills, resp)
+			}
+			if len(repo.attempts) != 1 || repo.attempts[0].ExchangeOrderID != tc.result.ExchangeOrderID {
+				t.Fatalf("invalid execution lost known exchange identity: attempts=%+v", repo.attempts)
 			}
 		})
 	}

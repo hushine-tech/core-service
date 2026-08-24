@@ -28,9 +28,28 @@ func TestCurrentOrderMigrationSetIncludesRecoveryQueue(t *testing.T) {
 		"0002_spot_order_route_identity.sql",
 		"0003_spot_close_operations.sql",
 		"0004_attempt_recovery_queue.sql",
+		"0005_forced_event_recovery_signals.sql",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("order migration set = %v, want %v", got, want)
+	}
+}
+
+func TestForcedEventRecoverySignalMigrationIsClassificationOnly(t *testing.T) {
+	body, err := os.ReadFile("0005_forced_event_recovery_signals.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ToLower(string(body))
+	for _, required := range []string{"create table if not exists order_recovery_signals", "primary key (order_id, exchange_trade_id)", "consumed_at", "exchange_event_time"} {
+		if !strings.Contains(text, required) {
+			t.Fatalf("0005 missing %q", required)
+		}
+	}
+	for _, forbidden := range []string{"qty", "price", "quote", "fee", "commission", "reason"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("0005 contains monetary/reason field %q", forbidden)
+		}
 	}
 }
 

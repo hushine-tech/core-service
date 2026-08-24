@@ -335,6 +335,13 @@ func (s *stubRepo) ResolveVenueRouteMeta(_ context.Context, portfolioID int64, e
 	}
 	return domain.VenueRouteMeta{}, repository.ErrNotFound
 }
+func (s *stubRepo) ResolveVenueRouteMetaByVenue(_ context.Context, portfolioID, venueID int64, exchange domain.Exchange, environment domain.Environment, market domain.Market) (domain.VenueRouteMeta, error) {
+	meta, err := s.ResolveVenueRouteMeta(context.Background(), portfolioID, exchange, market)
+	if err != nil || meta.VenueID != venueID || meta.Environment != environment {
+		return domain.VenueRouteMeta{}, repository.ErrNotFound
+	}
+	return meta, nil
+}
 func (s *stubRepo) UpdatePortfolioState(_ context.Context, info domain.OnlinePortfolioInfo) error {
 	s.state = info
 	return nil

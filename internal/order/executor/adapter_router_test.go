@@ -77,7 +77,9 @@ func TestAdapterRouterPreservesSpotExactFillsAndCommissionAsset(t *testing.T) {
 	price := "0.00000001"
 	adapterExec := &recordingAdapterOrderExecutor{result: exchangeadapter.OrderResult{
 		ExchangeOrderID:           "adapter-spot-1",
+		ClientOrderID:             "spot-client-1",
 		Symbol:                    "BTCUSDT",
+		Side:                      "BUY",
 		Status:                    "FILLED",
 		OrigQtyDecimal:            "9007199254740993.00000000",
 		ExecutedQtyDecimal:        "9007199254740993.00000000",
@@ -87,11 +89,14 @@ func TestAdapterRouterPreservesSpotExactFillsAndCommissionAsset(t *testing.T) {
 		CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
 		Fills: []exchangeadapter.FillDelta{{
 			ExchangeTradeID:  "trade-7",
+			ExchangeOrderID:  "adapter-spot-1",
+			Symbol:           "BTCUSDT",
 			QtyDecimal:       "9007199254740993.00000000",
 			FillPriceDecimal: "0.00000001",
 			FeeDecimal:       "0.00000001",
 			QuoteQtyDecimal:  "90071992.547409930000000000",
 			FeeAsset:         "BNB",
+			TradeTime:        time.UnixMilli(1700000000007).UTC(),
 		}},
 	}}
 	registry := exchangeadapter.NewRegistry()
@@ -102,7 +107,7 @@ func TestAdapterRouterPreservesSpotExactFillsAndCommissionAsset(t *testing.T) {
 
 	got, err := router.Execute(context.Background(), OrderRequest{
 		PortfolioID: 1, Symbol: "BTCUSDT", Side: "BUY", OrderType: "LIMIT",
-		QtyDecimal: "9007199254740993.00000000", PriceDecimal: &price,
+		QtyDecimal: "9007199254740993.00000000", PriceDecimal: &price, ClientOrderID: "spot-client-1",
 	}, portfoliometa.Meta{
 		PortfolioID: 1, VenueID: 10, UserID: 77,
 		Environment: int32(domain.EnvironmentBacktest), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
@@ -131,35 +136,15 @@ type stubAdapterOrderStateReader struct {
 type snapshotAdapterOrderStateReader struct {
 	state         exchangeadapter.OrderState
 	trades        []exchangeadapter.FillDelta
-	orderCalls    int
-	tradeCalls    int
 	snapshotCalls int
 }
 
-func (r *snapshotAdapterOrderStateReader) QueryOrder(context.Context, exchangeadapter.QueryOrderRequest) (exchangeadapter.OrderState, error) {
-	r.orderCalls++
-	return r.state, nil
-}
-
-func (r *snapshotAdapterOrderStateReader) QueryTrades(context.Context, exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
-	r.tradeCalls++
-	return r.trades, nil
-}
-
-func (r *snapshotAdapterOrderStateReader) QueryRecoverySnapshot(context.Context, exchangeadapter.QueryOrderRequest, exchangeadapter.QueryTradesRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
+func (r *snapshotAdapterOrderStateReader) QueryRecoverySnapshot(context.Context, exchangeadapter.RecoverySnapshotRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
 	r.snapshotCalls++
 	return r.state, r.trades, nil
 }
 
-func (r stubAdapterOrderStateReader) QueryOrder(context.Context, exchangeadapter.QueryOrderRequest) (exchangeadapter.OrderState, error) {
-	return r.state, nil
-}
-
-func (r stubAdapterOrderStateReader) QueryTrades(context.Context, exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
-	return r.trades, nil
-}
-
-func (r stubAdapterOrderStateReader) QueryRecoverySnapshot(context.Context, exchangeadapter.QueryOrderRequest, exchangeadapter.QueryTradesRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
+func (r stubAdapterOrderStateReader) QueryRecoverySnapshot(context.Context, exchangeadapter.RecoverySnapshotRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
 	return r.state, r.trades, nil
 }
 
@@ -183,6 +168,10 @@ type recoveryMetaGetterStub struct {
 }
 
 func (g recoveryMetaGetterStub) Get(context.Context, int64, int32, int32) (portfoliometa.Meta, error) {
+	return g.meta, nil
+}
+
+func (g recoveryMetaGetterStub) GetForVenue(context.Context, int64, int64, int32, int32, int32) (portfoliometa.Meta, error) {
 	return g.meta, nil
 }
 
@@ -274,7 +263,7 @@ func TestAdapterRecoveryClientPreservesExactSpotStateAndFills(t *testing.T) {
 	price := "0.00000001"
 	reader := stubAdapterOrderStateReader{
 		state: exchangeadapter.OrderState{
-			ExchangeOrderID: "exact-order", Symbol: "ETHUSDT", Status: "FILLED",
+			ExchangeOrderID: "exact-order", ClientOrderID: "exact-client", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
 			OrigQtyDecimal: "9007199254740993.00000000", ExecutedQtyDecimal: "9007199254740993.00000000",
 			RemainingQtyDecimal: "0", AvgPriceDecimal: "0.00000001", PriceDecimal: &price,
 			CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
@@ -283,6 +272,7 @@ func TestAdapterRecoveryClientPreservesExactSpotStateAndFills(t *testing.T) {
 			ExchangeTradeID: "exact-trade", ExchangeOrderID: "exact-order", Symbol: "ETHUSDT",
 			QtyDecimal: "9007199254740993.00000000", FillPriceDecimal: "0.00000001",
 			FeeDecimal: "0.00000001", QuoteQtyDecimal: "90071992.547409930000000000", FeeAsset: "BNB",
+			TradeTime: time.UnixMilli(1700000000008).UTC(),
 		}},
 	}
 	registry := exchangeadapter.NewRegistry()
@@ -293,7 +283,7 @@ func TestAdapterRecoveryClientPreservesExactSpotStateAndFills(t *testing.T) {
 		PortfolioID: 1, VenueID: 10, Environment: int32(domain.EnvironmentBacktest),
 		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
 	}})
-	open := lifecycle.OpenOrder{PortfolioID: 1, VenueID: 10, Exchange: 1, Market: 1, Symbol: "ETHUSDT", ExchangeOrderID: "exact-order"}
+	open := lifecycle.OpenOrder{PortfolioID: 1, VenueID: 10, Exchange: 1, Market: 1, Symbol: "ETHUSDT", Side: "BUY", OrigQtyDecimal: "9007199254740993.00000000", ClientOrderID: "exact-client", ExchangeOrderID: "exact-order"}
 	state, trades, err := client.QueryRecoverySnapshot(context.Background(), open)
 	if err != nil {
 		t.Fatal(err)
@@ -368,7 +358,7 @@ func TestAdapterRouter_ResolveMarksInconsistentRecoveredTradesFillPending(t *tes
 func TestAdapterRouterResolveUsesOneCoherentRecoverySnapshot(t *testing.T) {
 	reader := &snapshotAdapterOrderStateReader{
 		state: exchangeadapter.OrderState{
-			ExchangeOrderID: "snapshot-order", ClientOrderID: "snapshot-client", Symbol: "ETHUSDT", Status: "FILLED",
+			ExchangeOrderID: "snapshot-order", ClientOrderID: "snapshot-client", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
 			OrigQtyDecimal: "0.5", ExecutedQtyDecimal: "0.5", RemainingQtyDecimal: "0",
 			AvgPriceDecimal: "2399.96", CumulativeQuoteQtyDecimal: "1199.98",
 		},
@@ -376,6 +366,7 @@ func TestAdapterRouterResolveUsesOneCoherentRecoverySnapshot(t *testing.T) {
 			ExchangeTradeID: "snapshot-trade", ExchangeOrderID: "snapshot-order", Symbol: "ETHUSDT",
 			QtyDecimal: "0.5", FillPriceDecimal: "2400", QuoteQtyDecimal: "1199.98",
 			FeeDecimal: "0.08", FeeAsset: "USDT",
+			TradeTime: time.UnixMilli(1700000000009).UTC(),
 		}},
 	}
 	registry := exchangeadapter.NewRegistry()
@@ -383,7 +374,7 @@ func TestAdapterRouterResolveUsesOneCoherentRecoverySnapshot(t *testing.T) {
 		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures,
 	}, stubAdapterFactory{orderStateReader: reader})
 	result, err := NewAdapterRouter(registry).Resolve(context.Background(), RecoveryRequest{
-		PortfolioID: 1, Symbol: "ETHUSDT", ClientOrderID: "snapshot-client", ExchangeOrderID: "snapshot-order",
+		PortfolioID: 1, Symbol: "ETHUSDT", Side: "BUY", OrigQtyDecimal: "0.5", ClientOrderID: "snapshot-client", ExchangeOrderID: "snapshot-order",
 	}, portfoliometa.Meta{
 		PortfolioID: 1, VenueID: 10, UserID: 77, Environment: int32(domain.EnvironmentBacktest),
 		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
@@ -394,8 +385,8 @@ func TestAdapterRouterResolveUsesOneCoherentRecoverySnapshot(t *testing.T) {
 	if result.FillPending || len(result.Fills) != 1 {
 		t.Fatalf("snapshot result = %+v", result)
 	}
-	if reader.snapshotCalls != 1 || reader.orderCalls != 0 || reader.tradeCalls != 0 {
-		t.Fatalf("recovery calls snapshot=%d order=%d trades=%d, want 1/0/0", reader.snapshotCalls, reader.orderCalls, reader.tradeCalls)
+	if reader.snapshotCalls != 1 {
+		t.Fatalf("recovery snapshot calls = %d, want 1", reader.snapshotCalls)
 	}
 }
 
@@ -432,7 +423,7 @@ func TestAdapterRouterResolveRejectsIncompleteExactRecoveryFacts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			state := exchangeadapter.OrderState{
-				ExchangeOrderID: "spot-order-2", ClientOrderID: "spot-client-2", Symbol: "ETHUSDT", Status: "FILLED",
+				ExchangeOrderID: "spot-order-2", ClientOrderID: "spot-client-2", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
 				OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0",
 				AvgPriceDecimal: "2499.95", CumulativeQuoteQtyDecimal: "499.99",
 			}
@@ -440,6 +431,7 @@ func TestAdapterRouterResolveRejectsIncompleteExactRecoveryFacts(t *testing.T) {
 				ExchangeTradeID: "spot-trade-2", ExchangeOrderID: "spot-order-2", Symbol: "ETHUSDT",
 				QtyDecimal: "0.2", FillPriceDecimal: "2500", QuoteQtyDecimal: "499.99",
 				FeeDecimal: "0.01", FeeAsset: "USDT",
+				TradeTime: time.UnixMilli(1700000000010).UTC(),
 			}}
 			tt.mutate(&state, &trades)
 			registry := exchangeadapter.NewRegistry()
@@ -447,7 +439,7 @@ func TestAdapterRouterResolveRejectsIncompleteExactRecoveryFacts(t *testing.T) {
 				Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
 			}, stubAdapterFactory{orderStateReader: stubAdapterOrderStateReader{state: state, trades: trades}})
 			result, err := NewAdapterRouter(registry).Resolve(context.Background(), RecoveryRequest{
-				PortfolioID: 1, Symbol: "ETHUSDT", ClientOrderID: "spot-client-2", ExchangeOrderID: "spot-order-2",
+				PortfolioID: 1, Symbol: "ETHUSDT", Side: "BUY", OrigQtyDecimal: "0.2", ClientOrderID: "spot-client-2", ExchangeOrderID: "spot-order-2",
 			}, portfoliometa.Meta{
 				PortfolioID: 1, VenueID: 10, UserID: 77, Environment: int32(domain.EnvironmentBacktest),
 				Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
@@ -469,7 +461,7 @@ func TestRecoveredFillPendingUsesExactDecimals(t *testing.T) {
 	trades := []exchangeadapter.FillDelta{{
 		QtyDecimal: "9007199254740992.00000000",
 	}}
-	if got := recoveredFillPendingMessage(state, trades); got == "" {
+	if got := recoveredFillPendingMessage(RecoveryRequest{}, state, trades); got == "" {
 		t.Fatal("binary-float-equal but exact-decimal-different recovery was accepted")
 	}
 }

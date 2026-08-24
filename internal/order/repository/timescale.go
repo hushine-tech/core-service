@@ -1005,7 +1005,7 @@ func (r *TimescaleRepository) ListOpenOrdersForRoute(ctx context.Context, portfo
 		       i.environment, i.exchange, i.market, i.position_side,
 		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
 		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
-		       i.symbol, i.side,
+		       i.symbol, i.side, o.orig_qty::text,
 		       COALESCE(NULLIF(o.recovery_status, ''), CASE
 		           WHEN o.status = $1 THEN 'OPEN'
 		           WHEN o.status = $2 THEN 'PARTIALLY_FILLED'
@@ -1068,7 +1068,7 @@ func (r *TimescaleRepository) ResolveOpenOrderByExchangeRef(ctx context.Context,
 		       i.environment, i.exchange, i.market, i.position_side,
 		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
 		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
-		       i.symbol, i.side,
+		       i.symbol, i.side, o.orig_qty::text,
 		       COALESCE(NULLIF(o.recovery_status, ''), CASE
 		           WHEN o.status = $1 THEN 'OPEN'
 		           WHEN o.status = $2 THEN 'PARTIALLY_FILLED'
@@ -1122,7 +1122,7 @@ func (r *TimescaleRepository) listOpenOrders(ctx context.Context, limit int, due
 		       i.environment, i.exchange, i.market, i.position_side,
 		       o.attempt_id, o.order_id, COALESCE(o.exchange_order_id, ''),
 		       COALESCE(NULLIF(o.client_order_id, ''), NULLIF(a.client_order_id, ''), ''),
-		       i.symbol, i.side,
+		       i.symbol, i.side, o.orig_qty::text,
 		       COALESCE(NULLIF(o.recovery_status, ''), CASE
 		           WHEN o.status = $1 THEN 'OPEN'
 		           WHEN o.status = $2 THEN 'PARTIALLY_FILLED'
@@ -1188,6 +1188,7 @@ func scanOpenOrder(scanner openOrderScanner) (lifecycle.OpenOrder, error) {
 		&item.ClientOrderID,
 		&item.Symbol,
 		&sideCode,
+		&item.OrigQtyDecimal,
 		&item.RecoveryStatus,
 		&recoveryStartedAt,
 		&nextCheckAt,
@@ -1412,6 +1413,65 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		return lifecycle.Event{}, fmt.Errorf("commit lifecycle event: %w", err)
 	}
 	return event, nil
+}
+
+func (r *TimescaleRepository) SaveRecoverySignal(ctx context.Context, signal lifecycle.RecoverySignal) error {
+	if strings.TrimSpace(signal.OrderID) == "" || signal.VenueID <= 0 || signal.Exchange <= 0 || signal.Market <= 0 ||
+		strings.TrimSpace(signal.Symbol) == "" || strings.TrimSpace(signal.ExchangeOrderID) == "" ||
+		strings.TrimSpace(signal.ExchangeTradeID) == "" || signal.EventType != "liquidation" ||
+		signal.ExchangeEventTime.IsZero() || signal.ExchangeEventTime.UnixMilli() <= 0 {
+		return fmt.Errorf("complete route-qualified recovery signal is required")
+	}
+	_, err := r.db.ExecContext(ctx, `
+		INSERT INTO order_recovery_signals (
+			order_id, exchange_trade_id, venue_id, exchange, market, symbol,
+			exchange_order_id, event_type, exchange_event_time
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT (order_id, exchange_trade_id) DO NOTHING`,
+		signal.OrderID, signal.ExchangeTradeID, signal.VenueID, signal.Exchange, signal.Market,
+		strings.ToUpper(strings.TrimSpace(signal.Symbol)), signal.ExchangeOrderID, signal.EventType, signal.ExchangeEventTime.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("save recovery signal: %w", err)
+	}
+	return nil
+}
+
+func (r *TimescaleRepository) FindRecoverySignal(ctx context.Context, orderID, exchangeTradeID string) (lifecycle.RecoverySignal, bool, error) {
+	var signal lifecycle.RecoverySignal
+	err := r.db.QueryRowContext(ctx, `
+		SELECT order_id, venue_id, exchange, market, symbol, exchange_order_id,
+		       exchange_trade_id, event_type, exchange_event_time
+		FROM order_recovery_signals
+		WHERE order_id=$1 AND exchange_trade_id=$2 AND consumed_at IS NULL`,
+		strings.TrimSpace(orderID), strings.TrimSpace(exchangeTradeID),
+	).Scan(
+		&signal.OrderID, &signal.VenueID, &signal.Exchange, &signal.Market, &signal.Symbol,
+		&signal.ExchangeOrderID, &signal.ExchangeTradeID, &signal.EventType, &signal.ExchangeEventTime,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return lifecycle.RecoverySignal{}, false, nil
+	}
+	if err != nil {
+		return lifecycle.RecoverySignal{}, false, fmt.Errorf("find recovery signal: %w", err)
+	}
+	return signal, true, nil
+}
+
+func (r *TimescaleRepository) ConsumeRecoverySignal(ctx context.Context, orderID, exchangeTradeID string, consumedAt time.Time) error {
+	if consumedAt.IsZero() {
+		return fmt.Errorf("recovery signal consumed_at is required")
+	}
+	_, err := r.db.ExecContext(ctx, `
+		UPDATE order_recovery_signals
+		SET consumed_at = COALESCE(consumed_at, $3)
+		WHERE order_id=$1 AND exchange_trade_id=$2`,
+		strings.TrimSpace(orderID), strings.TrimSpace(exchangeTradeID), consumedAt.UTC(),
+	)
+	if err != nil {
+		return fmt.Errorf("consume recovery signal: %w", err)
+	}
+	return nil
 }
 
 func findLifecycleEventIdentityTx(ctx context.Context, tx *sql.Tx, event lifecycle.Event, symbol, eventIdentity string) (lifecycle.Event, bool, error) {

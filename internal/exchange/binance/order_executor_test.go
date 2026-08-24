@@ -262,10 +262,11 @@ func TestBacktestLimitFillCarriesAuthoritativeDecimalFields(t *testing.T) {
 }
 
 func TestBinanceSpotMalformedNewResponseRequiresRecovery(t *testing.T) {
+	orderID := int64(1012)
 	result := spotOrderResultFromResponse(adapter.OrderRequest{
-		Market: domain.MarketSpot, Symbol: "BTCUSDT", Side: "BUY", QtyDecimal: "1.00000000",
+		Market: domain.MarketSpot, Symbol: "BTCUSDT", Side: "BUY", QtyDecimal: "1.00000000", ClientOrderID: "client-1012",
 	}, spotOrderResponse{
-		OrderID: 1012, Symbol: "BTCUSDT", OrigQty: "not-a-decimal", ExecutedQty: "0", Status: "NEW",
+		OrderID: &orderID, ClientOrderID: "client-1012", Symbol: "BTCUSDT", Side: "BUY", OrigQty: "not-a-decimal", ExecutedQty: "0", Status: "NEW",
 	})
 	if !result.FillPending || result.ExchangeOrderID != "1012" || !strings.Contains(result.ErrorMessage, "orig_qty") {
 		t.Fatalf("malformed accepted response must stay recoverable: %+v", result)
@@ -348,7 +349,7 @@ func TestBinanceSpotExecutedOrderWithMissingFillsStaysFillPending(t *testing.T) 
 	result := placeSpotOrderWithResponse(t, `{
 		"symbol":"ETHUSDT",
 		"orderId":1002,
-		"clientOrderId":"spot-missing-fills",
+		"clientOrderId":"spot-fill-pending",
 		"price":"2500.00",
 		"origQty":"0.2",
 		"executedQty":"0.2",
@@ -365,7 +366,7 @@ func TestBinanceSpotExecutedOrderWithMalformedExecutedQtyStaysFillPending(t *tes
 	result := placeSpotOrderWithResponse(t, `{
 		"symbol":"ETHUSDT",
 		"orderId":1008,
-		"clientOrderId":"spot-bad-executed-qty",
+		"clientOrderId":"spot-fill-pending",
 		"price":"2500.00",
 		"origQty":"0.2",
 		"executedQty":"bad",

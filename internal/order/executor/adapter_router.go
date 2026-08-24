@@ -35,7 +35,7 @@ func (r *AdapterRouter) Execute(ctx context.Context, req OrderRequest, meta port
 	if err != nil {
 		return OrderResult{}, err
 	}
-	return ensureCompleteOrderResult(fromAdapterOrderResult(result)), nil
+	return ensureCompleteOrderResult(req, fromAdapterOrderResult(result)), nil
 }
 
 func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta portfoliometa.Meta) (OrderResult, error) {
@@ -49,28 +49,20 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta p
 		return OrderResult{}, err
 	}
 
-	query := exchangeadapter.QueryOrderRequest{
+	query := exchangeadapter.RecoverySnapshotRequest{
 		PortfolioID:     req.PortfolioID,
 		VenueID:         meta.VenueID,
 		Exchange:        route.Exchange,
 		Environment:     route.Environment,
 		Market:          route.Market,
 		Symbol:          req.Symbol,
+		Side:            req.Side,
+		OrigQtyDecimal:  req.OrigQtyDecimal,
 		ClientOrderID:   req.ClientOrderID,
 		ExchangeOrderID: req.ExchangeOrderID,
 		Credential:      credential,
 	}
-	tradesQuery := exchangeadapter.QueryTradesRequest{
-		PortfolioID:     req.PortfolioID,
-		VenueID:         meta.VenueID,
-		Exchange:        route.Exchange,
-		Environment:     route.Environment,
-		Market:          route.Market,
-		Symbol:          req.Symbol,
-		ExchangeOrderID: req.ExchangeOrderID,
-		Credential:      credential,
-	}
-	state, trades, err := reader.QueryRecoverySnapshot(ctx, query, tradesQuery)
+	state, trades, err := reader.QueryRecoverySnapshot(ctx, query)
 	if err != nil {
 		if strings.TrimSpace(state.ExchangeOrderID) == "" {
 			return OrderResult{}, err
@@ -80,7 +72,7 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta p
 		out.ErrorMessage = err.Error()
 		return out, nil
 	}
-	if pendingMsg := recoveredFillPendingMessage(state, trades); pendingMsg != "" {
+	if pendingMsg := recoveredFillPendingMessage(req, state, trades); pendingMsg != "" {
 		out := fromAdapterOrderState(state, nil)
 		out.FillPending = true
 		out.ErrorMessage = pendingMsg
@@ -186,6 +178,8 @@ func fromAdapterOrderResult(result exchangeadapter.OrderResult) OrderResult {
 	for _, fill := range result.Fills {
 		fills = append(fills, FillResult{
 			ExchangeTradeID:  fill.ExchangeTradeID,
+			ExchangeOrderID:  fill.ExchangeOrderID,
+			Symbol:           fill.Symbol,
 			QtyDecimal:       fill.QtyDecimal,
 			FillPriceDecimal: fill.FillPriceDecimal,
 			FeeDecimal:       fill.FeeDecimal,
@@ -220,6 +214,8 @@ func fromAdapterOrderState(state exchangeadapter.OrderState, trades []exchangead
 	for _, fill := range trades {
 		fills = append(fills, FillResult{
 			ExchangeTradeID:  fill.ExchangeTradeID,
+			ExchangeOrderID:  fill.ExchangeOrderID,
+			Symbol:           fill.Symbol,
 			QtyDecimal:       fill.QtyDecimal,
 			FillPriceDecimal: fill.FillPriceDecimal,
 			FeeDecimal:       fill.FeeDecimal,
@@ -233,6 +229,7 @@ func fromAdapterOrderState(state exchangeadapter.OrderState, trades []exchangead
 		ExchangeOrderID:           state.ExchangeOrderID,
 		ClientOrderID:             state.ClientOrderID,
 		Symbol:                    state.Symbol,
+		Side:                      state.Side,
 		Status:                    state.Status,
 		OrigQtyDecimal:            state.OrigQtyDecimal,
 		ExecutedQtyDecimal:        state.ExecutedQtyDecimal,
@@ -261,17 +258,21 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func recoveredFillPendingMessage(state exchangeadapter.OrderState, trades []exchangeadapter.FillDelta) string {
+func recoveredFillPendingMessage(expected RecoveryRequest, state exchangeadapter.OrderState, trades []exchangeadapter.FillDelta) string {
 	fills := make([]orderfacts.RecoveryFillFacts, 0, len(trades))
 	for _, fill := range trades {
 		fills = append(fills, orderfacts.RecoveryFillFacts{
-			ExchangeTradeID: fill.ExchangeTradeID, QtyDecimal: fill.QtyDecimal,
+			ExchangeTradeID: fill.ExchangeTradeID, ExchangeOrderID: fill.ExchangeOrderID, Symbol: fill.Symbol, QtyDecimal: fill.QtyDecimal,
 			FillPriceDecimal: fill.FillPriceDecimal, FeeDecimal: fill.FeeDecimal,
-			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing,
+			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing, TradeTime: fill.TradeTime,
 		})
 	}
-	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryOrderFacts{
-		ExchangeOrderID: state.ExchangeOrderID, Symbol: state.Symbol,
+	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryExpectedFacts{
+		ExchangeOrderID: expected.ExchangeOrderID, ClientOrderID: expected.ClientOrderID,
+		Symbol: expected.Symbol, Side: expected.Side, OrigQtyDecimal: expected.OrigQtyDecimal,
+	}, orderfacts.RecoveryOrderFacts{
+		ExchangeOrderID: state.ExchangeOrderID, ClientOrderID: state.ClientOrderID,
+		Symbol: state.Symbol, Side: state.Side, Status: state.Status,
 		OrigQtyDecimal: state.OrigQtyDecimal, ExecutedQtyDecimal: state.ExecutedQtyDecimal,
 		RemainingQtyDecimal: state.RemainingQtyDecimal, AvgPriceDecimal: state.AvgPriceDecimal,
 		PriceDecimal: state.PriceDecimal, CumulativeQuoteQtyDecimal: state.CumulativeQuoteQtyDecimal,
@@ -281,20 +282,23 @@ func recoveredFillPendingMessage(state exchangeadapter.OrderState, trades []exch
 	return ""
 }
 
-func ensureCompleteOrderResult(result OrderResult) OrderResult {
+func ensureCompleteOrderResult(expected OrderRequest, result OrderResult) OrderResult {
 	if strings.TrimSpace(result.ExchangeOrderID) == "" || isFailedOrderStatus(result.Status) {
 		return result
 	}
 	fills := make([]orderfacts.RecoveryFillFacts, 0, len(result.Fills))
 	for _, fill := range result.Fills {
 		fills = append(fills, orderfacts.RecoveryFillFacts{
-			ExchangeTradeID: fill.ExchangeTradeID, QtyDecimal: fill.QtyDecimal,
+			ExchangeTradeID: fill.ExchangeTradeID, ExchangeOrderID: fill.ExchangeOrderID, Symbol: fill.Symbol, QtyDecimal: fill.QtyDecimal,
 			FillPriceDecimal: fill.FillPriceDecimal, FeeDecimal: fill.FeeDecimal,
-			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing,
+			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing, TradeTime: fill.TradeTime,
 		})
 	}
-	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryOrderFacts{
-		ExchangeOrderID: result.ExchangeOrderID, Symbol: result.Symbol,
+	if err := orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryExpectedFacts{
+		ClientOrderID: expected.ClientOrderID, Symbol: expected.Symbol, Side: expected.Side, OrigQtyDecimal: expected.QtyDecimal,
+	}, orderfacts.RecoveryOrderFacts{
+		ExchangeOrderID: result.ExchangeOrderID, ClientOrderID: result.ClientOrderID,
+		Symbol: result.Symbol, Side: result.Side, Status: result.Status,
 		OrigQtyDecimal: result.OrigQtyDecimal, ExecutedQtyDecimal: result.ExecutedQtyDecimal,
 		RemainingQtyDecimal: result.RemainingQtyDecimal, AvgPriceDecimal: result.AvgPriceDecimal,
 		PriceDecimal: result.PriceDecimal, CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,

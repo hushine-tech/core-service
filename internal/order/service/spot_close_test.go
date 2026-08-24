@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
@@ -108,8 +109,9 @@ func TestInternalCloseAdmissionUsesDrainPolicyAndPersistedClientIdentity(t *test
 		ExecutedQtyDecimal: "0.01000000", RemainingQtyDecimal: "0",
 		AvgPriceDecimal: "50000", CumulativeQuoteQtyDecimal: "500",
 		Fills: []executor.FillResult{{
-			ExchangeTradeID: "trade-close-1", QtyDecimal: "0.01000000", FillPriceDecimal: "50000",
+			ExchangeTradeID: "trade-close-1", ExchangeOrderID: "exchange-1", Symbol: "BTCUSDT", QtyDecimal: "0.01000000", FillPriceDecimal: "50000",
 			QuoteQtyDecimal: "500", FeeDecimal: "0",
+			TradeTime: time.UnixMilli(1700000000011).UTC(),
 		}},
 	}}
 	guard := &stubAdmissionGuard{}

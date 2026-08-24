@@ -323,32 +323,12 @@ type boundOrderStateReader struct {
 	reader OrderStateReader
 }
 
-func (r boundOrderStateReader) QueryOrder(ctx context.Context, req QueryOrderRequest) (OrderState, error) {
+func (r boundOrderStateReader) QueryRecoverySnapshot(ctx context.Context, req RecoverySnapshotRequest) (OrderState, []FillDelta, error) {
 	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
 	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
-		return OrderState{}, err
-	}
-	return r.reader.QueryOrder(ctx, req)
-}
-
-func (r boundOrderStateReader) QueryTrades(ctx context.Context, req QueryTradesRequest) ([]FillDelta, error) {
-	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
-	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
-		return nil, err
-	}
-	return r.reader.QueryTrades(ctx, req)
-}
-
-func (r boundOrderStateReader) QueryRecoverySnapshot(ctx context.Context, order QueryOrderRequest, trades QueryTradesRequest) (OrderState, []FillDelta, error) {
-	orderRoute := Route{VenueID: order.VenueID, Exchange: order.Exchange, Environment: order.Environment, Market: order.Market}
-	if err := validateBoundRoute(r.route, orderRoute, order.Credential); err != nil {
 		return OrderState{}, nil, err
 	}
-	tradesRoute := Route{VenueID: trades.VenueID, Exchange: trades.Exchange, Environment: trades.Environment, Market: trades.Market}
-	if err := validateBoundRoute(r.route, tradesRoute, trades.Credential); err != nil {
-		return OrderState{}, nil, err
-	}
-	return r.reader.QueryRecoverySnapshot(ctx, order, trades)
+	return r.reader.QueryRecoverySnapshot(ctx, req)
 }
 
 func (r *Registry) OrderCanceller(route Route) (OrderCanceller, error) {

@@ -49,7 +49,7 @@ func TestPlaceOrderPublishesSucceededNotification(t *testing.T) {
 		&stubMetaGetter{meta: notificationMeta(environmentDemo)},
 		&stubRouterExec{result: executor.OrderResult{
 			ExchangeOrderID:           "ex-1",
-			ClientOrderID:             "client-1",
+			ClientOrderID:             exchangeEchoClientOrderID,
 			Symbol:                    "ETHUSDT",
 			Side:                      "BUY",
 			OrigQtyDecimal:            "1",
@@ -59,8 +59,9 @@ func TestPlaceOrderPublishesSucceededNotification(t *testing.T) {
 			CumulativeQuoteQtyDecimal: "2500",
 			Status:                    "FILLED",
 			Fills: []executor.FillResult{{
-				ExchangeTradeID: "trade-1", QtyDecimal: "1", FillPriceDecimal: "2500",
+				ExchangeTradeID: "trade-1", ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", QtyDecimal: "1", FillPriceDecimal: "2500",
 				QuoteQtyDecimal: "2500", FeeDecimal: "0",
+				TradeTime: time.UnixMilli(1700000000004).UTC(),
 			}},
 		}},
 		repo,
@@ -188,7 +189,7 @@ func TestPlaceOrderSkipsOrderNotificationForBacktestEnvironment(t *testing.T) {
 			name: "accepted",
 			result: executor.OrderResult{
 				ExchangeOrderID:           "ex-1",
-				ClientOrderID:             "client-1",
+				ClientOrderID:             exchangeEchoClientOrderID,
 				Symbol:                    "ETHUSDT",
 				Side:                      "BUY",
 				OrigQtyDecimal:            "1",
@@ -198,8 +199,9 @@ func TestPlaceOrderSkipsOrderNotificationForBacktestEnvironment(t *testing.T) {
 				CumulativeQuoteQtyDecimal: "2500",
 				Status:                    "FILLED",
 				Fills: []executor.FillResult{{
-					ExchangeTradeID: "trade-1", QtyDecimal: "1", FillPriceDecimal: "2500",
+					ExchangeTradeID: "trade-1", ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", QtyDecimal: "1", FillPriceDecimal: "2500",
 					QuoteQtyDecimal: "2500", FeeDecimal: "0",
+					TradeTime: time.UnixMilli(1700000000005).UTC(),
 				}},
 			},
 			want: attemptStatusAccepted,
@@ -246,6 +248,7 @@ func TestPlaceOrderNotificationFailureDoesNotBlockOrder(t *testing.T) {
 		&stubMetaGetter{meta: notificationMeta(environmentDemo)},
 		&stubRouterExec{result: executor.OrderResult{
 			ExchangeOrderID:           "ex-1",
+			ClientOrderID:             exchangeEchoClientOrderID,
 			Symbol:                    "ETHUSDT",
 			Side:                      "BUY",
 			OrigQtyDecimal:            "1",
@@ -255,8 +258,9 @@ func TestPlaceOrderNotificationFailureDoesNotBlockOrder(t *testing.T) {
 			CumulativeQuoteQtyDecimal: "2500",
 			Status:                    "FILLED",
 			Fills: []executor.FillResult{{
-				ExchangeTradeID: "trade-1", QtyDecimal: "1", FillPriceDecimal: "2500",
+				ExchangeTradeID: "trade-1", ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", QtyDecimal: "1", FillPriceDecimal: "2500",
 				QuoteQtyDecimal: "2500", FeeDecimal: "0",
+				TradeTime: time.UnixMilli(1700000000006).UTC(),
 			}},
 		}},
 		repo,

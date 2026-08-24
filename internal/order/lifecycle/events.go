@@ -23,6 +23,7 @@ type OrderState struct {
 	ExchangeOrderID           string    `json:"exchange_order_id,omitempty"`
 	ClientOrderID             string    `json:"client_order_id,omitempty"`
 	Symbol                    string    `json:"symbol,omitempty"`
+	Side                      string    `json:"side,omitempty"`
 	Status                    string    `json:"status,omitempty"`
 	OrigQtyDecimal            string    `json:"orig_qty_decimal,omitempty"`
 	ExecutedQtyDecimal        string    `json:"executed_qty_decimal,omitempty"`
@@ -55,6 +56,32 @@ type Event struct {
 	OrderState      OrderState
 	OccurredAt      time.Time
 	CreatedAt       time.Time
+}
+
+// RecoverySignal retains only trusted exchange classification until the
+// matching authoritative fill has been persisted.
+type RecoverySignal struct {
+	OrderID           string
+	VenueID           int64
+	Exchange          int32
+	Market            int32
+	Symbol            string
+	ExchangeOrderID   string
+	ExchangeTradeID   string
+	EventType         string
+	ExchangeEventTime time.Time
+	ConsumedAt        *time.Time
+}
+
+func ValidateRecoverySignalMatch(signal RecoverySignal, order OpenOrder, fill FillDelta) error {
+	if signal.EventType != "liquidation" || signal.ExchangeEventTime.IsZero() || signal.ExchangeEventTime.UnixMilli() <= 0 ||
+		signal.OrderID != order.OrderID || signal.VenueID != order.VenueID ||
+		signal.Exchange != order.Exchange || signal.Market != order.Market ||
+		!strings.EqualFold(strings.TrimSpace(signal.Symbol), strings.TrimSpace(fill.Symbol)) ||
+		signal.ExchangeOrderID != fill.ExchangeOrderID || signal.ExchangeTradeID != fill.ExchangeTradeID {
+		return fmt.Errorf("recovery signal does not match authoritative fill route and identity")
+	}
+	return nil
 }
 
 const (

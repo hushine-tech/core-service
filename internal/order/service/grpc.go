@@ -32,6 +32,7 @@ import (
 // MetaGetter fetches portfolio metadata (allows test injection).
 type MetaGetter interface {
 	Get(ctx context.Context, portfolioID int64, exchange int32, market int32) (portfoliometa.Meta, error)
+	GetForVenue(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) (portfoliometa.Meta, error)
 	ValidateActiveSession(ctx context.Context, meta portfoliometa.Meta, strategyID int64, sessionID string) error
 }
 
@@ -444,6 +445,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		var buildErr error
 		persistedOrder, persistedFills, buildErr = buildPersistedExecution(meta, attempt, req.GetStrategyId(), req.GetSessionId(), market, result, eventTime)
 		if buildErr != nil {
+			attempt.ExchangeOrderID = result.ExchangeOrderID
 			attempt.Status = attemptStatusUnknown
 			attempt.ErrorMessage = fmt.Sprintf("execution result exact decimal invalid: %v", buildErr)
 			attempt.RecoveryError = attempt.ErrorMessage
@@ -457,15 +459,9 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		}
 		attempt.OrderID = persistedOrder.OrderID
 		attempt.ExchangeOrderID = persistedOrder.ExchangeOrderID
-		if result.FillPending {
-			attempt.Status = attemptStatusRecovering
-			attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order filled but trade details are pending")
-			attempt.RecoveryError = attempt.ErrorMessage
-		} else {
-			attempt.Status = attemptStatusAccepted
-			attempt.ErrorMessage = ""
-			attempt.RecoveryError = ""
-		}
+		attempt.Status = attemptStatusAccepted
+		attempt.ErrorMessage = ""
+		attempt.RecoveryError = ""
 	}
 
 	attempt.Time = time.Now().UTC()
@@ -787,7 +783,7 @@ func (s *OrderGRPCService) ResolveOrderAttempt(ctx context.Context, req *orderv1
 		return nil, status.Errorf(codes.Internal, "find order attempt: %v", err)
 	}
 
-	if attempt.Status == attemptStatusFailed || attempt.Status == attemptStatusAccepted || attempt.Status == attemptStatusRecovered || attempt.Status == attemptStatusRiskRejected {
+	if attempt.Status == attemptStatusFailed || attempt.Status == attemptStatusAccepted || attempt.Status == attemptStatusRecovered || attempt.Status == attemptStatusRecoveryFailed || attempt.Status == attemptStatusRiskRejected {
 		order, fills := s.loadPersistedExecution(ctx, attempt.AttemptID)
 		resp := buildPlaceOrderResponse(attempt, order, fills)
 		return &orderv1.ResolveOrderAttemptResponse{
@@ -802,7 +798,7 @@ func (s *OrderGRPCService) ResolveOrderAttempt(ctx context.Context, req *orderv1
 		}, nil
 	}
 
-	meta, err := s.metaGetter.Get(ctx, portfolioID, attempt.Exchange, attempt.Market)
+	meta, err := s.metaGetter.GetForVenue(ctx, portfolioID, attempt.VenueID, attempt.Exchange, attempt.Environment, attempt.Market)
 	if err != nil {
 		return nil, err
 	}
@@ -859,9 +855,13 @@ func (s *OrderGRPCService) resolveAttemptAt(
 	now time.Time,
 ) (*orderv1.PlaceOrderResponse, error) {
 	now = now.UTC()
+	if meta.PortfolioID != attempt.PortfolioID || meta.VenueID != attempt.VenueID ||
+		meta.Exchange != attempt.Exchange || meta.Environment != attempt.Environment || meta.Market != attempt.Market || market != attempt.Market {
+		return nil, status.Error(codes.FailedPrecondition, "recovery metadata does not match persisted attempt route")
+	}
 	if attempt.RecoveryDeadlineAt != nil && !now.Before(*attempt.RecoveryDeadlineAt) {
 		if err := s.expireAttemptRecovery(ctx, attempt, now); err != nil {
-			return buildRecoveryFailedResponse(attempt, err.Error()), nil
+			return nil, recoveryPersistenceError(attempt, "terminal recovery failure", err)
 		}
 		attempt.Status = attemptStatusRecoveryFailed
 		attempt.ErrorMessage = "order recovery deadline exceeded"
@@ -873,6 +873,8 @@ func (s *OrderGRPCService) resolveAttemptAt(
 	resolveReq := executor.RecoveryRequest{
 		PortfolioID:     attempt.PortfolioID,
 		Symbol:          attempt.Symbol,
+		Side:            attempt.Side,
+		OrigQtyDecimal:  attempt.RequestedQtyDecimal,
 		ClientOrderID:   attempt.ClientOrderID,
 		ExchangeOrderID: attempt.ExchangeOrderID,
 	}
@@ -885,7 +887,7 @@ func (s *OrderGRPCService) resolveAttemptAt(
 	attempt.Time = now
 	scheduleAttemptRecovery(&attempt, attempt.Time)
 	if err := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); err != nil {
-		logger.Error(ctx, "system", fmt.Sprintf("mark recovering failed: attempt_id=%s err=%v", attempt.AttemptID, err))
+		return nil, recoveryPersistenceError(attempt, "initial recovery schedule", err)
 	}
 
 	result, err := s.routerExec.Resolve(ctx, resolveReq, meta)
@@ -901,7 +903,7 @@ func (s *OrderGRPCService) resolveAttemptAt(
 			attempt.Time = now
 			attempt.NextRecoveryAt = nil
 			if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
-				return buildRecoveryFailedResponse(attempt, fmt.Sprintf("failed to persist confirmed absence: %v", finalizeErr)), nil
+				return nil, recoveryPersistenceError(attempt, "confirmed absence", finalizeErr)
 			}
 			s.publishOrderNotification(ctx, attempt, nil)
 			return buildPlaceOrderResponse(attempt, nil, nil), nil
@@ -915,7 +917,7 @@ func (s *OrderGRPCService) resolveAttemptAt(
 		))
 		attempt.Time = now
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
-			logger.Error(ctx, "system", fmt.Sprintf("persist recovery failure failed: attempt_id=%s err=%v", attempt.AttemptID, finalizeErr))
+			return nil, recoveryPersistenceError(attempt, "retry schedule", finalizeErr)
 		}
 		s.publishOrderNotification(ctx, attempt, nil)
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
@@ -928,7 +930,7 @@ func (s *OrderGRPCService) resolveAttemptAt(
 			attempt.RecoveryError = attempt.ErrorMessage
 			attempt.Time = now
 			if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
-				return buildRecoveryFailedResponse(attempt, finalizeErr.Error()), nil
+				return nil, recoveryPersistenceError(attempt, "retry schedule", finalizeErr)
 			}
 			s.publishOrderNotification(ctx, attempt, nil)
 			return buildPlaceOrderResponse(attempt, nil, nil), nil
@@ -939,7 +941,7 @@ func (s *OrderGRPCService) resolveAttemptAt(
 		attempt.Time = now
 		attempt.NextRecoveryAt = nil
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
-			return buildRecoveryFailedResponse(attempt, fmt.Sprintf("failed to persist confirmed absence: %v", finalizeErr)), nil
+			return nil, recoveryPersistenceError(attempt, "confirmed absence", finalizeErr)
 		}
 		s.publishOrderNotification(ctx, attempt, nil)
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
@@ -951,8 +953,7 @@ func (s *OrderGRPCService) resolveAttemptAt(
 		attempt.RecoveryError = attempt.ErrorMessage
 		attempt.Time = now
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
-			logger.Error(ctx, "system", fmt.Sprintf("persist pending recovery attempt failed: attempt_id=%s err=%v", attempt.AttemptID, finalizeErr))
-			return buildRecoveryFailedResponse(attempt, finalizeErr.Error()), nil
+			return nil, recoveryPersistenceError(attempt, "retry schedule", finalizeErr)
 		}
 		logger.Warn(ctx, "system", fmt.Sprintf(
 			"order recovery still pending authoritative facts: intent_id=%s attempt_id=%s client_order_id=%s exchange_order_id=%s err=%s",
@@ -969,23 +970,16 @@ func (s *OrderGRPCService) resolveAttemptAt(
 		attempt.RecoveryError = buildErr.Error()
 		attempt.Time = now
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
-			logger.Error(ctx, "system", fmt.Sprintf("persist invalid recovered execution failed: attempt_id=%s err=%v", attempt.AttemptID, finalizeErr))
-			return buildRecoveryFailedResponse(attempt, finalizeErr.Error()), nil
+			return nil, recoveryPersistenceError(attempt, "retry schedule", finalizeErr)
 		}
 		s.publishOrderNotification(ctx, attempt, nil)
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}
 	attempt.OrderID = persistedOrder.OrderID
 	attempt.ExchangeOrderID = persistedOrder.ExchangeOrderID
-	if result.FillPending {
-		attempt.Status = attemptStatusRecovering
-		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order filled but trade details are pending")
-		attempt.RecoveryError = attempt.ErrorMessage
-	} else {
-		attempt.Status = attemptStatusRecovered
-		attempt.ErrorMessage = ""
-		attempt.RecoveryError = ""
-	}
+	attempt.Status = attemptStatusRecovered
+	attempt.ErrorMessage = ""
+	attempt.RecoveryError = ""
 	attempt.Time = now
 	attempt.NextRecoveryAt = nil
 	if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, persistedOrder, persistedFills); finalizeErr != nil {
@@ -993,23 +987,19 @@ func (s *OrderGRPCService) resolveAttemptAt(
 			"order recovery persist failed: intent_id=%s attempt_id=%s client_order_id=%s err=%v",
 			attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID, finalizeErr,
 		))
-		return buildRecoveryFailedResponse(attempt, fmt.Sprintf("failed to persist recovered execution: %v", finalizeErr)), nil
+		return nil, recoveryPersistenceError(attempt, "recovered execution", finalizeErr)
 	}
 	s.emitLifecycleEvents(ctx, persistedOrder, persistedFills)
-	if result.FillPending {
-		logger.Warn(ctx, "system", fmt.Sprintf(
-			"order recovery still pending fill details: intent_id=%s attempt_id=%s client_order_id=%s exchange_order_id=%s err=%s",
-			attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID, persistedOrder.ExchangeOrderID, attempt.ErrorMessage,
-		))
-		s.publishOrderNotification(ctx, attempt, persistedOrder)
-		return buildPlaceOrderResponse(attempt, persistedOrder, persistedFills), nil
-	}
 	logger.Info(ctx, "system", fmt.Sprintf(
 		"order recovery completed: intent_id=%s attempt_id=%s client_order_id=%s exchange_order_id=%s",
 		attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID, persistedOrder.ExchangeOrderID,
 	))
 	s.publishOrderNotification(ctx, attempt, persistedOrder)
 	return buildPlaceOrderResponse(attempt, persistedOrder, persistedFills), nil
+}
+
+func recoveryPersistenceError(attempt repository.OrderAttempt, stage string, err error) error {
+	return status.Errorf(codes.Internal, "persist %s: attempt_id=%s exchange_order_id=%s: %v", stage, attempt.AttemptID, attempt.ExchangeOrderID, err)
 }
 
 func (s *OrderGRPCService) emitLifecycleEvents(ctx context.Context, order *repository.Order, fills []repository.OrderFill) {
@@ -1043,13 +1033,13 @@ func (s *OrderGRPCService) emitLifecycleEvents(ctx context.Context, order *repos
 				FeeDecimal:       fill.FeeDecimal,
 				QuoteQtyDecimal:  fill.QuoteQtyDecimal,
 				FeeAsset:         fill.FeeAsset,
-				FeeMissing:       strings.EqualFold(fill.Status, "FEE_MISSING"),
 				TradeTime:        fill.Time,
 			},
 			OrderState: lifecycle.OrderState{
 				ExchangeOrderID:           order.ExchangeOrderID,
 				ClientOrderID:             order.ClientOrderID,
 				Symbol:                    order.Symbol,
+				Side:                      order.Side,
 				Status:                    order.Status,
 				OrigQtyDecimal:            order.OrigQtyDecimal,
 				ExecutedQtyDecimal:        order.ExecutedQtyDecimal,
@@ -1187,7 +1177,7 @@ func buildPersistedExecution(
 	result executor.OrderResult,
 	eventTime time.Time,
 ) (*repository.Order, []repository.OrderFill, error) {
-	if err := validateExecutionDecimals(result); err != nil {
+	if err := validateExecutionDecimals(attempt, result); err != nil {
 		return nil, nil, err
 	}
 	now := eventTime.UTC()
@@ -1198,7 +1188,7 @@ func buildPersistedExecution(
 	order := &repository.Order{
 		OrderID:                   localOrderID,
 		ExchangeOrderID:           result.ExchangeOrderID,
-		ClientOrderID:             nonEmpty(result.ClientOrderID, attempt.ClientOrderID),
+		ClientOrderID:             result.ClientOrderID,
 		AttemptID:                 attempt.AttemptID,
 		IntentID:                  attempt.IntentID,
 		Time:                      now,
@@ -1211,8 +1201,8 @@ func buildPersistedExecution(
 		Exchange:                  attempt.Exchange,
 		Market:                    market,
 		PositionSide:              attempt.PositionSide,
-		Symbol:                    nonEmpty(result.Symbol, attempt.Symbol),
-		Side:                      nonEmpty(result.Side, attempt.Side),
+		Symbol:                    result.Symbol,
+		Side:                      result.Side,
 		OrigQtyDecimal:            result.OrigQtyDecimal,
 		ExecutedQtyDecimal:        result.ExecutedQtyDecimal,
 		RemainingQtyDecimal:       result.RemainingQtyDecimal,
@@ -1222,25 +1212,21 @@ func buildPersistedExecution(
 		PostOnly:                  attempt.PostOnly,
 		GoodTillDate:              attempt.GoodTillDate,
 		ReduceOnly:                attempt.ReduceOnly,
-		Status:                    nonEmpty(result.Status, "NEW"),
+		Status:                    result.Status,
 		ErrorMessage:              result.ErrorMessage,
 	}
 	applyRecoveryTracking(order, result, now)
 
 	fills := make([]repository.OrderFill, 0, len(result.Fills))
 	for _, fill := range result.Fills {
-		fillStatus := nonEmpty(result.Status, "FILLED")
-		if fill.FeeMissing {
-			fillStatus = "FEE_MISSING"
-		}
 		fills = append(fills, repository.OrderFill{
 			FillID:           uuid.New().String(),
 			ExchangeTradeID:  fill.ExchangeTradeID,
 			OrderID:          localOrderID,
-			ExchangeOrderID:  result.ExchangeOrderID,
+			ExchangeOrderID:  fill.ExchangeOrderID,
 			AttemptID:        attempt.AttemptID,
 			IntentID:         attempt.IntentID,
-			Time:             now,
+			Time:             fill.TradeTime,
 			PortfolioID:      attempt.PortfolioID,
 			VenueID:          attempt.VenueID,
 			UserID:           meta.UserID,
@@ -1248,14 +1234,14 @@ func buildPersistedExecution(
 			Exchange:         attempt.Exchange,
 			Market:           market,
 			PositionSide:     attempt.PositionSide,
-			Symbol:           order.Symbol,
+			Symbol:           fill.Symbol,
 			Side:             order.Side,
 			QtyDecimal:       fill.QtyDecimal,
 			FillPriceDecimal: fill.FillPriceDecimal,
 			FeeDecimal:       fill.FeeDecimal,
 			QuoteQtyDecimal:  fill.QuoteQtyDecimal,
 			FeeAsset:         fill.FeeAsset,
-			Status:           fillStatus,
+			Status:           result.Status,
 			StrategyID:       strategyID,
 			SessionID:        sessionID,
 		})
@@ -1263,17 +1249,21 @@ func buildPersistedExecution(
 	return order, fills, nil
 }
 
-func validateExecutionDecimals(result executor.OrderResult) error {
+func validateExecutionDecimals(attempt repository.OrderAttempt, result executor.OrderResult) error {
 	fills := make([]ordermetrics.RecoveryFillFacts, 0, len(result.Fills))
 	for _, fill := range result.Fills {
 		fills = append(fills, ordermetrics.RecoveryFillFacts{
-			ExchangeTradeID: fill.ExchangeTradeID, QtyDecimal: fill.QtyDecimal,
+			ExchangeTradeID: fill.ExchangeTradeID, ExchangeOrderID: fill.ExchangeOrderID, Symbol: fill.Symbol, QtyDecimal: fill.QtyDecimal,
 			FillPriceDecimal: fill.FillPriceDecimal, FeeDecimal: fill.FeeDecimal,
-			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing,
+			QuoteQtyDecimal: fill.QuoteQtyDecimal, FeeAsset: fill.FeeAsset, FeeMissing: fill.FeeMissing, TradeTime: fill.TradeTime,
 		})
 	}
-	return ordermetrics.ValidateRecoveryCompleteness(ordermetrics.RecoveryOrderFacts{
-		ExchangeOrderID: result.ExchangeOrderID, Symbol: result.Symbol,
+	return ordermetrics.ValidateRecoveryCompleteness(ordermetrics.RecoveryExpectedFacts{
+		ExchangeOrderID: attempt.ExchangeOrderID, ClientOrderID: attempt.ClientOrderID,
+		Symbol: attempt.Symbol, Side: attempt.Side, OrigQtyDecimal: attempt.RequestedQtyDecimal,
+	}, ordermetrics.RecoveryOrderFacts{
+		ExchangeOrderID: result.ExchangeOrderID, ClientOrderID: result.ClientOrderID,
+		Symbol: result.Symbol, Side: result.Side, Status: result.Status,
 		OrigQtyDecimal: result.OrigQtyDecimal, ExecutedQtyDecimal: result.ExecutedQtyDecimal,
 		RemainingQtyDecimal: result.RemainingQtyDecimal, AvgPriceDecimal: result.AvgPriceDecimal,
 		PriceDecimal: result.PriceDecimal, CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
@@ -1346,14 +1336,6 @@ func applyRecoveryTracking(order *repository.Order, result executor.OrderResult,
 }
 
 func recoveryStatusForExecution(result executor.OrderResult) string {
-	if result.FillPending {
-		return "FILL_PENDING"
-	}
-	for _, fill := range result.Fills {
-		if fill.FeeMissing {
-			return "FEE_MISSING"
-		}
-	}
 	switch strings.ToUpper(strings.TrimSpace(result.Status)) {
 	case "PARTIALLY_FILLED":
 		return "PARTIALLY_FILLED"

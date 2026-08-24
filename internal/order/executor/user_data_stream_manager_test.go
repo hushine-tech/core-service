@@ -17,10 +17,19 @@ import (
 type streamManagerStore struct {
 	openOrders []lifecycle.OpenOrder
 	saved      []lifecycle.Event
+	signals    []lifecycle.RecoverySignal
 	savedCh    chan lifecycle.Event
 	routeCalls int
 	resolved   int
 	mu         sync.Mutex
+}
+
+func (s *streamManagerStore) ListDueOpenOrders(context.Context, int) ([]lifecycle.OpenOrder, error) {
+	return append([]lifecycle.OpenOrder(nil), s.openOrders...), nil
+}
+
+func (s *streamManagerStore) MarkRecoveryExpired(context.Context, string, time.Time, string) error {
+	return nil
 }
 
 func (s *streamManagerStore) ListOpenOrders(context.Context, int) ([]lifecycle.OpenOrder, error) {
@@ -45,6 +54,29 @@ func (s *streamManagerStore) MarkRecoveryResolved(context.Context, string, lifec
 	s.mu.Lock()
 	s.resolved++
 	s.mu.Unlock()
+	return nil
+}
+
+func (s *streamManagerStore) SaveRecoverySignal(_ context.Context, signal lifecycle.RecoverySignal) error {
+	s.signals = append(s.signals, signal)
+	return nil
+}
+
+func (s *streamManagerStore) FindRecoverySignal(_ context.Context, orderID, tradeID string) (lifecycle.RecoverySignal, bool, error) {
+	for _, signal := range s.signals {
+		if signal.OrderID == orderID && signal.ExchangeTradeID == tradeID && signal.ConsumedAt == nil {
+			return signal, true, nil
+		}
+	}
+	return lifecycle.RecoverySignal{}, false, nil
+}
+
+func (s *streamManagerStore) ConsumeRecoverySignal(_ context.Context, orderID, tradeID string, consumedAt time.Time) error {
+	for index := range s.signals {
+		if s.signals[index].OrderID == orderID && s.signals[index].ExchangeTradeID == tradeID && s.signals[index].ConsumedAt == nil {
+			s.signals[index].ConsumedAt = &consumedAt
+		}
+	}
 	return nil
 }
 
@@ -83,6 +115,10 @@ type streamManagerMetaGetter struct {
 }
 
 func (g streamManagerMetaGetter) Get(context.Context, int64, int32, int32) (portfoliometa.Meta, error) {
+	return g.meta, g.err
+}
+
+func (g streamManagerMetaGetter) GetForVenue(context.Context, int64, int64, int32, int32, int32) (portfoliometa.Meta, error) {
 	return g.meta, g.err
 }
 
@@ -209,15 +245,20 @@ func (streamManagerCredentialValidator) ValidateCredential(_ context.Context, ra
 
 type reconnectStateReader struct{}
 
-func (reconnectStateReader) QueryOrder(context.Context, exchangeadapter.QueryOrderRequest) (exchangeadapter.OrderState, error) {
+func (reconnectStateReader) QueryRecoverySnapshot(context.Context, exchangeadapter.RecoverySnapshotRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
 	price := "50000.00000000"
 	return exchangeadapter.OrderState{
-		ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT", Status: "FILLED",
-		OrigQtyDecimal: "1.00000000", ExecutedQtyDecimal: "1.00000000",
-		RemainingQtyDecimal: "0.00000000", AvgPriceDecimal: "50000.00000000",
-		PriceDecimal: &price, CumulativeQuoteQtyDecimal: "50000.00000000",
-		UpdatedAt: time.UnixMilli(1700000000000).UTC(),
-	}, nil
+			ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT", Side: "BUY", Status: "FILLED",
+			OrigQtyDecimal: "1.00000000", ExecutedQtyDecimal: "1.00000000",
+			RemainingQtyDecimal: "0.00000000", AvgPriceDecimal: "50000.00000000",
+			PriceDecimal: &price, CumulativeQuoteQtyDecimal: "50000.00000000",
+			UpdatedAt: time.UnixMilli(1700000000000).UTC(),
+		}, []exchangeadapter.FillDelta{{
+			ExchangeTradeID: "9001", ExchangeOrderID: "1001", Symbol: "BTCUSDT",
+			QtyDecimal: "1.00000000", FillPriceDecimal: "50000.00000000",
+			QuoteQtyDecimal: "50000.00000000", FeeDecimal: "0.00001000", FeeAsset: "BNB",
+			TradeTime: time.UnixMilli(1700000000000).UTC(),
+		}}, nil
 }
 
 type pendingEventRecoveryReader struct {
@@ -228,38 +269,22 @@ type pendingEventRecoveryReader struct {
 	tradeCalls  int
 }
 
-func (r *pendingEventRecoveryReader) QueryOrder(_ context.Context, req exchangeadapter.QueryOrderRequest) (exchangeadapter.OrderState, error) {
+func (r *pendingEventRecoveryReader) QueryRecoverySnapshot(_ context.Context, req exchangeadapter.RecoverySnapshotRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
 	r.orderCalls++
-	if req.Symbol != "ETHUSDT" || req.ExchangeOrderID != "1001" || req.ClientOrderID != "cid-1" {
-		return exchangeadapter.OrderState{}, errors.New("recovery query lost websocket identity")
-	}
-	return r.state, nil
-}
-
-func (r *pendingEventRecoveryReader) QueryTrades(_ context.Context, req exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
 	r.tradeCalls++
-	if req.Symbol != "ETHUSDT" || req.ExchangeOrderID != "1001" {
-		return nil, errors.New("trade query lost websocket identity")
+	if req.Symbol != "ETHUSDT" || req.ExchangeOrderID != "1001" || req.ClientOrderID != "cid-1" {
+		return exchangeadapter.OrderState{}, nil, errors.New("recovery query lost websocket identity")
 	}
 	if len(r.tradeErrors) >= r.tradeCalls && r.tradeErrors[r.tradeCalls-1] != nil {
-		return nil, r.tradeErrors[r.tradeCalls-1]
+		return r.state, nil, r.tradeErrors[r.tradeCalls-1]
 	}
-	return append([]exchangeadapter.FillDelta(nil), r.trades...), nil
-}
-
-func (r *pendingEventRecoveryReader) QueryRecoverySnapshot(ctx context.Context, order exchangeadapter.QueryOrderRequest, trades exchangeadapter.QueryTradesRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
-	state, err := r.QueryOrder(ctx, order)
-	if err != nil {
-		return exchangeadapter.OrderState{}, nil, err
-	}
-	fills, err := r.QueryTrades(ctx, trades)
-	return state, fills, err
+	return r.state, append([]exchangeadapter.FillDelta(nil), r.trades...), nil
 }
 
 func authoritativePendingEventRecoveryReader() *pendingEventRecoveryReader {
 	return &pendingEventRecoveryReader{
 		state: exchangeadapter.OrderState{
-			ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Status: "PARTIALLY_FILLED",
+			ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT", Side: "BUY", Status: "PARTIALLY_FILLED",
 			OrigQtyDecimal: "1", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0.8",
 			AvgPriceDecimal: "1999.95", CumulativeQuoteQtyDecimal: "399.99",
 			UpdatedAt: time.UnixMilli(1700000000000).UTC(),
@@ -280,6 +305,7 @@ func directPendingFuturesRecoveryFixture(reader *pendingEventRecoveryReader) (*U
 		SessionID: "sess-1", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment),
 		Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1",
 		AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "ETHUSDT",
+		OrigQtyDecimal: "1",
 	}
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}}
 	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
@@ -289,24 +315,6 @@ func directPendingFuturesRecoveryFixture(reader *pendingEventRecoveryReader) (*U
 	return manager, store, exchangeadapter.UserDataStreamRequest{
 		PortfolioID: 10, VenueID: 20, Exchange: route.Exchange, Environment: route.Environment, Market: route.Market,
 	}
-}
-
-func (reconnectStateReader) QueryTrades(context.Context, exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
-	return []exchangeadapter.FillDelta{{
-		ExchangeTradeID: "9001", ExchangeOrderID: "1001", Symbol: "BTCUSDT",
-		QtyDecimal: "1.00000000", FillPriceDecimal: "50000.00000000",
-		QuoteQtyDecimal: "50000.00000000", FeeDecimal: "0.00001000", FeeAsset: "BNB",
-		TradeTime: time.UnixMilli(1700000000000).UTC(),
-	}}, nil
-}
-
-func (r reconnectStateReader) QueryRecoverySnapshot(ctx context.Context, order exchangeadapter.QueryOrderRequest, trades exchangeadapter.QueryTradesRequest) (exchangeadapter.OrderState, []exchangeadapter.FillDelta, error) {
-	state, err := r.QueryOrder(ctx, order)
-	if err != nil {
-		return exchangeadapter.OrderState{}, nil, err
-	}
-	fills, err := r.QueryTrades(ctx, trades)
-	return state, fills, err
 }
 
 func TestUserDataStreamManagerProvidesRouteRecoveryBeforeSpotReady(t *testing.T) {
@@ -319,6 +327,7 @@ func TestUserDataStreamManagerProvidesRouteRecoveryBeforeSpotReady(t *testing.T)
 		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
 		Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1",
 		ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT",
+		OrigQtyDecimal: "1.00000000",
 	}
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}}
 	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
@@ -439,7 +448,7 @@ func TestRecoverSpotRouteQueriesEveryOpenOrderForExactRoute(t *testing.T) {
 	route := exchangeadapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}
 	registry.Register(route.Implementation(), streamManagerFactory{stateReader: reconnectStateReader{}})
 	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{
-		{SessionID: "sess-spot", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT"},
+		{SessionID: "sess-spot", PortfolioID: 10, VenueID: 20, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-1", AttemptID: "attempt-1", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT", OrigQtyDecimal: "1.00000000"},
 		{SessionID: "other", PortfolioID: 11, VenueID: 21, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market), Side: "BUY", IntentID: "intent-2", AttemptID: "attempt-2", OrderID: "order-2", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT"},
 	}}
 	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
@@ -611,6 +620,33 @@ func TestUserDataStreamManagerPreservesMatchedFuturesLiquidationAndADLEventTypeA
 				t.Fatalf("liquidation facts = %+v, want raw REST recovery facts", store.saved[0])
 			}
 		})
+	}
+}
+
+func TestForcedEventClassificationSurvivesRESTFailureAndScannerReconstruction(t *testing.T) {
+	reader := authoritativePendingEventRecoveryReader()
+	reader.tradeErrors = []error{errors.New("temporary REST failure"), nil}
+	manager, store, request := directPendingFuturesRecoveryFixture(reader)
+	event := futuresEventWithoutQuoteFacts()
+	event.Liquidation = true
+	event.LiquidationReason = "AUTO_CLOSE"
+	event.ExecutionType = "CALCULATED"
+
+	manager.recoverPendingFuturesUserDataEvent(context.Background(), request, event)
+	if len(store.saved) != 0 || len(store.signals) != 1 || store.signals[0].ConsumedAt != nil {
+		t.Fatalf("failed immediate recovery state events=%+v signals=%+v, want one durable unconsumed classification", store.saved, store.signals)
+	}
+
+	restartedScanner := lifecycle.NewScanner(store, manager.recovery, lifecycle.ScannerConfig{})
+	written, err := restartedScanner.ScanOnce(context.Background(), time.UnixMilli(1700000100000).UTC())
+	if err != nil {
+		t.Fatalf("reconstructed scanner: %v", err)
+	}
+	if written != 1 || len(store.saved) != 1 || store.saved[0].EventType != "liquidation" || store.saved[0].ExchangeTradeID != "9001" {
+		t.Fatalf("restarted recovery written=%d events=%+v", written, store.saved)
+	}
+	if store.signals[0].ConsumedAt == nil {
+		t.Fatalf("classification signal was not consumed after matching lifecycle save: %+v", store.signals)
 	}
 }
 

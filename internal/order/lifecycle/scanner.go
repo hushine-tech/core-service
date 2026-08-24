@@ -27,6 +27,7 @@ type OpenOrder struct {
 	ExchangeOrderID    string
 	ClientOrderID      string
 	Symbol             string
+	OrigQtyDecimal     string
 	RecoveryStatus     string
 	RecoveryStartedAt  time.Time
 	NextCheckAt        time.Time
@@ -36,6 +37,8 @@ type OpenOrder struct {
 
 type ScannerStore interface {
 	EventStore
+	FindRecoverySignal(ctx context.Context, orderID, exchangeTradeID string) (RecoverySignal, bool, error)
+	ConsumeRecoverySignal(ctx context.Context, orderID, exchangeTradeID string, consumedAt time.Time) error
 	ListDueOpenOrders(ctx context.Context, limit int) ([]OpenOrder, error)
 	MarkRecoveryExpired(ctx context.Context, orderID string, forceClosedAt time.Time, lastError string) error
 	MarkRecoveryResolved(ctx context.Context, orderID string, state OrderState, resolvedAt time.Time) error
@@ -120,10 +123,10 @@ func (s *Scanner) ScanOnce(ctx context.Context, now time.Time) (int, error) {
 			s.backoffVenue(order.VenueID, now)
 			continue
 		}
-		state = enrichOrderStateFromOpenOrder(order, state, now)
-		tradeOrder := enrichOpenOrderFromState(order, state)
+		state.Status = strings.ToUpper(strings.TrimSpace(state.Status))
+		tradeOrder := order
 		if hasFillDelta(state) {
-			if !hasCompleteFillDetails(state, trades) {
+			if !hasCompleteFillDetails(order, state, trades) {
 				continue
 			}
 			writtenForOrder, err := s.writeFillEvents(ctx, tradeOrder, state, trades, EventSourceRESTRecovery, now)
@@ -131,7 +134,7 @@ func (s *Scanner) ScanOnce(ctx context.Context, now time.Time) (int, error) {
 			if err != nil {
 				return written, err
 			}
-		} else if !hasCompleteFillDetails(state, nil) {
+		} else if !hasCompleteFillDetails(order, state, nil) {
 			continue
 		}
 		if isTerminalOrderState(state) {
@@ -168,7 +171,7 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 	if s.canceller == nil {
 		return 0, ErrRecoveryCancellerUnavailable
 	}
-	cancelResult, cancelErr := s.canceller.CancelOrder(ctx, order)
+	_, cancelErr := s.canceller.CancelOrder(ctx, order)
 	state, trades, err := s.reader.QueryRecoverySnapshot(ctx, order)
 	if err != nil {
 		if cancelErr != nil {
@@ -179,15 +182,11 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 	if cancelErr != nil && !isTerminalOrderState(state) {
 		return 0, cancelErr
 	}
-	state.ExchangeOrderID = firstNonEmpty(state.ExchangeOrderID, cancelResult.ExchangeOrderID, order.ExchangeOrderID)
-	state.ClientOrderID = firstNonEmpty(state.ClientOrderID, cancelResult.ClientOrderID, order.ClientOrderID)
-	state.Symbol = firstNonEmpty(state.Symbol, order.Symbol)
-	state.Status = firstNonEmpty(state.Status, cancelResult.Status)
 	if state.UpdatedAt.IsZero() {
 		state.UpdatedAt = now
 	}
-	tradeOrder := enrichOpenOrderFromState(order, state)
-	if !hasCompleteFillDetails(state, trades) {
+	tradeOrder := order
+	if !hasCompleteFillDetails(order, state, trades) {
 		return 0, errors.New("force-close recovery facts remain incomplete")
 	}
 	written, err := s.writeFillEvents(ctx, tradeOrder, state, trades, EventSourceForceClose, now)
@@ -206,7 +205,7 @@ func (s *Scanner) forceClose(ctx context.Context, order OpenOrder, now time.Time
 		IntentID:        order.IntentID,
 		AttemptID:       order.AttemptID,
 		OrderID:         order.OrderID,
-		ExchangeOrderID: firstNonEmpty(state.ExchangeOrderID, order.ExchangeOrderID),
+		ExchangeOrderID: state.ExchangeOrderID,
 		EventType:       "terminal",
 		EventSource:     EventSourceForceClose,
 		OrderStatus:     "RECOVERY_EXPIRED",
@@ -256,29 +255,19 @@ func terminalOrderStatus(state OrderState) string {
 	return status
 }
 
-func enrichOpenOrderFromState(order OpenOrder, state OrderState) OpenOrder {
-	order.ExchangeOrderID = firstNonEmpty(order.ExchangeOrderID, state.ExchangeOrderID)
-	order.ClientOrderID = firstNonEmpty(order.ClientOrderID, state.ClientOrderID)
-	order.Symbol = firstNonEmpty(order.Symbol, state.Symbol)
-	return order
-}
-
-func enrichOrderStateFromOpenOrder(order OpenOrder, state OrderState, now time.Time) OrderState {
-	state.ExchangeOrderID = firstNonEmpty(state.ExchangeOrderID, order.ExchangeOrderID)
-	state.ClientOrderID = firstNonEmpty(state.ClientOrderID, order.ClientOrderID)
-	state.Symbol = firstNonEmpty(state.Symbol, order.Symbol)
-	state.Status = strings.ToUpper(strings.TrimSpace(state.Status))
-	if state.UpdatedAt.IsZero() {
-		state.UpdatedAt = now
-	}
-	return state
-}
-
 func (s *Scanner) writeFillEvents(ctx context.Context, order OpenOrder, state OrderState, trades []FillDelta, source string, now time.Time) (int, error) {
 	written := 0
 	for _, fill := range trades {
-		if fill.TradeTime.IsZero() {
-			fill.TradeTime = now
+		eventType := "fill"
+		signal, found, err := s.store.FindRecoverySignal(ctx, order.OrderID, fill.ExchangeTradeID)
+		if err != nil {
+			return written, err
+		}
+		if found {
+			if err := ValidateRecoverySignalMatch(signal, order, fill); err != nil {
+				return written, err
+			}
+			eventType = signal.EventType
 		}
 		event := Event{
 			SessionID:       order.SessionID,
@@ -292,9 +281,9 @@ func (s *Scanner) writeFillEvents(ctx context.Context, order OpenOrder, state Or
 			IntentID:        order.IntentID,
 			AttemptID:       order.AttemptID,
 			OrderID:         order.OrderID,
-			ExchangeOrderID: firstNonEmpty(fill.ExchangeOrderID, state.ExchangeOrderID, order.ExchangeOrderID),
+			ExchangeOrderID: fill.ExchangeOrderID,
 			ExchangeTradeID: fill.ExchangeTradeID,
-			EventType:       "fill",
+			EventType:       eventType,
 			EventSource:     source,
 			OrderStatus:     state.Status,
 			FillDelta:       fill,
@@ -306,6 +295,11 @@ func (s *Scanner) writeFillEvents(ctx context.Context, order OpenOrder, state Or
 		}
 		if _, err := s.store.SaveLifecycleEvent(ctx, event); err != nil {
 			return written, err
+		}
+		if found {
+			if err := s.store.ConsumeRecoverySignal(ctx, order.OrderID, fill.ExchangeTradeID, time.Now().UTC()); err != nil {
+				return written + 1, err
+			}
 		}
 		written++
 	}
@@ -328,7 +322,7 @@ func (s *Scanner) writeTerminalEvent(ctx context.Context, order OpenOrder, state
 		IntentID:        order.IntentID,
 		AttemptID:       order.AttemptID,
 		OrderID:         order.OrderID,
-		ExchangeOrderID: firstNonEmpty(state.ExchangeOrderID, order.ExchangeOrderID),
+		ExchangeOrderID: state.ExchangeOrderID,
 		EventType:       "terminal",
 		EventSource:     source,
 		OrderStatus:     orderStatus,
@@ -374,17 +368,21 @@ func lifecycleQuantitySign(exact string) (int, bool) {
 	return value.Sign(), true
 }
 
-func hasCompleteFillDetails(state OrderState, trades []FillDelta) bool {
+func hasCompleteFillDetails(order OpenOrder, state OrderState, trades []FillDelta) bool {
 	fills := make([]orderfacts.RecoveryFillFacts, 0, len(trades))
 	for _, trade := range trades {
 		fills = append(fills, orderfacts.RecoveryFillFacts{
-			ExchangeTradeID: trade.ExchangeTradeID, QtyDecimal: trade.QtyDecimal,
+			ExchangeTradeID: trade.ExchangeTradeID, ExchangeOrderID: trade.ExchangeOrderID, Symbol: trade.Symbol, QtyDecimal: trade.QtyDecimal,
 			FillPriceDecimal: trade.FillPriceDecimal, FeeDecimal: trade.FeeDecimal,
-			QuoteQtyDecimal: trade.QuoteQtyDecimal, FeeAsset: trade.FeeAsset, FeeMissing: trade.FeeMissing,
+			QuoteQtyDecimal: trade.QuoteQtyDecimal, FeeAsset: trade.FeeAsset, FeeMissing: trade.FeeMissing, TradeTime: trade.TradeTime,
 		})
 	}
-	return orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryOrderFacts{
-		ExchangeOrderID: state.ExchangeOrderID, Symbol: state.Symbol,
+	return orderfacts.ValidateRecoveryCompleteness(orderfacts.RecoveryExpectedFacts{
+		ExchangeOrderID: order.ExchangeOrderID, ClientOrderID: order.ClientOrderID,
+		Symbol: order.Symbol, Side: order.Side, OrigQtyDecimal: order.OrigQtyDecimal,
+	}, orderfacts.RecoveryOrderFacts{
+		ExchangeOrderID: state.ExchangeOrderID, ClientOrderID: state.ClientOrderID,
+		Symbol: state.Symbol, Side: state.Side, Status: state.Status,
 		OrigQtyDecimal: state.OrigQtyDecimal, ExecutedQtyDecimal: state.ExecutedQtyDecimal,
 		RemainingQtyDecimal: state.RemainingQtyDecimal, AvgPriceDecimal: state.AvgPriceDecimal,
 		PriceDecimal: state.PriceDecimal, CumulativeQuoteQtyDecimal: state.CumulativeQuoteQtyDecimal,

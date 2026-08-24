@@ -66,7 +66,7 @@ func TestBinanceSignedCapabilitiesRedactCredentialAndRequestMaterial(t *testing.
 	assertBinanceRedacted(t, "futures order", errorText(futuresErr)+" "+futuresResult.ErrorMessage)
 
 	state := spotOrderStateReader{baseURL: server.URL, httpClient: server.Client()}
-	_, stateErr := state.QueryOrder(context.Background(), adapter.QueryOrderRequest{
+	_, _, stateErr := state.QueryRecoverySnapshot(context.Background(), adapter.RecoverySnapshotRequest{
 		Symbol: "BTCUSDT", ClientOrderID: "cid", Credential: credential,
 	})
 	assertBinanceRedacted(t, "state", errorText(stateErr))

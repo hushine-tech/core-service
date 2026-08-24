@@ -56,7 +56,7 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 	defer srv.Close()
 
 	reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
-	state, err := reader.QueryOrder(context.Background(), adapter.QueryOrderRequest{
+	state, err := reader.queryOrder(context.Background(), adapter.RecoverySnapshotRequest{
 		Symbol:        "ETHUSDT",
 		ClientOrderID: "spot-client-1",
 		Credential:    testParsedCredential(),
@@ -77,7 +77,7 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 		t.Fatalf("UpdatedAt = %s, want %s", state.UpdatedAt, want)
 	}
 
-	trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+	trades, err := reader.queryTrades(context.Background(), adapter.RecoverySnapshotRequest{
 		Symbol:          state.Symbol,
 		ExchangeOrderID: state.ExchangeOrderID,
 		Credential:      testParsedCredential(),
@@ -105,7 +105,7 @@ func TestBinanceSpotOrderStateReaderPreservesIndependentRawTradeQuote(t *testing
 	defer srv.Close()
 
 	reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
-	trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+	trades, err := reader.queryTrades(context.Background(), adapter.RecoverySnapshotRequest{
 		Symbol: "ETHUSDT", ExchangeOrderID: "2003", Credential: testParsedCredential(),
 	})
 	if err != nil {
@@ -125,6 +125,10 @@ func TestBinanceSpotOrderStateReaderRejectsIncompleteRawTradeFacts(t *testing.T)
 		{name: "malformed quote quantity", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"bad","commission":"0.01","commissionAsset":"USDT"}`},
 		{name: "nonzero commission missing asset", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01"}`},
 		{name: "missing trade id", trade: `{"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT"}`},
+		{name: "missing order id", trade: `{"id":3004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}`},
+		{name: "mismatched order id", trade: `{"id":3004,"orderId":9999,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}`},
+		{name: "missing trade time", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT"}`},
+		{name: "nonpositive trade time", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":0}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -133,10 +137,39 @@ func TestBinanceSpotOrderStateReaderRejectsIncompleteRawTradeFacts(t *testing.T)
 			}))
 			defer srv.Close()
 			reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
-			if trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+			if trades, err := reader.queryTrades(context.Background(), adapter.RecoverySnapshotRequest{
 				Symbol: "ETHUSDT", ExchangeOrderID: "2004", Credential: testParsedCredential(),
 			}); err == nil {
 				t.Fatalf("trades = %+v, want incomplete raw fact rejection", trades)
+			}
+		})
+	}
+}
+
+func TestBinanceSpotOrderStateReaderRejectsMissingOrMismatchedRawOrderIdentity(t *testing.T) {
+	tests := []struct {
+		name, response string
+	}{
+		{name: "missing order id", response: `{"symbol":"ETHUSDT","clientOrderId":"spot-client-4","side":"BUY","price":"0","origQty":"0.2","executedQty":"0","cummulativeQuoteQty":"0","status":"NEW","updateTime":1710000000000}`},
+		{name: "mismatched order id", response: `{"symbol":"ETHUSDT","orderId":9999,"clientOrderId":"spot-client-4","side":"BUY","price":"0","origQty":"0.2","executedQty":"0","cummulativeQuoteQty":"0","status":"NEW","updateTime":1710000000000}`},
+		{name: "missing client id", response: `{"symbol":"ETHUSDT","orderId":2004,"side":"BUY","price":"0","origQty":"0.2","executedQty":"0","cummulativeQuoteQty":"0","status":"NEW","updateTime":1710000000000}`},
+		{name: "mismatched client id", response: `{"symbol":"ETHUSDT","orderId":2004,"clientOrderId":"other","side":"BUY","price":"0","origQty":"0.2","executedQty":"0","cummulativeQuoteQty":"0","status":"NEW","updateTime":1710000000000}`},
+		{name: "missing symbol", response: `{"orderId":2004,"clientOrderId":"spot-client-4","side":"BUY","price":"0","origQty":"0.2","executedQty":"0","cummulativeQuoteQty":"0","status":"NEW","updateTime":1710000000000}`},
+		{name: "mismatched symbol", response: `{"symbol":"BTCUSDT","orderId":2004,"clientOrderId":"spot-client-4","side":"BUY","price":"0","origQty":"0.2","executedQty":"0","cummulativeQuoteQty":"0","status":"NEW","updateTime":1710000000000}`},
+		{name: "missing status", response: `{"symbol":"ETHUSDT","orderId":2004,"clientOrderId":"spot-client-4","side":"BUY","price":"0","origQty":"0.2","executedQty":"0","cummulativeQuoteQty":"0","updateTime":1710000000000}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tt.response))
+			}))
+			defer srv.Close()
+			reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
+			if state, err := reader.queryOrder(context.Background(), adapter.RecoverySnapshotRequest{
+				Symbol: "ETHUSDT", ClientOrderID: "spot-client-4", ExchangeOrderID: "2004", Credential: testParsedCredential(),
+			}); err == nil {
+				t.Fatalf("state = %+v, want raw identity rejection", state)
 			}
 		})
 	}
@@ -167,7 +200,7 @@ func TestBinanceSpotOrderStateReaderPreservesExactRecoveryFacts(t *testing.T) {
 	defer srv.Close()
 
 	reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
-	state, err := reader.QueryOrder(context.Background(), adapter.QueryOrderRequest{
+	state, err := reader.queryOrder(context.Background(), adapter.RecoverySnapshotRequest{
 		Symbol: "ETHUSDT", ClientOrderID: "spot-exact-recovery", Credential: testParsedCredential(),
 	})
 	if err != nil {
@@ -181,7 +214,7 @@ func TestBinanceSpotOrderStateReaderPreservesExactRecoveryFacts(t *testing.T) {
 		t.Fatalf("exact state = %#v", state)
 	}
 
-	trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+	trades, err := reader.queryTrades(context.Background(), adapter.RecoverySnapshotRequest{
 		Symbol: "ETHUSDT", ExchangeOrderID: "2002", Credential: testParsedCredential(),
 	})
 	if err != nil {
@@ -208,7 +241,7 @@ func TestBinanceSpotOrderStateReaderAcceptsTradeIDZero(t *testing.T) {
 	defer srv.Close()
 
 	reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
-	trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+	trades, err := reader.queryTrades(context.Background(), adapter.RecoverySnapshotRequest{
 		Symbol: "ETHUSDT", ExchangeOrderID: "2001", Credential: testParsedCredential(),
 	})
 	if err != nil {

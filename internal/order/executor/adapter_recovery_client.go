@@ -12,9 +12,6 @@ import (
 
 type RecoveryMetaGetter interface {
 	Get(ctx context.Context, portfolioID int64, exchange int32, market int32) (portfoliometa.Meta, error)
-}
-
-type venueScopedRecoveryMetaGetter interface {
 	GetForVenue(ctx context.Context, portfolioID, venueID int64, exchange, environment, market int32) (portfoliometa.Meta, error)
 }
 
@@ -61,7 +58,7 @@ func (c *AdapterRecoveryClient) QueryRecoverySnapshot(ctx context.Context, order
 		return lifecycle.OrderState{}, nil, err
 	}
 	result, err := c.router.Resolve(ctx, RecoveryRequest{
-		PortfolioID: order.PortfolioID, Symbol: order.Symbol,
+		PortfolioID: order.PortfolioID, Symbol: order.Symbol, Side: order.Side, OrigQtyDecimal: order.OrigQtyDecimal,
 		ClientOrderID: order.ClientOrderID, ExchangeOrderID: order.ExchangeOrderID,
 	}, meta)
 	if err != nil {
@@ -69,7 +66,7 @@ func (c *AdapterRecoveryClient) QueryRecoverySnapshot(ctx context.Context, order
 	}
 	state := lifecycle.OrderState{
 		ExchangeOrderID: result.ExchangeOrderID, ClientOrderID: result.ClientOrderID,
-		Symbol: firstNonEmpty(result.Symbol, order.Symbol), Status: result.Status,
+		Symbol: result.Symbol, Side: result.Side, Status: result.Status,
 		OrigQtyDecimal: result.OrigQtyDecimal, ExecutedQtyDecimal: result.ExecutedQtyDecimal,
 		RemainingQtyDecimal: result.RemainingQtyDecimal, AvgPriceDecimal: result.AvgPriceDecimal,
 		PriceDecimal: cloneStringPointer(result.PriceDecimal), CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
@@ -81,8 +78,8 @@ func (c *AdapterRecoveryClient) QueryRecoverySnapshot(ctx context.Context, order
 	for _, trade := range result.Fills {
 		out = append(out, lifecycle.FillDelta{
 			ExchangeTradeID:  trade.ExchangeTradeID,
-			ExchangeOrderID:  result.ExchangeOrderID,
-			Symbol:           firstNonEmpty(result.Symbol, order.Symbol),
+			ExchangeOrderID:  trade.ExchangeOrderID,
+			Symbol:           trade.Symbol,
 			QtyDecimal:       trade.QtyDecimal,
 			FillPriceDecimal: trade.FillPriceDecimal,
 			FeeDecimal:       trade.FeeDecimal,
@@ -155,15 +152,7 @@ func resolveRecoveryMeta(
 	if getter == nil {
 		return portfoliometa.Meta{}, fmt.Errorf("recovery metadata getter is unavailable")
 	}
-	var (
-		meta portfoliometa.Meta
-		err  error
-	)
-	if scoped, ok := getter.(venueScopedRecoveryMetaGetter); ok {
-		meta, err = scoped.GetForVenue(ctx, portfolioID, venueID, exchange, environment, market)
-	} else {
-		meta, err = getter.Get(ctx, portfolioID, exchange, market)
-	}
+	meta, err := getter.GetForVenue(ctx, portfolioID, venueID, exchange, environment, market)
 	if err != nil {
 		return portfoliometa.Meta{}, err
 	}

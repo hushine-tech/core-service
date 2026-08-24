@@ -215,6 +215,52 @@ func TestCommitStrategySessionStartAtomicallyCarriesBacktestSpotRiskFacts(t *tes
 	}
 }
 
+func TestCommitStrategySessionStartRejectsNonCanonicalSpotOpenOrderDecimals(t *testing.T) {
+	for _, invalid := range []string{
+		"1/2",
+		"1e-3",
+		"0.1234567890123456789",
+	} {
+		t.Run(invalid, func(t *testing.T) {
+			harness := newStrategyLeverageHarness(t, domain.EnvironmentBacktest, nil)
+			spotVenue := domain.Venue{
+				VenueID: 22, UserID: serviceTestUserID, Environment: domain.EnvironmentBacktest,
+				Exchange: domain.ExchangeBinance, Market: domain.MarketSpot, Status: domain.VenueStatusActive,
+			}
+			harness.repo.addPortfolioRoute(11, spotVenue)
+			req := strategyLeverageStartRequest("launch-invalid-open-order", "session-invalid-open-order", 11)
+			req.Session.Environment = int32(domain.EnvironmentBacktest)
+			req.RequiredRoutes = []*portfoliov1.RequiredRoute{{
+				Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+			}}
+			req.RequiredSymbols = []*portfoliov1.RequiredSymbol{{
+				Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
+				Symbol: "BTCUSDT", OrderTarget: true, RequiredOrderTypes: []string{"MARKET"},
+			}}
+			req.SpotRiskSnapshots = []*portfoliov1.SpotRiskFactSnapshot{{
+				SnapshotId: spotRiskSnapshotID("session-invalid-open-order", strategyRouteMetaFromVenue(11, spotVenue), "BTCUSDT"),
+				VenueId:    22, Exchange: int32(domain.ExchangeBinance), Environment: int32(domain.EnvironmentBacktest),
+				Market: int32(domain.MarketSpot), Symbol: "BTCUSDT", CapturedAt: timestamppb.Now(),
+				Metadata: &portfoliov1.SpotSymbolMetadata{
+					Symbol: "BTCUSDT", Status: "TRADING", BaseAsset: "BTC", QuoteAsset: "USDT",
+					SpotTradingAllowed: true, OrderTypes: []string{"MARKET"},
+				},
+				OpenOrders: []*portfoliov1.SpotOpenOrderFact{{
+					Symbol: "BTCUSDT", Side: "BUY", OrigQtyDecimal: invalid, ExecutedQtyDecimal: "0",
+				}},
+			}}
+
+			resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+			if err != nil {
+				t.Fatalf("CommitStrategySessionStart: %v", err)
+			}
+			if resp.GetOk() || resp.GetCode() != strategySpotRiskFactsInvalid || len(harness.repo.commitsSnapshot()) != 0 {
+				t.Fatalf("invalid decimal %q response=%+v commits=%+v", invalid, resp, harness.repo.commitsSnapshot())
+			}
+		})
+	}
+}
+
 func TestCommitStrategySessionStartRequiresPendingInitialStatus(t *testing.T) {
 	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{
 		venueID: 22, fingerprint: "fingerprint-a",

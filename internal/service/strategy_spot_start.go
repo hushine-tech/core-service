@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/big"
 	"sort"
 	"strings"
 
@@ -168,16 +167,18 @@ func strategySpotRiskRecord(
 		})
 	}
 	for _, order := range snapshot.GetOpenOrders() {
-		origQty, origOK := new(big.Rat).SetString(strings.TrimSpace(order.GetOrigQtyDecimal()))
-		executedQty, executedOK := new(big.Rat).SetString(strings.TrimSpace(order.GetExecutedQtyDecimal()))
+		origRaw := strings.TrimSpace(order.GetOrigQtyDecimal())
+		executedRaw := strings.TrimSpace(order.GetExecutedQtyDecimal())
+		origQty, origErr := domain.ParseSpotDecimal(origRaw)
+		executedQty, executedErr := domain.ParseSpotDecimal(executedRaw)
 		side := strings.ToUpper(strings.TrimSpace(order.GetSide()))
 		if strings.TrimSpace(order.GetSymbol()) == "" || (side != "BUY" && side != "SELL") ||
-			!origOK || !executedOK || origQty.Sign() <= 0 || executedQty.Sign() < 0 || executedQty.Cmp(origQty) > 0 {
+			origErr != nil || executedErr != nil || origQty.Sign() <= 0 || executedQty.Cmp(origQty) > 0 {
 			return orderrisk.StoredSpotRiskFact{}, fmt.Errorf("Spot risk snapshot open order is invalid")
 		}
 		facts.OpenOrders = append(facts.OpenOrders, orderrisk.SpotOpenOrder{
 			Symbol: strings.ToUpper(strings.TrimSpace(order.GetSymbol())), Side: side,
-			OrigQtyDecimal: strings.TrimSpace(order.GetOrigQtyDecimal()), ExecutedQtyDecimal: strings.TrimSpace(order.GetExecutedQtyDecimal()),
+			OrigQtyDecimal: origRaw, ExecutedQtyDecimal: executedRaw,
 		})
 	}
 	return orderrisk.StoredSpotRiskFact{

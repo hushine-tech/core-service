@@ -1358,7 +1358,7 @@ func sessionStatusCode(status string) int16 {
 		return 4
 	case "recoverable":
 		return 5
-	case "completed", "finished":
+	case "finished":
 		return 6
 	case "stopped":
 		return 7

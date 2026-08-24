@@ -96,7 +96,7 @@ service PortfolioService {
   // 保存新 session（strategy-service 调用）
   rpc SaveSession(SaveSessionRequest) returns (SaveSessionResponse);
 
-  // 更新 session 状态（completed/stopped/failed/recoverable）
+  // 更新 session 状态（finished/stopped/failed/recoverable）
   rpc UpdateSession(UpdateSessionRequest) returns (UpdateSessionResponse);
 
   // 获取单个 session
@@ -891,7 +891,7 @@ message SaveSessionResponse {}
 
 message UpdateSessionRequest {
   string session_id = 1;
-  string status = 2;           // running / stopping / recoverable / completed / stopped / failed / stop_failed
+  string status = 2;           // running / stopping / recoverable / finished / stopped / failed / stop_failed
   int32 bars_processed = 3;
   string error = 4;
   string runtime_id = 5;       // optional guard; when set, must match owning runtime

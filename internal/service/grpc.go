@@ -330,7 +330,7 @@ func isActiveSessionStatus(raw string) bool {
 
 func isTerminalSessionStatus(raw string) bool {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "completed", "finished", "stopped", "failed", "stop_failed", "recoverable", domain.SessionStatusPreflightFailed:
+	case "finished", "stopped", "failed", "stop_failed", "recoverable", domain.SessionStatusPreflightFailed:
 		return true
 	default:
 		return false
@@ -341,7 +341,7 @@ func isKnownSessionStatus(raw string) bool {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "queued", "created", "pending",
 		"preflight", "running", "stopping", "recoverable",
-		"completed", "finished", "stopped", "failed",
+		"finished", "stopped", "failed",
 		domain.SessionStatusPreflightFailed, domain.SessionStatusStopFailed:
 		return true
 	default:

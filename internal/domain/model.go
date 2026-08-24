@@ -210,7 +210,7 @@ type StrategySession struct {
 	UserID                       int64
 	StrategyID                   int64
 	Environment                  Environment
-	Status                       string // running, stopping, recoverable, finished, stopped, failed, stop_failed, preflight_failed (completed = legacy)
+	Status                       string // pending, running, stopping, recoverable, finished, stopped, failed, stop_failed, preflight_failed
 	Interval                     string // "1m", "5m", etc.
 	StartTimeMs                  *int64 // 回测参数（实盘为 nil）
 	EndTimeMs                    *int64

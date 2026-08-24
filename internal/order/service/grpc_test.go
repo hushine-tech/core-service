@@ -775,7 +775,7 @@ func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 	}
 }
 
-func TestPlaceOrder_fillPendingPersistsOrderWithoutSettleableFill(t *testing.T) {
+func TestPlaceOrder_fillPendingRecoversWithoutPersistingIncompleteAuthority(t *testing.T) {
 	meta := testOrderMeta(environmentDemo)
 	result := executor.OrderResult{
 		ExchangeOrderID: "ex-order-missing-fee",
@@ -786,8 +786,14 @@ func TestPlaceOrder_fillPendingPersistsOrderWithoutSettleableFill(t *testing.T) 
 		AvgPriceDecimal: "2400", CumulativeQuoteQtyDecimal: "1200",
 		ErrorMessage: "binance trade fee data not available after confirmed execution",
 		FillPending:  true,
+		Fills: []executor.FillResult{{
+			ExchangeTradeID: "fabricated-fill", QtyDecimal: "0.5", FillPriceDecimal: "2400",
+			QuoteQtyDecimal: "1200", FeeDecimal: "0.1", FeeAsset: "USDT",
+		}},
 	}
-	svc, repo := newTestSvc(meta, nil, result, nil)
+	router := &stubRouterExec{result: result, resolveResult: result}
+	repo := &stubRepo{}
+	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, repo)
 
 	req := testPlaceOrderRequest()
 	req.QtyDecimal = "0.5"
@@ -802,27 +808,15 @@ func TestPlaceOrder_fillPendingPersistsOrderWithoutSettleableFill(t *testing.T) 
 	if resp.GetAttemptStatus() != attemptStatusRecovering {
 		t.Fatalf("attempt_status = %q, want %s", resp.GetAttemptStatus(), attemptStatusRecovering)
 	}
-	if len(repo.orders) != 1 {
-		t.Fatalf("persisted orders = %d, want 1", len(repo.orders))
+	if router.resolveCalls != 1 {
+		t.Fatalf("immediate recovery calls = %d, want 1", router.resolveCalls)
 	}
-	if len(repo.fills) != 0 {
-		t.Fatalf("persisted fills = %d, want 0", len(repo.fills))
+	if len(repo.orders) != 0 || len(repo.fills) != 0 || len(repo.events) != 0 || resp.GetOrder() != nil || len(resp.GetFillDeltas()) != 0 {
+		t.Fatalf("pending facts became authority: orders=%+v fills=%+v events=%+v response=%+v", repo.orders, repo.fills, repo.events, resp)
 	}
-	if len(resp.GetFillDeltas()) != 0 {
-		t.Fatalf("response fill_deltas = %d, want 0", len(resp.GetFillDeltas()))
-	}
-	if repo.orders[0].ErrorMessage == "" || repo.attempts[0].RecoveryError == "" {
-		t.Fatalf("order/attempt should carry fill-pending observability, orders=%+v attempts=%+v", repo.orders, repo.attempts)
-	}
-	if repo.orders[0].RecoveryStatus != "FILL_PENDING" {
-		t.Fatalf("recovery_status = %q, want FILL_PENDING", repo.orders[0].RecoveryStatus)
-	}
-	if repo.orders[0].RecoveryStartedAt == nil || repo.orders[0].NextCheckAt == nil || repo.orders[0].RecoveryDeadlineAt == nil {
-		t.Fatalf("recoverable order should carry started/next/deadline timestamps: %+v", repo.orders[0])
-	}
-	wantDeadline := repo.orders[0].Time.Add(14 * 24 * time.Hour)
-	if !repo.orders[0].RecoveryDeadlineAt.Equal(wantDeadline) {
-		t.Fatalf("recovery_deadline_at = %s, want %s", repo.orders[0].RecoveryDeadlineAt, wantDeadline)
+	if len(repo.attempts) != 1 || repo.attempts[0].ExchangeOrderID != "ex-order-missing-fee" ||
+		repo.attempts[0].Status != attemptStatusRecovering || repo.attempts[0].RecoveryError == "" {
+		t.Fatalf("pending attempt lost recovery identity/status: %+v", repo.attempts)
 	}
 }
 
@@ -967,13 +961,14 @@ func TestPlaceOrder_executeErrorResolvesRecoveredOrder(t *testing.T) {
 		Side:            "BUY",
 		Status:          "FILLED",
 		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
-		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
+		AvgPriceDecimal: "50024.9", CumulativeQuoteQtyDecimal: "5002.49",
 		Fills: []executor.FillResult{{
 			ExchangeTradeID:  "trade-1",
 			QtyDecimal:       "0.1",
 			FillPriceDecimal: "50025",
 			FeeDecimal:       "1.2",
-			QuoteQtyDecimal:  "5002.5",
+			QuoteQtyDecimal:  "5002.48",
+			FeeAsset:         "USDT",
 		}},
 	}
 
@@ -996,6 +991,9 @@ func TestPlaceOrder_executeErrorResolvesRecoveredOrder(t *testing.T) {
 	}
 	if len(repo.orders) != 1 || len(repo.fills) != 1 {
 		t.Fatalf("persisted counts orders=%d fills=%d", len(repo.orders), len(repo.fills))
+	}
+	if repo.orders[0].CumulativeQuoteQtyDecimal != "5002.49" || repo.fills[0].QuoteQtyDecimal != "5002.48" || repo.fills[0].FeeAsset != "USDT" {
+		t.Fatalf("recovered raw order/trade facts changed before persistence: order=%+v fill=%+v", repo.orders[0], repo.fills[0])
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -159,32 +158,25 @@ func (r spotOrderStateReader) QueryTrades(ctx context.Context, req adapter.Query
 		if trade.ID < 0 {
 			return nil, fmt.Errorf("invalid spot trade id")
 		}
-		qtyDecimal, _, qtyRat, err := parseExactBinanceDecimal(trade.Qty, "spot trade qty", true)
+		qtyDecimal, _, _, err := parseExactBinanceDecimal(trade.Qty, "spot trade qty", true)
 		if err != nil {
 			return nil, err
 		}
-		priceDecimal, _, priceRat, err := parseExactBinanceDecimal(trade.Price, "spot trade price", true)
+		priceDecimal, _, _, err := parseExactBinanceDecimal(trade.Price, "spot trade price", true)
 		if err != nil {
 			return nil, err
 		}
-		feeDecimal, _, _, err := parseExactBinanceDecimal(trade.Commission, "spot trade commission", false)
+		feeDecimal, _, feeRat, err := parseExactBinanceDecimal(trade.Commission, "spot trade commission", false)
 		if err != nil {
 			return nil, err
 		}
-		derivedQuoteRat := new(big.Rat).Mul(qtyRat, priceRat)
-		quoteQtyDecimal, _, err := exactDecimalFromRat(derivedQuoteRat, "spot trade quote_qty")
+		quoteQtyDecimal, _, _, err := parseExactBinanceDecimal(trade.QuoteQty, "spot trade quote_qty", false)
 		if err != nil {
 			return nil, err
 		}
-		if trade.QuoteQty != "" {
-			var quoteQtyRat *big.Rat
-			quoteQtyDecimal, _, quoteQtyRat, err = parseExactBinanceDecimal(trade.QuoteQty, "spot trade quote_qty", false)
-			if err != nil {
-				return nil, err
-			}
-			if quoteQtyRat.Cmp(derivedQuoteRat) != 0 {
-				return nil, fmt.Errorf("inconsistent spot trade quote_qty: quote_qty=%s derived=%s", quoteQtyDecimal, exactDecimalText(derivedQuoteRat))
-			}
+		feeAsset := strings.ToUpper(strings.TrimSpace(trade.CommissionAsset))
+		if feeRat.Sign() > 0 && feeAsset == "" {
+			return nil, fmt.Errorf("spot trade commission asset is required for nonzero commission")
 		}
 		tradeTime := time.Now().UTC()
 		if trade.Time > 0 {
@@ -198,7 +190,7 @@ func (r spotOrderStateReader) QueryTrades(ctx context.Context, req adapter.Query
 			FillPriceDecimal: priceDecimal,
 			FeeDecimal:       feeDecimal,
 			QuoteQtyDecimal:  quoteQtyDecimal,
-			FeeAsset:         strings.ToUpper(strings.TrimSpace(trade.CommissionAsset)),
+			FeeAsset:         feeAsset,
 			TradeTime:        tradeTime,
 		})
 	}
@@ -239,7 +231,7 @@ func spotOrderStateFromResponse(raw spotOrderResponse, fallbackSymbol string) (a
 	if err != nil {
 		return adapter.OrderState{}, err
 	}
-	avgPriceDecimal, err := spotAveragePriceExact(cumulativeQuoteQtyRat, executedQtyRat, nil, nil)
+	avgPriceDecimal, err := spotAveragePriceExact(cumulativeQuoteQtyRat, executedQtyRat)
 	if err != nil {
 		return adapter.OrderState{}, err
 	}

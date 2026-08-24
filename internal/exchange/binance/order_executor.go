@@ -413,30 +413,21 @@ func validateBinanceGoodTillDate(goodTillDate *time.Time, now time.Time) error {
 }
 
 type spotOrderResponse struct {
-	OrderID             int64      `json:"orderId"`
-	ClientOrderID       string     `json:"clientOrderId"`
-	Symbol              string     `json:"symbol"`
-	Side                string     `json:"side"`
-	Type                string     `json:"type"`
-	TimeInForce         string     `json:"timeInForce"`
-	Price               string     `json:"price"`
-	OrigQty             string     `json:"origQty"`
-	ExecutedQty         string     `json:"executedQty"`
-	CummulativeQuoteQty string     `json:"cummulativeQuoteQty"`
-	Status              string     `json:"status"`
-	Time                int64      `json:"time"`
-	UpdateTime          int64      `json:"updateTime"`
-	Code                int        `json:"code"`
-	Msg                 string     `json:"msg"`
-	Fills               []spotFill `json:"fills"`
-}
-
-type spotFill struct {
-	Price           string          `json:"price"`
-	Qty             string          `json:"qty"`
-	Commission      string          `json:"commission"`
-	CommissionAsset string          `json:"commissionAsset"`
-	TradeID         json.RawMessage `json:"tradeId"`
+	OrderID             int64  `json:"orderId"`
+	ClientOrderID       string `json:"clientOrderId"`
+	Symbol              string `json:"symbol"`
+	Side                string `json:"side"`
+	Type                string `json:"type"`
+	TimeInForce         string `json:"timeInForce"`
+	Price               string `json:"price"`
+	OrigQty             string `json:"origQty"`
+	ExecutedQty         string `json:"executedQty"`
+	CummulativeQuoteQty string `json:"cummulativeQuoteQty"`
+	Status              string `json:"status"`
+	Time                int64  `json:"time"`
+	UpdateTime          int64  `json:"updateTime"`
+	Code                int    `json:"code"`
+	Msg                 string `json:"msg"`
 }
 
 func (e orderExecutor) placeSpotOrder(ctx context.Context, req adapter.OrderRequest, contract binanceOrderContract) (adapter.OrderResult, error) {
@@ -553,17 +544,15 @@ func spotOrderResultFromResponse(req adapter.OrderRequest, raw spotOrderResponse
 	if raw.OrderID != 0 {
 		exchangeOrderID = strconv.FormatInt(raw.OrderID, 10)
 	}
-	fills, fillQtyRat, fillQuoteRat, fillPending, fillErrMessage := spotFillResult(raw, exchangeOrderID, executedQtyRat, executedQtyErr)
-	avgPriceDecimal, avgPriceErr := spotAveragePriceExact(quoteQtyRat, executedQtyRat, fillQuoteRat, fillQtyRat)
+	fillPending := executedQtyErr == nil && executedQtyRat != nil && executedQtyRat.Sign() > 0
+	fillErrMessage := ""
+	if fillPending {
+		fillErrMessage = "binance Spot FULL response lacks authoritative per-trade quote; recover via myTrades"
+	}
+	avgPriceDecimal, avgPriceErr := spotAveragePriceExact(quoteQtyRat, executedQtyRat)
 	if validationErr := firstError(origQtyErr, executedQtyErr, remainingQtyErr, priceErr, quoteQtyErr, avgPriceErr); validationErr != nil {
-		fills = nil
 		fillPending = true
 		fillErrMessage = validationErr.Error()
-	}
-	if !fillPending && executedQtyRat != nil && executedQtyRat.Sign() > 0 && quoteQtyRat != nil && quoteQtyRat.Sign() > 0 && fillQuoteRat != nil && fillQuoteRat.Cmp(quoteQtyRat) != 0 {
-		fills = nil
-		fillPending = true
-		fillErrMessage = fmt.Sprintf("inconsistent spot fill quote: cumulative_quote_qty=%s fill_quote_qty=%s", quoteQtyDecimal, exactDecimalText(fillQuoteRat))
 	}
 	return adapter.OrderResult{
 		ExchangeOrderID:           exchangeOrderID,
@@ -579,13 +568,13 @@ func spotOrderResultFromResponse(req adapter.OrderRequest, raw spotOrderResponse
 		AvgPriceDecimal:           avgPriceDecimal,
 		PriceDecimal:              priceDecimalPointer,
 		CumulativeQuoteQtyDecimal: quoteQtyDecimal,
-		Fills:                     fills,
+		Fills:                     nil,
 		ErrorMessage:              fillErrMessage,
 		FillPending:               fillPending,
 	}
 }
 
-func spotAveragePriceExact(cumulativeQuote, executedQty, fillQuote, fillQty *big.Rat) (string, error) {
+func spotAveragePriceExact(cumulativeQuote, executedQty *big.Rat) (string, error) {
 	if executedQty == nil {
 		return "", fmt.Errorf("invalid spot executed quantity")
 	}
@@ -596,105 +585,7 @@ func spotAveragePriceExact(cumulativeQuote, executedQty, fillQuote, fillQty *big
 		exact, _, err := exactDecimalQuotient(cumulativeQuote, executedQty, "spot avg_price")
 		return exact, err
 	}
-	if fillQuote != nil && fillQty != nil && fillQty.Sign() > 0 {
-		exact, _, err := exactDecimalQuotient(fillQuote, fillQty, "spot avg_price")
-		return exact, err
-	}
-	return "", fmt.Errorf("spot avg_price requires exact cumulative quote or fills")
-}
-
-func spotFillResult(raw spotOrderResponse, exchangeOrderID string, executedQty *big.Rat, executedQtyErr error) ([]adapter.FillDelta, *big.Rat, *big.Rat, bool, string) {
-	if executedQtyErr != nil {
-		return nil, nil, nil, true, executedQtyErr.Error()
-	}
-	if executedQty == nil || executedQty.Sign() <= 0 {
-		return nil, new(big.Rat), new(big.Rat), false, ""
-	}
-	if len(raw.Fills) == 0 {
-		return nil, nil, nil, true, "missing spot fills for executed order"
-	}
-	fills, fillQty, fillQuote, err := spotFills(raw, exchangeOrderID)
-	if err != nil {
-		return nil, nil, nil, true, err.Error()
-	}
-	switch fillQty.Cmp(executedQty) {
-	case -1:
-		return nil, fillQty, fillQuote, true, fmt.Sprintf("incomplete spot fills: executed_qty=%s fill_qty=%s", exactDecimalText(executedQty), exactDecimalText(fillQty))
-	case 1:
-		return nil, fillQty, fillQuote, true, fmt.Sprintf("excessive spot fills: executed_qty=%s fill_qty=%s", exactDecimalText(executedQty), exactDecimalText(fillQty))
-	}
-	return fills, fillQty, fillQuote, false, ""
-}
-
-func spotFills(raw spotOrderResponse, exchangeOrderID string) ([]adapter.FillDelta, *big.Rat, *big.Rat, error) {
-	out := make([]adapter.FillDelta, 0, len(raw.Fills))
-	totalQty := new(big.Rat)
-	totalQuote := new(big.Rat)
-	now := time.Now().UTC()
-	for _, fill := range raw.Fills {
-		tradeID, err := parseSpotTradeID(fill.TradeID)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		qtyDecimal, _, qtyRat, err := parseExactBinanceDecimal(fill.Qty, "spot fill qty", true)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		priceDecimal, _, priceRat, err := parseExactBinanceDecimal(fill.Price, "spot fill price", true)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		feeDecimal, _, _, err := parseExactBinanceDecimal(fill.Commission, "spot fill commission", false)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		quoteQtyRat := new(big.Rat).Mul(qtyRat, priceRat)
-		quoteQtyDecimal, _, err := exactDecimalFromRat(quoteQtyRat, "spot fill quote_qty")
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		_, _, totalQty, err = exactDecimalAdd(totalQty, qtyRat, "spot fill total_qty")
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		_, _, totalQuote, err = exactDecimalAdd(totalQuote, quoteQtyRat, "spot fill total_quote_qty")
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		out = append(out, adapter.FillDelta{
-			ExchangeTradeID:  strconv.FormatInt(tradeID, 10),
-			ExchangeOrderID:  exchangeOrderID,
-			Symbol:           raw.Symbol,
-			QtyDecimal:       qtyDecimal,
-			FillPriceDecimal: priceDecimal,
-			FeeDecimal:       feeDecimal,
-			QuoteQtyDecimal:  quoteQtyDecimal,
-			FeeAsset:         strings.ToUpper(strings.TrimSpace(fill.CommissionAsset)),
-			TradeTime:        now,
-		})
-	}
-	return out, totalQty, totalQuote, nil
-}
-
-func parseSpotTradeID(raw json.RawMessage) (int64, error) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return 0, fmt.Errorf("invalid spot fill trade_id")
-	}
-	var numeric int64
-	if err := json.Unmarshal(raw, &numeric); err == nil {
-		if numeric >= 0 {
-			return numeric, nil
-		}
-		return 0, fmt.Errorf("invalid spot fill trade_id")
-	}
-	var text string
-	if err := json.Unmarshal(raw, &text); err == nil {
-		parsed, parseErr := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
-		if parseErr == nil && parsed >= 0 {
-			return parsed, nil
-		}
-	}
-	return 0, fmt.Errorf("invalid spot fill trade_id")
+	return "", fmt.Errorf("spot avg_price requires exact cumulative quote")
 }
 
 func (e orderExecutor) supportsGTD(market domain.Market) bool {

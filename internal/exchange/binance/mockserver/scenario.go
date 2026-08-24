@@ -163,6 +163,7 @@ type BinanceOrderEvent struct {
 	OrderStatus                 string
 	OrigQtyDecimal              string
 	PriceDecimal                string
+	AveragePriceDecimal         string
 	LastFilledQtyDecimal        string
 	LastFilledPriceDecimal      string
 	LastQuoteQtyDecimal         string

@@ -49,7 +49,7 @@ func (s *Server) handleFuturesOrder(w http.ResponseWriter, r *http.Request) {
 			scenario.Market = domain.MarketPerpetualFutures
 		}
 		order := s.allocateOrder(domain.MarketPerpetualFutures, params, scenario)
-		writeJSON(w, http.StatusOK, futuresOrderResponse(order))
+		writeJSON(w, http.StatusOK, futuresNewOrderResponse(order))
 	case http.MethodGet:
 		order, ok := s.findOrder(params)
 		if !ok {
@@ -100,6 +100,7 @@ func (s *Server) handleFuturesUserTrades(w http.ResponseWriter, r *http.Request)
 			"symbol":          order.Symbol,
 			"price":           formatFloat(fill.Price),
 			"qty":             formatFloat(fill.Qty),
+			"quoteQty":        formatFloat(fill.Qty * fill.Price),
 			"commission":      formatFloat(fill.Fee),
 			"commissionAsset": firstNonEmpty(fill.FeeAsset, "USDT"),
 			"time":            nowMillis(tradeTime),
@@ -414,10 +415,17 @@ func futuresOrderResponse(order *mockOrder) map[string]any {
 		"price":         formatFloat(order.Price),
 		"avgPrice":      formatFloat(order.AvgPrice),
 		"executedQty":   formatFloat(order.ExecutedQty),
+		"cumQuote":      formatFloat(order.ExecutedQty * order.AvgPrice),
 		"status":        status,
 		"time":          order.CreatedAt.UnixMilli(),
 		"updateTime":    order.UpdatedAt.UnixMilli(),
 	}
+}
+
+func futuresNewOrderResponse(order *mockOrder) map[string]any {
+	response := futuresOrderResponse(order)
+	delete(response, "cumQuote")
+	return response
 }
 
 func (s *Server) createListenKey() string {

@@ -106,6 +106,33 @@ func TestParseSpotUserDataOrderEventPreservesExactExecutionFacts(t *testing.T) {
 	}
 }
 
+func TestParseSpotUserDataOrderEventPreservesIndependentRawQuoteFacts(t *testing.T) {
+	event, err := ParseSpotUserDataOrderEvent([]byte(`{
+		"e":"executionReport","E":1710000000123,"s":"ETHUSDT","c":"spot-rounded-ws",
+		"S":"BUY","o":"LIMIT","f":"GTC","x":"TRADE","X":"FILLED",
+		"i":987654323,"t":12347,"q":"0.2","l":"0.2","L":"2500.00",
+		"Y":"499.99","z":"0.2","Z":"499.98","n":"0.01","N":"USDT"
+	}`))
+	if err != nil {
+		t.Fatalf("ParseSpotUserDataOrderEvent: %v", err)
+	}
+	if event.LastQuoteQtyDecimal != "499.99" || event.CumulativeQuoteQtyDecimal != "499.98" {
+		t.Fatalf("raw quote facts = (%q, %q), want (499.99, 499.98)", event.LastQuoteQtyDecimal, event.CumulativeQuoteQtyDecimal)
+	}
+}
+
+func TestParseSpotUserDataOrderEventRejectsNonzeroFeeWithoutAsset(t *testing.T) {
+	_, err := ParseSpotUserDataOrderEvent([]byte(`{
+		"e":"executionReport","E":1710000000123,"s":"ETHUSDT","c":"spot-missing-fee-asset",
+		"S":"BUY","o":"LIMIT","f":"GTC","x":"TRADE","X":"FILLED",
+		"i":987654324,"t":12348,"q":"0.2","l":"0.2","L":"2500.00",
+		"Y":"500.00","z":"0.2","Z":"500.00","n":"0.01"
+	}`))
+	if err == nil || !strings.Contains(err.Error(), "fee asset") {
+		t.Fatalf("error = %v, want missing fee asset rejection", err)
+	}
+}
+
 func TestParseFuturesUserDataOrderEventTrade(t *testing.T) {
 	event, err := ParseFuturesUserDataOrderEvent([]byte(`{
 		"e": "ORDER_TRADE_UPDATE",
@@ -122,11 +149,11 @@ func TestParseFuturesUserDataOrderEventTrade(t *testing.T) {
 			"i": 123456789,
 			"t": 67890,
 			"q": "0.2",
+			"p": "0",
+			"ap": "3100",
 			"l": "0.2",
 			"L": "3100",
-			"Y": "620",
 			"z": "0.2",
-			"Z": "620",
 			"n": "0.04",
 			"N": "USDT",
 			"R": true
@@ -149,7 +176,9 @@ func TestParseFuturesUserDataOrderEventTrade(t *testing.T) {
 		event.OrderStatus != "FILLED" ||
 		event.LastFilledQtyDecimal != "0.2" ||
 		event.LastFilledPriceDecimal != "3100" ||
+		event.LastQuoteQtyDecimal != "" ||
 		event.AccumulatedFilledQtyDecimal != "0.2" ||
+		event.CumulativeQuoteQtyDecimal != "" ||
 		event.FeeDecimal != "0.04" ||
 		event.FeeAsset != "USDT" ||
 		!event.ReduceOnly {
@@ -177,11 +206,11 @@ func TestParseFuturesUserDataOrderEventLiquidation(t *testing.T) {
 			"i": 123456789,
 			"t": 67890,
 			"q": "0.2",
+			"p": "0",
+			"ap": "3100",
 			"l": "0.2",
 			"L": "3100",
-			"Y": "620",
 			"z": "0.2",
-			"Z": "620",
 			"n": "0.04",
 			"N": "USDT",
 			"R": true
@@ -196,6 +225,46 @@ func TestParseFuturesUserDataOrderEventLiquidation(t *testing.T) {
 	}
 	if event.ExecutionType != "CALCULATED" || event.ClientOrderID != "autoclose-1710000000" {
 		t.Fatalf("event = %+v", event)
+	}
+}
+
+func TestParseFuturesUserDataOrderEventADLUsesOfficialShape(t *testing.T) {
+	event, err := ParseFuturesUserDataOrderEvent([]byte(`{
+		"e":"ORDER_TRADE_UPDATE","E":1710000000456,"o":{
+			"s":"ETHUSDT","c":"adl-1710000000","S":"SELL","ps":"BOTH",
+			"o":"ADL","f":"GTC","x":"CALCULATED","X":"FILLED","i":123456790,"t":67891,
+			"q":"0.2","p":"0","ap":"3099.95","l":"0.2","z":"0.2","L":"3100",
+			"n":"0","N":null,"R":true
+		}
+	}`))
+	if err != nil {
+		t.Fatalf("ParseFuturesUserDataOrderEvent: %v", err)
+	}
+	if !event.Liquidation || event.LiquidationReason != "ADL" || event.ExchangeOrderID != "123456790" ||
+		event.OrderStatus != "FILLED" || event.LastQuoteQtyDecimal != "" || event.CumulativeQuoteQtyDecimal != "" {
+		t.Fatalf("ADL event = %+v", event)
+	}
+}
+
+func TestParseFuturesUserDataOrderEventValidatesOfficialPriceFields(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		price   string
+		average string
+	}{
+		{name: "malformed order price", price: "bad", average: "3100"},
+		{name: "malformed average price", price: "0", average: "bad"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := `{"e":"ORDER_TRADE_UPDATE","E":1710000000456,"o":{` +
+				`"s":"ETHUSDT","c":"futures-official","S":"BUY","ps":"BOTH",` +
+				`"o":"MARKET","f":"GTC","x":"TRADE","X":"FILLED","i":3,"t":4,` +
+				`"q":"0.2","p":"` + tc.price + `","ap":"` + tc.average + `",` +
+				`"l":"0.2","z":"0.2","L":"3100","n":"0.04","N":"USDT"}}`
+			if _, err := ParseFuturesUserDataOrderEvent([]byte(payload)); err == nil {
+				t.Fatal("expected official Futures price fact to be validated")
+			}
+		})
 	}
 }
 
@@ -234,11 +303,11 @@ func TestUserDataStreamParserDispatchesByMarket(t *testing.T) {
 			"i": 3,
 			"t": 4,
 			"q": "0.2",
+			"p": "0",
+			"ap": "3100",
 			"l": "0.2",
 			"L": "3100",
-			"Y": "620",
 			"z": "0.2",
-			"Z": "620",
 			"n": "0.04",
 			"N": "USDT"
 		}
@@ -302,7 +371,7 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 		{
 			name:             "futures ioc limit partial fill",
 			market:           domain.MarketPerpetualFutures,
-			payload:          mockFuturesUserDataPayload("futures-ioc-1", "BUY", "BOTH", "LIMIT", "IOC", "PARTIALLY_FILLED", false, 11001, 21001, "0.2", "600", "0.2", "600", "0.12"),
+			payload:          mockFuturesUserDataPayload("futures-ioc-1", "BUY", "BOTH", "LIMIT", "IOC", "PARTIALLY_FILLED", false, 11001, 21001, "0.2", "0.2", "0.12"),
 			wantSymbol:       "ETHUSDT",
 			wantClientID:     "futures-ioc-1",
 			wantOrderID:      "11001",
@@ -318,7 +387,7 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 		{
 			name:             "futures post-only gtx partial fill",
 			market:           domain.MarketPerpetualFutures,
-			payload:          mockFuturesUserDataPayload("futures-gtx-1", "SELL", "BOTH", "LIMIT", "GTX", "PARTIALLY_FILLED", false, 11002, 21002, "0.15", "450", "0.45", "1350", "0.09"),
+			payload:          mockFuturesUserDataPayload("futures-gtx-1", "SELL", "BOTH", "LIMIT", "GTX", "PARTIALLY_FILLED", false, 11002, 21002, "0.15", "0.45", "0.09"),
 			wantSymbol:       "ETHUSDT",
 			wantClientID:     "futures-gtx-1",
 			wantOrderID:      "11002",
@@ -334,7 +403,7 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 		{
 			name:             "futures gtd reduce-only partial fill",
 			market:           domain.MarketPerpetualFutures,
-			payload:          mockFuturesUserDataPayload("futures-gtd-1", "BUY", "SHORT", "LIMIT", "GTD", "PARTIALLY_FILLED", true, 11003, 21003, "0.3", "900", "0.3", "900", "0.18"),
+			payload:          mockFuturesUserDataPayload("futures-gtd-1", "BUY", "SHORT", "LIMIT", "GTD", "PARTIALLY_FILLED", true, 11003, 21003, "0.3", "0.3", "0.18"),
 			wantSymbol:       "ETHUSDT",
 			wantClientID:     "futures-gtd-1",
 			wantOrderID:      "11003",
@@ -351,7 +420,7 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 		{
 			name:             "futures market reduce-only partial fill",
 			market:           domain.MarketPerpetualFutures,
-			payload:          mockFuturesUserDataPayload("futures-market-1", "SELL", "BOTH", "MARKET", "GTC", "PARTIALLY_FILLED", true, 11004, 21004, "0.4", "1200", "0.4", "1200", "0.24"),
+			payload:          mockFuturesUserDataPayload("futures-market-1", "SELL", "BOTH", "MARKET", "GTC", "PARTIALLY_FILLED", true, 11004, 21004, "0.4", "0.4", "0.24"),
 			wantSymbol:       "ETHUSDT",
 			wantClientID:     "futures-market-1",
 			wantOrderID:      "11004",
@@ -392,7 +461,7 @@ func TestMockBinanceUserDataStreamRejectsFOKPartialFill(t *testing.T) {
 		{
 			name:    "futures fok partial fill",
 			market:  domain.MarketPerpetualFutures,
-			payload: mockFuturesUserDataPayload("futures-fok-1", "BUY", "BOTH", "LIMIT", "FOK", "PARTIALLY_FILLED", false, 12001, 22001, "0.1", "300", "0.1", "300", "0.06"),
+			payload: mockFuturesUserDataPayload("futures-fok-1", "BUY", "BOTH", "LIMIT", "FOK", "PARTIALLY_FILLED", false, 12001, 22001, "0.1", "0.1", "0.06"),
 		},
 	}
 
@@ -433,7 +502,7 @@ func mockSpotUserDataPayload(clientID, side, orderType, tif, status string, orde
 	}`
 }
 
-func mockFuturesUserDataPayload(clientID, side, positionSide, orderType, tif, status string, reduceOnly bool, orderID, tradeID int64, lastQty, lastQuote, accumQty, cumulativeQuote, fee string) string {
+func mockFuturesUserDataPayload(clientID, side, positionSide, orderType, tif, status string, reduceOnly bool, orderID, tradeID int64, lastQty, accumQty, fee string) string {
 	reduceOnlyText := "false"
 	if reduceOnly {
 		reduceOnlyText = "true"
@@ -453,11 +522,11 @@ func mockFuturesUserDataPayload(clientID, side, positionSide, orderType, tif, st
 			"i": ` + int64Text(orderID) + `,
 			"t": ` + int64Text(tradeID) + `,
 			"q": "1",
+			"p": "3000",
+			"ap": "3000",
 			"l": "` + lastQty + `",
 			"L": "3000",
-			"Y": "` + lastQuote + `",
 			"z": "` + accumQty + `",
-			"Z": "` + cumulativeQuote + `",
 			"n": "` + fee + `",
 			"N": "USDT",
 			"R": ` + reduceOnlyText + `

@@ -250,6 +250,15 @@ func cloneStringPointer(value *string) *string {
 	return &copyValue
 }
 
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func recoveredFillPendingMessage(state exchangeadapter.OrderState, trades []exchangeadapter.FillDelta) string {
 	executed, ok := new(big.Rat).SetString(strings.TrimSpace(state.ExecutedQtyDecimal))
 	if !ok || executed.Sign() < 0 {

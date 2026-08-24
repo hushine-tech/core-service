@@ -434,6 +434,13 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "order attempt failed")
 		attempt.RecoveryError = ""
 	} else {
+		if result.FillPending {
+			attempt.ExchangeOrderID = result.ExchangeOrderID
+			attempt.Status = attemptStatusRecovering
+			attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order facts are pending authoritative recovery")
+			attempt.RecoveryError = attempt.ErrorMessage
+			return s.resolveAttempt(ctx, meta, attempt, req.GetStrategyId(), req.GetSessionId(), market)
+		}
 		var buildErr error
 		persistedOrder, persistedFills, buildErr = buildPersistedExecution(meta, attempt, req.GetStrategyId(), req.GetSessionId(), market, result, eventTime)
 		if buildErr != nil {
@@ -896,6 +903,23 @@ func (s *OrderGRPCService) resolveAttempt(
 		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
 			return buildRecoveryFailedResponse(attempt, fmt.Sprintf("failed to persist confirmed absence: %v", finalizeErr)), nil
 		}
+		s.publishOrderNotification(ctx, attempt, nil)
+		return buildPlaceOrderResponse(attempt, nil, nil), nil
+	}
+	if result.FillPending {
+		attempt.ExchangeOrderID = result.ExchangeOrderID
+		attempt.Status = attemptStatusRecovering
+		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "exchange order facts are pending authoritative recovery")
+		attempt.RecoveryError = attempt.ErrorMessage
+		attempt.Time = time.Now().UTC()
+		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
+			logger.Error(ctx, "system", fmt.Sprintf("persist pending recovery attempt failed: attempt_id=%s err=%v", attempt.AttemptID, finalizeErr))
+			return buildRecoveryFailedResponse(attempt, finalizeErr.Error()), nil
+		}
+		logger.Warn(ctx, "system", fmt.Sprintf(
+			"order recovery still pending authoritative facts: intent_id=%s attempt_id=%s client_order_id=%s exchange_order_id=%s err=%s",
+			attempt.IntentID, attempt.AttemptID, attempt.ClientOrderID, attempt.ExchangeOrderID, attempt.ErrorMessage,
+		))
 		s.publishOrderNotification(ctx, attempt, nil)
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}

@@ -37,7 +37,7 @@ func TestBinanceUserDataStreamClientReceivesFuturesPartialFill(t *testing.T) {
 			t.Fatalf("upgrade: %v", err)
 		}
 		defer conn.Close()
-		payload := `{"e":"ORDER_TRADE_UPDATE","E":1700000000000,"o":{"s":"ETHUSDT","c":"cid-1","S":"BUY","ps":"LONG","o":"LIMIT","f":"GTC","x":"TRADE","X":"PARTIALLY_FILLED","i":1001,"t":9001,"q":"1","l":"0.2","L":"2000","Y":"400","z":"0.2","Z":"400","n":"0.08","N":"USDT","R":false}}`
+		payload := `{"e":"ORDER_TRADE_UPDATE","E":1700000000000,"o":{"s":"ETHUSDT","c":"cid-1","S":"BUY","ps":"LONG","o":"LIMIT","f":"GTC","x":"TRADE","X":"PARTIALLY_FILLED","i":1001,"t":9001,"q":"1","p":"2000","ap":"2000","l":"0.2","z":"0.2","L":"2000","n":"0.08","N":"USDT","R":false}}`
 		if err := conn.WriteMessage(websocket.TextMessage, []byte(payload)); err != nil {
 			t.Fatalf("write ws: %v", err)
 		}
@@ -69,7 +69,8 @@ func TestBinanceUserDataStreamClientReceivesFuturesPartialFill(t *testing.T) {
 	if err != nil && ctx.Err() == nil {
 		t.Fatalf("Listen returned error: %v", err)
 	}
-	if got.OrderStatus != "PARTIALLY_FILLED" || got.ExchangeTradeID != "9001" || got.LastFilledQtyDecimal != "0.2" {
+	if got.OrderStatus != "PARTIALLY_FILLED" || got.ExchangeTradeID != "9001" || got.LastFilledQtyDecimal != "0.2" ||
+		got.LastQuoteQtyDecimal != "" || got.CumulativeQuoteQtyDecimal != "" {
 		t.Fatalf("unexpected event: %+v", got)
 	}
 }

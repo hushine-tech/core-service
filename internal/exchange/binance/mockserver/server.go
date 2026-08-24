@@ -763,6 +763,7 @@ func orderEventFromFill(order *mockOrder, fill BinanceFill, executionType, statu
 		OrderStatus:                 status,
 		OrigQtyDecimal:              formatFloat(order.OrigQty),
 		PriceDecimal:                formatFloat(order.Price),
+		AveragePriceDecimal:         formatFloat(order.AvgPrice),
 		LastFilledQtyDecimal:        formatFloat(fill.Qty),
 		LastFilledPriceDecimal:      formatFloat(fill.Price),
 		LastQuoteQtyDecimal:         formatFloat(fill.Qty * fill.Price),

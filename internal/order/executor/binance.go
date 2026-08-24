@@ -67,17 +67,20 @@ type binanceOrderResponse struct {
 	AvgPrice      string `json:"avgPrice"`
 	Price         string `json:"price"`
 	ExecutedQty   string `json:"executedQty"`
+	CumQuote      string `json:"cumQuote"`
 	Status        string `json:"status"` // "FILLED", "NEW", "REJECTED", ...
 	Code          int    `json:"code"`   // non-zero on error
 	Msg           string `json:"msg"`    // error message
 }
 
 type binanceTradeResponse struct {
-	ID         int64  `json:"id"`
-	OrderID    int64  `json:"orderId"`
-	Price      string `json:"price"`
-	Qty        string `json:"qty"`
-	Commission string `json:"commission"`
+	ID              int64  `json:"id"`
+	OrderID         int64  `json:"orderId"`
+	Price           string `json:"price"`
+	Qty             string `json:"qty"`
+	QuoteQty        string `json:"quoteQty"`
+	Commission      string `json:"commission"`
+	CommissionAsset string `json:"commissionAsset"`
 }
 
 func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
@@ -351,11 +354,6 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	remainingQtyDecimal := executorRatDecimal(remainingQty)
 	executedQtyDecimal, _ := executorCanonicalDecimal(orderResp.ExecutedQty, "executed quantity")
 	origQtyDecimal, _ := executorCanonicalDecimal(orderResp.OrigQty, "original quantity")
-	avgPriceRat, err := executorDecimalRat(avgPrice, "average price")
-	if err != nil {
-		return OrderResult{}, err
-	}
-	cumulativeQuoteQtyDecimal := executorRatDecimal(new(big.Rat).Mul(executedQty, avgPriceRat))
 	priceRat, err := executorDecimalRat(orderResp.Price, "order price")
 	if err != nil {
 		return OrderResult{}, err
@@ -374,7 +372,12 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	var fills []FillResult
 	missingFeeMessage := ""
 	fillPending := false
-	if executedQty.Sign() > 0 {
+	cumulativeQuoteQtyDecimal, quoteErr := executorCanonicalDecimal(orderResp.CumQuote, "cumulative quote quantity")
+	if quoteErr != nil {
+		missingFeeMessage = fmt.Sprintf("binance raw cumulative quote data unavailable: %v", quoteErr)
+		fillPending = true
+	}
+	if executedQty.Sign() > 0 && !fillPending {
 		var tradeErr error
 		fills, tradeErr = e.queryTradesUntilComplete(ctx, strings.ToUpper(req.Symbol), orderResp.OrderID, executedQty, meta)
 		if tradeErr != nil {
@@ -489,11 +492,21 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 	}
 	out := make([]FillResult, 0, len(trades))
 	for _, trade := range trades {
-		qty, err := executorDecimalRat(trade.Qty, "trade quantity")
+		qtyDecimal, err := executorCanonicalDecimal(trade.Qty, "trade quantity")
 		if err != nil {
 			return nil, err
 		}
-		price, err := executorDecimalRat(trade.Price, "trade price")
+		if _, err := executorDecimalRat(qtyDecimal, "trade quantity"); err != nil {
+			return nil, err
+		}
+		priceDecimal, err := executorCanonicalDecimal(trade.Price, "trade price")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := executorDecimalRat(priceDecimal, "trade price"); err != nil {
+			return nil, err
+		}
+		quoteQtyDecimal, err := executorCanonicalDecimal(trade.QuoteQty, "trade quote quantity")
 		if err != nil {
 			return nil, err
 		}
@@ -501,12 +514,21 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 		if err != nil {
 			return nil, err
 		}
+		feeValue, err := executorDecimalRat(fee, "trade commission")
+		if err != nil {
+			return nil, err
+		}
+		feeAsset := strings.ToUpper(strings.TrimSpace(trade.CommissionAsset))
+		if feeValue.Sign() > 0 && feeAsset == "" {
+			return nil, fmt.Errorf("trade commission asset is required for nonzero commission")
+		}
 		out = append(out, FillResult{
 			ExchangeTradeID:  strconv.FormatInt(trade.ID, 10),
-			QtyDecimal:       trade.Qty,
-			FillPriceDecimal: trade.Price,
+			QtyDecimal:       qtyDecimal,
+			FillPriceDecimal: priceDecimal,
 			FeeDecimal:       fee,
-			QuoteQtyDecimal:  executorRatDecimal(new(big.Rat).Mul(qty, price)),
+			QuoteQtyDecimal:  quoteQtyDecimal,
+			FeeAsset:         feeAsset,
 		})
 	}
 	return out, nil

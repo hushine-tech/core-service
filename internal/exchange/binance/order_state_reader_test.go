@@ -44,6 +44,7 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 				"orderId":2001,
 				"price":"2500.00",
 				"qty":"0.2",
+				"quoteQty":"500.00",
 				"commission":"0.25",
 				"commissionAsset":"USDT",
 				"time":1710000001000
@@ -92,6 +93,51 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 	}
 	if trades[0].QtyDecimal != "0.2" || trades[0].FillPriceDecimal != "2500.00" || trades[0].FeeDecimal != "0.25" {
 		t.Fatalf("trade values = %+v, want parsed spot trade values", trades[0])
+	}
+}
+
+func TestBinanceSpotOrderStateReaderPreservesIndependentRawTradeQuote(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":3003,"orderId":2003,"price":"2500.00","qty":"0.2",` +
+			`"quoteQty":"499.99","commission":"0.01","commissionAsset":"USDT","time":1710000001000}]`))
+	}))
+	defer srv.Close()
+
+	reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
+	trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+		Symbol: "ETHUSDT", ExchangeOrderID: "2003", Credential: testParsedCredential(),
+	})
+	if err != nil {
+		t.Fatalf("QueryTrades: %v", err)
+	}
+	if len(trades) != 1 || trades[0].QuoteQtyDecimal != "499.99" {
+		t.Fatalf("trades = %+v, want independent raw quoteQty", trades)
+	}
+}
+
+func TestBinanceSpotOrderStateReaderRejectsIncompleteRawTradeFacts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		trade string
+	}{
+		{name: "missing quote quantity", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","commission":"0.01","commissionAsset":"USDT"}`},
+		{name: "malformed quote quantity", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"bad","commission":"0.01","commissionAsset":"USDT"}`},
+		{name: "nonzero commission missing asset", trade: `{"id":3004,"orderId":2004,"price":"2500","qty":"0.2","quoteQty":"499.99","commission":"0.01"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`[` + tc.trade + `]`))
+			}))
+			defer srv.Close()
+			reader := spotOrderStateReader{baseURL: srv.URL, httpClient: srv.Client()}
+			if trades, err := reader.QueryTrades(context.Background(), adapter.QueryTradesRequest{
+				Symbol: "ETHUSDT", ExchangeOrderID: "2004", Credential: testParsedCredential(),
+			}); err == nil {
+				t.Fatalf("trades = %+v, want incomplete raw fact rejection", trades)
+			}
+		})
 	}
 }
 

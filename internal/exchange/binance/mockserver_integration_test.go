@@ -512,6 +512,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 		OrderStatus:                 "PARTIALLY_FILLED",
 		OrigQtyDecimal:              "1",
 		PriceDecimal:                "2000",
+		AveragePriceDecimal:         "2000",
 		LastFilledQtyDecimal:        "0.2",
 		LastFilledPriceDecimal:      "2000",
 		LastQuoteQtyDecimal:         "400",

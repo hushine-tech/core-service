@@ -57,7 +57,7 @@ func TestFuturesUserDataListenKeyUnchanged(t *testing.T) {
 			}
 			time.Sleep(time.Millisecond)
 		}
-		payload := `{"e":"ORDER_TRADE_UPDATE","E":1700000000000,"o":{"s":"ETHUSDT","c":"cid-1","S":"BUY","ps":"LONG","o":"LIMIT","f":"GTC","x":"TRADE","X":"PARTIALLY_FILLED","i":1001,"t":9001,"q":"1","l":"0.2","L":"2000","Y":"400","z":"0.2","Z":"400","n":"0.08","N":"USDT","R":false}}`
+		payload := `{"e":"ORDER_TRADE_UPDATE","E":1700000000000,"o":{"s":"ETHUSDT","c":"cid-1","S":"BUY","ps":"LONG","o":"LIMIT","f":"GTC","x":"TRADE","X":"PARTIALLY_FILLED","i":1001,"t":9001,"q":"1","p":"2000","ap":"2000","l":"0.2","z":"0.2","L":"2000","n":"0.08","N":"USDT","R":false}}`
 		if err := conn.WriteMessage(websocket.TextMessage, []byte(payload)); err != nil {
 			t.Errorf("write ws: %v", err)
 		}

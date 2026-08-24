@@ -87,8 +87,8 @@ func TestBinanceSpotPostOnlyMapsToLimitMaker(t *testing.T) {
 	if result.Status != "FILLED" || result.ExchangeOrderID != "1001" || result.AvgPriceDecimal != "2500" {
 		t.Fatalf("result = %+v, want filled spot result", result)
 	}
-	if len(result.Fills) != 1 || result.Fills[0].ExchangeTradeID != "9001" || result.Fills[0].FeeAsset != "USDT" {
-		t.Fatalf("fills = %+v, want parsed spot fill", result.Fills)
+	if !result.FillPending || len(result.Fills) != 0 {
+		t.Fatalf("FULL response must defer per-trade settlement to myTrades: %+v", result)
 	}
 }
 
@@ -272,7 +272,7 @@ func TestBinanceSpotMalformedNewResponseRequiresRecovery(t *testing.T) {
 	}
 }
 
-func TestBinanceSpotFullResponsePreservesExactFillFacts(t *testing.T) {
+func TestBinanceSpotFullResponsePreservesOrderQuoteButRequiresMyTradesForFills(t *testing.T) {
 	result := placeSpotOrderWithResponse(t, `{
 		"symbol":"ETHUSDT",
 		"orderId":1011,
@@ -295,13 +295,8 @@ func TestBinanceSpotFullResponsePreservesExactFillFacts(t *testing.T) {
 		result.CumulativeQuoteQtyDecimal != "90071992.547409930000000000" {
 		t.Fatalf("exact order result = %#v", result)
 	}
-	if len(result.Fills) != 1 {
-		t.Fatalf("fills = %#v", result.Fills)
-	}
-	fill := result.Fills[0]
-	if fill.QtyDecimal != "9007199254740993.00000000" || fill.FillPriceDecimal != "0.00000001" ||
-		fill.FeeDecimal != "0.00000001" || fill.QuoteQtyDecimal != "90071992.54740993" || fill.FeeAsset != "BNB" {
-		t.Fatalf("exact fill = %#v", fill)
+	if !result.FillPending || len(result.Fills) != 0 {
+		t.Fatalf("FULL response emitted settleable derived per-fill quote: %+v", result)
 	}
 }
 
@@ -363,143 +358,7 @@ func TestBinanceSpotExecutedOrderWithMissingFillsStaysFillPending(t *testing.T) 
 		"side":"BUY"
 	}`)
 
-	assertSpotFillPending(t, result, "missing spot fills")
-}
-
-func TestBinanceSpotExecutedOrderWithMalformedFeeStaysFillPending(t *testing.T) {
-	result := placeSpotOrderWithResponse(t, `{
-		"symbol":"ETHUSDT",
-		"orderId":1003,
-		"clientOrderId":"spot-bad-fee",
-		"price":"2500.00",
-		"origQty":"0.2",
-		"executedQty":"0.2",
-		"cummulativeQuoteQty":"500.00",
-		"status":"FILLED",
-		"type":"LIMIT",
-		"side":"BUY",
-		"fills":[{"price":"2500.00","qty":"0.2","commission":"bad-fee","commissionAsset":"USDT","tradeId":9003}]
-	}`)
-
-	assertSpotFillPending(t, result, "invalid spot fill commission")
-}
-
-func TestBinanceSpotExecutedOrderWithMissingTradeIDStaysFillPending(t *testing.T) {
-	result := placeSpotOrderWithResponse(t, `{
-		"symbol":"ETHUSDT",
-		"orderId":1004,
-		"clientOrderId":"spot-missing-trade-id",
-		"price":"2500.00",
-		"origQty":"0.2",
-		"executedQty":"0.2",
-		"cummulativeQuoteQty":"500.00",
-		"status":"FILLED",
-		"type":"LIMIT",
-		"side":"BUY",
-		"fills":[{"price":"2500.00","qty":"0.2","commission":"0.25","commissionAsset":"USDT"}]
-	}`)
-
-	assertSpotFillPending(t, result, "invalid spot fill trade_id")
-}
-
-func TestBinanceSpotExecutedOrderWithMalformedTradeIDTypeStaysFillPending(t *testing.T) {
-	result := placeSpotOrderWithResponse(t, `{
-		"symbol":"ETHUSDT",
-		"orderId":1009,
-		"clientOrderId":"spot-bad-trade-id-type",
-		"price":"2500.00",
-		"origQty":"0.2",
-		"executedQty":"0.2",
-		"cummulativeQuoteQty":"500.00",
-		"status":"FILLED",
-		"type":"LIMIT",
-		"side":"BUY",
-		"fills":[{"price":"2500.00","qty":"0.2","commission":"0.25","commissionAsset":"USDT","tradeId":"bad"}]
-	}`)
-
-	assertSpotFillPending(t, result, "invalid spot fill trade_id")
-}
-
-func TestBinanceSpotExecutedOrderParsesStringTradeID(t *testing.T) {
-	result := placeSpotOrderWithResponse(t, `{
-		"symbol":"ETHUSDT",
-		"orderId":1010,
-		"clientOrderId":"spot-string-trade-id",
-		"price":"2500.00",
-		"origQty":"0.2",
-		"executedQty":"0.2",
-		"cummulativeQuoteQty":"500.00",
-		"status":"FILLED",
-		"type":"LIMIT",
-		"side":"BUY",
-		"fills":[{"price":"2500.00","qty":"0.2","commission":"0.25","commissionAsset":"USDT","tradeId":"9010"}]
-	}`)
-
-	if result.FillPending {
-		t.Fatalf("FillPending = true: %s", result.ErrorMessage)
-	}
-	if len(result.Fills) != 1 || result.Fills[0].ExchangeTradeID != "9010" {
-		t.Fatalf("fills = %+v, want string trade id parsed", result.Fills)
-	}
-}
-
-func TestBinanceSpotExecutedOrderAcceptsTradeIDZero(t *testing.T) {
-	result := placeSpotOrderWithResponse(t, `{
-		"symbol":"ETHUSDT",
-		"orderId":1011,
-		"clientOrderId":"spot-trade-zero",
-		"price":"2500.00",
-		"origQty":"0.2",
-		"executedQty":"0.2",
-		"cummulativeQuoteQty":"500.00",
-		"status":"FILLED",
-		"type":"LIMIT",
-		"side":"BUY",
-		"fills":[{"price":"2500.00","qty":"0.2","commission":"0.25","commissionAsset":"USDT","tradeId":0}]
-	}`)
-
-	if result.FillPending {
-		t.Fatalf("FillPending = true: %s", result.ErrorMessage)
-	}
-	if len(result.Fills) != 1 || result.Fills[0].ExchangeTradeID != "0" {
-		t.Fatalf("fills = %+v, want Binance's valid first trade ID 0", result.Fills)
-	}
-}
-
-func TestBinanceSpotExecutedOrderWithIncompleteFillQtyStaysFillPending(t *testing.T) {
-	result := placeSpotOrderWithResponse(t, `{
-		"symbol":"ETHUSDT",
-		"orderId":1006,
-		"clientOrderId":"spot-incomplete-fill-qty",
-		"price":"2500.00",
-		"origQty":"0.2",
-		"executedQty":"0.2",
-		"cummulativeQuoteQty":"500.00",
-		"status":"FILLED",
-		"type":"LIMIT",
-		"side":"BUY",
-		"fills":[{"price":"2500.00","qty":"0.1","commission":"0.125","commissionAsset":"USDT","tradeId":9006}]
-	}`)
-
-	assertSpotFillPending(t, result, "incomplete spot fills")
-}
-
-func TestBinanceSpotExecutedOrderWithExcessiveFillQtyStaysFillPending(t *testing.T) {
-	result := placeSpotOrderWithResponse(t, `{
-		"symbol":"ETHUSDT",
-		"orderId":1007,
-		"clientOrderId":"spot-excessive-fill-qty",
-		"price":"2500.00",
-		"origQty":"0.2",
-		"executedQty":"0.2",
-		"cummulativeQuoteQty":"500.00",
-		"status":"FILLED",
-		"type":"LIMIT",
-		"side":"BUY",
-		"fills":[{"price":"2500.00","qty":"0.3","commission":"0.375","commissionAsset":"USDT","tradeId":9007}]
-	}`)
-
-	assertSpotFillPending(t, result, "excessive spot fills")
+	assertSpotFillPending(t, result, "recover via myTrades")
 }
 
 func TestBinanceSpotExecutedOrderWithMalformedExecutedQtyStaysFillPending(t *testing.T) {

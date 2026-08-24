@@ -570,69 +570,71 @@ func setTrustedUSDTSpotFacts(
 	})
 }
 
-func TestPlaceOrderRejectsDecimalConflictBeforeSideEffects(t *testing.T) {
+func TestExactDecimalRequestIgnoresParallelFloatConflicts(t *testing.T) {
 	tests := []struct {
 		name   string
 		mutate func(*orderv1.PlaceOrderRequest)
-		code   string
 	}{
 		{name: "quantity conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
 			req.QtyDecimal = "1.25"
 			req.Qty = 1.5
-		}, code: "ORDER_DECIMAL_CONFLICT"},
+		}},
 		{name: "price conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
 			exact := "100.00"
 			legacy := 101.0
 			req.OrderType = "LIMIT"
 			req.PriceDecimal = &exact
 			req.Price = &legacy
-		}, code: "ORDER_DECIMAL_CONFLICT"},
+		}},
 		{name: "mark conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
 			req.MarkPriceDecimal = "2500.00"
 			req.MarkPrice = 2501
-		}, code: "ORDER_DECIMAL_CONFLICT"},
-		{name: "numeric 38 18 overflow", mutate: func(req *orderv1.PlaceOrderRequest) {
-			req.Qty = 0
-			req.QtyDecimal = "999999999999999999999"
-		}, code: "ORDER_DECIMAL_OUT_OF_RANGE"},
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentBacktest)}
-			router := &stubRouterExec{}
+			router := &stubRouterExec{result: executor.OrderResult{
+				ExchangeOrderID: "exact-authoritative", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW",
+			}}
 			repo := &stubRepo{}
 			svc := NewOrderGRPCService(metaGetter, router, repo)
 			req := testPlaceOrderRequest()
+			req.QtyDecimal = "1"
+			req.MarkPriceDecimal = "2500"
 			tc.mutate(req)
 
 			resp, err := svc.PlaceOrder(context.Background(), req)
 			if err != nil {
 				t.Fatalf("PlaceOrder: %v", err)
 			}
-			if resp.GetError().GetCode() != tc.code {
-				t.Fatalf("error=%+v, want code %s", resp.GetError(), tc.code)
+			if resp.GetError() != nil {
+				t.Fatalf("parallel float created an exact-decimal conflict: %+v", resp.GetError())
 			}
-			if metaGetter.getCalls != 0 || len(metaGetter.validatedSessions) != 0 || router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
-				t.Fatalf("side effects: meta=%d sessions=%d execute=%d intents=%d attempts=%d", metaGetter.getCalls, len(metaGetter.validatedSessions), router.executeCalls, len(repo.intents), len(repo.attempts))
+			if router.executeCalls != 1 || router.lastReq.QtyDecimal != req.GetQtyDecimal() ||
+				router.lastReq.MarkPriceDecimal != req.GetMarkPriceDecimal() {
+				t.Fatalf("exact values were not authoritative: request=%+v executor=%+v", req, router.lastReq)
 			}
 		})
 	}
 }
 
-func TestPlaceOrderLegacyDecimalsAreConvertedOnce(t *testing.T) {
+func TestExactDecimalRequestRejectsFloatOnlyBusinessValues(t *testing.T) {
 	metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentBacktest)}
-	router := &stubRouterExec{result: executor.OrderResult{ExchangeOrderID: "legacy-1", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW"}}
+	router := &stubRouterExec{}
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(metaGetter, router, repo)
 	req := testPlaceOrderRequest()
 
-	if _, err := svc.PlaceOrder(context.Background(), req); err != nil {
+	resp, err := svc.PlaceOrder(context.Background(), req)
+	if err != nil {
 		t.Fatalf("PlaceOrder: %v", err)
 	}
-	if router.lastReq.QtyDecimal != "1" || router.lastReq.MarkPriceDecimal != "2500" {
-		t.Fatalf("executor decimals=%+v", router.lastReq)
+	if resp.GetError().GetCode() != "ORDER_DECIMAL_OUT_OF_RANGE" {
+		t.Fatalf("float-only request used legacy decimal fallback: response=%+v", resp)
 	}
-	if repo.intents[0].RequestedQtyDecimal != "1" || repo.attempts[0].MarkPriceDecimal != "2500" {
-		t.Fatalf("repository decimals intent=%+v attempt=%+v", repo.intents[0], repo.attempts[0])
+	if metaGetter.getCalls != 0 || router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
+		t.Fatalf("float-only request had side effects: meta=%d execute=%d intents=%d attempts=%d",
+			metaGetter.getCalls, router.executeCalls, len(repo.intents), len(repo.attempts))
 	}
 }

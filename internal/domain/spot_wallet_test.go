@@ -1,113 +1,96 @@
 package domain
 
 import (
-	"bytes"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
-func TestSpotWalletReadsLegacyAndWritesCanonicalAssets(t *testing.T) {
-	raw := []byte(`{"free":100,"locked":2,"assets":[{"symbol":"BTC","qty":0.25,"locked":0.01}]}`)
-	var wallet SpotWallet
-	if err := json.Unmarshal(raw, &wallet); err != nil {
-		t.Fatal(err)
-	}
-	got := spotAssetMap(wallet.Assets)
-	if got["USDT"].Free != 100 || got["USDT"].Locked != 2 || got["BTC"].Free != 0.25 {
-		t.Fatalf("canonical assets = %#v", got)
-	}
+func TestSpotWalletAcceptsCanonicalAssetsOnly(t *testing.T) {
+	wallet := SpotWallet{Assets: []SpotAsset{{
+		Asset:         "BTC",
+		FreeDecimal:   "1.25",
+		LockedDecimal: "0.10",
+	}}}
 
 	encoded, err := json.Marshal(wallet)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("canonical exact-only wallet must validate without display-number conflicts: %v", err)
 	}
-	for _, forbidden := range [][]byte{[]byte(`"symbol"`), []byte(`"qty"`), []byte(`"free":100,"locked":2,"assets"`)} {
-		if bytes.Contains(encoded, forbidden) {
-			t.Fatalf("legacy fields leaked into canonical JSON: %s", encoded)
+
+	var decoded SpotWallet
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("canonical exact-only wallet must round trip: %v", err)
+	}
+	if len(decoded.Assets) != 1 || decoded.Assets[0].Asset != "BTC" ||
+		decoded.Assets[0].FreeDecimal != "1.25" || decoded.Assets[0].LockedDecimal != "0.10" {
+		t.Fatalf("canonical exact-only wallet = %#v", decoded)
+	}
+}
+
+func TestSpotWalletDomainShapeContainsNoLegacyAliasesOrDisplayBalances(t *testing.T) {
+	walletType := reflect.TypeOf(SpotWallet{})
+	assetType := reflect.TypeOf(SpotAsset{})
+
+	for _, field := range []string{"Free", "Locked"} {
+		if _, exists := walletType.FieldByName(field); exists {
+			t.Errorf("SpotWallet still exposes legacy wallet-level %s", field)
 		}
 	}
-	if !bytes.Contains(encoded, []byte(`"asset":"USDT"`)) || !bytes.Contains(encoded, []byte(`"asset":"BTC"`)) {
-		t.Fatalf("canonical asset codes missing from JSON: %s", encoded)
+	for _, field := range []string{"Symbol", "Qty", "Free", "Locked"} {
+		if _, exists := assetType.FieldByName(field); exists {
+			t.Errorf("SpotAsset still exposes parallel legacy/display field %s", field)
+		}
+	}
+	for _, field := range []string{"Asset", "FreeDecimal", "LockedDecimal"} {
+		if _, exists := assetType.FieldByName(field); !exists {
+			t.Errorf("SpotAsset lost canonical field %s", field)
+		}
 	}
 }
 
-func TestSpotWalletRejectsConflictingCanonicalAndLegacyAsset(t *testing.T) {
-	raw := []byte(`{"free":100,"assets":[{"asset":"USDT","free":99}]}`)
-	var wallet SpotWallet
-	if err := json.Unmarshal(raw, &wallet); err == nil {
-		t.Fatal("expected conflicting USDT representations to fail")
+func TestSpotWalletRejectsLegacyJSONAliases(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{name: "wallet free", raw: `{"free": 1, "assets": [{"asset": "USDT", "free_decimal": "1", "locked_decimal": "0"}]}`},
+		{name: "wallet locked", raw: `{"locked": 1, "assets": [{"asset": "USDT", "free_decimal": "0", "locked_decimal": "1"}]}`},
+		{name: "asset symbol", raw: `{"assets": [{"symbol": "BTC", "free_decimal": "1", "locked_decimal": "0"}]}`},
+		{name: "asset qty", raw: `{"assets": [{"asset": "BTC", "qty": 1, "free_decimal": "1", "locked_decimal": "0"}]}`},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var wallet SpotWallet
+			if err := json.Unmarshal([]byte(tc.raw), &wallet); err == nil {
+				t.Fatalf("legacy Spot alias was accepted: %s", tc.raw)
+			}
+		})
 	}
 }
 
-func TestSpotWalletRejectsConflictingAssetFields(t *testing.T) {
-	raw := []byte(`{"assets":[{"asset":"BTC","free":0.25,"symbol":"ETH","qty":0.25}]}`)
-	var wallet SpotWallet
-	if err := json.Unmarshal(raw, &wallet); err == nil {
-		t.Fatal("expected conflicting canonical and legacy asset fields to fail")
+func TestSpotWalletRejectsNormalizationAndDuplicateMergeCompatibility(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "lowercase asset",
+			raw:  `{"assets": [{"asset": "btc", "free_decimal": "1", "locked_decimal": "0"}]}`,
+		},
+		{
+			name: "duplicate asset",
+			raw:  `{"assets": [{"asset": "BTC", "free_decimal": "1", "locked_decimal": "0"}, {"asset": "BTC", "free_decimal": "1", "locked_decimal": "0"}]}`,
+		},
 	}
-}
 
-func TestSpotWalletCanonicalDecimalFieldsRoundTrip(t *testing.T) {
-	raw := []byte(`{"assets":[{"asset":"USDT","free":100.01,"locked":0,"free_decimal":"100.01000000","locked_decimal":"0.00000000"},{"asset":"BTC","free":0.25,"locked":0.01,"free_decimal":"0.25000000","locked_decimal":"0.01000000"}]}`)
-	var wallet SpotWallet
-	if err := json.Unmarshal(raw, &wallet); err != nil {
-		t.Fatal(err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var wallet SpotWallet
+			if err := json.Unmarshal([]byte(tc.raw), &wallet); err == nil {
+				t.Fatalf("non-canonical asset compatibility was accepted: %s", tc.raw)
+			}
+		})
 	}
-	got := spotAssetMap(wallet.Assets)
-	if got["USDT"].FreeDecimal != "100.01000000" || got["BTC"].LockedDecimal != "0.01000000" {
-		t.Fatalf("exact decimals = %#v", got)
-	}
-	encoded, err := json.Marshal(wallet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(encoded, []byte(`"free_decimal":"100.01000000"`)) {
-		t.Fatalf("exact decimal missing after round trip: %s", encoded)
-	}
-}
-
-func TestSpotWalletRejectsDuplicateAssetWithConflictingExactDecimals(t *testing.T) {
-	raw := []byte(`{"assets":[{"asset":"USDT","free":9007199254740992,"free_decimal":"9007199254740992.00000000"},{"asset":"USDT","free":9007199254740992,"free_decimal":"9007199254740993.00000000"}]}`)
-	var wallet SpotWallet
-	if err := json.Unmarshal(raw, &wallet); err == nil {
-		t.Fatal("expected conflicting exact balances for one asset to fail")
-	}
-}
-
-func TestSpotWalletTreatsBlankCanonicalAssetAsAbsent(t *testing.T) {
-	wallet := SpotWallet{Assets: []SpotAsset{{
-		Asset:  " ",
-		Symbol: "BTC",
-		Qty:    0.25,
-	}}}
-	encoded, err := json.Marshal(wallet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(encoded, []byte(`"asset":"BTC","free":0.25`)) {
-		t.Fatalf("legacy asset was not canonicalized: %s", encoded)
-	}
-}
-
-func TestSpotWalletTreatsBlankLegacySymbolAsAbsent(t *testing.T) {
-	wallet := SpotWallet{Assets: []SpotAsset{{
-		Asset:  "BTC",
-		Free:   0.25,
-		Symbol: " ",
-	}}}
-	encoded, err := json.Marshal(wallet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(encoded, []byte(`"asset":"BTC","free":0.25`)) {
-		t.Fatalf("canonical asset was not preserved: %s", encoded)
-	}
-}
-
-func spotAssetMap(assets []SpotAsset) map[string]SpotAsset {
-	out := make(map[string]SpotAsset, len(assets))
-	for _, asset := range assets {
-		out[asset.Asset] = asset
-	}
-	return out
 }

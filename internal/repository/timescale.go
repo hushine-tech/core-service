@@ -1,11 +1,13 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -489,13 +491,29 @@ func marshalPortfolioSnapshotJSON(snapshot portfolioSnapshotJSON) ([]byte, error
 
 func unmarshalPortfolioSnapshotJSON(raw []byte, source string) (portfolioSnapshotJSON, error) {
 	var snapshot portfolioSnapshotJSON
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
-		return portfolioSnapshotJSON{}, fmt.Errorf("unmarshal %s: %w", source, err)
+	if err := decodePersistedJSON(raw, &snapshot, source); err != nil {
+		return portfolioSnapshotJSON{}, err
 	}
 	if err := snapshot.Spot.Validate(); err != nil {
 		return portfolioSnapshotJSON{}, fmt.Errorf("validate %s Spot wallet: %w", source, err)
 	}
 	return snapshot, nil
+}
+
+func decodePersistedJSON(raw []byte, destination any, source string) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(destination); err != nil {
+		return fmt.Errorf("decode %s: %w", source, err)
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return fmt.Errorf("decode %s: multiple JSON documents", source)
+		}
+		return fmt.Errorf("decode %s trailing data: %w", source, err)
+	}
+	return nil
 }
 
 type reconciliationPortfolioDiffJSON struct {
@@ -506,6 +524,22 @@ type reconciliationPortfolioDiffJSON struct {
 }
 
 type reconciliationVenueDiffJSON []domain.VenueReconciliationDiff
+
+func unmarshalReconciliationPortfolioDiffJSON(raw []byte, source string) (reconciliationPortfolioDiffJSON, error) {
+	var diff reconciliationPortfolioDiffJSON
+	if err := decodePersistedJSON(raw, &diff, source); err != nil {
+		return reconciliationPortfolioDiffJSON{}, err
+	}
+	return diff, nil
+}
+
+func unmarshalReconciliationVenueDiffJSON(raw []byte, source string) (reconciliationVenueDiffJSON, error) {
+	var diffs reconciliationVenueDiffJSON
+	if err := decodePersistedJSON(raw, &diffs, source); err != nil {
+		return nil, err
+	}
+	return diffs, nil
+}
 
 func validateReconciliationSpotSnapshots(run domain.ReconciliationRun) error {
 	if err := run.ExchangeSnapshot.Spot.Validate(); err != nil {
@@ -4261,18 +4295,18 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 		run.Environment = domain.Environment(env)
 		run.SnapshotReason = domain.SnapshotReason(reason)
 		run.RunType = domain.ReconciliationRunType(runType)
-		var portfolioDiff reconciliationPortfolioDiffJSON
-		if err := json.Unmarshal(portfolioDiffJSON, &portfolioDiff); err != nil {
-			return nil, 0, false, fmt.Errorf("decode portfolio_diff_json for run %s: %w", run.RunID, err)
+		portfolioDiff, err := unmarshalReconciliationPortfolioDiffJSON(portfolioDiffJSON, "portfolio_diff_json for run "+run.RunID)
+		if err != nil {
+			return nil, 0, false, err
 		}
 		run.ExchangeSnapshot = portfolioDiff.ExchangeSnapshot
 		run.LocalSnapshot = portfolioDiff.LocalSnapshot
 		run.FieldDiffs = portfolioDiff.FieldDiffs
 		run.AdvisoryDiffs = portfolioDiff.AdvisoryDiffs
 		if len(venueDiffsJSON) > 0 {
-			var venueDiffs reconciliationVenueDiffJSON
-			if err := json.Unmarshal(venueDiffsJSON, &venueDiffs); err != nil {
-				return nil, 0, false, fmt.Errorf("decode venue_diffs_json for run %s: %w", run.RunID, err)
+			venueDiffs, err := unmarshalReconciliationVenueDiffJSON(venueDiffsJSON, "venue_diffs_json for run "+run.RunID)
+			if err != nil {
+				return nil, 0, false, err
 			}
 			run.VenueDiffs = []domain.VenueReconciliationDiff(venueDiffs)
 		}

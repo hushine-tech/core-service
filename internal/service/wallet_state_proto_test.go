@@ -21,6 +21,24 @@ func TestSpotWalletProtoUsesCanonicalExactFieldsOnly(t *testing.T) {
 		"asset": 1, "free_decimal": 2, "locked_decimal": 3,
 		"avg_entry_price_decimal": 4, "price_decimal": 5,
 	})
+
+	assets := walletFields.ByName("assets")
+	if assets.Kind() != protoreflect.MessageKind || assets.Cardinality() != protoreflect.Repeated ||
+		assets.Message().FullName() != "portfolio.v1.SpotAsset" || assets.HasPresence() || assets.HasOptionalKeyword() {
+		t.Fatalf("SpotWallet.assets descriptor = kind=%s cardinality=%s message=%v presence=%t optional=%t",
+			assets.Kind(), assets.Cardinality(), assets.Message().FullName(), assets.HasPresence(), assets.HasOptionalKeyword())
+	}
+	for _, name := range []protoreflect.Name{"asset", "free_decimal", "locked_decimal", "avg_entry_price_decimal", "price_decimal"} {
+		field := assetFields.ByName(name)
+		if field.Kind() != protoreflect.StringKind || field.Cardinality() != protoreflect.Optional {
+			t.Errorf("SpotAsset.%s = kind=%s cardinality=%s, want optional-cardinality string", name, field.Kind(), field.Cardinality())
+		}
+		wantPresence := name == "price_decimal"
+		if field.HasPresence() != wantPresence || field.HasOptionalKeyword() != wantPresence {
+			t.Errorf("SpotAsset.%s presence/optional = %t/%t, want %t/%t",
+				name, field.HasPresence(), field.HasOptionalKeyword(), wantPresence, wantPresence)
+		}
+	}
 }
 
 func assertSpotProtoFields(t *testing.T, fields protoreflect.FieldDescriptors, want map[protoreflect.Name]protoreflect.FieldNumber) {

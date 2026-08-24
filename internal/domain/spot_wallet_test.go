@@ -130,6 +130,65 @@ func TestSpotWalletValidateRejectsNonCanonicalAssetsAndDecimals(t *testing.T) {
 	}
 }
 
+func TestSpotDecimalValidateAndParserMatrix(t *testing.T) {
+	valid := []string{
+		"0",
+		"000001.25",
+		"1.230000",
+		"12345678901234567890.123456789012345678",
+	}
+	for _, raw := range valid {
+		t.Run("accept_"+raw, func(t *testing.T) {
+			if _, err := ParseSpotDecimal(raw); err != nil {
+				t.Fatalf("ParseSpotDecimal(%q): %v", raw, err)
+			}
+			wallet := SpotWallet{Assets: []SpotAsset{{
+				Asset: "USDT", FreeDecimal: raw, LockedDecimal: "0",
+			}}}
+			if err := wallet.Validate(); err != nil {
+				t.Fatalf("Validate() rejected %q: %v", raw, err)
+			}
+		})
+	}
+
+	invalid := []string{
+		" 1",
+		"1 ",
+		"+1",
+		".1",
+		"1.",
+		"1.2.3",
+	}
+	for _, raw := range invalid {
+		t.Run("reject_"+raw, func(t *testing.T) {
+			if _, err := ParseSpotDecimal(raw); err == nil {
+				t.Fatalf("ParseSpotDecimal(%q) accepted invalid syntax", raw)
+			}
+			wallet := SpotWallet{Assets: []SpotAsset{{
+				Asset: "USDT", FreeDecimal: raw, LockedDecimal: "0",
+			}}}
+			if err := wallet.Validate(); err == nil {
+				t.Fatalf("Validate() accepted %q", raw)
+			}
+		})
+	}
+}
+
+func TestSpotWalletOptionalPricePresence(t *testing.T) {
+	wallet := SpotWallet{Assets: []SpotAsset{{
+		Asset: "BTC", FreeDecimal: "1", LockedDecimal: "0", PriceDecimal: nil,
+	}}}
+	if err := wallet.Validate(); err != nil {
+		t.Fatalf("nil optional price was rejected: %v", err)
+	}
+
+	blank := ""
+	wallet.Assets[0].PriceDecimal = &blank
+	if err := wallet.Validate(); err == nil {
+		t.Fatal("present blank optional price was accepted")
+	}
+}
+
 func stringPointerForSpotWalletTest(value string) *string {
 	return &value
 }

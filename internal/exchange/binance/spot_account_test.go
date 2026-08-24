@@ -94,9 +94,12 @@ func TestSpotSnapshotUsesOfficialAccountEndpointOnly(t *testing.T) {
 		t.Fatalf("canonical online wallet = %#v", snapshot.OnlineInfo)
 	}
 	for _, asset := range snapshot.OnlineInfo.Spot.Assets {
-		if asset.Asset == "BTCUSDT" || asset.Symbol == "BTCUSDT" {
+		if asset.Asset == "BTCUSDT" {
 			t.Fatalf("trading symbol leaked into asset wallet: %#v", asset)
 		}
+	}
+	if err := snapshot.OnlineInfo.Spot.Validate(); err != nil {
+		t.Fatalf("Binance Spot wallet is not canonical: %v", err)
 	}
 }
 
@@ -118,6 +121,17 @@ func TestSpotSnapshotRetainsZeroUSDTAnchor(t *testing.T) {
 	}
 	if snapshot.OnlineInfo.Spot.Assets[0].FreeDecimal != "0.00000000" || snapshot.OnlineInfo.Spot.Assets[0].LockedDecimal != "0.00000000" {
 		t.Fatalf("zero USDT exact balance = %+v", snapshot.OnlineInfo.Spot.Assets[0])
+	}
+}
+
+func TestSpotSnapshotRejectsNonCanonicalBinanceAssetCodeWithoutNormalizing(t *testing.T) {
+	server := newSpotAccountTestServer(t, http.StatusOK, `{
+		"canTrade":true,"accountType":"SPOT","permissions":["SPOT"],
+		"balances":[{"asset":"usdt","free":"1.00000000","locked":"0.00000000"}]
+	}`)
+	reader := newSpotAccountReaderForTest(t, server.server.URL)
+	if _, err := reader.ReadPortfolioSnapshot(context.Background(), spotAccountSnapshotRequest()); err == nil {
+		t.Fatal("lowercase Binance asset code was normalized instead of rejected")
 	}
 }
 
@@ -156,7 +170,7 @@ func TestSpotSnapshotValuesRequestedSymbolThroughMetadataBaseAssetMapping(t *tes
 		t.Fatalf("valued totals=%v/%v/%v, want 5100/5100/100", snapshot.TotalValue, snapshot.WalletBalance, snapshot.AvailableBalance)
 	}
 	if snapshot.OnlineInfo == nil || len(snapshot.OnlineInfo.Spot.Assets) != 2 || snapshot.OnlineInfo.Spot.Assets[1].Asset != "BTC" ||
-		snapshot.OnlineInfo.Spot.Assets[1].Price == nil || *snapshot.OnlineInfo.Spot.Assets[1].Price != 50000 {
+		snapshot.OnlineInfo.Spot.Assets[1].PriceDecimal == nil || *snapshot.OnlineInfo.Spot.Assets[1].PriceDecimal != "50000.00000000" {
 		t.Fatalf("metadata-valued wallet=%+v", snapshot.OnlineInfo)
 	}
 	if len(snapshot.Balances) != 2 || snapshot.Balances[1].Asset != "BTC" || snapshot.Balances[1].ValueUSDT != 5000 {

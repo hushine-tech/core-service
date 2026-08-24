@@ -7,7 +7,34 @@ import (
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
+
+func TestSpotWalletProtoUsesCanonicalExactFieldsOnly(t *testing.T) {
+	walletFields := (&portfoliov1.SpotWallet{}).ProtoReflect().Descriptor().Fields()
+	assetFields := (&portfoliov1.SpotAsset{}).ProtoReflect().Descriptor().Fields()
+
+	assertSpotProtoFields(t, walletFields, map[protoreflect.Name]protoreflect.FieldNumber{
+		"assets": 1,
+	})
+	assertSpotProtoFields(t, assetFields, map[protoreflect.Name]protoreflect.FieldNumber{
+		"asset": 1, "free_decimal": 2, "locked_decimal": 3,
+		"avg_entry_price_decimal": 4, "price_decimal": 5,
+	})
+}
+
+func assertSpotProtoFields(t *testing.T, fields protoreflect.FieldDescriptors, want map[protoreflect.Name]protoreflect.FieldNumber) {
+	t.Helper()
+	if fields.Len() != len(want) {
+		t.Fatalf("fields = %d, want exactly %d canonical fields", fields.Len(), len(want))
+	}
+	for name, number := range want {
+		field := fields.ByName(name)
+		if field == nil || field.Number() != number {
+			t.Errorf("field %s = %v, want number %d", name, field, number)
+		}
+	}
+}
 
 func TestToProtoPortfolioWalletState_liveDisplayMetrics(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{
@@ -15,7 +42,9 @@ func TestToProtoPortfolioWalletState_liveDisplayMetrics(t *testing.T) {
 		TotalValue:       9040,
 		WalletBalance:    8910,
 		AvailableBalance: 8000,
-		Spot:             domain.SpotWallet{Free: 100, Locked: 10},
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "USDT", FreeDecimal: "100", LockedDecimal: "10",
+		}}},
 		Futures: domain.FuturesWallet{
 			WalletBalance:           8910,
 			TotalMarginBalance:      8930,
@@ -27,7 +56,10 @@ func TestToProtoPortfolioWalletState_liveDisplayMetrics(t *testing.T) {
 			DisplayUnrealizedPnlUsd: 20,
 		},
 	}
-	w := toProtoPortfolioWalletState(info)
+	w, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if w.GetSpotEstimatedValue() != 110 {
 		t.Fatalf("spot %v", w.GetSpotEstimatedValue())
 	}
@@ -85,7 +117,10 @@ func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T
 		},
 	}
 
-	w := toProtoPortfolioWalletState(info)
+	w, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if got := w.GetFutures().GetMarginMode(); got != "cross" {
 		t.Fatalf("futures.margin_mode = %q, want cross", got)
@@ -107,78 +142,67 @@ func TestToProtoPortfolioWalletStateWritesCanonicalSpotAssets(t *testing.T) {
 		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
 			{
 				Asset:         "USDT",
-				Free:          1000,
 				FreeDecimal:   "1000.00000000",
 				LockedDecimal: "0.00000000",
 			},
 			{
 				Asset:         "BTC",
-				Free:          0.25,
-				Locked:        0.01,
 				FreeDecimal:   "0.25000000",
 				LockedDecimal: "0.01000000",
 			},
 		}},
 	}
 
-	spot := toProtoPortfolioWalletState(info).GetSpot()
-	if spot.GetFree() != 0 || spot.GetLocked() != 0 {
-		t.Fatalf("deprecated wallet-level balances must be unset: %+v", spot)
+	wallet, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		t.Fatal(err)
 	}
+	spot := wallet.GetSpot()
 	if len(spot.GetAssets()) != 2 {
 		t.Fatalf("assets = %d, want 2", len(spot.GetAssets()))
 	}
 	btc := spot.GetAssets()[1]
-	if btc.GetAsset() != "BTC" || btc.GetFree() != 0.25 || btc.GetFreeDecimal() != "0.25000000" || btc.GetLockedDecimal() != "0.01000000" {
+	if btc.GetAsset() != "BTC" || btc.GetFreeDecimal() != "0.25000000" || btc.GetLockedDecimal() != "0.01000000" {
 		t.Fatalf("canonical BTC asset = %+v", btc)
-	}
-	if btc.GetSymbol() != "" || btc.GetQty() != 0 {
-		t.Fatalf("deprecated symbol/qty fields must be unset: %+v", btc)
 	}
 }
 
-func TestFromProtoSpotWalletReadsLegacyAssetCode(t *testing.T) {
-	wallet := fromProtoSpotWallet(&portfoliov1.SpotWallet{
-		Free:   250,
-		Locked: 2,
+func TestFromProtoSpotWalletReadsCanonicalExactAssets(t *testing.T) {
+	price := "50000"
+	wallet, err := fromProtoSpotWallet(&portfoliov1.SpotWallet{
 		Assets: []*portfoliov1.SpotAsset{{
-			Symbol: "BTC",
-			Qty:    0.01,
-			Locked: 0.001,
+			Asset: "BTC", FreeDecimal: "0.01", LockedDecimal: "0.001", PriceDecimal: &price,
 		}},
 	})
-	if len(wallet.Assets) != 2 {
-		t.Fatalf("assets = %+v, want BTC and USDT", wallet.Assets)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if wallet.Assets[0].Asset != "BTC" || wallet.Assets[0].Free != 0.01 || wallet.Assets[1].Asset != "USDT" || wallet.Assets[1].Free != 250 {
-		t.Fatalf("canonical legacy wallet = %+v", wallet)
+	if len(wallet.Assets) != 1 || wallet.Assets[0].Asset != "BTC" || wallet.Assets[0].FreeDecimal != "0.01" ||
+		wallet.Assets[0].PriceDecimal == nil || *wallet.Assets[0].PriceDecimal != price {
+		t.Fatalf("canonical exact wallet = %+v", wallet)
 	}
 }
 
 func TestSpotPortfolioSnapshotUsesCanonicalAssetsWithoutDuplicateUSDT(
 	t *testing.T,
 ) {
-	price := 50_000.0
+	price := "50000"
 	info := domain.OnlinePortfolioInfo{
 		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
 			{
 				Asset:         "USDT",
-				Free:          100,
-				Locked:        5,
 				FreeDecimal:   "100.00000000",
 				LockedDecimal: "5.00000000",
 			},
 			{
 				Asset:         "BTC",
-				Free:          0.2,
-				Locked:        0.1,
 				FreeDecimal:   "0.20000000",
 				LockedDecimal: "0.10000000",
-				Price:         &price,
+				PriceDecimal:  &price,
 			},
 		}},
 	}
-	snapshot := spotPortfolioSnapshotFromOnlineInfoForVenue(
+	snapshot, err := spotPortfolioSnapshotFromOnlineInfoForVenue(
 		info,
 		domain.Portfolio{PortfolioID: 9, UserID: 7},
 		domain.Venue{
@@ -188,6 +212,9 @@ func TestSpotPortfolioSnapshotUsesCanonicalAssetsWithoutDuplicateUSDT(
 			Market:      domain.MarketSpot,
 		},
 	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if len(snapshot.Balances) != 2 {
 		t.Fatalf("balances = %+v, want one USDT and one BTC balance", snapshot.Balances)
@@ -225,21 +252,40 @@ func TestSpotPortfolioSnapshotUsesCanonicalAssetsWithoutDuplicateUSDT(
 }
 
 func TestSpotWalletBootstrapValueUsesCanonicalFreeAndLocked(t *testing.T) {
-	price := 50_000.0
+	price := "50000"
 	wallet := domain.SpotWallet{Assets: []domain.SpotAsset{
-		{Asset: "USDT", Free: 100, Locked: 5},
-		{Asset: "BTC", Free: 0.2, Locked: 0.1, Price: &price},
+		{Asset: "USDT", FreeDecimal: "100", LockedDecimal: "5"},
+		{Asset: "BTC", FreeDecimal: "0.2", LockedDecimal: "0.1", PriceDecimal: &price},
 	}}
 
-	if got := spotWalletBootstrapValue(wallet); math.Abs(got-15_105) > 1e-9 {
+	got, err := spotWalletBootstrapValue(wallet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(got-15_105) > 1e-9 {
 		t.Fatalf("spotWalletBootstrapValue() = %v, want 15105", got)
 	}
-	info := spotOnlyBacktestVenueInfo(domain.OnlinePortfolioInfo{
+	info, err := spotOnlyBacktestVenueInfo(domain.OnlinePortfolioInfo{
 		Spot: wallet,
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if math.Abs(info.TotalValue-15_105) > 1e-9 ||
 		math.Abs(info.WalletBalance-15_105) > 1e-9 ||
 		info.AvailableBalance != 100 {
 		t.Fatalf("spotOnlyBacktestVenueInfo() = %+v", info)
+	}
+}
+
+func TestSpotWalletCalculationsRejectInvalidExactDecimal(t *testing.T) {
+	wallet := domain.SpotWallet{Assets: []domain.SpotAsset{{
+		Asset: "USDT", FreeDecimal: "invalid", LockedDecimal: "0",
+	}}}
+	if _, err := spotWalletBootstrapValue(wallet); err == nil {
+		t.Fatal("invalid exact Spot wallet was silently valued")
+	}
+	if _, err := toProtoPortfolioWalletState(domain.OnlinePortfolioInfo{Spot: wallet}); err == nil {
+		t.Fatal("invalid exact Spot wallet was silently mapped to protobuf")
 	}
 }

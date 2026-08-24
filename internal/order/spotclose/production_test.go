@@ -17,12 +17,12 @@ func (s backtestWalletReaderStub) GetVenueWalletState(context.Context, int64, in
 }
 
 func TestRoutedAccountReaderUsesPersistedCanonicalBacktestWallet(t *testing.T) {
-	btcPrice := 50000.0
+	btcPrice := "50000"
 	reader := NewRoutedAccountReader(nil, backtestWalletReaderStub{info: domain.OnlinePortfolioInfo{
 		PortfolioID: 8, Environment: domain.EnvironmentBacktest,
 		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
-			{Asset: "BTC", Free: 0.01, Locked: 0.002, FreeDecimal: "0.01000000", LockedDecimal: "0.00200000", Price: &btcPrice},
-			{Asset: "USDT", Free: 100, FreeDecimal: "100.00000000", LockedDecimal: "0"},
+			{Asset: "BTC", FreeDecimal: "0.01000000", LockedDecimal: "0.00200000", PriceDecimal: &btcPrice},
+			{Asset: "USDT", FreeDecimal: "100.00000000", LockedDecimal: "0"},
 		}},
 	}})
 	snapshot, err := reader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
@@ -36,5 +36,20 @@ func TestRoutedAccountReaderUsesPersistedCanonicalBacktestWallet(t *testing.T) {
 		snapshot.Balances[0].AvailableDecimal != "0.01000000" || snapshot.Balances[0].WalletDecimal != "0.012" ||
 		snapshot.Balances[0].ValueUSDT != 600 || snapshot.Balances[1].ValueUSDT != 100 {
 		t.Fatalf("snapshot=%+v", snapshot)
+	}
+}
+
+func TestRoutedAccountReaderRejectsInvalidCanonicalBacktestWallet(t *testing.T) {
+	reader := NewRoutedAccountReader(nil, backtestWalletReaderStub{info: domain.OnlinePortfolioInfo{
+		PortfolioID: 8, Environment: domain.EnvironmentBacktest,
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "BTC", FreeDecimal: "invalid", LockedDecimal: "0",
+		}}},
+	}})
+	if _, err := reader.ReadPortfolioSnapshot(context.Background(), adapter.PortfolioSnapshotRequest{
+		UserID: 7, PortfolioID: 8, VenueID: 10, Exchange: domain.ExchangeBinance,
+		Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
+	}); err == nil {
+		t.Fatal("invalid exact Spot close wallet was silently accepted")
 	}
 }

@@ -196,7 +196,7 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 	if pos.BreakEvenPrice != 30010 {
 		t.Fatalf("BreakEvenPrice = %v, want 30010", pos.BreakEvenPrice)
 	}
-	if info.Spot.Free != 0 || info.Spot.Locked != 0 || len(info.Spot.Assets) != 0 {
+	if len(info.Spot.Assets) != 0 {
 		t.Fatalf("legacy futures snapshot must not aggregate Spot: %+v", info.Spot)
 	}
 
@@ -278,7 +278,7 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_LegacyPathDoesNotAggregateSpotA
 	if info.TotalValue != 500 {
 		t.Fatalf("TotalValue = %v, want futures-only 500", info.TotalValue)
 	}
-	if info.Spot.Free != 0 || info.Spot.Locked != 0 || len(info.Spot.Assets) != 0 {
+	if len(info.Spot.Assets) != 0 {
 		t.Fatalf("legacy path returned Spot assets: %+v", info.Spot)
 	}
 	if hits.count("/api/v3/portfolio") != 0 {
@@ -422,7 +422,7 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_LegacyPathNeverCallsSpotAccount
 	if info.TotalValue != 925 {
 		t.Fatalf("TotalValue = %v, want 925", info.TotalValue)
 	}
-	if info.Spot.Free != 0 || info.Spot.Locked != 0 || len(info.Spot.Assets) != 0 {
+	if len(info.Spot.Assets) != 0 {
 		t.Fatalf("legacy futures path returned Spot wallet: %+v", info.Spot)
 	}
 	if hits.count("/api/v3/portfolio") != 0 || hits.count("/api/v3/account") != 0 {

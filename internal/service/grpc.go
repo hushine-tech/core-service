@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"regexp"
 	"sort"
 	"strings"
@@ -945,7 +946,10 @@ func (s *PortfolioGRPCService) CreateVenue(ctx context.Context, req *portfoliov1
 				return nil, mapRepoErr(err)
 			}
 		}
-		info := backtestVenueOnlineInfoFromCreateRequest(req, portfolio, venue)
+		info, err := backtestVenueOnlineInfoFromCreateRequest(req, portfolio, venue)
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid backtest venue wallet: %v", err)
+		}
 		if err := s.upsertBacktestVenueWalletState(ctx, portfolio, venue, info); err != nil {
 			return nil, status.Errorf(codes.Internal, "initialize backtest venue wallet state: %v", err)
 		}
@@ -1032,10 +1036,17 @@ func (s *PortfolioGRPCService) GetVenueOnlineInfo(ctx context.Context, req *port
 				return nil, status.Errorf(codes.Unavailable, "read backtest venue wallet state: %v", err)
 			}
 		}
-		info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+		info, err = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "invalid backtest venue wallet: %v", err)
+		}
+		wallet, err := toProtoPortfolioWalletState(info)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "map backtest venue wallet: %v", err)
+		}
 		return &portfoliov1.GetVenueOnlineInfoResponse{
 			Venue:  toProtoVenue(venue),
-			Wallet: toProtoPortfolioWalletState(info),
+			Wallet: wallet,
 		}, nil
 	}
 	if venue.Exchange == domain.ExchangeBinance && venue.Market == domain.MarketSpot {
@@ -1081,9 +1092,13 @@ func (s *PortfolioGRPCService) GetVenueOnlineInfo(ctx context.Context, req *port
 		}
 		return nil, status.Errorf(codes.Unavailable, "get venue online info: %v", err)
 	}
+	wallet, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "map Futures venue wallet: %v", err)
+	}
 	return &portfoliov1.GetVenueOnlineInfoResponse{
 		Venue:  toProtoVenue(venue),
-		Wallet: toProtoPortfolioWalletState(info),
+		Wallet: wallet,
 	}, nil
 }
 
@@ -1132,9 +1147,13 @@ func (s *PortfolioGRPCService) getBinanceSpotVenueOnlineInfo(ctx context.Context
 	}
 	info := onlineInfoFromPortfolioSnapshot(snapshot, portfolio)
 	info.Futures = domain.FuturesWallet{}
+	wallet, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "map Binance Spot wallet: %v", err)
+	}
 	return &portfoliov1.GetVenueOnlineInfoResponse{
 		Venue:  toProtoVenue(venue),
-		Wallet: toProtoPortfolioWalletState(info),
+		Wallet: wallet,
 	}, nil
 }
 
@@ -1827,7 +1846,11 @@ func (s *PortfolioGRPCService) GetPortfolioSnapshot(ctx context.Context, req *po
 	if err != nil {
 		return nil, err
 	}
-	return &portfoliov1.GetPortfolioSnapshotResponse{Snapshot: toProtoPortfolioSnapshot(snapshot)}, nil
+	snapshotProto, err := toProtoPortfolioSnapshot(snapshot)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "map Portfolio snapshot: %v", err)
+	}
+	return &portfoliov1.GetPortfolioSnapshotResponse{Snapshot: snapshotProto}, nil
 }
 
 func (s *PortfolioGRPCService) UpdatePortfolioSnapshot(ctx context.Context, req *portfoliov1.UpdatePortfolioSnapshotRequest) (*portfoliov1.UpdatePortfolioSnapshotResponse, error) {
@@ -1860,7 +1883,11 @@ func (s *PortfolioGRPCService) UpdatePortfolioSnapshot(ctx context.Context, req 
 			return nil, status.Errorf(codes.Unavailable, "save snapshot: %v", err)
 		}
 	}
-	return &portfoliov1.UpdatePortfolioSnapshotResponse{Snapshot: toProtoPortfolioSnapshot(snapshot)}, nil
+	snapshotProto, err := toProtoPortfolioSnapshot(snapshot)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "map Portfolio snapshot: %v", err)
+	}
+	return &portfoliov1.UpdatePortfolioSnapshotResponse{Snapshot: snapshotProto}, nil
 }
 
 func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, req *portfoliov1.UpdatePortfolioWalletStateRequest) (*portfoliov1.UpdatePortfolioWalletStateResponse, error) {
@@ -1940,7 +1967,11 @@ func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, r
 			})
 		}
 	}
-	return &portfoliov1.UpdatePortfolioWalletStateResponse{Wallet: toProtoPortfolioWalletState(portfolioInfo)}, nil
+	wallet, err := toProtoPortfolioWalletState(portfolioInfo)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "map Portfolio wallet: %v", err)
+	}
+	return &portfoliov1.UpdatePortfolioWalletStateResponse{Wallet: wallet}, nil
 }
 
 func (s *PortfolioGRPCService) repairPeriodicSpotWallets(
@@ -1971,7 +2002,7 @@ func (s *PortfolioGRPCService) repairPeriodicSpotWallets(
 	return nil
 }
 
-func onlineInfoFromWalletStateRequest(req *portfoliov1.UpdatePortfolioWalletStateRequest, portfolio domain.Portfolio, updatedAt time.Time, hasFutures bool, hasSpot bool) domain.OnlinePortfolioInfo {
+func onlineInfoFromWalletStateRequest(req *portfoliov1.UpdatePortfolioWalletStateRequest, portfolio domain.Portfolio, updatedAt time.Time, hasFutures bool, hasSpot bool) (domain.OnlinePortfolioInfo, error) {
 	info := domain.OnlinePortfolioInfo{
 		PortfolioID:      req.GetPortfolioId(),
 		Environment:      environmentFromPortfolio(portfolio),
@@ -1984,9 +2015,13 @@ func onlineInfoFromWalletStateRequest(req *portfoliov1.UpdatePortfolioWalletStat
 		info.Futures = fromProtoFuturesWallet(req.GetFutures())
 	}
 	if hasSpot {
-		info.Spot = fromProtoSpotWallet(req.GetSpot())
+		spot, err := fromProtoSpotWallet(req.GetSpot())
+		if err != nil {
+			return domain.OnlinePortfolioInfo{}, err
+		}
+		info.Spot = spot
 	}
-	return info
+	return info, nil
 }
 
 func (s *PortfolioGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
@@ -2004,7 +2039,10 @@ func (s *PortfolioGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
 	if len(venues) == 0 {
 		return nil, status.Error(codes.FailedPrecondition, "portfolio has no active venue")
 	}
-	base := onlineInfoFromWalletStateRequest(req, portfolio, updatedAt, hasFutures, hasSpot)
+	base, err := onlineInfoFromWalletStateRequest(req, portfolio, updatedAt, hasFutures, hasSpot)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid Spot wallet: %v", err)
+	}
 	out := make([]domain.VenueWalletSnapshot, 0, len(venues))
 	for _, venue := range venues {
 		switch venue.Market {
@@ -2015,7 +2053,10 @@ func (s *PortfolioGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
 			info := base
 			info.Spot = domain.SpotWallet{}
 			info = futuresOnlyBacktestVenueInfo(info)
-			info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+			info, err = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+			if err != nil {
+				return nil, status.Errorf(codes.InvalidArgument, "invalid Futures venue wallet: %v", err)
+			}
 			out = append(out, domain.VenueWalletSnapshot{
 				VenueID:     venue.VenueID,
 				Exchange:    venue.Exchange,
@@ -2029,8 +2070,14 @@ func (s *PortfolioGRPCService) localVenueWalletSnapshotsFromWalletStateRequest(
 			}
 			info := base
 			info.Futures = domain.FuturesWallet{}
-			info = spotOnlyBacktestVenueInfo(info)
-			info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+			info, err = spotOnlyBacktestVenueInfo(info)
+			if err != nil {
+				return nil, status.Errorf(codes.InvalidArgument, "invalid Spot venue wallet: %v", err)
+			}
+			info, err = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+			if err != nil {
+				return nil, status.Errorf(codes.InvalidArgument, "invalid Spot venue wallet: %v", err)
+			}
 			out = append(out, domain.VenueWalletSnapshot{
 				VenueID:     venue.VenueID,
 				Exchange:    venue.Exchange,
@@ -2157,8 +2204,14 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 				}
 				return adapter.PortfolioSnapshot{}, status.Errorf(codes.Unavailable, "read backtest venue wallet state: %v", err)
 			}
-			info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
-			venueSnapshot := portfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue)
+			info, err = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+			if err != nil {
+				return adapter.PortfolioSnapshot{}, status.Errorf(codes.Internal, "invalid backtest venue wallet: %v", err)
+			}
+			venueSnapshot, err := portfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue)
+			if err != nil {
+				return adapter.PortfolioSnapshot{}, status.Errorf(codes.Internal, "build backtest venue snapshot: %v", err)
+			}
 			if venue.Market == domain.MarketSpot && len(requiredSymbols[adapter.Route{
 				VenueID: venue.VenueID, Exchange: venue.Exchange, Environment: venue.Environment, Market: venue.Market,
 			}.Implementation()]) > 0 {
@@ -2408,7 +2461,10 @@ func (s *PortfolioGRPCService) ensureBacktestVenueWalletState(ctx context.Contex
 	if environmentFromPortfolio(portfolio) != domain.EnvironmentBacktest || venue.Environment != domain.EnvironmentBacktest {
 		return nil
 	}
-	info := defaultBacktestVenueOnlineInfo(portfolio, venue)
+	info, err := defaultBacktestVenueOnlineInfo(portfolio, venue)
+	if err != nil {
+		return err
+	}
 	return s.upsertBacktestVenueWalletState(ctx, portfolio, venue, info)
 }
 
@@ -2416,7 +2472,11 @@ func (s *PortfolioGRPCService) upsertBacktestVenueWalletState(ctx context.Contex
 	if environmentFromPortfolio(portfolio) != domain.EnvironmentBacktest || venue.Environment != domain.EnvironmentBacktest {
 		return nil
 	}
-	info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+	var err error
+	info, err = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+	if err != nil {
+		return err
+	}
 	return s.repo.UpsertVenueWalletState(ctx, venue, info)
 }
 
@@ -2432,11 +2492,14 @@ func (s *PortfolioGRPCService) attachBacktestVenueWalletState(ctx context.Contex
 		return err
 	}
 	info.PortfolioID = portfolio.PortfolioID
-	info = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+	info, err = ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
+	if err != nil {
+		return err
+	}
 	return s.repo.UpsertVenueWalletState(ctx, venue, info)
 }
 
-func backtestVenueOnlineInfoFromCreateRequest(req *portfoliov1.CreateVenueRequest, portfolio domain.Portfolio, venue domain.Venue) domain.OnlinePortfolioInfo {
+func backtestVenueOnlineInfoFromCreateRequest(req *portfoliov1.CreateVenueRequest, portfolio domain.Portfolio, venue domain.Venue) (domain.OnlinePortfolioInfo, error) {
 	info := domain.OnlinePortfolioInfo{
 		PortfolioID:      portfolio.PortfolioID,
 		Environment:      venue.Environment,
@@ -2452,7 +2515,11 @@ func backtestVenueOnlineInfoFromCreateRequest(req *portfoliov1.CreateVenueReques
 		}
 	case domain.MarketSpot:
 		if sp := req.GetSpot(); sp != nil {
-			info.Spot = fromProtoSpotWallet(sp)
+			spot, err := fromProtoSpotWallet(sp)
+			if err != nil {
+				return domain.OnlinePortfolioInfo{}, err
+			}
+			info.Spot = spot
 		}
 	}
 	return ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
@@ -2479,7 +2546,10 @@ func (s *PortfolioGRPCService) updateBacktestVenueWalletStates(ctx context.Conte
 				if hasFutures {
 					venueInfo = futuresOnlyBacktestVenueInfo(venueInfo)
 				}
-				venueInfo = ensureBacktestVenueOnlineInfoDefaults(venueInfo, portfolio, venue)
+				venueInfo, err = ensureBacktestVenueOnlineInfoDefaults(venueInfo, portfolio, venue)
+				if err != nil {
+					return status.Errorf(codes.InvalidArgument, "invalid Futures venue wallet: %v", err)
+				}
 				if err := s.repo.UpsertVenueWalletState(ctx, venue, venueInfo); err != nil {
 					return status.Errorf(codes.Unavailable, "update backtest venue wallet state: %v", err)
 				}
@@ -2489,8 +2559,14 @@ func (s *PortfolioGRPCService) updateBacktestVenueWalletStates(ctx context.Conte
 			if hasSpot {
 				venueInfo := info
 				venueInfo.Futures = domain.FuturesWallet{}
-				venueInfo = spotOnlyBacktestVenueInfo(venueInfo)
-				venueInfo = ensureBacktestVenueOnlineInfoDefaults(venueInfo, portfolio, venue)
+				venueInfo, err = spotOnlyBacktestVenueInfo(venueInfo)
+				if err != nil {
+					return status.Errorf(codes.InvalidArgument, "invalid Spot venue wallet: %v", err)
+				}
+				venueInfo, err = ensureBacktestVenueOnlineInfoDefaults(venueInfo, portfolio, venue)
+				if err != nil {
+					return status.Errorf(codes.InvalidArgument, "invalid Spot venue wallet: %v", err)
+				}
 				if err := s.repo.UpsertVenueWalletState(ctx, venue, venueInfo); err != nil {
 					return status.Errorf(codes.Unavailable, "update backtest venue wallet state: %v", err)
 				}
@@ -2521,7 +2597,10 @@ func (s *PortfolioGRPCService) updateVenueWalletStatesFromSnapshots(ctx context.
 		if !ok {
 			continue
 		}
-		info := ensureBacktestVenueOnlineInfoDefaults(snapshot.Snapshot, portfolio, venue)
+		info, err := ensureBacktestVenueOnlineInfoDefaults(snapshot.Snapshot, portfolio, venue)
+		if err != nil {
+			return status.Errorf(codes.Internal, "invalid venue wallet snapshot: %v", err)
+		}
 		if err := s.repo.UpsertVenueWalletState(ctx, venue, info); err != nil {
 			return status.Errorf(codes.Unavailable, "update venue wallet state: %v", err)
 		}
@@ -2543,13 +2622,19 @@ func futuresOnlyBacktestVenueInfo(info domain.OnlinePortfolioInfo) domain.Online
 	return info
 }
 
-func spotOnlyBacktestVenueInfo(info domain.OnlinePortfolioInfo) domain.OnlinePortfolioInfo {
-	value := spotWalletBootstrapValue(info.Spot)
-	available, _, _ := spotUSDTBalance(info.Spot)
+func spotOnlyBacktestVenueInfo(info domain.OnlinePortfolioInfo) (domain.OnlinePortfolioInfo, error) {
+	value, err := spotWalletBootstrapValue(info.Spot)
+	if err != nil {
+		return domain.OnlinePortfolioInfo{}, err
+	}
+	available, _, _, err := spotUSDTBalance(info.Spot)
+	if err != nil {
+		return domain.OnlinePortfolioInfo{}, err
+	}
 	info.TotalValue = value
 	info.WalletBalance = value
 	info.AvailableBalance = available
-	return info
+	return info, nil
 }
 
 func futuresWalletBootstrapValue(f domain.FuturesWallet) float64 {
@@ -2569,55 +2654,68 @@ func futuresWalletBootstrapValue(f domain.FuturesWallet) float64 {
 	return total
 }
 
-func spotWalletBootstrapValue(s domain.SpotWallet) float64 {
-	total := 0.0
-	hasUSDT := false
+func spotWalletBootstrapValue(s domain.SpotWallet) (float64, error) {
+	if err := s.Validate(); err != nil {
+		return 0, fmt.Errorf("invalid canonical Spot wallet: %w", err)
+	}
+	total := new(big.Rat)
 	for _, asset := range s.Assets {
-		assetCode, free := canonicalSpotAssetBalance(asset)
-		if assetCode == "" {
+		free, _ := domain.ParseSpotDecimal(asset.FreeDecimal)
+		locked, _ := domain.ParseSpotDecimal(asset.LockedDecimal)
+		quantity := new(big.Rat).Add(free, locked)
+		if asset.Asset == "USDT" {
+			total.Add(total, quantity)
 			continue
 		}
-		if assetCode == "USDT" {
-			hasUSDT = true
-			total += free + asset.Locked
-			continue
+		priceDecimal := asset.AvgEntryPriceDecimal
+		if asset.PriceDecimal != nil {
+			priceDecimal = *asset.PriceDecimal
 		}
-		price := asset.AvgEntryPrice
-		if asset.Price != nil {
-			price = *asset.Price
-		}
-		if price > 0 {
-			total += (free + asset.Locked) * price
+		if priceDecimal != "" {
+			price, _ := domain.ParseSpotDecimal(priceDecimal)
+			total.Add(total, new(big.Rat).Mul(quantity, price))
 		}
 	}
-	if !hasUSDT {
-		total += s.Free + s.Locked
+	display, _ := total.Float64()
+	if math.IsInf(display, 0) || math.IsNaN(display) {
+		return 0, fmt.Errorf("Spot wallet value cannot be displayed")
 	}
-	return total
+	return display, nil
 }
 
-func canonicalSpotAssetBalance(asset domain.SpotAsset) (string, float64) {
-	assetCode := strings.ToUpper(strings.TrimSpace(asset.Asset))
-	if assetCode != "" {
-		return assetCode, asset.Free
+func spotUSDTBalance(wallet domain.SpotWallet) (float64, float64, bool, error) {
+	if err := wallet.Validate(); err != nil {
+		return 0, 0, false, fmt.Errorf("invalid canonical Spot wallet: %w", err)
 	}
-	return strings.ToUpper(strings.TrimSpace(asset.Symbol)), asset.Qty
-}
-
-func spotUSDTBalance(wallet domain.SpotWallet) (float64, float64, bool) {
 	for _, asset := range wallet.Assets {
-		assetCode, free := canonicalSpotAssetBalance(asset)
-		if assetCode == "USDT" {
-			return free, asset.Locked, true
+		if asset.Asset == "USDT" {
+			free, err := spotDecimalDisplay(asset.FreeDecimal)
+			if err != nil {
+				return 0, 0, false, err
+			}
+			locked, err := spotDecimalDisplay(asset.LockedDecimal)
+			if err != nil {
+				return 0, 0, false, err
+			}
+			return free, locked, true, nil
 		}
 	}
-	if wallet.Free != 0 || wallet.Locked != 0 {
-		return wallet.Free, wallet.Locked, true
-	}
-	return 0, 0, false
+	return 0, 0, false, nil
 }
 
-func defaultBacktestVenueOnlineInfo(portfolio domain.Portfolio, venue domain.Venue) domain.OnlinePortfolioInfo {
+func spotDecimalDisplay(raw string) (float64, error) {
+	value, err := domain.ParseSpotDecimal(raw)
+	if err != nil {
+		return 0, err
+	}
+	display, _ := value.Float64()
+	if math.IsInf(display, 0) || math.IsNaN(display) {
+		return 0, fmt.Errorf("exact Spot decimal cannot be displayed")
+	}
+	return display, nil
+}
+
+func defaultBacktestVenueOnlineInfo(portfolio domain.Portfolio, venue domain.Venue) (domain.OnlinePortfolioInfo, error) {
 	info := domain.OnlinePortfolioInfo{
 		PortfolioID:      portfolio.PortfolioID,
 		Environment:      venue.Environment,
@@ -2636,7 +2734,7 @@ func defaultBacktestVenueOnlineInfo(portfolio domain.Portfolio, venue domain.Ven
 	return ensureBacktestVenueOnlineInfoDefaults(info, portfolio, venue)
 }
 
-func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) domain.OnlinePortfolioInfo {
+func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) (domain.OnlinePortfolioInfo, error) {
 	if venue.PortfolioID != nil {
 		info.PortfolioID = *venue.PortfolioID
 	} else {
@@ -2691,7 +2789,10 @@ func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlinePortfolioInfo, port
 			info.TotalValue = info.Futures.MarginBalance
 		}
 	case domain.MarketSpot:
-		available, locked, _ := spotUSDTBalance(info.Spot)
+		available, locked, _, err := spotUSDTBalance(info.Spot)
+		if err != nil {
+			return domain.OnlinePortfolioInfo{}, err
+		}
 		walletBalance := available + locked
 		if info.WalletBalance == 0 && walletBalance != 0 {
 			info.WalletBalance = walletBalance
@@ -2703,7 +2804,7 @@ func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlinePortfolioInfo, port
 			info.TotalValue = walletBalance
 		}
 	}
-	return info
+	return info, nil
 }
 
 func (s *PortfolioGRPCService) parsedCredentialForVenue(ctx context.Context, venue domain.Venue, validator adapter.CredentialValidator) (adapter.ParsedCredential, error) {
@@ -2778,12 +2879,12 @@ func portfolioSnapshotFromOnlineInfo(info domain.OnlinePortfolioInfo, portfolio 
 	return snapshot
 }
 
-func portfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) adapter.PortfolioSnapshot {
+func portfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) (adapter.PortfolioSnapshot, error) {
 	switch venue.Market {
 	case domain.MarketSpot:
 		return spotPortfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue)
 	case domain.MarketPerpetualFutures, domain.MarketDeliveryFutures:
-		return futuresPortfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue)
+		return futuresPortfolioSnapshotFromOnlineInfoForVenue(info, portfolio, venue), nil
 	}
 	snapshot := portfolioSnapshotFromOnlineInfo(info, portfolio)
 	snapshot.VenueID = venue.VenueID
@@ -2791,7 +2892,7 @@ func portfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, po
 	snapshot.Environment = venue.Environment
 	snapshot.Market = venue.Market
 	snapshot.VenueSnapshots = nil
-	return snapshot
+	return snapshot, nil
 }
 
 func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) adapter.PortfolioSnapshot {
@@ -2862,58 +2963,61 @@ func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioI
 	return snapshot
 }
 
-func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) adapter.PortfolioSnapshot {
+func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo, portfolio domain.Portfolio, venue domain.Venue) (adapter.PortfolioSnapshot, error) {
 	if info.UpdatedAt.IsZero() {
 		info.UpdatedAt = time.Now().UTC()
 	}
 	spot := info.Spot
+	if err := spot.Validate(); err != nil {
+		return adapter.PortfolioSnapshot{}, fmt.Errorf("invalid canonical Spot wallet: %w", err)
+	}
 	walletBalance := 0.0
 	availableBalance := 0.0
 	totalValue := 0.0
-	hasUSDT := false
 	balances := make([]adapter.BalanceEntry, 0, len(spot.Assets)+1)
 	for _, asset := range spot.Assets {
-		assetCode, free := canonicalSpotAssetBalance(asset)
-		if assetCode == "" {
-			continue
+		freeRat, _ := domain.ParseSpotDecimal(asset.FreeDecimal)
+		lockedRat, _ := domain.ParseSpotDecimal(asset.LockedDecimal)
+		walletRat := new(big.Rat).Add(freeRat, lockedRat)
+		free, _ := freeRat.Float64()
+		locked, _ := lockedRat.Float64()
+		assetWalletBalance, _ := walletRat.Float64()
+		if math.IsInf(free, 0) || math.IsInf(locked, 0) || math.IsInf(assetWalletBalance, 0) {
+			return adapter.PortfolioSnapshot{}, fmt.Errorf("Spot asset %s cannot be displayed", asset.Asset)
 		}
-		assetWalletBalance := free + asset.Locked
 		valueUSDT := 0.0
-		if assetCode == "USDT" {
-			hasUSDT = true
+		if asset.Asset == "USDT" {
 			walletBalance = assetWalletBalance
 			availableBalance = free
 			valueUSDT = assetWalletBalance
 		} else {
-			price := asset.AvgEntryPrice
-			if asset.Price != nil {
-				price = *asset.Price
+			priceDecimal := asset.AvgEntryPriceDecimal
+			if asset.PriceDecimal != nil {
+				priceDecimal = *asset.PriceDecimal
 			}
-			if price > 0 {
-				valueUSDT = assetWalletBalance * price
+			if priceDecimal != "" {
+				price, _ := domain.ParseSpotDecimal(priceDecimal)
+				valueRat := new(big.Rat).Mul(walletRat, price)
+				valueUSDT, _ = valueRat.Float64()
+				if math.IsInf(valueUSDT, 0) {
+					return adapter.PortfolioSnapshot{}, fmt.Errorf("Spot asset %s value cannot be displayed", asset.Asset)
+				}
 			}
 		}
 		totalValue += valueUSDT
+		walletDecimal, err := finiteSpotDecimalText(walletRat)
+		if err != nil {
+			return adapter.PortfolioSnapshot{}, fmt.Errorf("Spot asset %s wallet balance: %w", asset.Asset, err)
+		}
 		balances = append(balances, adapter.BalanceEntry{
-			Asset:            assetCode,
+			Asset:            asset.Asset,
 			WalletBalance:    assetWalletBalance,
 			AvailableBalance: free,
-			Locked:           asset.Locked,
+			Locked:           locked,
 			ValueUSDT:        valueUSDT,
-			AvailableDecimal: strings.TrimSpace(asset.FreeDecimal),
-			LockedDecimal:    strings.TrimSpace(asset.LockedDecimal),
-		})
-	}
-	if !hasUSDT {
-		walletBalance = spot.Free + spot.Locked
-		availableBalance = spot.Free
-		totalValue += walletBalance
-		balances = append(balances, adapter.BalanceEntry{
-			Asset:            "USDT",
-			WalletBalance:    walletBalance,
-			AvailableBalance: availableBalance,
-			Locked:           spot.Locked,
-			ValueUSDT:        walletBalance,
+			AvailableDecimal: asset.FreeDecimal,
+			LockedDecimal:    asset.LockedDecimal,
+			WalletDecimal:    walletDecimal,
 		})
 	}
 	venueInfo := domain.OnlinePortfolioInfo{
@@ -2938,7 +3042,22 @@ func spotPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioInfo
 		Balances:         balances,
 		OnlineInfo:       &venueInfo,
 		UpdatedAt:        info.UpdatedAt,
+	}, nil
+}
+
+func finiteSpotDecimalText(value *big.Rat) (string, error) {
+	for scale := 0; scale <= 18; scale++ {
+		candidate := value.FloatString(scale)
+		parsed, ok := new(big.Rat).SetString(candidate)
+		if ok && parsed.Cmp(value) == 0 {
+			candidate = strings.TrimRight(strings.TrimRight(candidate, "0"), ".")
+			if candidate == "" {
+				candidate = "0"
+			}
+			return candidate, nil
+		}
 	}
+	return "", fmt.Errorf("exact value exceeds 18 decimal places")
 }
 
 func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, portfolio domain.Portfolio) domain.OnlinePortfolioInfo {
@@ -3002,12 +3121,15 @@ func mergePortfolioOnlineInfo(current *domain.OnlinePortfolioInfo, next *domain.
 	return &merged
 }
 
-func toProtoPortfolioSnapshot(snapshot adapter.PortfolioSnapshot) *portfoliov1.PortfolioSnapshot {
-	wallet := toProtoPortfolioWalletState(onlineInfoFromPortfolioSnapshot(snapshot, domain.Portfolio{
+func toProtoPortfolioSnapshot(snapshot adapter.PortfolioSnapshot) (*portfoliov1.PortfolioSnapshot, error) {
+	wallet, err := toProtoPortfolioWalletState(onlineInfoFromPortfolioSnapshot(snapshot, domain.Portfolio{
 		PortfolioID: snapshot.PortfolioID,
 		UserID:      snapshot.UserID,
 		Environment: snapshot.Environment,
 	}))
+	if err != nil {
+		return nil, err
+	}
 	out := &portfoliov1.PortfolioSnapshot{
 		PortfolioId:      snapshot.PortfolioID,
 		UserId:           snapshot.UserID,
@@ -3022,17 +3144,24 @@ func toProtoPortfolioSnapshot(snapshot adapter.PortfolioSnapshot) *portfoliov1.P
 		sourceVenues = []adapter.PortfolioSnapshot{snapshot}
 	}
 	for _, venue := range sourceVenues {
-		out.Venues = append(out.Venues, toProtoVenueSnapshot(venue))
+		venueProto, err := toProtoVenueSnapshot(venue)
+		if err != nil {
+			return nil, err
+		}
+		out.Venues = append(out.Venues, venueProto)
 	}
-	return out
+	return out, nil
 }
 
-func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *portfoliov1.VenueSnapshot {
-	wallet := toProtoPortfolioWalletState(onlineInfoFromPortfolioSnapshot(snapshot, domain.Portfolio{
+func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) (*portfoliov1.VenueSnapshot, error) {
+	wallet, err := toProtoPortfolioWalletState(onlineInfoFromPortfolioSnapshot(snapshot, domain.Portfolio{
 		PortfolioID: snapshot.PortfolioID,
 		UserID:      snapshot.UserID,
 		Environment: snapshot.Environment,
 	}))
+	if err != nil {
+		return nil, err
+	}
 	out := &portfoliov1.VenueSnapshot{
 		VenueId:          snapshot.VenueID,
 		Exchange:         int32(snapshot.Exchange),
@@ -3078,7 +3207,7 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) *portfoliov1.Venue
 			Permissions: append([]string(nil), snapshot.SpotAccount.Permissions...),
 		}
 	}
-	return out
+	return out, nil
 }
 
 func toProtoSpotSymbolMetadata(metadata adapter.SpotSymbolMetadata) *portfoliov1.SpotSymbolMetadata {
@@ -3185,8 +3314,11 @@ func toProtoSpotFilter(filter adapter.SymbolFilter) *portfoliov1.SpotSymbolFilte
 	}
 }
 
-func toProtoPortfolioWalletState(info domain.OnlinePortfolioInfo) *portfoliov1.PortfolioWalletState {
-	disp := walletmetrics.ComputeDisplay(info)
+func toProtoPortfolioWalletState(info domain.OnlinePortfolioInfo) (*portfoliov1.PortfolioWalletState, error) {
+	disp, err := walletmetrics.ComputeDisplay(info)
+	if err != nil {
+		return nil, err
+	}
 	return &portfoliov1.PortfolioWalletState{
 		Futures:               toProtoFuturesWalletWithDisplay(info.Futures, disp.PositionDisplay),
 		Spot:                  toProtoSpotWallet(info.Spot),
@@ -3196,7 +3328,7 @@ func toProtoPortfolioWalletState(info domain.OnlinePortfolioInfo) *portfoliov1.P
 		SpotEstimatedValue:    disp.SpotEstimated,
 		FuturesPositionEquity: disp.FuturesEquity,
 		MetricsAuthoritative:  disp.Authoritative,
-	}
+	}, nil
 }
 
 func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64) *portfoliov1.FuturesWallet {
@@ -3315,38 +3447,19 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 }
 
 func toProtoSpotWallet(sw domain.SpotWallet) *portfoliov1.SpotWallet {
-	assets := make([]*portfoliov1.SpotAsset, 0, len(sw.Assets)+1)
-	hasUSDT := false
+	assets := make([]*portfoliov1.SpotAsset, 0, len(sw.Assets))
 	for _, a := range sw.Assets {
-		assetCode := strings.ToUpper(strings.TrimSpace(a.Asset))
-		free := a.Free
-		if assetCode == "" {
-			assetCode = strings.ToUpper(strings.TrimSpace(a.Symbol))
-			free = a.Qty
-		}
-		if assetCode == "" {
-			continue
-		}
-		hasUSDT = hasUSDT || assetCode == "USDT"
 		asset := &portfoliov1.SpotAsset{
-			Asset:         assetCode,
-			Free:          free,
-			Locked:        a.Locked,
-			FreeDecimal:   a.FreeDecimal,
-			LockedDecimal: a.LockedDecimal,
-			AvgEntryPrice: a.AvgEntryPrice,
+			Asset:                a.Asset,
+			FreeDecimal:          a.FreeDecimal,
+			LockedDecimal:        a.LockedDecimal,
+			AvgEntryPriceDecimal: a.AvgEntryPriceDecimal,
 		}
-		if a.Price != nil {
-			asset.Price = a.Price
+		if a.PriceDecimal != nil {
+			price := *a.PriceDecimal
+			asset.PriceDecimal = &price
 		}
 		assets = append(assets, asset)
-	}
-	if !hasUSDT && (sw.Free != 0 || sw.Locked != 0) {
-		assets = append(assets, &portfoliov1.SpotAsset{
-			Asset:  "USDT",
-			Free:   sw.Free,
-			Locked: sw.Locked,
-		})
 	}
 	return &portfoliov1.SpotWallet{Assets: assets}
 }
@@ -3468,53 +3581,29 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 	}
 }
 
-func fromProtoSpotWallet(s *portfoliov1.SpotWallet) domain.SpotWallet {
-	assets := make([]domain.SpotAsset, 0, len(s.GetAssets())+1)
-	hasUSDT := false
+func fromProtoSpotWallet(s *portfoliov1.SpotWallet) (domain.SpotWallet, error) {
+	if s == nil {
+		return domain.SpotWallet{}, nil
+	}
+	assets := make([]domain.SpotAsset, 0, len(s.GetAssets()))
 	for _, a := range s.GetAssets() {
-		assetCode := strings.ToUpper(strings.TrimSpace(a.GetAsset()))
-		free := a.GetFree()
-		if assetCode == "" {
-			assetCode = strings.ToUpper(strings.TrimSpace(a.GetSymbol()))
-			free = a.GetQty()
-		}
-		if assetCode == "" {
-			continue
-		}
-		hasUSDT = hasUSDT || assetCode == "USDT"
 		asset := domain.SpotAsset{
-			Asset:         assetCode,
-			Free:          free,
-			Locked:        a.GetLocked(),
-			FreeDecimal:   a.GetFreeDecimal(),
-			LockedDecimal: a.GetLockedDecimal(),
-			AvgEntryPrice: a.GetAvgEntryPrice(),
-			Symbol:        assetCode,
-			Qty:           free,
+			Asset:                a.GetAsset(),
+			FreeDecimal:          a.GetFreeDecimal(),
+			LockedDecimal:        a.GetLockedDecimal(),
+			AvgEntryPriceDecimal: a.GetAvgEntryPriceDecimal(),
 		}
-		if a.Price != nil {
-			asset.Price = a.Price
+		if a.PriceDecimal != nil {
+			price := a.GetPriceDecimal()
+			asset.PriceDecimal = &price
 		}
 		assets = append(assets, asset)
 	}
-	if !hasUSDT && (s.GetFree() != 0 || s.GetLocked() != 0) {
-		assets = append(assets, domain.SpotAsset{
-			Asset:  "USDT",
-			Free:   s.GetFree(),
-			Locked: s.GetLocked(),
-			Symbol: "USDT",
-			Qty:    s.GetFree(),
-		})
-	}
 	wallet := domain.SpotWallet{Assets: assets}
-	for _, asset := range assets {
-		if asset.Asset == "USDT" {
-			wallet.Free = asset.Free
-			wallet.Locked = asset.Locked
-			break
-		}
+	if err := wallet.Validate(); err != nil {
+		return domain.SpotWallet{}, fmt.Errorf("invalid canonical Spot wallet protobuf: %w", err)
 	}
-	return wallet
+	return wallet, nil
 }
 
 // ── 策略管理 RPC ──────────────────────────────────────────────────────────────

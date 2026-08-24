@@ -6,13 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -457,9 +455,9 @@ func scanPortfolio(s interface {
 		a.StateUpdatedAt = &t
 	}
 	if len(snapshotRaw) > 0 {
-		var snapshot portfolioSnapshotJSON
-		if err := json.Unmarshal(snapshotRaw, &snapshot); err != nil {
-			return domain.Portfolio{}, fmt.Errorf("unmarshal snapshot_json: %w", err)
+		snapshot, err := unmarshalPortfolioSnapshotJSON(snapshotRaw, "portfolio snapshot_json")
+		if err != nil {
+			return domain.Portfolio{}, err
 		}
 		a.FuturesJSON = &snapshot.Futures
 		a.SpotJSON = &snapshot.Spot
@@ -482,6 +480,24 @@ type portfolioSnapshotJSON struct {
 	Spot    domain.SpotWallet    `json:"spot"`
 }
 
+func marshalPortfolioSnapshotJSON(snapshot portfolioSnapshotJSON) ([]byte, error) {
+	if err := snapshot.Spot.Validate(); err != nil {
+		return nil, fmt.Errorf("validate Spot wallet: %w", err)
+	}
+	return json.Marshal(snapshot)
+}
+
+func unmarshalPortfolioSnapshotJSON(raw []byte, source string) (portfolioSnapshotJSON, error) {
+	var snapshot portfolioSnapshotJSON
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		return portfolioSnapshotJSON{}, fmt.Errorf("unmarshal %s: %w", source, err)
+	}
+	if err := snapshot.Spot.Validate(); err != nil {
+		return portfolioSnapshotJSON{}, fmt.Errorf("validate %s Spot wallet: %w", source, err)
+	}
+	return snapshot, nil
+}
+
 type reconciliationPortfolioDiffJSON struct {
 	ExchangeSnapshot domain.OnlinePortfolioInfo `json:"exchange_snapshot"`
 	LocalSnapshot    domain.OnlinePortfolioInfo `json:"local_snapshot"`
@@ -490,6 +506,24 @@ type reconciliationPortfolioDiffJSON struct {
 }
 
 type reconciliationVenueDiffJSON []domain.VenueReconciliationDiff
+
+func validateReconciliationSpotSnapshots(run domain.ReconciliationRun) error {
+	if err := run.ExchangeSnapshot.Spot.Validate(); err != nil {
+		return fmt.Errorf("validate exchange Portfolio Spot wallet: %w", err)
+	}
+	if err := run.LocalSnapshot.Spot.Validate(); err != nil {
+		return fmt.Errorf("validate local Portfolio Spot wallet: %w", err)
+	}
+	for i, venueDiff := range run.VenueDiffs {
+		if err := venueDiff.ExchangeSnapshot.Spot.Validate(); err != nil {
+			return fmt.Errorf("validate Venue diff %d exchange Spot wallet: %w", i, err)
+		}
+		if err := venueDiff.LocalSnapshot.Spot.Validate(); err != nil {
+			return fmt.Errorf("validate Venue diff %d local Spot wallet: %w", i, err)
+		}
+	}
+	return nil
+}
 
 func normalizePortfolioEnvironment(a domain.Portfolio) domain.Environment {
 	switch a.Environment {
@@ -967,7 +1001,7 @@ func scanVenue(s interface{ Scan(...any) error }) (domain.Venue, error) {
 
 // UpdatePortfolioState writes the current wallet state into the portfolios table (O(1) PK update).
 func (r *TimescaleRepository) UpdatePortfolioState(ctx context.Context, info domain.OnlinePortfolioInfo) error {
-	snapshotJSON, err := json.Marshal(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
+	snapshotJSON, err := marshalPortfolioSnapshotJSON(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
 	if err != nil {
 		return fmt.Errorf("marshal snapshot: %w", err)
 	}
@@ -1015,9 +1049,9 @@ func (r *TimescaleRepository) GetPortfolioState(ctx context.Context, portfolioID
 		info.UpdatedAt = stateUpdatedAt.Time
 	}
 	if len(snapshotRaw) > 0 {
-		var snapshot portfolioSnapshotJSON
-		if err := json.Unmarshal(snapshotRaw, &snapshot); err != nil {
-			return domain.OnlinePortfolioInfo{}, fmt.Errorf("unmarshal snapshot: %w", err)
+		snapshot, err := unmarshalPortfolioSnapshotJSON(snapshotRaw, "portfolio snapshot")
+		if err != nil {
+			return domain.OnlinePortfolioInfo{}, err
 		}
 		info.Futures = snapshot.Futures
 		info.Spot = snapshot.Spot
@@ -1027,7 +1061,7 @@ func (r *TimescaleRepository) GetPortfolioState(ctx context.Context, portfolioID
 
 // UpsertVenueWalletState writes the current wallet state for a bound venue.
 func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue domain.Venue, info domain.OnlinePortfolioInfo) error {
-	snapshotJSON, err := json.Marshal(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
+	snapshotJSON, err := marshalPortfolioSnapshotJSON(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
 	if err != nil {
 		return fmt.Errorf("marshal venue wallet state: %w", err)
 	}
@@ -1099,9 +1133,9 @@ func (r *TimescaleRepository) GetVenueWalletState(ctx context.Context, venueID, 
 	}
 	info.Environment = domain.Environment(env)
 	if len(snapshotRaw) > 0 {
-		var snapshot portfolioSnapshotJSON
-		if err := json.Unmarshal(snapshotRaw, &snapshot); err != nil {
-			return domain.OnlinePortfolioInfo{}, fmt.Errorf("unmarshal venue wallet state: %w", err)
+		snapshot, err := unmarshalPortfolioSnapshotJSON(snapshotRaw, "venue wallet state")
+		if err != nil {
+			return domain.OnlinePortfolioInfo{}, err
 		}
 		info.Futures = snapshot.Futures
 		info.Spot = snapshot.Spot
@@ -3603,7 +3637,7 @@ func (r *TimescaleRepository) SaveSnapshot(ctx context.Context, portfolioID int6
 		return fmt.Errorf("get portfolio state for snapshot: %w", err)
 	}
 
-	snapshotJSON, err := json.Marshal(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
+	snapshotJSON, err := marshalPortfolioSnapshotJSON(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
 	if err != nil {
 		return fmt.Errorf("marshal snapshot: %w", err)
 	}
@@ -3648,6 +3682,9 @@ func (r *TimescaleRepository) SaveSnapshot(ctx context.Context, portfolioID int6
 // caller (reconciliation goroutine) already has both snapshots in memory and
 // is writing the audit record; there is no live state to re-read.
 func (r *TimescaleRepository) SaveReconciliationRun(ctx context.Context, run domain.ReconciliationRun) error {
+	if err := validateReconciliationSpotSnapshots(run); err != nil {
+		return err
+	}
 	// Always serialize as a JSON array (not null) so downstream consumers
 	// can unconditionally iterate.
 	if run.FieldDiffs == nil {
@@ -3872,8 +3909,10 @@ func (r *TimescaleRepository) ApplySpotRepair(ctx context.Context, commit reconc
 	}
 	var currentSnapshot portfolioSnapshotJSON
 	if len(currentSnapshotRaw) > 0 {
-		if err := json.Unmarshal(currentSnapshotRaw, &currentSnapshot); err != nil {
-			return reconciliation.SpotRepairResult{}, fmt.Errorf("decode current Portfolio snapshot: %w", err)
+		var err error
+		currentSnapshot, err = unmarshalPortfolioSnapshotJSON(currentSnapshotRaw, "current Portfolio snapshot")
+		if err != nil {
+			return reconciliation.SpotRepairResult{}, err
 		}
 	}
 
@@ -3900,7 +3939,7 @@ func (r *TimescaleRepository) ApplySpotRepair(ctx context.Context, commit reconc
 		updatedAt = time.Now().UTC()
 	}
 	authoritative.UpdatedAt = updatedAt.UTC()
-	venueSnapshotJSON, err := json.Marshal(portfolioSnapshotJSON{Spot: authoritative.Spot})
+	venueSnapshotJSON, err := marshalPortfolioSnapshotJSON(portfolioSnapshotJSON{Spot: authoritative.Spot})
 	if err != nil {
 		return reconciliation.SpotRepairResult{}, fmt.Errorf("encode authoritative Spot Venue wallet: %w", err)
 	}
@@ -3924,11 +3963,15 @@ func (r *TimescaleRepository) ApplySpotRepair(ctx context.Context, commit reconc
 	newTotal := currentTotal - oldTotal + authoritative.TotalValue
 	newWallet := currentWallet - oldWallet + authoritative.WalletBalance
 	newAvailable := currentAvailable - oldAvailable + authoritative.AvailableBalance
-	if spotValuationUnavailable(authoritative) {
+	valuationUnavailable, err := spotValuationUnavailable(authoritative)
+	if err != nil {
+		return reconciliation.SpotRepairResult{}, err
+	}
+	if valuationUnavailable {
 		newTotal, newWallet, newAvailable = currentTotal, currentWallet, currentAvailable
 	}
 	currentSnapshot.Spot = authoritative.Spot
-	mergedSnapshotJSON, err := json.Marshal(currentSnapshot)
+	mergedSnapshotJSON, err := marshalPortfolioSnapshotJSON(currentSnapshot)
 	if err != nil {
 		return reconciliation.SpotRepairResult{}, fmt.Errorf("encode repaired Portfolio snapshot: %w", err)
 	}
@@ -4002,6 +4045,16 @@ func (r *TimescaleRepository) FailSpotRepair(ctx context.Context, failure reconc
 
 func insertSpotRepairRunTx(ctx context.Context, tx *sql.Tx, commit reconciliation.SpotRepairCommit, pass bool, status, failureCause string) error {
 	req := commit.Request
+	if err := validateReconciliationSpotSnapshots(domain.ReconciliationRun{
+		ExchangeSnapshot: commit.Authoritative,
+		LocalSnapshot:    commit.Local,
+		VenueDiffs: []domain.VenueReconciliationDiff{{
+			ExchangeSnapshot: commit.Authoritative,
+			LocalSnapshot:    commit.Local,
+		}},
+	}); err != nil {
+		return err
+	}
 	portfolioDiff := reconciliationPortfolioDiffJSON{
 		ExchangeSnapshot: commit.Authoritative, LocalSnapshot: commit.Local,
 		FieldDiffs: commit.ObservedDiff.FieldDiffs, AdvisoryDiffs: commit.ObservedDiff.AdvisoryDiffs,
@@ -4077,25 +4130,21 @@ func scanSpotRepair(row spotRepairRow) (reconciliation.SpotRepairResult, bool, e
 	return result, true, nil
 }
 
-func spotValuationUnavailable(info domain.OnlinePortfolioInfo) bool {
+func spotValuationUnavailable(info domain.OnlinePortfolioInfo) (bool, error) {
 	if info.TotalValue != 0 || info.WalletBalance != 0 || info.AvailableBalance != 0 {
-		return false
+		return false, nil
+	}
+	if err := info.Spot.Validate(); err != nil {
+		return false, fmt.Errorf("validate Spot repair valuation: %w", err)
 	}
 	for _, asset := range info.Spot.Assets {
-		free, freeOK := new(big.Rat).SetString(firstNonEmptyRepairDecimal(asset.FreeDecimal, asset.Free))
-		locked, lockedOK := new(big.Rat).SetString(firstNonEmptyRepairDecimal(asset.LockedDecimal, asset.Locked))
-		if (freeOK && free.Sign() != 0) || (lockedOK && locked.Sign() != 0) {
-			return true
+		free, _ := domain.ParseSpotDecimal(asset.FreeDecimal)
+		locked, _ := domain.ParseSpotDecimal(asset.LockedDecimal)
+		if free.Sign() != 0 || locked.Sign() != 0 {
+			return true, nil
 		}
 	}
-	return false
-}
-
-func firstNonEmptyRepairDecimal(exact string, display float64) string {
-	if strings.TrimSpace(exact) != "" {
-		return strings.TrimSpace(exact)
-	}
-	return strconv.FormatFloat(display, 'f', -1, 64)
+	return false, nil
 }
 
 func spotRepairSnapshotReason(source reconciliation.SpotRepairSource) domain.SnapshotReason {
@@ -4231,6 +4280,9 @@ func (r *TimescaleRepository) ListReconciliationRuns(
 			if err := json.Unmarshal(repairedIdentitiesJSON, &run.RepairedIdentities); err != nil {
 				return nil, 0, false, fmt.Errorf("decode repaired identities for run %s: %w", run.RunID, err)
 			}
+		}
+		if err := validateReconciliationSpotSnapshots(run); err != nil {
+			return nil, 0, false, fmt.Errorf("decode reconciliation run %s: %w", run.RunID, err)
 		}
 		out = append(out, run)
 	}

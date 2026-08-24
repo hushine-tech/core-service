@@ -116,11 +116,8 @@ func adjustSnapshotAvailable(snapshot *adapter.PortfolioSnapshot, asset string, 
 		index = len(snapshot.Balances) - 1
 	}
 	balance := &snapshot.Balances[index]
-	freeRaw := strings.TrimSpace(balance.AvailableDecimal)
-	if freeRaw == "" {
-		freeRaw = strconv.FormatFloat(balance.AvailableBalance, 'f', -1, 64)
-	}
-	free, err := parseUnsignedDecimal(freeRaw)
+	freeRaw := balance.AvailableDecimal
+	free, err := domain.ParseSpotDecimal(freeRaw)
 	if err != nil {
 		return fmt.Errorf("invalid persisted %s available balance", asset)
 	}
@@ -128,11 +125,8 @@ func adjustSnapshotAvailable(snapshot *adapter.PortfolioSnapshot, asset string, 
 	if next.Sign() < 0 {
 		return fmt.Errorf("durable Backtest fill overdraws %s balance", asset)
 	}
-	lockedRaw := strings.TrimSpace(balance.LockedDecimal)
-	if lockedRaw == "" {
-		lockedRaw = strconv.FormatFloat(balance.Locked, 'f', -1, 64)
-	}
-	locked, err := parseUnsignedDecimal(lockedRaw)
+	lockedRaw := balance.LockedDecimal
+	locked, err := domain.ParseSpotDecimal(lockedRaw)
 	if err != nil {
 		return fmt.Errorf("invalid persisted %s locked balance", asset)
 	}

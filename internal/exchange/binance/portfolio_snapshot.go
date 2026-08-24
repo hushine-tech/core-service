@@ -3,6 +3,9 @@ package binance
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
+	"math/big"
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -46,6 +49,10 @@ func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req 
 	if err != nil {
 		return adapter.PortfolioSnapshot{}, err
 	}
+	balances, err := balancesFromOnlineInfo(info)
+	if err != nil {
+		return adapter.PortfolioSnapshot{}, err
+	}
 	raw, err := json.Marshal(info)
 	if err != nil {
 		return adapter.PortfolioSnapshot{}, err
@@ -60,7 +67,7 @@ func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req 
 		TotalValue:       info.TotalValue,
 		WalletBalance:    info.WalletBalance,
 		AvailableBalance: info.AvailableBalance,
-		Balances:         balancesFromOnlineInfo(info),
+		Balances:         balances,
 		Positions:        positionsFromOnlineInfo(info),
 		OnlineInfo:       &info,
 		UpdatedAt:        info.UpdatedAt,
@@ -84,7 +91,10 @@ func (r backtestPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context
 	}, nil
 }
 
-func balancesFromOnlineInfo(info domain.OnlinePortfolioInfo) []adapter.BalanceEntry {
+func balancesFromOnlineInfo(info domain.OnlinePortfolioInfo) ([]adapter.BalanceEntry, error) {
+	if err := info.Spot.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid canonical Spot wallet: %w", err)
+	}
 	balances := []adapter.BalanceEntry{
 		{
 			Asset:            "USDT",
@@ -94,19 +104,34 @@ func balancesFromOnlineInfo(info domain.OnlinePortfolioInfo) []adapter.BalanceEn
 		},
 	}
 	for _, asset := range info.Spot.Assets {
+		free, _ := domain.ParseSpotDecimal(asset.FreeDecimal)
+		locked, _ := domain.ParseSpotDecimal(asset.LockedDecimal)
+		wallet := new(big.Rat).Add(free, locked)
+		freeDisplay, _ := free.Float64()
+		lockedDisplay, _ := locked.Float64()
+		walletDisplay, _ := wallet.Float64()
 		value := 0.0
-		if asset.Price != nil {
-			value = asset.Qty * *asset.Price
+		if asset.Asset == "USDT" {
+			value = walletDisplay
+		} else if asset.PriceDecimal != nil {
+			price, _ := domain.ParseSpotDecimal(*asset.PriceDecimal)
+			valueRat := new(big.Rat).Mul(wallet, price)
+			value, _ = valueRat.Float64()
+		}
+		if math.IsInf(freeDisplay, 0) || math.IsInf(lockedDisplay, 0) || math.IsInf(walletDisplay, 0) || math.IsInf(value, 0) {
+			return nil, fmt.Errorf("Spot asset %s cannot be displayed", asset.Asset)
 		}
 		balances = append(balances, adapter.BalanceEntry{
-			Asset:            asset.Symbol,
-			WalletBalance:    asset.Qty,
-			AvailableBalance: asset.Qty - asset.Locked,
-			Locked:           asset.Locked,
+			Asset:            asset.Asset,
+			WalletBalance:    walletDisplay,
+			AvailableBalance: freeDisplay,
+			Locked:           lockedDisplay,
 			ValueUSDT:        value,
+			AvailableDecimal: asset.FreeDecimal,
+			LockedDecimal:    asset.LockedDecimal,
 		})
 	}
-	return balances
+	return balances, nil
 }
 
 func positionsFromOnlineInfo(info domain.OnlinePortfolioInfo) []adapter.PositionEntry {

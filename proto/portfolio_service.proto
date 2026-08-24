@@ -619,21 +619,15 @@ message FuturesRiskBracket {
 }
 
 message SpotWallet {
-  double free = 1 [deprecated = true];
-  double locked = 2 [deprecated = true];
-  repeated SpotAsset assets = 3;
+  repeated SpotAsset assets = 1;
 }
 
 message SpotAsset {
-  string symbol = 1 [deprecated = true];
-  double qty = 2 [deprecated = true];
-  double locked = 3 [deprecated = true];
-  double avg_entry_price = 4;
-  optional double price = 5;
-  string asset = 6;
-  double free = 7;
-  string free_decimal = 8;
-  string locked_decimal = 9;
+  string asset = 1;
+  string free_decimal = 2;
+  string locked_decimal = 3;
+  string avg_entry_price_decimal = 4;
+  optional string price_decimal = 5;
 }
 
 message SpotSymbolPermissionSet {

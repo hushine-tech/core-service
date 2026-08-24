@@ -3,6 +3,7 @@ package risk
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -146,7 +147,7 @@ func (r VenueWalletSnapshotReader) ReadSnapshot(ctx context.Context, req Snapsho
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return snapshotFromOnlineInfo(info), nil
+	return snapshotFromOnlineInfo(info)
 }
 
 func (r StrategySessionConfigReader) ReadSessionConfig(ctx context.Context, req SessionConfigRequest) (SessionConfig, error) {
@@ -183,26 +184,31 @@ func (r StrategySessionConfigReader) ReadSessionConfig(ctx context.Context, req 
 	return SessionConfig{Leverage: float64(matches[0].ConfirmedLeverage)}, nil
 }
 
-func snapshotFromOnlineInfo(info domain.OnlinePortfolioInfo) Snapshot {
+func snapshotFromOnlineInfo(info domain.OnlinePortfolioInfo) (Snapshot, error) {
 	out := Snapshot{
 		AvailableBalance: info.AvailableBalance,
 	}
 	if out.AvailableBalance == 0 {
 		out.AvailableBalance = info.Futures.AvailableBalance
 	}
+	if err := info.Spot.Validate(); err != nil {
+		return Snapshot{}, fmt.Errorf("invalid canonical Spot wallet: %w", err)
+	}
 	for _, asset := range info.Spot.Assets {
-		assetCode := strings.ToUpper(strings.TrimSpace(asset.Asset))
-		available := asset.Free
-		if assetCode == "" {
-			assetCode = strings.ToUpper(strings.TrimSpace(asset.Symbol))
-			available = asset.Qty - asset.Locked
+		available, err := spotRiskDecimalFloat(asset.FreeDecimal)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("parse Spot %s free_decimal: %w", asset.Asset, err)
+		}
+		locked, err := spotRiskDecimalFloat(asset.LockedDecimal)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("parse Spot %s locked_decimal: %w", asset.Asset, err)
 		}
 		out.Balances = append(out.Balances, Balance{
-			Asset:            assetCode,
+			Asset:            asset.Asset,
 			Available:        available,
-			Locked:           asset.Locked,
-			AvailableDecimal: strings.TrimSpace(asset.FreeDecimal),
-			LockedDecimal:    strings.TrimSpace(asset.LockedDecimal),
+			Locked:           locked,
+			AvailableDecimal: asset.FreeDecimal,
+			LockedDecimal:    asset.LockedDecimal,
 		})
 	}
 	for _, pos := range info.Futures.Positions {
@@ -220,7 +226,19 @@ func snapshotFromOnlineInfo(info domain.OnlinePortfolioInfo) Snapshot {
 			TickSize:           item.TickSize,
 		})
 	}
-	return out
+	return out, nil
+}
+
+func spotRiskDecimalFloat(raw string) (float64, error) {
+	value, err := domain.ParseSpotDecimal(raw)
+	if err != nil {
+		return 0, err
+	}
+	display, _ := value.Float64()
+	if math.IsInf(display, 0) || math.IsNaN(display) {
+		return 0, fmt.Errorf("exact decimal cannot be displayed")
+	}
+	return display, nil
 }
 
 type OpenOrderStore interface {

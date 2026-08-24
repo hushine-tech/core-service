@@ -68,10 +68,11 @@ func (r spotAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapte
 
 	balances := make([]adapter.BalanceEntry, 0, len(*raw.Balances))
 	assets := make([]domain.SpotAsset, 0, len(*raw.Balances))
-	var usdtFree, usdtWallet float64
+	var usdtFree float64
+	usdtWalletExact := new(big.Rat)
 	for index, balance := range *raw.Balances {
-		assetCode := strings.ToUpper(strings.TrimSpace(balance.Asset))
-		if assetCode == "" {
+		assetCode := balance.Asset
+		if strings.TrimSpace(assetCode) == "" {
 			return adapter.PortfolioSnapshot{}, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, fmt.Sprintf("balance %d has no asset", index))
 		}
 		freeRat, freeDisplay, freeScale, err := parseSpotAccountDecimal(balance.Free)
@@ -106,22 +107,22 @@ func (r spotAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapte
 		})
 		assets = append(assets, domain.SpotAsset{
 			Asset:         assetCode,
-			Free:          freeDisplay,
-			Locked:        lockedDisplay,
-			FreeDecimal:   strings.TrimSpace(balance.Free),
-			LockedDecimal: strings.TrimSpace(balance.Locked),
-			Symbol:        assetCode,
-			Qty:           freeDisplay,
+			FreeDecimal:   balance.Free,
+			LockedDecimal: balance.Locked,
 		})
 		if assetCode == "USDT" {
 			usdtFree = freeDisplay
-			usdtWallet = walletDisplay
+			usdtWalletExact.Set(walletRat)
 			balances[len(balances)-1].ValueUSDT = walletDisplay
 		}
 	}
-	spotSymbols, totalValue, err := r.valueRequestedSpotAssets(ctx, req, assets, balances, usdtWallet)
+	spotSymbols, totalValue, err := r.valueRequestedSpotAssets(ctx, req, assets, balances, usdtWalletExact)
 	if err != nil {
 		return adapter.PortfolioSnapshot{}, err
+	}
+	wallet := domain.SpotWallet{Assets: assets}
+	if err := wallet.Validate(); err != nil {
+		return adapter.PortfolioSnapshot{}, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, fmt.Sprintf("non-canonical Spot wallet: %v", err))
 	}
 
 	readAt := time.Now().UTC()
@@ -131,7 +132,7 @@ func (r spotAccountReader) ReadPortfolioSnapshot(ctx context.Context, req adapte
 	info := domain.OnlinePortfolioInfo{
 		PortfolioID:      req.PortfolioID,
 		Environment:      r.route.Environment,
-		Spot:             domain.SpotWallet{Assets: assets},
+		Spot:             wallet,
 		TotalValue:       totalValue,
 		WalletBalance:    totalValue,
 		AvailableBalance: usdtFree,
@@ -165,10 +166,11 @@ func (r spotAccountReader) valueRequestedSpotAssets(
 	req adapter.PortfolioSnapshotRequest,
 	assets []domain.SpotAsset,
 	balances []adapter.BalanceEntry,
-	usdtValue float64,
+	usdtValue *big.Rat,
 ) ([]adapter.SpotSymbolMetadata, float64, error) {
 	if len(req.Symbols) == 0 {
-		return nil, usdtValue, nil
+		display, _ := usdtValue.Float64()
+		return nil, display, nil
 	}
 	if r.metadataReader == nil {
 		return nil, 0, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, "Spot metadata reader is unavailable for valuation")
@@ -196,7 +198,7 @@ func (r spotAccountReader) valueRequestedSpotAssets(
 		assetIndex int
 	}
 	targets := make([]valuationTarget, 0, len(req.Symbols))
-	total := usdtValue
+	total := new(big.Rat).Set(usdtValue)
 	for _, symbol := range normalizeRequestedSpotSymbols(req.Symbols) {
 		rule, ok := metadataSnapshot.RulesBySymbol[symbol]
 		if !ok || !strings.EqualFold(strings.TrimSpace(rule.Symbol), symbol) {
@@ -230,16 +232,26 @@ func (r spotAccountReader) valueRequestedSpotAssets(
 		if !ok {
 			return nil, 0, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "Spot ticker price omitted requested symbol")
 		}
-		priceCopy := price
-		assets[target.assetIndex].Price = &priceCopy
-		quantity := assets[target.assetIndex].Free + assets[target.assetIndex].Locked
-		value := quantity * price
-		total += value
+		priceCopy := price.decimal
+		assets[target.assetIndex].PriceDecimal = &priceCopy
+		free, freeOK := new(big.Rat).SetString(assets[target.assetIndex].FreeDecimal)
+		locked, lockedOK := new(big.Rat).SetString(assets[target.assetIndex].LockedDecimal)
+		if !freeOK || !lockedOK {
+			return nil, 0, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, "invalid exact Spot balance during valuation")
+		}
+		quantity := new(big.Rat).Add(free, locked)
+		valueRat := new(big.Rat).Mul(quantity, price.value)
+		total.Add(total, valueRat)
+		value, _ := valueRat.Float64()
 		if balanceIndex, ok := balanceIndexes[target.baseAsset]; ok {
 			balances[balanceIndex].ValueUSDT = value
 		}
 	}
-	return metadata, total, nil
+	totalDisplay, _ := total.Float64()
+	if math.IsInf(totalDisplay, 0) || math.IsNaN(totalDisplay) {
+		return nil, 0, spotAccountError(adapter.CodeSpotAccountSchema, 0, 0, "Spot valuation cannot be displayed")
+	}
+	return metadata, totalDisplay, nil
 }
 
 func normalizeRequestedSpotSymbols(values []string) []string {
@@ -272,10 +284,15 @@ func spotMetadataFromRule(rule adapter.SpotSymbolRule, readAt time.Time) adapter
 	}
 }
 
-func readSpotTickerPrices(ctx context.Context, baseURL string, client *http.Client, symbols []string) (map[string]float64, error) {
+type exactSpotTickerPrice struct {
+	decimal string
+	value   *big.Rat
+}
+
+func readSpotTickerPrices(ctx context.Context, baseURL string, client *http.Client, symbols []string) (map[string]exactSpotTickerPrice, error) {
 	requested := normalizeRequestedSpotSymbols(symbols)
 	if len(requested) == 0 {
-		return map[string]float64{}, nil
+		return map[string]exactSpotTickerPrice{}, nil
 	}
 	params := url.Values{}
 	if len(requested) == 1 {
@@ -309,7 +326,7 @@ func readSpotTickerPrices(ctx context.Context, baseURL string, client *http.Clie
 	for _, symbol := range requested {
 		wanted[symbol] = struct{}{}
 	}
-	prices := make(map[string]float64, len(requested))
+	prices := make(map[string]exactSpotTickerPrice, len(requested))
 	for _, row := range rows {
 		symbol := strings.ToUpper(strings.TrimSpace(row.Symbol))
 		if _, ok := wanted[symbol]; !ok {
@@ -318,11 +335,11 @@ func readSpotTickerPrices(ctx context.Context, baseURL string, client *http.Clie
 		if _, duplicate := prices[symbol]; duplicate {
 			return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "Spot ticker price returned a duplicate symbol")
 		}
-		priceRat, price, _, err := parseSpotAccountDecimal(row.Price)
+		priceRat, _, _, err := parseSpotAccountDecimal(row.Price)
 		if err != nil || priceRat.Sign() <= 0 {
 			return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "invalid Spot ticker price")
 		}
-		prices[symbol] = price
+		prices[symbol] = exactSpotTickerPrice{decimal: row.Price, value: priceRat}
 	}
 	if len(prices) != len(wanted) {
 		return nil, spotTickerError(adapter.CodeSpotAccountSchema, 0, 0, "Spot ticker price omitted requested symbol")
@@ -413,32 +430,17 @@ func spotEndpointError(endpoint, code string, statusCode, binanceCode int, messa
 }
 
 func parseSpotAccountDecimal(raw string) (*big.Rat, float64, int, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.HasPrefix(raw, "-") || strings.HasPrefix(raw, "+") || strings.ContainsAny(raw, "eE/") {
-		return nil, 0, 0, fmt.Errorf("invalid unsigned plain decimal")
-	}
-	parts := strings.Split(raw, ".")
-	if len(parts) > 2 || parts[0] == "" || (len(parts) == 2 && parts[1] == "") {
-		return nil, 0, 0, fmt.Errorf("invalid unsigned plain decimal")
-	}
-	for _, part := range parts {
-		for _, char := range part {
-			if char < '0' || char > '9' {
-				return nil, 0, 0, fmt.Errorf("invalid unsigned plain decimal")
-			}
-		}
-	}
-	value, ok := new(big.Rat).SetString(raw)
-	if !ok || value.Sign() < 0 {
-		return nil, 0, 0, fmt.Errorf("invalid unsigned plain decimal")
+	value, err := domain.ParseSpotDecimal(raw)
+	if err != nil {
+		return nil, 0, 0, err
 	}
 	display, _ := value.Float64()
 	if math.IsInf(display, 0) || math.IsNaN(display) {
 		return nil, 0, 0, fmt.Errorf("decimal cannot be displayed")
 	}
 	scale := 0
-	if len(parts) == 2 {
-		scale = len(parts[1])
+	if decimal := strings.IndexByte(raw, '.'); decimal >= 0 {
+		scale = len(raw) - decimal - 1
 	}
 	return value, display, scale, nil
 }

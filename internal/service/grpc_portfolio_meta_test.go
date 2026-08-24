@@ -1044,7 +1044,7 @@ func TestCreateBacktestFuturesVenueUsesOnlyFuturesBootstrapWalletState(t *testin
 	if state.Futures.InitialBalance != 1500 || len(state.Futures.Positions) != 1 || state.Futures.Positions[0].Symbol != "ETHUSDT" {
 		t.Fatalf("futures state = %+v, want bootstrap futures", state.Futures)
 	}
-	if state.Spot.Free != 0 || state.Spot.Locked != 0 || len(state.Spot.Assets) != 0 {
+	if len(state.Spot.Assets) != 0 {
 		t.Fatalf("Spot wallet leaked into Futures venue state: %+v", state.Spot)
 	}
 }
@@ -1062,8 +1062,8 @@ func TestCreateBacktestSpotVenueUsesOnlyCanonicalSpotBootstrapWalletState(t *tes
 		WalletBalance:    600,
 		AvailableBalance: 100,
 		Spot: &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{
-			{Asset: "USDT", Free: 100, FreeDecimal: "100.00000000", LockedDecimal: "0.00000000"},
-			{Asset: "BTC", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0.00000000", AvgEntryPrice: 50000},
+			{Asset: "USDT", FreeDecimal: "100.00000000", LockedDecimal: "0.00000000"},
+			{Asset: "BTC", FreeDecimal: "0.01000000", LockedDecimal: "0.00000000", AvgEntryPriceDecimal: "50000"},
 		}},
 	})
 	if err != nil {
@@ -1089,13 +1089,13 @@ func TestCreateBacktestVenueRejectsCrossMarketWalletPayload(t *testing.T) {
 			name:    "Futures venue rejects Spot wallet",
 			market:  domain.MarketPerpetualFutures,
 			futures: &portfoliov1.FuturesWallet{InitialBalance: 1000},
-			spot:    &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{{Asset: "USDT", FreeDecimal: "100.00000000"}}},
+			spot:    &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{{Asset: "USDT", FreeDecimal: "100.00000000", LockedDecimal: "0"}}},
 		},
 		{
 			name:    "Spot venue rejects Futures wallet",
 			market:  domain.MarketSpot,
 			futures: &portfoliov1.FuturesWallet{InitialBalance: 1000},
-			spot:    &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{{Asset: "USDT", FreeDecimal: "100.00000000"}}},
+			spot:    &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{{Asset: "USDT", FreeDecimal: "100.00000000", LockedDecimal: "0"}}},
 		},
 	}
 	for _, tc := range tests {

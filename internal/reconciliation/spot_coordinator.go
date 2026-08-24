@@ -164,22 +164,8 @@ func validateAuthoritativeSpotSnapshot(req SpotRepairRequest, snapshot domain.On
 	if len(snapshot.Spot.Assets) == 0 {
 		return errors.New("authoritative Spot snapshot has no account assets")
 	}
-	seen := make(map[string]struct{}, len(snapshot.Spot.Assets))
-	for _, asset := range snapshot.Spot.Assets {
-		code := strings.ToUpper(strings.TrimSpace(asset.Asset))
-		if code == "" {
-			return errors.New("authoritative Spot snapshot contains an empty asset code")
-		}
-		if _, duplicate := seen[code]; duplicate {
-			return fmt.Errorf("authoritative Spot snapshot contains duplicate asset %s", code)
-		}
-		seen[code] = struct{}{}
-		if _, ok := spotDecimalRat(asset.FreeDecimal, asset.Free); !ok {
-			return fmt.Errorf("authoritative Spot asset %s has invalid free balance", code)
-		}
-		if _, ok := spotDecimalRat(asset.LockedDecimal, asset.Locked); !ok {
-			return fmt.Errorf("authoritative Spot asset %s has invalid locked balance", code)
-		}
+	if err := snapshot.Spot.Validate(); err != nil {
+		return fmt.Errorf("authoritative Spot snapshot is non-canonical: %w", err)
 	}
 	return nil
 }

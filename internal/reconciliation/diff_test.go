@@ -728,12 +728,10 @@ func TestCompare_PostCloseTransient_LargeResidualStillQtyDiff(t *testing.T) {
 
 func TestCompareSpotUsesExactFreeAndLockedBalances(t *testing.T) {
 	exchange := domain.OnlinePortfolioInfo{Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
-		Asset: "BTC", Free: 9007199254740992, FreeDecimal: "9007199254740993.00000000",
-		Locked: 0.1, LockedDecimal: "0.10000000",
+		Asset: "BTC", FreeDecimal: "9007199254740993.00000000", LockedDecimal: "0.10000000",
 	}}}}
 	local := domain.OnlinePortfolioInfo{Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
-		Asset: "BTC", Free: 9007199254740992, FreeDecimal: "9007199254740992.00000000",
-		Locked: 0.2, LockedDecimal: "0.20000000",
+		Asset: "BTC", FreeDecimal: "9007199254740992.00000000", LockedDecimal: "0.20000000",
 	}}}}
 	result := Compare(local, exchange, testThresholds())
 	if result.HardPass {
@@ -753,21 +751,21 @@ func TestCompareSpotUsesExactFreeAndLockedBalances(t *testing.T) {
 }
 
 func TestCompareSpotMissingAssetHardFailsButValuationOnlyIsAdvisory(t *testing.T) {
-	exchangePrice := 50000.0
-	localPrice := 51000.0
+	exchangePrice := "50000"
+	localPrice := "51000"
 	exchange := domain.OnlinePortfolioInfo{Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
-		{Asset: "BTC", Free: 1, FreeDecimal: "1.00000000", LockedDecimal: "0", Price: &exchangePrice},
-		{Asset: "BNB", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0"},
+		{Asset: "BTC", FreeDecimal: "1.00000000", LockedDecimal: "0", PriceDecimal: &exchangePrice},
+		{Asset: "BNB", FreeDecimal: "0.01000000", LockedDecimal: "0"},
 	}}}
 	local := domain.OnlinePortfolioInfo{Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
-		{Asset: "BTC", Free: 1, FreeDecimal: "1.00000000", LockedDecimal: "0", Price: &localPrice},
+		{Asset: "BTC", FreeDecimal: "1.00000000", LockedDecimal: "0", PriceDecimal: &localPrice},
 	}}}
 	missing := Compare(local, exchange, testThresholds())
 	if missing.HardPass {
 		t.Fatalf("missing fee asset must hard-fail: %+v", missing.FieldDiffs)
 	}
 
-	local.Spot.Assets = append(local.Spot.Assets, domain.SpotAsset{Asset: "BNB", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0"})
+	local.Spot.Assets = append(local.Spot.Assets, domain.SpotAsset{Asset: "BNB", FreeDecimal: "0.01000000", LockedDecimal: "0"})
 	valuationOnly := Compare(local, exchange, testThresholds())
 	if !valuationOnly.HardPass || !valuationOnly.SoftPass {
 		t.Fatalf("valuation-only Spot drift must be advisory: %+v", valuationOnly)

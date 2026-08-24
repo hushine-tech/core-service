@@ -13,6 +13,14 @@ type riskTestSessionReader struct {
 	session domain.StrategySession
 }
 
+type riskTestWalletReader struct {
+	info domain.OnlinePortfolioInfo
+}
+
+func (r riskTestWalletReader) GetVenueWalletState(context.Context, int64, int64) (domain.OnlinePortfolioInfo, error) {
+	return r.info, nil
+}
+
 func (r riskTestSessionReader) GetSession(_ context.Context, _ string, _ int64) (domain.StrategySession, error) {
 	return r.session, nil
 }
@@ -97,6 +105,32 @@ func TestAdapterSymbolRulesReaderMapsExchangeRules(t *testing.T) {
 	}
 	if got.ConfiguredLeverage != 0 {
 		t.Fatalf("configured leverage = %g, want symbol rules reader not to invent leverage", got.ConfiguredLeverage)
+	}
+}
+
+func TestVenueWalletSnapshotReaderUsesCanonicalExactSpotBalances(t *testing.T) {
+	reader := NewVenueWalletSnapshotReader(riskTestWalletReader{info: domain.OnlinePortfolioInfo{
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "BTC", FreeDecimal: "0.25", LockedDecimal: "0.01",
+		}}},
+	}})
+	snapshot, err := reader.ReadSnapshot(context.Background(), SnapshotRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Balances) != 1 || snapshot.Balances[0].Asset != "BTC" ||
+		snapshot.Balances[0].AvailableDecimal != "0.25" || snapshot.Balances[0].LockedDecimal != "0.01" ||
+		snapshot.Balances[0].Available != 0.25 || snapshot.Balances[0].Locked != 0.01 {
+		t.Fatalf("exact Spot risk balance = %+v", snapshot.Balances)
+	}
+
+	reader = NewVenueWalletSnapshotReader(riskTestWalletReader{info: domain.OnlinePortfolioInfo{
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "BTC", FreeDecimal: "invalid", LockedDecimal: "0",
+		}}},
+	}})
+	if _, err := reader.ReadSnapshot(context.Background(), SnapshotRequest{}); err == nil {
+		t.Fatal("invalid exact Spot risk balance was silently accepted")
 	}
 }
 

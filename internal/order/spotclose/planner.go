@@ -538,7 +538,11 @@ func (p *Planner) planWhileFenced(ctx context.Context, req Request, candidates [
 			continue
 		}
 		reviewReq := riskRequest(req, candidate, free, account)
-		violation := orderrisk.ReviewSpotFacts(reviewReq, riskSnapshot(account), facts)
+		riskState, err := riskSnapshot(account)
+		if err != nil {
+			return state, &CloseError{Code: CodeFactsUnavailable, Message: err.Error()}
+		}
+		violation := orderrisk.ReviewSpotFacts(reviewReq, riskState, facts)
 		if violation.Code != "" {
 			code := classifyPlanningViolation(violation.Code)
 			state.plans[index].Status = StatusFailed
@@ -672,7 +676,11 @@ func (p *Planner) readFinalSnapshots(ctx context.Context, req Request, state pla
 				return nil, fmt.Errorf("%s has residual free=%s locked=%s", candidate.key.BaseAsset, free, locked)
 			}
 		}
-		final = append(final, venueSnapshotFromAdapter(snapshot))
+		venueSnapshot, err := venueSnapshotFromAdapter(snapshot)
+		if err != nil {
+			return nil, err
+		}
+		final = append(final, venueSnapshot)
 	}
 	return final, nil
 }
@@ -842,15 +850,23 @@ func riskRequest(req Request, candidate closeCandidate, qty string, account adap
 	}
 }
 
-func riskSnapshot(account adapter.PortfolioSnapshot) orderrisk.Snapshot {
+func riskSnapshot(account adapter.PortfolioSnapshot) (orderrisk.Snapshot, error) {
 	out := orderrisk.Snapshot{Balances: make([]orderrisk.Balance, 0, len(account.Balances))}
 	for _, balance := range account.Balances {
+		free, locked, err := exactBalanceEntry(balance)
+		if err != nil {
+			return orderrisk.Snapshot{}, fmt.Errorf("Spot asset %s: %w", normalizeAsset(balance.Asset), err)
+		}
+		freeRat, _ := new(big.Rat).SetString(free)
+		lockedRat, _ := new(big.Rat).SetString(locked)
+		freeDisplay, _ := freeRat.Float64()
+		lockedDisplay, _ := lockedRat.Float64()
 		out.Balances = append(out.Balances, orderrisk.Balance{
-			Asset: normalizeAsset(balance.Asset), Available: balance.AvailableBalance, Locked: balance.Locked,
-			AvailableDecimal: strings.TrimSpace(balance.AvailableDecimal), LockedDecimal: strings.TrimSpace(balance.LockedDecimal),
+			Asset: normalizeAsset(balance.Asset), Available: freeDisplay, Locked: lockedDisplay,
+			AvailableDecimal: free, LockedDecimal: locked,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func validateFreshFacts(candidate closeCandidate, facts orderrisk.SpotRiskFacts) error {
@@ -905,19 +921,9 @@ func exactAssetBalance(snapshot adapter.PortfolioSnapshot, asset string) (string
 		if normalizeAsset(balance.Asset) != asset {
 			continue
 		}
-		free := strings.TrimSpace(balance.AvailableDecimal)
-		if free == "" {
-			free = strconv.FormatFloat(balance.AvailableBalance, 'f', -1, 64)
-		}
-		locked := strings.TrimSpace(balance.LockedDecimal)
-		if locked == "" {
-			locked = strconv.FormatFloat(balance.Locked, 'f', -1, 64)
-		}
-		if _, err := parseUnsignedDecimal(free); err != nil {
-			return "", "", fmt.Errorf("invalid %s free balance", asset)
-		}
-		if _, err := parseUnsignedDecimal(locked); err != nil {
-			return "", "", fmt.Errorf("invalid %s locked balance", asset)
+		free, locked, err := exactBalanceEntry(balance)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid %s balance: %w", asset, err)
 		}
 		return free, locked, nil
 	}
@@ -997,7 +1003,7 @@ func isTerminalOrderStatus(status string) bool {
 	}
 }
 
-func venueSnapshotFromAdapter(snapshot adapter.PortfolioSnapshot) *portfoliov1.VenueSnapshot {
+func venueSnapshotFromAdapter(snapshot adapter.PortfolioSnapshot) (*portfoliov1.VenueSnapshot, error) {
 	out := &portfoliov1.VenueSnapshot{
 		VenueId: snapshot.VenueID, Exchange: int32(snapshot.Exchange), Environment: int32(snapshot.Environment), Market: int32(snapshot.Market),
 		TotalValue: snapshot.TotalValue, WalletBalance: snapshot.WalletBalance, AvailableBalance: snapshot.AvailableBalance,
@@ -1005,31 +1011,27 @@ func venueSnapshotFromAdapter(snapshot adapter.PortfolioSnapshot) *portfoliov1.V
 		Wallet:    &portfoliov1.PortfolioWalletState{Environment: int32(snapshot.Environment), UpdatedAt: timestamppb.New(snapshot.UpdatedAt), Spot: &portfoliov1.SpotWallet{}},
 	}
 	for _, balance := range snapshot.Balances {
-		free, locked, _ := exactBalanceEntry(balance)
+		free, locked, err := exactBalanceEntry(balance)
+		if err != nil {
+			return nil, fmt.Errorf("Spot asset %s: %w", normalizeAsset(balance.Asset), err)
+		}
 		out.Balances = append(out.Balances, &portfoliov1.BalanceEntry{
 			Asset: normalizeAsset(balance.Asset), WalletBalance: balance.WalletBalance, AvailableBalance: balance.AvailableBalance,
 			Locked: balance.Locked, ValueUsdt: balance.ValueUSDT, AvailableDecimal: free,
 			LockedDecimal: locked, WalletDecimal: strings.TrimSpace(balance.WalletDecimal),
 		})
 		out.Wallet.Spot.Assets = append(out.Wallet.Spot.Assets, &portfoliov1.SpotAsset{
-			Asset: normalizeAsset(balance.Asset), Free: decimalFloat(free), Locked: decimalFloat(locked),
-			FreeDecimal: free, LockedDecimal: locked,
+			Asset: normalizeAsset(balance.Asset), FreeDecimal: free, LockedDecimal: locked,
 		})
 	}
-	return out
+	return out, nil
 }
 
 func exactBalanceEntry(balance adapter.BalanceEntry) (string, string, error) {
-	free := strings.TrimSpace(balance.AvailableDecimal)
-	if free == "" {
-		free = strconv.FormatFloat(balance.AvailableBalance, 'f', -1, 64)
-	}
-	locked := strings.TrimSpace(balance.LockedDecimal)
-	if locked == "" {
-		locked = strconv.FormatFloat(balance.Locked, 'f', -1, 64)
-	}
-	_, freeErr := parseUnsignedDecimal(free)
-	_, lockedErr := parseUnsignedDecimal(locked)
+	free := balance.AvailableDecimal
+	locked := balance.LockedDecimal
+	_, freeErr := domain.ParseSpotDecimal(free)
+	_, lockedErr := domain.ParseSpotDecimal(locked)
 	if freeErr != nil || lockedErr != nil {
 		return "", "", errors.New("invalid exact Spot balance")
 	}

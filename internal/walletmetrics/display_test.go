@@ -8,11 +8,15 @@ import (
 )
 
 func TestSpotEstimatedExchangeAligned_pricedAsset(t *testing.T) {
-	p := 2.0
-	sw := domain.SpotWallet{Free: 10, Locked: 1, Assets: []domain.SpotAsset{
-		{Symbol: "BTC", Qty: 0.5, Locked: 0.1, Price: &p},
+	p := "2"
+	sw := domain.SpotWallet{Assets: []domain.SpotAsset{
+		{Asset: "USDT", FreeDecimal: "10", LockedDecimal: "1"},
+		{Asset: "BTC", FreeDecimal: "0.5", LockedDecimal: "0.1", PriceDecimal: &p},
 	}}
-	got := SpotEstimatedExchangeAligned(sw)
+	got, err := SpotEstimatedExchangeAligned(sw)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := 11 + (0.5+0.1)*2 // 12.2
 	if got != want {
 		t.Fatalf("got %v want %v", got, want)
@@ -20,14 +24,27 @@ func TestSpotEstimatedExchangeAligned_pricedAsset(t *testing.T) {
 }
 
 func TestSpotEstimatedExchangeAlignedCanonicalAssets(t *testing.T) {
-	price := 50_000.0
+	price := "50000"
 	wallet := domain.SpotWallet{Assets: []domain.SpotAsset{
-		{Asset: "USDT", Free: 100, Locked: 5},
-		{Asset: "BTC", Free: 0.2, Locked: 0.1, Price: &price},
+		{Asset: "USDT", FreeDecimal: "100", LockedDecimal: "5"},
+		{Asset: "BTC", FreeDecimal: "0.2", LockedDecimal: "0.1", PriceDecimal: &price},
 	}}
 
-	if got := SpotEstimatedExchangeAligned(wallet); math.Abs(got-15_105) > 1e-9 {
+	got, err := SpotEstimatedExchangeAligned(wallet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(got-15_105) > 1e-9 {
 		t.Fatalf("SpotEstimatedExchangeAligned() = %v, want 15105", got)
+	}
+}
+
+func TestSpotEstimatedExchangeAlignedRejectsInvalidExactDecimal(t *testing.T) {
+	wallet := domain.SpotWallet{Assets: []domain.SpotAsset{{
+		Asset: "USDT", FreeDecimal: "not-a-number", LockedDecimal: "0",
+	}}}
+	if _, err := SpotEstimatedExchangeAligned(wallet); err == nil {
+		t.Fatal("invalid exact Spot balance was silently valued")
 	}
 }
 
@@ -35,12 +52,17 @@ func TestComputeDisplay_binanceLive_matchesTotal(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentLive,
 		TotalValue:  9020,
-		Spot:        domain.SpotWallet{Free: 100, Locked: 10},
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "USDT", FreeDecimal: "100", LockedDecimal: "10",
+		}}},
 		Futures: domain.FuturesWallet{
 			WalletBalance: 8910,
 		},
 	}
-	b := ComputeDisplay(info)
+	b, err := ComputeDisplay(info)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if b.SpotEstimated != 110 {
 		t.Fatalf("spot EV got %v want 110", b.SpotEstimated)
 	}
@@ -56,7 +78,9 @@ func TestComputeDisplay_isolatedFlat(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentBacktest,
 		TotalValue:  2000,
-		Spot:        domain.SpotWallet{Free: 1000, Locked: 0},
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "USDT", FreeDecimal: "1000", LockedDecimal: "0",
+		}}},
 		Futures: domain.FuturesWallet{
 			MarginMode:   "isolated",
 			PositionMode: "one_way",
@@ -65,7 +89,10 @@ func TestComputeDisplay_isolatedFlat(t *testing.T) {
 			},
 		},
 	}
-	b := ComputeDisplay(info)
+	b, err := ComputeDisplay(info)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !b.Authoritative {
 		t.Fatalf("expected authoritative se=%v fe=%v total=%v", b.SpotEstimated, b.FuturesEquity, info.TotalValue)
 	}
@@ -90,7 +117,10 @@ func TestComputeDisplay_isolatedOpen(t *testing.T) {
 			},
 		},
 	}
-	b := ComputeDisplay(info)
+	b, err := ComputeDisplay(info)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// IM = 0.1 * 50000 / 10 = 500; row = 500 + 1000 + 500 = 2000 — may not match TotalValue 1500
 	// fe2 fallback: 1500 - 0 = 1500
 	if b.FuturesEquity != 1500 {
@@ -105,7 +135,9 @@ func TestComputeDisplay_crossWithPositions(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentBacktest,
 		TotalValue:  10050,
-		Spot:        domain.SpotWallet{Free: 50},
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "USDT", FreeDecimal: "50", LockedDecimal: "0",
+		}}},
 		Futures: domain.FuturesWallet{
 			MarginMode:         "cross",
 			PositionMode:       "one_way",
@@ -117,7 +149,10 @@ func TestComputeDisplay_crossWithPositions(t *testing.T) {
 			},
 		},
 	}
-	b := ComputeDisplay(info)
+	b, err := ComputeDisplay(info)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// IM = 0.01 * 50000 / 10 = 50; futures eq = 10000 + 0 + 50 = 10050
 	if b.FuturesEquity < 10000 {
 		t.Fatalf("futures equity unexpectedly low: %v", b.FuturesEquity)

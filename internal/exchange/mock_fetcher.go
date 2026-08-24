@@ -28,8 +28,9 @@ func NewIntegrationMockFetcher() *MockOnlineInfoFetcher {
 				MarginBalance:      8930.5,
 			},
 			Spot: domain.SpotWallet{
-				Free:   100,
-				Locked: 10,
+				Assets: []domain.SpotAsset{{
+					Asset: "USDT", FreeDecimal: "100", LockedDecimal: "10",
+				}},
 			},
 			TotalValue:       9040.5,
 			WalletBalance:    8888.5,

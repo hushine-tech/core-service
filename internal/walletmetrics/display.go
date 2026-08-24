@@ -1,7 +1,9 @@
 package walletmetrics
 
 import (
+	"fmt"
 	"math"
+	"math/big"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -11,29 +13,29 @@ const qtyEps = 1e-12
 
 // SpotEstimatedExchangeAligned matches exchange.binance spotEstimatedValue: free+locked USDT shell
 // plus (qty+locked)*mark for assets that have a mark price set.
-func SpotEstimatedExchangeAligned(sw domain.SpotWallet) float64 {
-	total := 0.0
-	hasUSDT := false
-	for _, a := range sw.Assets {
-		assetCode := strings.ToUpper(strings.TrimSpace(a.Asset))
-		free := a.Free
-		if assetCode == "" {
-			assetCode = strings.ToUpper(strings.TrimSpace(a.Symbol))
-			free = a.Qty
-		}
-		if assetCode == "USDT" {
-			hasUSDT = true
-			total += free + a.Locked
+func SpotEstimatedExchangeAligned(sw domain.SpotWallet) (float64, error) {
+	if err := sw.Validate(); err != nil {
+		return 0, err
+	}
+	total := new(big.Rat)
+	for _, asset := range sw.Assets {
+		free, _ := domain.ParseSpotDecimal(asset.FreeDecimal)
+		locked, _ := domain.ParseSpotDecimal(asset.LockedDecimal)
+		quantity := new(big.Rat).Add(free, locked)
+		if asset.Asset == "USDT" {
+			total.Add(total, quantity)
 			continue
 		}
-		if a.Price != nil {
-			total += (free + a.Locked) * (*a.Price)
+		if asset.PriceDecimal != nil {
+			price, _ := domain.ParseSpotDecimal(*asset.PriceDecimal)
+			total.Add(total, new(big.Rat).Mul(quantity, price))
 		}
 	}
-	if !hasUSDT {
-		total += sw.Free + sw.Locked
+	display, _ := total.Float64()
+	if math.IsInf(display, 0) || math.IsNaN(display) {
+		return 0, fmt.Errorf("Spot estimated value cannot be displayed")
 	}
-	return total
+	return display, nil
 }
 
 // SumMatchesTotal checks spot+futures display sum against total_value (tolerates float noise).
@@ -120,8 +122,11 @@ type Bundle struct {
 }
 
 // ComputeDisplay derives spot/futures breakdown aligned with how total_value is produced for each environment.
-func ComputeDisplay(info domain.OnlinePortfolioInfo) Bundle {
-	se := SpotEstimatedExchangeAligned(info.Spot)
+func ComputeDisplay(info domain.OnlinePortfolioInfo) (Bundle, error) {
+	se, err := SpotEstimatedExchangeAligned(info.Spot)
+	if err != nil {
+		return Bundle{}, err
+	}
 	var fe float64
 
 	switch info.Environment {
@@ -150,7 +155,7 @@ func ComputeDisplay(info domain.OnlinePortfolioInfo) Bundle {
 		FuturesEquity:   fe,
 		Authoritative:   auth,
 		PositionDisplay: posDisp,
-	}
+	}, nil
 }
 
 func positionDisplaySlice(fw domain.FuturesWallet) []*float64 {

@@ -171,3 +171,25 @@ func TestSpotCoordinatorRejectsNonSpotWithoutMutatingFutures(t *testing.T) {
 		t.Fatalf("Futures route was mutated: %v", calls)
 	}
 }
+
+func TestSpotCoordinatorRejectsNonCanonicalAuthoritativeWallet(t *testing.T) {
+	calls := []string{}
+	store := &spotRepairStoreStub{calls: &calls}
+	coordinator := NewSpotCoordinator(
+		spotLifecycleRepairerStub{calls: &calls},
+		spotAuthoritativeReaderStub{calls: &calls, snapshot: domain.OnlinePortfolioInfo{
+			PortfolioID: 10,
+			Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+				Asset: "btc", FreeDecimal: "1", LockedDecimal: "0",
+			}}},
+		}},
+		store,
+		testThresholds(),
+	)
+	if _, err := coordinator.Reconcile(context.Background(), spotRepairRequest()); err == nil {
+		t.Fatal("lowercase authoritative Spot asset passed reconciliation validation")
+	}
+	if !reflect.DeepEqual(calls, []string{"lifecycle", "account", "fail"}) {
+		t.Fatalf("calls = %v, want validation failure before local read/apply", calls)
+	}
+}

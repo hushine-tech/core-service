@@ -245,7 +245,7 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 }
 
 func TestVenueSnapshotSpotMetadataAndExactBalancesArePreserved(t *testing.T) {
-	got := toProtoVenueSnapshot(adapter.PortfolioSnapshot{
+	got, err := toProtoVenueSnapshot(adapter.PortfolioSnapshot{
 		VenueID:     88,
 		Exchange:    domain.ExchangeBinance,
 		Environment: domain.EnvironmentDemo,
@@ -283,6 +283,9 @@ func TestVenueSnapshotSpotMetadataAndExactBalancesArePreserved(t *testing.T) {
 		},
 		UpdatedAt: time.Unix(100, 0).UTC(),
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	balance := got.GetBalances()[0]
 	if balance.GetAvailableDecimal() != "0.25000000" || balance.GetLockedDecimal() != "0.01000000" || balance.GetWalletDecimal() != "0.26000000" {
@@ -404,7 +407,7 @@ func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
 					AvailableBalance: 900,
 					MarginBalance:    1000,
 				},
-				Spot:      domain.SpotWallet{Free: 500},
+				Spot:      domain.SpotWallet{},
 				UpdatedAt: time.Unix(100, 0).UTC(),
 			},
 			99: {
@@ -412,8 +415,10 @@ func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
 				TotalValue:       999999,
 				WalletBalance:    999999,
 				AvailableBalance: 999999,
-				Spot:             domain.SpotWallet{Free: 999999},
-				UpdatedAt:        time.Unix(101, 0).UTC(),
+				Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+					Asset: "USDT", FreeDecimal: "999999", LockedDecimal: "0",
+				}}},
+				UpdatedAt: time.Unix(101, 0).UTC(),
 			},
 		},
 	}
@@ -443,7 +448,7 @@ func TestBacktestPortfolioSnapshotIncludesBoundSimulatedVenue(t *testing.T) {
 	if venue.GetWallet() == nil || venue.GetWallet().GetEnvironment() != int32(domain.EnvironmentBacktest) {
 		t.Fatalf("venue wallet = %+v, want backtest portfolio wallet state", venue.GetWallet())
 	}
-	if venue.GetWallet().GetSpot().GetFree() != 0 || venue.GetWallet().GetSpot().GetLocked() != 0 {
+	if len(venue.GetWallet().GetSpot().GetAssets()) != 0 {
 		t.Fatalf("futures venue snapshot must not carry spot wallet: %+v", venue.GetWallet().GetSpot())
 	}
 }
@@ -671,8 +676,8 @@ func TestGetVenueOnlineInfoSpotUsesBoundOfficialAccountReader(t *testing.T) {
 			PortfolioID: portfolioID,
 			Environment: domain.EnvironmentDemo,
 			Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
-				{Asset: "USDT", Free: 100.01, FreeDecimal: "100.01000000", LockedDecimal: "0.00000000"},
-				{Asset: "BTC", Free: 0.25, Locked: 0.01, FreeDecimal: "0.25000000", LockedDecimal: "0.01000000"},
+				{Asset: "USDT", FreeDecimal: "100.01000000", LockedDecimal: "0.00000000"},
+				{Asset: "BTC", FreeDecimal: "0.25000000", LockedDecimal: "0.01000000"},
 			}},
 			TotalValue:       100.01,
 			WalletBalance:    100.01,
@@ -714,7 +719,7 @@ func TestGetVenueOnlineInfoSpotUsesBoundOfficialAccountReader(t *testing.T) {
 		t.Fatalf("canonical Spot wallet = %+v", assets)
 	}
 	for _, asset := range assets {
-		if asset.GetAsset() == "BTCUSDT" || asset.GetSymbol() == "BTCUSDT" {
+		if asset.GetAsset() == "BTCUSDT" {
 			t.Fatalf("trading symbol leaked into wallet asset: %+v", asset)
 		}
 	}
@@ -1029,8 +1034,8 @@ func TestUpdatePortfolioWalletStatePeriodicSpotUsesRepairCoordinator(t *testing.
 		OnlineInfo: &domain.OnlinePortfolioInfo{
 			PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
 			Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
-				{Asset: "USDT", Free: 500, FreeDecimal: "500.00000000", LockedDecimal: "0.00000000"},
-				{Asset: "BTC", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0.00000000"},
+				{Asset: "USDT", FreeDecimal: "500.00000000", LockedDecimal: "0.00000000"},
+				{Asset: "BTC", FreeDecimal: "0.01000000", LockedDecimal: "0.00000000"},
 			}},
 		},
 	}}
@@ -1056,8 +1061,8 @@ func TestUpdatePortfolioWalletStatePeriodicSpotUsesRepairCoordinator(t *testing.
 		PortfolioId: portfolioID, UserId: serviceTestUserID, StrategyId: 44, SessionId: sessionID,
 		SnapshotReason: int32(domain.SnapshotReasonPeriodicSample),
 		Spot: &portfoliov1.SpotWallet{Assets: []*portfoliov1.SpotAsset{
-			{Asset: "USDT", Free: 499, FreeDecimal: "499.00000000", LockedDecimal: "0.00000000"},
-			{Asset: "BTC", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0.00000000"},
+			{Asset: "USDT", FreeDecimal: "499.00000000", LockedDecimal: "0.00000000"},
+			{Asset: "BTC", FreeDecimal: "0.01000000", LockedDecimal: "0.00000000"},
 		}},
 	})
 	if err != nil {

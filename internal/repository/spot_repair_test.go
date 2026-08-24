@@ -39,7 +39,7 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 	initialPortfolio := domain.OnlinePortfolioInfo{
 		PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
 		Futures:    domain.FuturesWallet{WalletBalance: 100},
-		Spot:       domain.SpotWallet{Assets: []domain.SpotAsset{{Asset: "BTC", Free: 0.9, FreeDecimal: "0.90000000", LockedDecimal: "0"}}},
+		Spot:       domain.SpotWallet{Assets: []domain.SpotAsset{{Asset: "BTC", FreeDecimal: "0.90000000", LockedDecimal: "0"}}},
 		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
 	}
 	if err := repo.UpdatePortfolioState(ctx, initialPortfolio); err != nil {
@@ -47,7 +47,7 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 	}
 	if err := repo.UpsertVenueWalletState(ctx, venue, domain.OnlinePortfolioInfo{
 		PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
-		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{Asset: "BTC", Free: 0.9, FreeDecimal: "0.90000000", LockedDecimal: "0"}}},
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{Asset: "BTC", FreeDecimal: "0.90000000", LockedDecimal: "0"}}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,8 +83,8 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 	authoritative := domain.OnlinePortfolioInfo{
 		PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
 		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{
-			{Asset: "BTC", Free: 1, FreeDecimal: "1.00000000", LockedDecimal: "0"},
-			{Asset: "BNB", Free: 0.01, FreeDecimal: "0.01000000", LockedDecimal: "0"},
+			{Asset: "BTC", FreeDecimal: "1.00000000", LockedDecimal: "0"},
+			{Asset: "BNB", FreeDecimal: "0.01000000", LockedDecimal: "0"},
 		}},
 		TotalValue: 50_000, WalletBalance: 50_000, AvailableBalance: 50_000,
 	}
@@ -140,5 +140,23 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 	found, ok, err := repo.FindSpotRepair(ctx, failureReq.RunID)
 	if err != nil || !ok || found.RepairStatus != reconciliation.SpotRepairStatusFailed {
 		t.Fatalf("failed repair lookup=%+v ok=%t err=%v", found, ok, err)
+	}
+}
+
+func TestSpotValuationUnavailableUsesExactBalancesOnly(t *testing.T) {
+	unavailable, err := spotValuationUnavailable(domain.OnlinePortfolioInfo{
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "BTC", FreeDecimal: "0.01", LockedDecimal: "0",
+		}}},
+	})
+	if err != nil || !unavailable {
+		t.Fatalf("exact non-zero unpriced balance unavailable=%t err=%v, want true/nil", unavailable, err)
+	}
+	if _, err := spotValuationUnavailable(domain.OnlinePortfolioInfo{
+		Spot: domain.SpotWallet{Assets: []domain.SpotAsset{{
+			Asset: "BTC", FreeDecimal: "invalid", LockedDecimal: "0",
+		}}},
+	}); err == nil {
+		t.Fatal("invalid exact Spot repair balance was silently accepted")
 	}
 }

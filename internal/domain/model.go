@@ -465,25 +465,14 @@ type FuturesWallet struct {
 }
 
 type SpotAsset struct {
-	Asset         string   `json:"asset"`
-	Free          float64  `json:"free"`
-	Locked        float64  `json:"locked"`
-	FreeDecimal   string   `json:"free_decimal,omitempty"`
-	LockedDecimal string   `json:"locked_decimal,omitempty"`
-	AvgEntryPrice float64  `json:"avg_entry_price,omitempty"`
-	Price         *float64 `json:"price,omitempty"`
-
-	// Symbol and Qty keep source compatibility while callers migrate to the
-	// Binance-standard asset/free names. Custom JSON encoding never emits them.
-	Symbol string  `json:"-"`
-	Qty    float64 `json:"-"`
+	Asset                string  `json:"asset"`
+	FreeDecimal          string  `json:"free_decimal"`
+	LockedDecimal        string  `json:"locked_decimal"`
+	AvgEntryPriceDecimal string  `json:"avg_entry_price_decimal,omitempty"`
+	PriceDecimal         *string `json:"price_decimal,omitempty"`
 }
 
 type SpotWallet struct {
-	// Free and Locked are the legacy wallet-level USDT representation. Custom
-	// JSON encoding emits USDT as an ordinary asset instead.
-	Free   float64     `json:"-"`
-	Locked float64     `json:"-"`
 	Assets []SpotAsset `json:"assets"`
 }
 

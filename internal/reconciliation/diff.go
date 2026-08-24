@@ -9,7 +9,6 @@ import (
 	"math"
 	"math/big"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/config"
@@ -237,18 +236,10 @@ func (r *CompareResult) compareSpotAssets(local, exchange domain.SpotWallet) {
 		localAsset := localByAsset[asset]
 		exchangeAsset := exchangeByAsset[asset]
 		prefix := "spot.assets[" + asset + "]"
-		r.addHardExact(prefix+".free", exchangeAsset.FreeDecimal, exchangeAsset.Free, localAsset.FreeDecimal, localAsset.Free)
-		r.addHardExact(prefix+".locked", exchangeAsset.LockedDecimal, exchangeAsset.Locked, localAsset.LockedDecimal, localAsset.Locked)
-		if exchangeAsset.Price != nil || localAsset.Price != nil {
-			exchangePrice := 0.0
-			localPrice := 0.0
-			if exchangeAsset.Price != nil {
-				exchangePrice = *exchangeAsset.Price
-			}
-			if localAsset.Price != nil {
-				localPrice = *localAsset.Price
-			}
-			r.addAdvisory(prefix+".price", exchangePrice, localPrice, map[string]any{"rule": "valuation_only"})
+		r.addHardExact(prefix+".free", exchangeAsset.FreeDecimal, localAsset.FreeDecimal)
+		r.addHardExact(prefix+".locked", exchangeAsset.LockedDecimal, localAsset.LockedDecimal)
+		if exchangeAsset.PriceDecimal != nil || localAsset.PriceDecimal != nil {
+			r.addAdvisoryExact(prefix+".price", exchangeAsset.PriceDecimal, localAsset.PriceDecimal)
 		}
 	}
 }
@@ -256,21 +247,17 @@ func (r *CompareResult) compareSpotAssets(local, exchange domain.SpotWallet) {
 func indexSpotAssets(assets []domain.SpotAsset) map[string]domain.SpotAsset {
 	out := make(map[string]domain.SpotAsset, len(assets))
 	for _, item := range assets {
-		asset := strings.ToUpper(strings.TrimSpace(item.Asset))
-		if asset == "" {
-			asset = strings.ToUpper(strings.TrimSpace(item.Symbol))
-		}
-		if asset == "" {
+		if item.Asset == "" {
 			continue
 		}
-		out[asset] = item
+		out[item.Asset] = item
 	}
 	return out
 }
 
-func (r *CompareResult) addHardExact(field, exchangeExact string, exchangeDisplay float64, localExact string, localDisplay float64) {
-	exchangeValue, exchangeOK := spotDecimalRat(exchangeExact, exchangeDisplay)
-	localValue, localOK := spotDecimalRat(localExact, localDisplay)
+func (r *CompareResult) addHardExact(field, exchangeExact, localExact string) {
+	exchangeValue, exchangeOK := spotDecimalRat(exchangeExact)
+	localValue, localOK := spotDecimalRat(localExact)
 	passed := exchangeOK && localOK && exchangeValue.Cmp(localValue) == 0
 	if !passed {
 		r.HardPass = false
@@ -283,6 +270,8 @@ func (r *CompareResult) addHardExact(field, exchangeExact string, exchangeDispla
 		}
 		diffAbs, _ = delta.Float64()
 	}
+	exchangeDisplay := spotDecimalFloat(exchangeValue, exchangeOK)
+	localDisplay := spotDecimalFloat(localValue, localOK)
 	r.FieldDiffs = append(r.FieldDiffs, domain.FieldDiff{
 		Field: field, Severity: domain.FieldDiffHard,
 		Exchange: exchangeDisplay, Local: localDisplay,
@@ -291,16 +280,47 @@ func (r *CompareResult) addHardExact(field, exchangeExact string, exchangeDispla
 	})
 }
 
-func spotDecimalRat(exact string, display float64) (*big.Rat, bool) {
-	exact = strings.TrimSpace(exact)
-	if exact == "" {
-		exact = strconv.FormatFloat(display, 'f', -1, 64)
-	}
-	value, ok := new(big.Rat).SetString(exact)
-	if !ok || value.Sign() < 0 {
+func spotDecimalRat(exact string) (*big.Rat, bool) {
+	value, err := domain.ParseSpotDecimal(exact)
+	if err != nil {
 		return nil, false
 	}
 	return value, true
+}
+
+func spotDecimalFloat(value *big.Rat, ok bool) float64 {
+	if !ok {
+		return 0
+	}
+	display, _ := value.Float64()
+	return display
+}
+
+func (r *CompareResult) addAdvisoryExact(field string, exchangeExact, localExact *string) {
+	exchangeValue, exchangeOK := optionalSpotDecimalRat(exchangeExact)
+	localValue, localOK := optionalSpotDecimalRat(localExact)
+	exchangeDisplay := spotDecimalFloat(exchangeValue, exchangeOK)
+	localDisplay := spotDecimalFloat(localValue, localOK)
+	diffAbs := math.Abs(exchangeDisplay - localDisplay)
+	denom := math.Max(math.Abs(exchangeDisplay), math.Abs(localDisplay))
+	diffRatio := 0.0
+	if denom > 0 {
+		diffRatio = diffAbs / denom
+	}
+	r.AdvisoryDiffs = append(r.AdvisoryDiffs, domain.FieldDiff{
+		Field: field, Severity: domain.FieldDiffAdvisory,
+		Exchange: exchangeDisplay, Local: localDisplay,
+		DiffAbs: diffAbs, DiffRatio: diffRatio,
+		Threshold: map[string]any{"rule": "valuation_only", "exact_values_valid": exchangeOK && localOK},
+		Passed:    exchangeOK && localOK,
+	})
+}
+
+func optionalSpotDecimalRat(exact *string) (*big.Rat, bool) {
+	if exact == nil {
+		return new(big.Rat), true
+	}
+	return spotDecimalRat(*exact)
 }
 
 // ── field tier helpers ────────────────────────────────────────────────────

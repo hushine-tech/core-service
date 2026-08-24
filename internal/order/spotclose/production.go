@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
-	"strconv"
 	"strings"
 	"time"
 
@@ -158,49 +158,36 @@ func (r *RoutedAccountReader) ReadPortfolioSnapshot(ctx context.Context, req ada
 		TotalValue: info.TotalValue, WalletBalance: info.WalletBalance,
 		AvailableBalance: info.AvailableBalance, UpdatedAt: info.UpdatedAt,
 	}
-	seenAssets := make(map[string]struct{}, len(info.Spot.Assets))
+	if err := info.Spot.Validate(); err != nil {
+		return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet is non-canonical: %w", err)
+	}
 	for _, asset := range info.Spot.Assets {
-		code := strings.ToUpper(strings.TrimSpace(asset.Asset))
-		if code == "" {
-			code = strings.ToUpper(strings.TrimSpace(asset.Symbol))
-		}
-		if code == "" {
-			return adapter.PortfolioSnapshot{}, errors.New("persisted Backtest Spot wallet contains an empty asset")
-		}
-		if _, duplicate := seenAssets[code]; duplicate {
-			return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet repeats asset %s", code)
-		}
-		seenAssets[code] = struct{}{}
-		freeValue := asset.Free
-		if freeValue == 0 && asset.Qty != 0 {
-			freeValue = asset.Qty
-		}
-		free := strings.TrimSpace(asset.FreeDecimal)
-		if free == "" {
-			free = strconv.FormatFloat(freeValue, 'f', -1, 64)
-		}
-		locked := strings.TrimSpace(asset.LockedDecimal)
-		if locked == "" {
-			locked = strconv.FormatFloat(asset.Locked, 'f', -1, 64)
-		}
-		freeRat, freeErr := parseUnsignedDecimal(free)
-		lockedRat, lockedErr := parseUnsignedDecimal(locked)
-		if freeErr != nil || lockedErr != nil {
-			return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet has invalid %s decimals", code)
-		}
+		code := asset.Asset
+		free := asset.FreeDecimal
+		locked := asset.LockedDecimal
+		freeRat, _ := domain.ParseSpotDecimal(free)
+		lockedRat, _ := domain.ParseSpotDecimal(locked)
 		walletRat := new(big.Rat).Add(freeRat, lockedRat)
 		walletDecimal, walletErr := finiteDecimalText(walletRat)
 		if walletErr != nil {
 			return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet has invalid %s total: %w", code, walletErr)
 		}
-		freeValue, _ = freeRat.Float64()
+		freeValue, _ := freeRat.Float64()
 		lockedValue, _ := lockedRat.Float64()
 		walletValue, _ := walletRat.Float64()
+		if math.IsInf(freeValue, 0) || math.IsInf(lockedValue, 0) || math.IsInf(walletValue, 0) {
+			return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet %s cannot be displayed", code)
+		}
 		valueUSDT := 0.0
 		if code == "USDT" {
 			valueUSDT = walletValue
-		} else if asset.Price != nil {
-			valueUSDT = walletValue * *asset.Price
+		} else if asset.PriceDecimal != nil {
+			priceRat, _ := domain.ParseSpotDecimal(*asset.PriceDecimal)
+			valueRat := new(big.Rat).Mul(walletRat, priceRat)
+			valueUSDT, _ = valueRat.Float64()
+			if math.IsInf(valueUSDT, 0) {
+				return adapter.PortfolioSnapshot{}, fmt.Errorf("persisted Backtest Spot wallet %s value cannot be displayed", code)
+			}
 		}
 		snapshot.Balances = append(snapshot.Balances, adapter.BalanceEntry{
 			Asset: code, WalletBalance: walletValue,

@@ -3,6 +3,7 @@ package spotclose
 import (
 	"context"
 	"errors"
+	"math/big"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,48 @@ import (
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
+
+func TestSpotWalletSourceRejectsDisplayOnlyBalances(t *testing.T) {
+	displayOnly := adapter.BalanceEntry{
+		Asset: "BTC", AvailableBalance: 0.01, Locked: 0.002,
+	}
+	if _, _, err := exactAssetBalance(adapter.PortfolioSnapshot{Balances: []adapter.BalanceEntry{displayOnly}}, "BTC"); err == nil {
+		t.Fatal("Spot close exact asset lookup accepted display-only balances")
+	}
+	if _, _, err := exactBalanceEntry(displayOnly); err == nil {
+		t.Fatal("Spot close proto projection accepted display-only balances")
+	}
+	if _, err := riskSnapshot(adapter.PortfolioSnapshot{Balances: []adapter.BalanceEntry{displayOnly}}); err == nil {
+		t.Fatal("Spot close risk snapshot accepted display-only balances")
+	}
+	if _, err := venueSnapshotFromAdapter(adapter.PortfolioSnapshot{Balances: []adapter.BalanceEntry{displayOnly}}); err == nil {
+		t.Fatal("Spot close Venue snapshot silently projected display-only balances")
+	}
+}
+
+func TestBacktestReplayRejectsMissingOrInvalidExactSpotBalances(t *testing.T) {
+	tests := []struct {
+		name    string
+		balance adapter.BalanceEntry
+	}{
+		{name: "missing exact values", balance: adapter.BalanceEntry{Asset: "BTC", AvailableBalance: 1, Locked: 2}},
+		{name: "blank free", balance: adapter.BalanceEntry{Asset: "BTC", AvailableDecimal: " ", LockedDecimal: "0"}},
+		{name: "invalid free", balance: adapter.BalanceEntry{Asset: "BTC", AvailableDecimal: "invalid", LockedDecimal: "0"}},
+		{name: "negative free", balance: adapter.BalanceEntry{Asset: "BTC", AvailableDecimal: "-1", LockedDecimal: "0"}},
+		{name: "blank locked", balance: adapter.BalanceEntry{Asset: "BTC", AvailableDecimal: "1", LockedDecimal: " "}},
+		{name: "invalid locked", balance: adapter.BalanceEntry{Asset: "BTC", AvailableDecimal: "1", LockedDecimal: "invalid"}},
+		{name: "negative locked", balance: adapter.BalanceEntry{Asset: "BTC", AvailableDecimal: "1", LockedDecimal: "-1"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot := adapter.PortfolioSnapshot{Balances: []adapter.BalanceEntry{tc.balance}}
+			if err := adjustSnapshotAvailable(&snapshot, "BTC", new(big.Rat)); err == nil {
+				t.Fatalf("Backtest replay accepted non-canonical balance: %+v", tc.balance)
+			}
+		})
+	}
+}
 
 func TestPlannerSendsNoOrdersWhenAnySpotTargetIsLocked(t *testing.T) {
 	deps, placer, store := validDependencies()

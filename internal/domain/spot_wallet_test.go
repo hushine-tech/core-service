@@ -10,8 +10,12 @@ type spotWalletValidator interface {
 }
 
 func TestSpotWalletAcceptsCanonicalAssetsOnly(t *testing.T) {
+	price := "50000.123456789012345678"
 	wallet := SpotWallet{Assets: []SpotAsset{
-		{Asset: "BTC", FreeDecimal: "1.25", LockedDecimal: "0.10"},
+		{
+			Asset: "BTC", FreeDecimal: "1.25", LockedDecimal: "0.10",
+			AvgEntryPriceDecimal: "49999.99", PriceDecimal: &price,
+		},
 		{Asset: "USDT", FreeDecimal: "100.00", LockedDecimal: "0"},
 	}}
 
@@ -72,6 +76,48 @@ func TestSpotWalletValidateRejectsNonCanonicalAssetsAndDecimals(t *testing.T) {
 				Asset: "BTC", FreeDecimal: "1e3", LockedDecimal: "0",
 			}}},
 		},
+		{
+			name: "missing free decimal",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC", LockedDecimal: "0",
+			}}},
+		},
+		{
+			name: "missing locked decimal",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC", FreeDecimal: "1",
+			}}},
+		},
+		{
+			name: "too many integer digits",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC", FreeDecimal: "123456789012345678901", LockedDecimal: "0",
+			}}},
+		},
+		{
+			name: "too many fractional digits",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC", FreeDecimal: "0.1234567890123456789", LockedDecimal: "0",
+			}}},
+		},
+		{
+			name: "invalid average entry price",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC", FreeDecimal: "1", LockedDecimal: "0", AvgEntryPriceDecimal: "-1",
+			}}},
+		},
+		{
+			name: "invalid current price",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC", FreeDecimal: "1", LockedDecimal: "0", PriceDecimal: stringPointerForSpotWalletTest("NaN"),
+			}}},
+		},
+		{
+			name: "asset code contains separator",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC-USDT", FreeDecimal: "1", LockedDecimal: "0",
+			}}},
+		},
 	}
 
 	for _, tc := range tests {
@@ -82,6 +128,10 @@ func TestSpotWalletValidateRejectsNonCanonicalAssetsAndDecimals(t *testing.T) {
 			}
 		})
 	}
+}
+
+func stringPointerForSpotWalletTest(value string) *string {
+	return &value
 }
 
 func requireSpotWalletValidator(t *testing.T, wallet SpotWallet) spotWalletValidator {

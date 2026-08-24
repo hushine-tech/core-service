@@ -42,11 +42,11 @@ func (e orderExecutor) PlaceOrder(ctx context.Context, req adapter.OrderRequest)
 	if e.exec == nil {
 		return failedAdapterOrder(req, "binance futures order executor is not configured"), nil
 	}
-	result, err := e.exec.Execute(ctx, toLegacyOrderRequest(req), toPortfolioMeta(req))
+	result, err := e.exec.Execute(ctx, toOrderExecutorRequest(req), toPortfolioMeta(req))
 	if err != nil {
 		return adapter.OrderResult{}, binanceTransportError(http.MethodPost, "/fapi/v1/order", req.Credential, err)
 	}
-	out := fromLegacyOrderResult(result)
+	out := fromOrderExecutorResult(result)
 	out.ErrorMessage = sanitizeBinanceText(out.ErrorMessage, req.Credential)
 	return out, nil
 }
@@ -626,7 +626,7 @@ func normalizeOrderSide(side string) (string, error) {
 	}
 }
 
-func toLegacyOrderRequest(req adapter.OrderRequest) orderexecutor.OrderRequest {
+func toOrderExecutorRequest(req adapter.OrderRequest) orderexecutor.OrderRequest {
 	return orderexecutor.OrderRequest{
 		PortfolioID:      req.PortfolioID,
 		Exchange:         int32(req.Exchange),
@@ -662,7 +662,7 @@ func toPortfolioMeta(req adapter.OrderRequest) portfoliometa.Meta {
 	}
 }
 
-func fromLegacyOrderResult(result orderexecutor.OrderResult) adapter.OrderResult {
+func fromOrderExecutorResult(result orderexecutor.OrderResult) adapter.OrderResult {
 	fills := make([]adapter.FillDelta, 0, len(result.Fills))
 	for _, fill := range result.Fills {
 		fills = append(fills, adapter.FillDelta{

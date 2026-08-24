@@ -6,7 +6,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/hushine-tech/core-service/internal/domain"
-	legacyexchange "github.com/hushine-tech/core-service/internal/exchange"
+	exchangebase "github.com/hushine-tech/core-service/internal/exchange"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
 	"github.com/hushine-tech/golang-lib/pkg/log"
@@ -62,7 +62,7 @@ func (f *Factory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, er
 		}
 		return portfolioSnapshotReader{
 			route:  f.route,
-			client: legacyexchange.NewBinanceAdapter(legacyexchange.EnvDemo, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_demo"),
+			client: exchangebase.NewBinanceAdapter(exchangebase.EnvDemo, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_demo"),
 		}, nil
 	case domain.EnvironmentLive:
 		if f.route.Market == domain.MarketSpot {
@@ -78,7 +78,7 @@ func (f *Factory) PortfolioSnapshotReader() (adapter.PortfolioSnapshotReader, er
 		}
 		return portfolioSnapshotReader{
 			route:  f.route,
-			client: legacyexchange.NewBinanceAdapter(legacyexchange.EnvLive, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_futures"),
+			client: exchangebase.NewBinanceAdapter(exchangebase.EnvLive, f.futuresBaseURL(), f.spotBaseURL(), f.logger, "binance_futures"),
 		}, nil
 	default:
 		return nil, adapter.CapabilityUnsupported("portfolio_snapshot_reader")

@@ -29,10 +29,6 @@ type futuresUserDataListenKeyClient struct {
 	backoff           time.Duration
 }
 
-// binanceUserDataStreamClient is retained as an internal compatibility alias.
-// Spot no longer uses it; the implementation is Futures listenKey-only.
-type binanceUserDataStreamClient = futuresUserDataListenKeyClient
-
 type listenKeyResponse struct {
 	ListenKey string `json:"listenKey"`
 }

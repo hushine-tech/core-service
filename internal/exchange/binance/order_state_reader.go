@@ -39,7 +39,7 @@ func (r orderStateReader) QueryRecoverySnapshot(ctx context.Context, order adapt
 	if err != nil {
 		return adapter.OrderState{}, nil, err
 	}
-	recovered := fromLegacyOrderResult(result)
+	recovered := fromOrderExecutorResult(result)
 	state := adapter.OrderState{
 		ExchangeOrderID:           recovered.ExchangeOrderID,
 		ClientOrderID:             recovered.ClientOrderID,

@@ -46,7 +46,7 @@ func TestBinanceUserDataStreamClientReceivesFuturesPartialFill(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := binanceUserDataStreamClient{
+	client := futuresUserDataListenKeyClient{
 		route: adapter.Route{Market: domain.MarketPerpetualFutures},
 		endpoints: Endpoints{
 			RESTBaseURL: server.URL,

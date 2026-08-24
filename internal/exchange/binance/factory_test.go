@@ -507,7 +507,7 @@ func TestBinanceSymbolRulesParseExchangeInfoFilters(t *testing.T) {
 
 func TestLegacyOrderResultPreservesRecoverabilityFlags(t *testing.T) {
 	price := "100.00000000"
-	result := fromLegacyOrderResult(orderexecutor.OrderResult{
+	result := fromOrderExecutorResult(orderexecutor.OrderResult{
 		Symbol: "ETHUSDT", Status: "FILLED", FillPending: true,
 		OrigQtyDecimal: "1.00000000", ExecutedQtyDecimal: "1.00000000", RemainingQtyDecimal: "0.00000000",
 		AvgPriceDecimal: "100.00000000", PriceDecimal: &price, CumulativeQuoteQtyDecimal: "100.00000000",

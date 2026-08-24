@@ -75,7 +75,7 @@ func NewBinanceTestnetAdapter(logger elog.Logger) *BinanceAdapter {
 // /fapi/v3/positionRisk. Supporting metadata is fetched best-effort from
 // /fapi/v1/symbolConfig, /fapi/v1/leverageBracket and /fapi/v1/exchangeInfo.
 //
-// This legacy aggregate adapter is Futures-only. Spot account state is read by
+// This aggregate adapter is Futures-only. Spot account state is read by
 // the venue-bound Binance capability through the official /api/v3/account API.
 func (a *BinanceAdapter) FetchOnlinePortfolioInfo(ctx context.Context, portfolio domain.Portfolio) (domain.OnlinePortfolioInfo, error) {
 	return a.FetchOnlinePortfolioInfoForSymbols(ctx, portfolio, nil)

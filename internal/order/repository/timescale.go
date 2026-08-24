@@ -724,8 +724,7 @@ type ancestorFilter struct {
 
 // appendAncestorFilters extends an existing WHERE clause with optional
 // ancestor-ID equality filters in a stable order. Each non-empty value adds an
-// `AND <col> = $N` predicate; empty values are skipped, preserving the legacy
-// behavior.
+// `AND <col> = $N` predicate; empty values omit the optional filter.
 func appendAncestorFilters(where string, args []any, filters []ancestorFilter) (string, []any) {
 	for _, f := range filters {
 		if f.val == "" {

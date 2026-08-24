@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/domain"
-	legacyexchange "github.com/hushine-tech/core-service/internal/exchange"
+	exchangebase "github.com/hushine-tech/core-service/internal/exchange"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 )
 
@@ -44,23 +44,23 @@ func defaultEndpoints(route adapter.Route) Endpoints {
 	case domain.MarketSpot:
 		if route.Environment == domain.EnvironmentDemo {
 			return Endpoints{
-				RESTBaseURL: legacyexchange.BinanceSpotDemoURL,
+				RESTBaseURL: exchangebase.BinanceSpotDemoURL,
 				WSBaseURL:   binanceSpotDemoWSBaseURL,
 			}
 		}
 		return Endpoints{
-			RESTBaseURL: legacyexchange.BinanceSpotBaseURL,
+			RESTBaseURL: exchangebase.BinanceSpotBaseURL,
 			WSBaseURL:   binanceSpotLiveWSBaseURL,
 		}
 	case domain.MarketPerpetualFutures:
 		if route.Environment == domain.EnvironmentLive {
 			return Endpoints{
-				RESTBaseURL: legacyexchange.BinanceLiveBaseURL,
+				RESTBaseURL: exchangebase.BinanceLiveBaseURL,
 				WSBaseURL:   binanceFuturesLiveWSBaseURL,
 			}
 		}
 		return Endpoints{
-			RESTBaseURL: legacyexchange.BinanceTestnetBaseURL,
+			RESTBaseURL: exchangebase.BinanceTestnetBaseURL,
 			WSBaseURL:   binanceFuturesTestnetWSBaseURL,
 		}
 	default:

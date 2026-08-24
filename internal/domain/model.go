@@ -219,13 +219,13 @@ type StrategySession struct {
 	ErrorCode                    string
 	ErrorMessage                 string
 	ErrorDetailJSON              string
-	RuntimeID                    string // owning strategy-runtime; empty means legacy/unbound
+	RuntimeID                    string // owning strategy-runtime; empty while not yet bound
 	RuntimeSource                string // hosted / self_hosted; snapshot at session creation
 	RuntimeName                  string // runtime name snapshot at session creation
 	SessionType                  string // backtest / debugging / demo
 	RuntimeVersion               string
 	SessionName                  string
-	LaunchOperationID            string // durable strategy launch identity; empty for legacy Sessions
+	LaunchOperationID            string // durable strategy launch identity
 	TargetLeverageFacts          []SessionTargetLeverageFact
 	IndicatorFinalizationPending bool
 	StartedAt                    time.Time
@@ -331,7 +331,7 @@ type TargetAdmission struct {
 }
 
 // SessionTargetLeverageFact is the authoritative confirmed leverage for one
-// Session target. New Sessions use these facts instead of the legacy scalar.
+// Session target facts are the canonical per-route execution configuration.
 type SessionTargetLeverageFact struct {
 	SessionID         string
 	VenueID           int64

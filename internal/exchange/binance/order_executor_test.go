@@ -44,7 +44,7 @@ func TestBinanceSpotPostOnlyMapsToLimitMaker(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	price := 2500.0
+	price := "2500"
 	exec := orderExecutor{
 		route: adapter.Route{
 			Exchange:    domain.ExchangeBinance,
@@ -61,8 +61,8 @@ func TestBinanceSpotPostOnlyMapsToLimitMaker(t *testing.T) {
 		OrderType:     "LIMIT",
 		TimeInForce:   "GTC",
 		PostOnly:      true,
-		Qty:           0.2,
-		Price:         &price,
+		QtyDecimal:    "0.2",
+		PriceDecimal:  &price,
 		ClientOrderID: "spot-post-only",
 		Credential:    testParsedCredential(),
 	})
@@ -84,7 +84,7 @@ func TestBinanceSpotPostOnlyMapsToLimitMaker(t *testing.T) {
 	if got.Get("newOrderRespType") != "FULL" {
 		t.Fatalf("newOrderRespType = %q, want FULL", got.Get("newOrderRespType"))
 	}
-	if result.Status != "FILLED" || result.ExchangeOrderID != "1001" || result.AvgPrice != 2500 {
+	if result.Status != "FILLED" || result.ExchangeOrderID != "1001" || result.AvgPriceDecimal != "2500" {
 		t.Fatalf("result = %+v, want filled spot result", result)
 	}
 	if len(result.Fills) != 1 || result.Fills[0].ExchangeTradeID != "9001" || result.Fills[0].FeeAsset != "USDT" {
@@ -104,11 +104,10 @@ func TestBinanceSpotOrderUsesExactDecimalParameters(t *testing.T) {
 			t.Fatalf("parse query: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"symbol":"BTCUSDT","orderId":1010,"clientOrderId":"exact-order","price":"0.00000001","origQty":"9007199254740993.00000000","executedQty":"0","status":"NEW","type":"LIMIT","side":"BUY"}`))
+		_, _ = w.Write([]byte(`{"symbol":"BTCUSDT","orderId":1010,"clientOrderId":"exact-order","price":"0.00000001","origQty":"9007199254740993.00000000","executedQty":"0","cummulativeQuoteQty":"0","status":"NEW","type":"LIMIT","side":"BUY"}`))
 	}))
 	defer srv.Close()
 
-	priceDisplay := 0.00000001
 	priceExact := "0.00000001"
 	exec := newTestSpotOrderExecutor(srv)
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
@@ -117,11 +116,8 @@ func TestBinanceSpotOrderUsesExactDecimalParameters(t *testing.T) {
 		Side:             "BUY",
 		OrderType:        "LIMIT",
 		TimeInForce:      "GTC",
-		Qty:              9007199254740992,
 		QtyDecimal:       "9007199254740993.00000000",
-		Price:            &priceDisplay,
 		PriceDecimal:     &priceExact,
-		MarkPrice:        priceDisplay,
 		MarkPriceDecimal: priceExact,
 		Credential:       testParsedCredential(),
 		ClientOrderID:    "exact-order",
@@ -145,9 +141,9 @@ func TestBacktestSpotMarketFillPreservesExactLedgerFacts(t *testing.T) {
 		PortfolioID: 8, VenueID: 10, Exchange: domain.ExchangeBinance,
 		Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
 		Symbol: "BTCUSDT", Side: "SELL", OrderType: "MARKET", ReduceOnly: true,
-		Qty: 0.01, QtyDecimal: "0.01000000",
-		MarkPrice: 50000, MarkPriceDecimal: "50000.00000000",
-		DefaultFeeRate: 0.001, ClientOrderID: "backtest-close",
+		QtyDecimal:       "0.01000000",
+		MarkPriceDecimal: "50000.00000000",
+		DefaultFeeRate:   0.001, ClientOrderID: "backtest-close",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -176,9 +172,9 @@ func TestBacktestFuturesMarketFillPreservesExactLedgerFacts(t *testing.T) {
 		PortfolioID: 8, VenueID: 10, Exchange: domain.ExchangeBinance,
 		Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures,
 		Symbol: "TESTUSDT", Side: "BUY", OrderType: "MARKET",
-		Qty: 0.001, QtyDecimal: "0.001",
-		MarkPrice: 104, MarkPriceDecimal: "104.0",
-		DefaultFeeRate: 0.0004, ClientOrderID: "backtest-futures",
+		QtyDecimal:       "0.001",
+		MarkPriceDecimal: "104.0",
+		DefaultFeeRate:   0.0004, ClientOrderID: "backtest-futures",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -212,9 +208,9 @@ func TestBacktestMarketFillDoesNotRoundAuthoritativePriceThroughFloat64(t *testi
 		PortfolioID: 8, VenueID: 10, Exchange: domain.ExchangeBinance,
 		Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
 		Symbol: "BTCUSDT", Side: "BUY", OrderType: "MARKET",
-		Qty: 1, QtyDecimal: "1.00000000",
-		MarkPrice: 9007199254740992, MarkPriceDecimal: "9007199254740993.00000000",
-		DefaultFeeRate: 0,
+		QtyDecimal:       "1.00000000",
+		MarkPriceDecimal: "9007199254740993.00000000",
+		DefaultFeeRate:   0,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -234,16 +230,15 @@ func TestBacktestLimitFillCarriesAuthoritativeDecimalFields(t *testing.T) {
 	exec := simulatedOrderExecutor{route: adapter.Route{
 		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
 	}}
-	priceDisplay := 0.00000001
 	priceExact := "0.00000001"
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
 		PortfolioID: 8, VenueID: 10, Exchange: domain.ExchangeBinance,
 		Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
 		Symbol: "BTCUSDT", Side: "BUY", OrderType: "LIMIT", TimeInForce: "GTC",
-		Qty: 9007199254740992, QtyDecimal: "9007199254740993.00000000",
-		Price: &priceDisplay, PriceDecimal: &priceExact,
-		MarkPrice: priceDisplay, MarkPriceDecimal: priceExact,
-		DefaultFeeRate: 0,
+		QtyDecimal:       "9007199254740993.00000000",
+		PriceDecimal:     &priceExact,
+		MarkPriceDecimal: priceExact,
+		DefaultFeeRate:   0,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +313,7 @@ func TestBinanceSpotGTDRejectedBeforeHTTP(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	price := 2500.0
+	price := "2500"
 	gtd := time.Unix(1893456000, 0).UTC()
 	exec := orderExecutor{
 		route: adapter.Route{
@@ -336,8 +331,8 @@ func TestBinanceSpotGTDRejectedBeforeHTTP(t *testing.T) {
 		OrderType:    "LIMIT",
 		TimeInForce:  "GTD",
 		GoodTillDate: &gtd,
-		Qty:          0.2,
-		Price:        &price,
+		QtyDecimal:   "0.2",
+		PriceDecimal: &price,
 		Credential:   testParsedCredential(),
 	})
 	if err != nil {
@@ -539,7 +534,7 @@ func TestBinanceSpotReduceOnlyBuyRejectedBeforeHTTP(t *testing.T) {
 		Side:          "BUY",
 		OrderType:     "MARKET",
 		ReduceOnly:    true,
-		Qty:           0.2,
+		QtyDecimal:    "0.2",
 		Credential:    testParsedCredential(),
 		ClientOrderID: "spot-reduce-only-buy",
 	})
@@ -573,8 +568,10 @@ func TestBinanceSpotReduceOnlySellDoesNotSendReduceOnly(t *testing.T) {
 			"symbol":"ETHUSDT",
 			"orderId":1005,
 			"clientOrderId":"spot-reduce-only-sell",
+			"price":"0",
 			"origQty":"0.2",
 			"executedQty":"0",
+			"cummulativeQuoteQty":"0",
 			"status":"NEW",
 			"type":"MARKET",
 			"side":"SELL"
@@ -589,7 +586,7 @@ func TestBinanceSpotReduceOnlySellDoesNotSendReduceOnly(t *testing.T) {
 		Side:          "SELL",
 		OrderType:     "MARKET",
 		ReduceOnly:    true,
-		Qty:           0.2,
+		QtyDecimal:    "0.2",
 		Credential:    testParsedCredential(),
 		ClientOrderID: "spot-reduce-only-sell",
 	})
@@ -605,7 +602,7 @@ func TestBinanceSpotReduceOnlySellDoesNotSendReduceOnly(t *testing.T) {
 }
 
 func TestBinanceRejectsUnsupportedOrderCombinationsBeforeHTTP(t *testing.T) {
-	price := 2500.0
+	price := "2500"
 	gtd := time.Unix(1893456000, 0).UTC()
 	cases := []struct {
 		name    string
@@ -615,36 +612,36 @@ func TestBinanceRejectsUnsupportedOrderCombinationsBeforeHTTP(t *testing.T) {
 		{
 			name: "spot market price",
 			req: adapter.OrderRequest{
-				Market:    domain.MarketSpot,
-				Symbol:    "ETHUSDT",
-				Side:      "BUY",
-				OrderType: "MARKET",
-				Qty:       0.2,
-				Price:     &price,
+				Market:       domain.MarketSpot,
+				Symbol:       "ETHUSDT",
+				Side:         "BUY",
+				OrderType:    "MARKET",
+				QtyDecimal:   "0.2",
+				PriceDecimal: &price,
 			},
 			wantMsg: "market order must not set price",
 		},
 		{
 			name: "futures market price",
 			req: adapter.OrderRequest{
-				Market:    domain.MarketPerpetualFutures,
-				Symbol:    "ETHUSDT",
-				Side:      "BUY",
-				OrderType: "MARKET",
-				Qty:       0.2,
-				Price:     &price,
+				Market:       domain.MarketPerpetualFutures,
+				Symbol:       "ETHUSDT",
+				Side:         "BUY",
+				OrderType:    "MARKET",
+				QtyDecimal:   "0.2",
+				PriceDecimal: &price,
 			},
 			wantMsg: "market order must not set price",
 		},
 		{
 			name: "market post-only",
 			req: adapter.OrderRequest{
-				Market:    domain.MarketSpot,
-				Symbol:    "ETHUSDT",
-				Side:      "BUY",
-				OrderType: "MARKET",
-				PostOnly:  true,
-				Qty:       0.2,
+				Market:     domain.MarketSpot,
+				Symbol:     "ETHUSDT",
+				Side:       "BUY",
+				OrderType:  "MARKET",
+				PostOnly:   true,
+				QtyDecimal: "0.2",
 			},
 			wantMsg: "market order must not set post_only",
 		},
@@ -656,7 +653,7 @@ func TestBinanceRejectsUnsupportedOrderCombinationsBeforeHTTP(t *testing.T) {
 				Side:        "BUY",
 				OrderType:   "MARKET",
 				TimeInForce: "GTC",
-				Qty:         0.2,
+				QtyDecimal:  "0.2",
 			},
 			wantMsg: "market order must not set time_in_force",
 		},
@@ -668,21 +665,21 @@ func TestBinanceRejectsUnsupportedOrderCombinationsBeforeHTTP(t *testing.T) {
 				Side:         "BUY",
 				OrderType:    "MARKET",
 				GoodTillDate: &gtd,
-				Qty:          0.2,
+				QtyDecimal:   "0.2",
 			},
 			wantMsg: "market order must not set good_till_date",
 		},
 		{
 			name: "ioc post-only",
 			req: adapter.OrderRequest{
-				Market:      domain.MarketSpot,
-				Symbol:      "ETHUSDT",
-				Side:        "BUY",
-				OrderType:   "LIMIT",
-				TimeInForce: "IOC",
-				PostOnly:    true,
-				Qty:         0.2,
-				Price:       &price,
+				Market:       domain.MarketSpot,
+				Symbol:       "ETHUSDT",
+				Side:         "BUY",
+				OrderType:    "LIMIT",
+				TimeInForce:  "IOC",
+				PostOnly:     true,
+				QtyDecimal:   "0.2",
+				PriceDecimal: &price,
 			},
 			wantMsg: "post_only cannot be combined with time_in_force=IOC",
 		},
@@ -695,8 +692,8 @@ func TestBinanceRejectsUnsupportedOrderCombinationsBeforeHTTP(t *testing.T) {
 				OrderType:    "LIMIT",
 				TimeInForce:  "GTD",
 				GoodTillDate: ptrTime(time.Now().Add(599 * time.Second)),
-				Qty:          0.2,
-				Price:        &price,
+				QtyDecimal:   "0.2",
+				PriceDecimal: &price,
 			},
 			wantMsg: "good_till_date must be at least 600s in the future",
 		},
@@ -749,7 +746,7 @@ func placeSpotOrderWithResponse(t *testing.T, response string) adapter.OrderResu
 	}))
 	defer srv.Close()
 
-	price := 2500.0
+	price := "2500"
 	exec := newTestSpotOrderExecutor(srv)
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
 		Market:        domain.MarketSpot,
@@ -757,8 +754,8 @@ func placeSpotOrderWithResponse(t *testing.T, response string) adapter.OrderResu
 		Side:          "BUY",
 		OrderType:     "LIMIT",
 		TimeInForce:   "GTC",
-		Qty:           0.2,
-		Price:         &price,
+		QtyDecimal:    "0.2",
+		PriceDecimal:  &price,
 		ClientOrderID: "spot-fill-pending",
 		Credential:    testParsedCredential(),
 	})

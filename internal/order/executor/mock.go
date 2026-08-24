@@ -2,14 +2,16 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
 // MockExecutor simulates order fills for the backtest environment.
@@ -24,9 +26,18 @@ func (e *MockExecutor) Execute(_ context.Context, req OrderRequest, meta portfol
 		return e.executeLimit(req, meta), nil
 	}
 
-	basePrice := req.MarkPrice
-	if req.Price != nil {
-		basePrice = *req.Price
+	qty, qtyErr := mockDecimalFloat(req.QtyDecimal, "quantity")
+	markPrice, markErr := mockDecimalFloat(req.MarkPriceDecimal, "mark price")
+	if qtyErr != nil || markErr != nil {
+		return failed(req, firstNonEmpty(errorText(qtyErr), errorText(markErr))), nil
+	}
+	basePrice := markPrice
+	if req.PriceDecimal != nil {
+		price, err := mockDecimalFloat(*req.PriceDecimal, "price")
+		if err != nil {
+			return failed(req, err.Error()), nil
+		}
+		basePrice = price
 	}
 
 	// Apply slippage: BUY pays more, SELL receives less.
@@ -51,25 +62,30 @@ func (e *MockExecutor) Execute(_ context.Context, req OrderRequest, meta portfol
 	}
 	fillPrice = math.Round(fillPrice*1e8) / 1e8 // avoid floating-point drift
 
-	fee := math.Abs(req.Qty) * fillPrice * meta.DefaultFeeRate
+	fee := math.Abs(qty) * fillPrice * meta.DefaultFeeRate
+	fillPriceDecimal := mockCalculatedDecimal(fillPrice)
+	feeDecimal := mockCalculatedDecimal(fee)
+	quoteQtyDecimal := mockCalculatedDecimal(math.Abs(qty) * fillPrice)
 
 	return OrderResult{
-		ExchangeOrderID: uuid.New().String(),
-		ClientOrderID:   req.ClientOrderID,
-		Symbol:          req.Symbol,
-		Side:            side,
-		OrderType:       orderType,
-		TimeInForce:     req.TimeInForce,
-		Status:          "FILLED",
-		OrigQty:         math.Abs(req.Qty),
-		ExecutedQty:     math.Abs(req.Qty),
-		RemainingQty:    0,
-		AvgPrice:        fillPrice,
-		Price:           basePrice,
+		ExchangeOrderID:           uuid.New().String(),
+		ClientOrderID:             req.ClientOrderID,
+		Symbol:                    req.Symbol,
+		Side:                      side,
+		OrderType:                 orderType,
+		TimeInForce:               req.TimeInForce,
+		Status:                    "FILLED",
+		OrigQtyDecimal:            req.QtyDecimal,
+		ExecutedQtyDecimal:        req.QtyDecimal,
+		RemainingQtyDecimal:       "0",
+		AvgPriceDecimal:           fillPriceDecimal,
+		PriceDecimal:              cloneStringPointer(req.PriceDecimal),
+		CumulativeQuoteQtyDecimal: quoteQtyDecimal,
 		Fills: []FillResult{{
-			Qty:       math.Abs(req.Qty),
-			FillPrice: fillPrice,
-			Fee:       fee,
+			QtyDecimal:       req.QtyDecimal,
+			FillPriceDecimal: fillPriceDecimal,
+			FeeDecimal:       feeDecimal,
+			QuoteQtyDecimal:  quoteQtyDecimal,
 		}},
 	}, nil
 }
@@ -90,70 +106,77 @@ func (e *MockExecutor) executeLimit(req OrderRequest, meta portfoliometa.Meta) O
 		}
 	}
 	req.Side = side
+	qty, qtyErr := mockDecimalFloat(req.QtyDecimal, "quantity")
+	markPrice, markErr := mockDecimalFloat(req.MarkPriceDecimal, "mark price")
 	limitPrice := 0.0
-	if req.Price != nil {
-		limitPrice = *req.Price
+	var priceErr error
+	if req.PriceDecimal != nil {
+		limitPrice, priceErr = mockDecimalFloat(*req.PriceDecimal, "price")
 	}
-	if req.MarkPrice <= 0 || limitPrice <= 0 {
-		return openLimitResult(req, exchangeOrderID, limitPrice)
+	if qtyErr != nil || markErr != nil || priceErr != nil || markPrice <= 0 || limitPrice <= 0 {
+		return openLimitResult(req, exchangeOrderID)
 	}
 	now := time.Now().UTC()
 	result := lifecycle.MatchBacktestLimitGTC(lifecycle.BacktestLimitOrder{
-		PortfolioID:       req.PortfolioID,
+		PortfolioID:     req.PortfolioID,
 		VenueID:         meta.VenueID,
 		ExchangeOrderID: exchangeOrderID,
 		ClientOrderID:   req.ClientOrderID,
 		Symbol:          req.Symbol,
 		Side:            side,
-		Qty:             req.Qty,
+		Qty:             qty,
 		LimitPrice:      limitPrice,
 		FeeRate:         meta.DefaultFeeRate,
 	}, lifecycle.BacktestBar{
 		Symbol: req.Symbol,
 		Time:   now,
-		Open:   req.MarkPrice,
-		High:   req.MarkPrice,
-		Low:    req.MarkPrice,
-		Close:  req.MarkPrice,
+		Open:   markPrice,
+		High:   markPrice,
+		Low:    markPrice,
+		Close:  markPrice,
 	})
 
 	out := OrderResult{
-		ExchangeOrderID: exchangeOrderID,
-		ClientOrderID:   req.ClientOrderID,
-		Symbol:          req.Symbol,
-		Side:            side,
-		OrderType:       "LIMIT",
-		TimeInForce:     firstNonEmpty(req.TimeInForce, "GTC"),
-		Status:          result.State.Status,
-		OrigQty:         result.State.OrigQty,
-		ExecutedQty:     result.State.ExecutedQty,
-		RemainingQty:    result.State.RemainingQty,
-		AvgPrice:        result.State.AvgPrice,
-		Price:           limitPrice,
+		ExchangeOrderID:           exchangeOrderID,
+		ClientOrderID:             req.ClientOrderID,
+		Symbol:                    req.Symbol,
+		Side:                      side,
+		OrderType:                 "LIMIT",
+		TimeInForce:               firstNonEmpty(req.TimeInForce, "GTC"),
+		Status:                    result.State.Status,
+		OrigQtyDecimal:            result.State.OrigQtyDecimal,
+		ExecutedQtyDecimal:        result.State.ExecutedQtyDecimal,
+		RemainingQtyDecimal:       result.State.RemainingQtyDecimal,
+		AvgPriceDecimal:           result.State.AvgPriceDecimal,
+		PriceDecimal:              cloneStringPointer(req.PriceDecimal),
+		CumulativeQuoteQtyDecimal: result.State.CumulativeQuoteQtyDecimal,
 	}
 	if result.Event != nil {
 		out.Fills = []FillResult{{
-			Qty:       result.Event.FillDelta.Qty,
-			FillPrice: result.Event.FillDelta.FillPrice,
-			Fee:       result.Event.FillDelta.Fee,
+			QtyDecimal:       result.Event.FillDelta.QtyDecimal,
+			FillPriceDecimal: result.Event.FillDelta.FillPriceDecimal,
+			FeeDecimal:       result.Event.FillDelta.FeeDecimal,
+			QuoteQtyDecimal:  result.Event.FillDelta.QuoteQtyDecimal,
 		}}
 	}
 	return out
 }
 
-func openLimitResult(req OrderRequest, exchangeOrderID string, limitPrice float64) OrderResult {
+func openLimitResult(req OrderRequest, exchangeOrderID string) OrderResult {
 	return OrderResult{
-		ExchangeOrderID: exchangeOrderID,
-		ClientOrderID:   req.ClientOrderID,
-		Symbol:          req.Symbol,
-		Side:            req.Side,
-		OrderType:       "LIMIT",
-		TimeInForce:     firstNonEmpty(req.TimeInForce, "GTC"),
-		Status:          "NEW",
-		OrigQty:         math.Abs(req.Qty),
-		ExecutedQty:     0,
-		RemainingQty:    math.Abs(req.Qty),
-		Price:           limitPrice,
+		ExchangeOrderID:           exchangeOrderID,
+		ClientOrderID:             req.ClientOrderID,
+		Symbol:                    req.Symbol,
+		Side:                      req.Side,
+		OrderType:                 "LIMIT",
+		TimeInForce:               firstNonEmpty(req.TimeInForce, "GTC"),
+		Status:                    "NEW",
+		OrigQtyDecimal:            req.QtyDecimal,
+		ExecutedQtyDecimal:        "0",
+		RemainingQtyDecimal:       req.QtyDecimal,
+		AvgPriceDecimal:           "0",
+		PriceDecimal:              cloneStringPointer(req.PriceDecimal),
+		CumulativeQuoteQtyDecimal: "0",
 	}
 }
 
@@ -174,6 +197,28 @@ func normalizeMockOrderSide(side string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func mockDecimalFloat(raw, field string) (float64, error) {
+	if _, err := executorCanonicalDecimal(raw, field); err != nil {
+		return 0, err
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s %q: %w", field, raw, err)
+	}
+	return value, nil
+}
+
+func mockCalculatedDecimal(value float64) string {
+	return strconv.FormatFloat(value, 'f', -1, 64)
+}
+
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func (e *MockExecutor) Resolve(_ context.Context, _ RecoveryRequest, _ portfoliometa.Meta) (OrderResult, error) {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +45,9 @@ func (i *UserDataIngestor) IngestWithResult(ctx context.Context, venueID int64, 
 	if !event.Liquidation && execType != "TRADE" && status == "" {
 		return Event{}, nil
 	}
+	if err := validateUserDataDecimals(event); err != nil {
+		return Event{}, err
+	}
 	order, err := i.store.ResolveOpenOrderByExchangeRef(
 		ctx,
 		venueID,
@@ -63,12 +65,14 @@ func (i *UserDataIngestor) IngestWithResult(ctx context.Context, venueID int64, 
 		occurredAt = time.Now().UTC()
 	}
 
-	avgPriceDecimal, avgPrice := exactUserDataAverage(
+	avgPriceDecimal, err := exactUserDataAverage(
 		event.CumulativeQuoteQtyDecimal,
 		event.AccumulatedFilledQtyDecimal,
 		event.LastFilledPriceDecimal,
-		event.LastFilledPrice,
 	)
+	if err != nil {
+		return Event{}, fmt.Errorf("invalid user-data average price: %w", err)
+	}
 	lifecycleEvent := Event{
 		SessionID:       order.SessionID,
 		PortfolioID:     order.PortfolioID,
@@ -90,20 +94,16 @@ func (i *UserDataIngestor) IngestWithResult(ctx context.Context, venueID int64, 
 			ClientOrderID:             firstNonEmpty(event.ClientOrderID, order.ClientOrderID),
 			Symbol:                    firstNonEmpty(event.Symbol, order.Symbol),
 			Status:                    status,
-			OrigQty:                   event.OrigQty,
 			OrigQtyDecimal:            event.OrigQtyDecimal,
-			ExecutedQty:               event.AccumulatedFilledQty,
 			ExecutedQtyDecimal:        event.AccumulatedFilledQtyDecimal,
-			RemainingQty:              event.RemainingQty,
 			RemainingQtyDecimal:       event.RemainingQtyDecimal,
-			AvgPrice:                  avgPrice,
 			AvgPriceDecimal:           avgPriceDecimal,
 			CumulativeQuoteQtyDecimal: event.CumulativeQuoteQtyDecimal,
 			UpdatedAt:                 occurredAt,
 		},
 		OccurredAt: occurredAt,
 	}
-	hasFillQty, err := positiveExactUserDataDecimal(event.LastFilledQtyDecimal, event.LastFilledQty)
+	hasFillQty, err := positiveExactUserDataDecimal(event.LastFilledQtyDecimal)
 	if err != nil {
 		return Event{}, fmt.Errorf("invalid user-data last filled quantity: %w", err)
 	}
@@ -117,13 +117,9 @@ func (i *UserDataIngestor) IngestWithResult(ctx context.Context, venueID int64, 
 			ExchangeTradeID:  event.ExchangeTradeID,
 			ExchangeOrderID:  firstNonEmpty(event.ExchangeOrderID, order.ExchangeOrderID),
 			Symbol:           firstNonEmpty(event.Symbol, order.Symbol),
-			Qty:              event.LastFilledQty,
 			QtyDecimal:       event.LastFilledQtyDecimal,
-			FillPrice:        event.LastFilledPrice,
 			FillPriceDecimal: event.LastFilledPriceDecimal,
-			Fee:              event.Fee,
 			FeeDecimal:       event.FeeDecimal,
-			QuoteQty:         event.LastQuoteQty,
 			QuoteQtyDecimal:  event.LastQuoteQtyDecimal,
 			FeeAsset:         event.FeeAsset,
 			TradeTime:        occurredAt,
@@ -141,14 +137,7 @@ func (i *UserDataIngestor) IngestWithResult(ctx context.Context, venueID int64, 
 	return i.store.SaveLifecycleEvent(ctx, lifecycleEvent)
 }
 
-func positiveExactUserDataDecimal(exact string, display float64) (bool, error) {
-	exact = strings.TrimSpace(exact)
-	if exact == "" {
-		if display < 0 {
-			return false, fmt.Errorf("negative display quantity")
-		}
-		return display > 0, nil
-	}
+func positiveExactUserDataDecimal(exact string) (bool, error) {
 	value, ok := new(big.Rat).SetString(exact)
 	if !ok || value.Sign() < 0 {
 		return false, fmt.Errorf("invalid exact quantity %q", exact)
@@ -156,22 +145,71 @@ func positiveExactUserDataDecimal(exact string, display float64) (bool, error) {
 	return value.Sign() > 0, nil
 }
 
-func exactUserDataAverage(cumulativeQuote, executedQty, fallbackExact string, fallbackDisplay float64) (string, float64) {
+func exactUserDataAverage(cumulativeQuote, executedQty, fallbackExact string) (string, error) {
 	quote, quoteOK := new(big.Rat).SetString(cumulativeQuote)
 	executed, executedOK := new(big.Rat).SetString(executedQty)
 	if quoteOK && executedOK && quote.Sign() > 0 && executed.Sign() > 0 {
 		average := new(big.Rat).Quo(quote, executed)
 		raw := strings.TrimRight(strings.TrimRight(average.FloatString(18), "0"), ".")
-		if display, err := strconv.ParseFloat(raw, 64); err == nil {
-			return raw, display
+		if _, err := parseLifecycleUnsignedDecimal(raw); err != nil {
+			return "", err
+		}
+		return raw, nil
+	}
+	if _, err := parseLifecycleUnsignedDecimal(fallbackExact); err != nil {
+		return "", err
+	}
+	return fallbackExact, nil
+}
+
+func validateUserDataDecimals(event adapter.UserDataOrderEvent) error {
+	for _, value := range []struct {
+		name string
+		raw  string
+	}{
+		{"last filled quantity", event.LastFilledQtyDecimal},
+		{"last filled price", event.LastFilledPriceDecimal},
+		{"last quote quantity", event.LastQuoteQtyDecimal},
+		{"accumulated filled quantity", event.AccumulatedFilledQtyDecimal},
+		{"cumulative quote quantity", event.CumulativeQuoteQtyDecimal},
+		{"original quantity", event.OrigQtyDecimal},
+		{"remaining quantity", event.RemainingQtyDecimal},
+		{"fee", event.FeeDecimal},
+	} {
+		if _, err := parseLifecycleUnsignedDecimal(value.raw); err != nil {
+			return fmt.Errorf("invalid user-data %s: %w", value.name, err)
 		}
 	}
-	if fallbackExact != "" {
-		if display, err := strconv.ParseFloat(fallbackExact, 64); err == nil {
-			return fallbackExact, display
+	return nil
+}
+
+func parseLifecycleUnsignedDecimal(raw string) (*big.Rat, error) {
+	if raw == "" || strings.TrimSpace(raw) != raw || strings.HasPrefix(raw, "+") || strings.HasPrefix(raw, "-") {
+		return nil, fmt.Errorf("decimal must be an unsigned plain value")
+	}
+	parts := strings.Split(raw, ".")
+	if len(parts) > 2 || parts[0] == "" || len(parts) == 2 && parts[1] == "" {
+		return nil, fmt.Errorf("decimal must be an unsigned plain value")
+	}
+	for _, part := range parts {
+		for _, char := range part {
+			if char < '0' || char > '9' {
+				return nil, fmt.Errorf("decimal must be an unsigned plain value")
+			}
 		}
 	}
-	return "", fallbackDisplay
+	integer := strings.TrimLeft(parts[0], "0")
+	if integer == "" {
+		integer = "0"
+	}
+	if len(integer) > 20 || len(parts) == 2 && len(parts[1]) > 18 {
+		return nil, fmt.Errorf("decimal is outside the supported numeric(38,18) range")
+	}
+	value, ok := new(big.Rat).SetString(raw)
+	if !ok || value.Sign() < 0 {
+		return nil, fmt.Errorf("decimal must be an unsigned plain value")
+	}
+	return value, nil
 }
 
 func isTerminalUserDataStatus(status string) bool {

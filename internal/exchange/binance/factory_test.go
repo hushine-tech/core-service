@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -288,12 +287,12 @@ func TestBinanceBacktestFactoryUsesSimulatedExecutor(t *testing.T) {
 	}
 
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		Symbol:        "ETHUSDT",
-		Side:          "BUY",
-		OrderType:     "MARKET",
-		Qty:           0.5,
-		MarkPrice:     2000.0,
-		ClientOrderID: "client-1",
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		OrderType:        "MARKET",
+		QtyDecimal:       "0.5",
+		MarkPriceDecimal: "2000",
+		ClientOrderID:    "client-1",
 	})
 	if err != nil {
 		t.Fatalf("PlaceOrder() error = %v", err)
@@ -318,26 +317,26 @@ func TestBinanceBacktestMarketOrderPreservesFeeAndSlippage(t *testing.T) {
 	}
 
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		Symbol:         "ETHUSDT",
-		Side:           "BUY",
-		OrderType:      "MARKET",
-		Qty:            0.5,
-		MarkPrice:      2000,
-		DefaultFeeRate: 0.001,
-		SlippageBps:    10,
-		ClientOrderID:  "client-market-cost",
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		OrderType:        "MARKET",
+		QtyDecimal:       "0.5",
+		MarkPriceDecimal: "2000",
+		DefaultFeeRate:   0.001,
+		SlippageBps:      10,
+		ClientOrderID:    "client-market-cost",
 	})
 	if err != nil {
 		t.Fatalf("PlaceOrder() error = %v", err)
 	}
-	if result.AvgPrice != 2002 {
-		t.Fatalf("avg_price = %v, want slippage-adjusted 2002", result.AvgPrice)
+	if result.AvgPriceDecimal != "2002.00000000" {
+		t.Fatalf("avg_price_decimal = %s, want slippage-adjusted 2002.00000000", result.AvgPriceDecimal)
 	}
 	if len(result.Fills) != 1 {
 		t.Fatalf("fills = %d, want 1", len(result.Fills))
 	}
-	if math.Abs(result.Fills[0].Fee-1.001) > 1e-12 {
-		t.Fatalf("fee = %v, want 1.001", result.Fills[0].Fee)
+	if result.Fills[0].FeeDecimal != "1.001" {
+		t.Fatalf("fee_decimal = %s, want 1.001", result.Fills[0].FeeDecimal)
 	}
 }
 
@@ -352,21 +351,21 @@ func TestBinanceBacktestLimitOrderRemainsOpenWhenMarkDoesNotTouch(t *testing.T) 
 		t.Fatalf("OrderExecutor() error = %v", err)
 	}
 
-	price := 19.885
+	price := "19.885"
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		PortfolioID:   38,
-		VenueID:       1,
-		Exchange:      domain.ExchangeBinance,
-		Environment:   domain.EnvironmentBacktest,
-		Market:        domain.MarketPerpetualFutures,
-		Symbol:        "ETHUSDT",
-		Side:          "BUY",
-		OrderType:     "LIMIT",
-		TimeInForce:   "GTC",
-		Qty:           0.004,
-		Price:         &price,
-		MarkPrice:     1988.5,
-		ClientOrderID: "client-limit-open",
+		PortfolioID:      38,
+		VenueID:          1,
+		Exchange:         domain.ExchangeBinance,
+		Environment:      domain.EnvironmentBacktest,
+		Market:           domain.MarketPerpetualFutures,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTC",
+		QtyDecimal:       "0.004",
+		PriceDecimal:     &price,
+		MarkPriceDecimal: "1988.5",
+		ClientOrderID:    "client-limit-open",
 	})
 	if err != nil {
 		t.Fatalf("PlaceOrder() error = %v", err)
@@ -374,11 +373,11 @@ func TestBinanceBacktestLimitOrderRemainsOpenWhenMarkDoesNotTouch(t *testing.T) 
 	if result.Status != "NEW" {
 		t.Fatalf("status = %q, want NEW (result=%+v)", result.Status, result)
 	}
-	if result.ExecutedQty != 0 || result.RemainingQty != 0.004 || len(result.Fills) != 0 {
+	if result.ExecutedQtyDecimal != "0" || result.RemainingQtyDecimal != "0.004" || len(result.Fills) != 0 {
 		t.Fatalf("result = %+v, want open order without fills", result)
 	}
-	if result.Price != price {
-		t.Fatalf("price = %v, want %v", result.Price, price)
+	if result.PriceDecimal == nil || *result.PriceDecimal != price {
+		t.Fatalf("price_decimal = %v, want %s", result.PriceDecimal, price)
 	}
 }
 
@@ -393,17 +392,17 @@ func TestBinanceBacktestLimitOrderPreservesFeeWhenFilled(t *testing.T) {
 		t.Fatalf("OrderExecutor() error = %v", err)
 	}
 
-	price := 3000.0
+	price := "3000"
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		Symbol:         "ETHUSDT",
-		Side:           "BUY",
-		OrderType:      "LIMIT",
-		TimeInForce:    "GTC",
-		Qty:            0.2,
-		Price:          &price,
-		MarkPrice:      2999,
-		DefaultFeeRate: 0.001,
-		ClientOrderID:  "client-limit-cost",
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTC",
+		QtyDecimal:       "0.2",
+		PriceDecimal:     &price,
+		MarkPriceDecimal: "2999",
+		DefaultFeeRate:   0.001,
+		ClientOrderID:    "client-limit-cost",
 	})
 	if err != nil {
 		t.Fatalf("PlaceOrder() error = %v", err)
@@ -414,8 +413,8 @@ func TestBinanceBacktestLimitOrderPreservesFeeWhenFilled(t *testing.T) {
 	if len(result.Fills) != 1 {
 		t.Fatalf("fills = %d, want 1", len(result.Fills))
 	}
-	if math.Abs(result.Fills[0].Fee-0.6) > 1e-12 {
-		t.Fatalf("fee = %v, want 0.6", result.Fills[0].Fee)
+	if result.Fills[0].FeeDecimal != "0.6" {
+		t.Fatalf("fee_decimal = %s, want 0.6", result.Fills[0].FeeDecimal)
 	}
 }
 
@@ -430,15 +429,15 @@ func TestBinanceBacktestGTDStillFailsClosed(t *testing.T) {
 		t.Fatalf("OrderExecutor() error = %v", err)
 	}
 
-	price := 3000.0
+	price := "3000"
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
-		Symbol:      "ETHUSDT",
-		Side:        "BUY",
-		OrderType:   "LIMIT",
-		TimeInForce: "GTD",
-		Qty:         0.2,
-		Price:       &price,
-		MarkPrice:   2999,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTD",
+		QtyDecimal:       "0.2",
+		PriceDecimal:     &price,
+		MarkPriceDecimal: "2999",
 	})
 	if err != nil {
 		t.Fatalf("PlaceOrder() error = %v", err)
@@ -513,8 +512,8 @@ func TestLegacyOrderResultPreservesRecoverabilityFlags(t *testing.T) {
 		OrigQtyDecimal: "1.00000000", ExecutedQtyDecimal: "1.00000000", RemainingQtyDecimal: "0.00000000",
 		AvgPriceDecimal: "100.00000000", PriceDecimal: &price, CumulativeQuoteQtyDecimal: "100.00000000",
 		Fills: []orderexecutor.FillResult{
-			{ExchangeTradeID: "t1", Qty: 1, QtyDecimal: "1.00000000", FillPrice: 100, FillPriceDecimal: "100.00000000",
-				QuoteQty: 100, QuoteQtyDecimal: "100.00000000", Fee: 0.001, FeeDecimal: "0.00100000", FeeAsset: "BNB", FeeMissing: true},
+			{ExchangeTradeID: "t1", QtyDecimal: "1.00000000", FillPriceDecimal: "100.00000000",
+				QuoteQtyDecimal: "100.00000000", FeeDecimal: "0.00100000", FeeAsset: "BNB", FeeMissing: true},
 		},
 	})
 

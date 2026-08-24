@@ -22,9 +22,12 @@ func TestParseSpotUserDataOrderEventTrade(t *testing.T) {
 		"X": "PARTIALLY_FILLED",
 		"i": 987654321,
 		"t": 12345,
+		"q": "1",
 		"l": "0.1",
 		"L": "3000",
+		"Y": "300",
 		"z": "0.3",
+		"Z": "900",
 		"n": "0.03",
 		"N": "USDT"
 	}`))
@@ -43,10 +46,10 @@ func TestParseSpotUserDataOrderEventTrade(t *testing.T) {
 		event.TimeInForce != "GTC" ||
 		event.ExecutionType != "TRADE" ||
 		event.OrderStatus != "PARTIALLY_FILLED" ||
-		event.LastFilledQty != 0.1 ||
-		event.LastFilledPrice != 3000 ||
-		event.AccumulatedFilledQty != 0.3 ||
-		event.Fee != 0.03 ||
+		event.LastFilledQtyDecimal != "0.1" ||
+		event.LastFilledPriceDecimal != "3000" ||
+		event.AccumulatedFilledQtyDecimal != "0.3" ||
+		event.FeeDecimal != "0.03" ||
 		event.FeeAsset != "USDT" ||
 		event.ReduceOnly {
 		t.Fatalf("event = %+v", event)
@@ -118,9 +121,12 @@ func TestParseFuturesUserDataOrderEventTrade(t *testing.T) {
 			"X": "FILLED",
 			"i": 123456789,
 			"t": 67890,
+			"q": "0.2",
 			"l": "0.2",
 			"L": "3100",
+			"Y": "620",
 			"z": "0.2",
+			"Z": "620",
 			"n": "0.04",
 			"N": "USDT",
 			"R": true
@@ -141,10 +147,10 @@ func TestParseFuturesUserDataOrderEventTrade(t *testing.T) {
 		event.TimeInForce != "GTC" ||
 		event.ExecutionType != "TRADE" ||
 		event.OrderStatus != "FILLED" ||
-		event.LastFilledQty != 0.2 ||
-		event.LastFilledPrice != 3100 ||
-		event.AccumulatedFilledQty != 0.2 ||
-		event.Fee != 0.04 ||
+		event.LastFilledQtyDecimal != "0.2" ||
+		event.LastFilledPriceDecimal != "3100" ||
+		event.AccumulatedFilledQtyDecimal != "0.2" ||
+		event.FeeDecimal != "0.04" ||
 		event.FeeAsset != "USDT" ||
 		!event.ReduceOnly {
 		t.Fatalf("event = %+v", event)
@@ -170,9 +176,12 @@ func TestParseFuturesUserDataOrderEventLiquidation(t *testing.T) {
 			"X": "FILLED",
 			"i": 123456789,
 			"t": 67890,
+			"q": "0.2",
 			"l": "0.2",
 			"L": "3100",
+			"Y": "620",
 			"z": "0.2",
+			"Z": "620",
 			"n": "0.04",
 			"N": "USDT",
 			"R": true
@@ -199,9 +208,12 @@ func TestUserDataStreamParserDispatchesByMarket(t *testing.T) {
 		"X": "FILLED",
 		"i": 1,
 		"t": 2,
+		"q": "0.1",
 		"l": "0.1",
 		"L": "3000",
+		"Y": "300",
 		"z": "0.1",
+		"Z": "300",
 		"n": "0.03",
 		"N": "USDT"
 	}`))
@@ -221,9 +233,12 @@ func TestUserDataStreamParserDispatchesByMarket(t *testing.T) {
 			"X": "FILLED",
 			"i": 3,
 			"t": 4,
+			"q": "0.2",
 			"l": "0.2",
 			"L": "3100",
+			"Y": "620",
 			"z": "0.2",
+			"Z": "620",
 			"n": "0.04",
 			"N": "USDT"
 		}
@@ -249,15 +264,15 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 		wantPositionSide string
 		wantOrderType    string
 		wantTIF          string
-		wantLastQty      float64
-		wantAccumQty     float64
-		wantFee          float64
+		wantLastQty      string
+		wantAccumQty     string
+		wantFee          string
 		wantReduceOnly   bool
 	}{
 		{
 			name:          "spot limit gtc partial fill",
 			market:        domain.MarketSpot,
-			payload:       mockSpotUserDataPayload("spot-gtc-1", "BUY", "LIMIT", "GTC", "PARTIALLY_FILLED", 10001, 20001, "0.12", "0.4", "0.036"),
+			payload:       mockSpotUserDataPayload("spot-gtc-1", "BUY", "LIMIT", "GTC", "PARTIALLY_FILLED", 10001, 20001, "0.12", "360", "0.4", "1200", "0.036"),
 			wantSymbol:    "ETHUSDT",
 			wantClientID:  "spot-gtc-1",
 			wantOrderID:   "10001",
@@ -265,14 +280,14 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 			wantSide:      "BUY",
 			wantOrderType: "LIMIT",
 			wantTIF:       "GTC",
-			wantLastQty:   0.12,
-			wantAccumQty:  0.4,
-			wantFee:       0.036,
+			wantLastQty:   "0.12",
+			wantAccumQty:  "0.4",
+			wantFee:       "0.036",
 		},
 		{
 			name:          "spot post-only limit maker partial fill",
 			market:        domain.MarketSpot,
-			payload:       mockSpotUserDataPayload("spot-maker-1", "SELL", "LIMIT_MAKER", "GTC", "PARTIALLY_FILLED", 10002, 20002, "0.05", "0.15", "0.015"),
+			payload:       mockSpotUserDataPayload("spot-maker-1", "SELL", "LIMIT_MAKER", "GTC", "PARTIALLY_FILLED", 10002, 20002, "0.05", "150", "0.15", "450", "0.015"),
 			wantSymbol:    "ETHUSDT",
 			wantClientID:  "spot-maker-1",
 			wantOrderID:   "10002",
@@ -280,14 +295,14 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 			wantSide:      "SELL",
 			wantOrderType: "LIMIT_MAKER",
 			wantTIF:       "GTC",
-			wantLastQty:   0.05,
-			wantAccumQty:  0.15,
-			wantFee:       0.015,
+			wantLastQty:   "0.05",
+			wantAccumQty:  "0.15",
+			wantFee:       "0.015",
 		},
 		{
 			name:             "futures ioc limit partial fill",
 			market:           domain.MarketPerpetualFutures,
-			payload:          mockFuturesUserDataPayload("futures-ioc-1", "BUY", "BOTH", "LIMIT", "IOC", "PARTIALLY_FILLED", false, 11001, 21001, "0.2", "0.2", "0.12"),
+			payload:          mockFuturesUserDataPayload("futures-ioc-1", "BUY", "BOTH", "LIMIT", "IOC", "PARTIALLY_FILLED", false, 11001, 21001, "0.2", "600", "0.2", "600", "0.12"),
 			wantSymbol:       "ETHUSDT",
 			wantClientID:     "futures-ioc-1",
 			wantOrderID:      "11001",
@@ -296,14 +311,14 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 			wantPositionSide: "BOTH",
 			wantOrderType:    "LIMIT",
 			wantTIF:          "IOC",
-			wantLastQty:      0.2,
-			wantAccumQty:     0.2,
-			wantFee:          0.12,
+			wantLastQty:      "0.2",
+			wantAccumQty:     "0.2",
+			wantFee:          "0.12",
 		},
 		{
 			name:             "futures post-only gtx partial fill",
 			market:           domain.MarketPerpetualFutures,
-			payload:          mockFuturesUserDataPayload("futures-gtx-1", "SELL", "BOTH", "LIMIT", "GTX", "PARTIALLY_FILLED", false, 11002, 21002, "0.15", "0.45", "0.09"),
+			payload:          mockFuturesUserDataPayload("futures-gtx-1", "SELL", "BOTH", "LIMIT", "GTX", "PARTIALLY_FILLED", false, 11002, 21002, "0.15", "450", "0.45", "1350", "0.09"),
 			wantSymbol:       "ETHUSDT",
 			wantClientID:     "futures-gtx-1",
 			wantOrderID:      "11002",
@@ -312,14 +327,14 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 			wantPositionSide: "BOTH",
 			wantOrderType:    "LIMIT",
 			wantTIF:          "GTX",
-			wantLastQty:      0.15,
-			wantAccumQty:     0.45,
-			wantFee:          0.09,
+			wantLastQty:      "0.15",
+			wantAccumQty:     "0.45",
+			wantFee:          "0.09",
 		},
 		{
 			name:             "futures gtd reduce-only partial fill",
 			market:           domain.MarketPerpetualFutures,
-			payload:          mockFuturesUserDataPayload("futures-gtd-1", "BUY", "SHORT", "LIMIT", "GTD", "PARTIALLY_FILLED", true, 11003, 21003, "0.3", "0.3", "0.18"),
+			payload:          mockFuturesUserDataPayload("futures-gtd-1", "BUY", "SHORT", "LIMIT", "GTD", "PARTIALLY_FILLED", true, 11003, 21003, "0.3", "900", "0.3", "900", "0.18"),
 			wantSymbol:       "ETHUSDT",
 			wantClientID:     "futures-gtd-1",
 			wantOrderID:      "11003",
@@ -328,15 +343,15 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 			wantPositionSide: "SHORT",
 			wantOrderType:    "LIMIT",
 			wantTIF:          "GTD",
-			wantLastQty:      0.3,
-			wantAccumQty:     0.3,
-			wantFee:          0.18,
+			wantLastQty:      "0.3",
+			wantAccumQty:     "0.3",
+			wantFee:          "0.18",
 			wantReduceOnly:   true,
 		},
 		{
 			name:             "futures market reduce-only partial fill",
 			market:           domain.MarketPerpetualFutures,
-			payload:          mockFuturesUserDataPayload("futures-market-1", "SELL", "BOTH", "MARKET", "GTC", "PARTIALLY_FILLED", true, 11004, 21004, "0.4", "0.4", "0.24"),
+			payload:          mockFuturesUserDataPayload("futures-market-1", "SELL", "BOTH", "MARKET", "GTC", "PARTIALLY_FILLED", true, 11004, 21004, "0.4", "1200", "0.4", "1200", "0.24"),
 			wantSymbol:       "ETHUSDT",
 			wantClientID:     "futures-market-1",
 			wantOrderID:      "11004",
@@ -345,9 +360,9 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 			wantPositionSide: "BOTH",
 			wantOrderType:    "MARKET",
 			wantTIF:          "GTC",
-			wantLastQty:      0.4,
-			wantAccumQty:     0.4,
-			wantFee:          0.24,
+			wantLastQty:      "0.4",
+			wantAccumQty:     "0.4",
+			wantFee:          "0.24",
 			wantReduceOnly:   true,
 		},
 	}
@@ -372,12 +387,12 @@ func TestMockBinanceUserDataStreamRejectsFOKPartialFill(t *testing.T) {
 		{
 			name:    "spot fok partial fill",
 			market:  domain.MarketSpot,
-			payload: mockSpotUserDataPayload("spot-fok-1", "BUY", "LIMIT", "FOK", "PARTIALLY_FILLED", 12000, 22000, "0.1", "0.1", "0.06"),
+			payload: mockSpotUserDataPayload("spot-fok-1", "BUY", "LIMIT", "FOK", "PARTIALLY_FILLED", 12000, 22000, "0.1", "300", "0.1", "300", "0.06"),
 		},
 		{
 			name:    "futures fok partial fill",
 			market:  domain.MarketPerpetualFutures,
-			payload: mockFuturesUserDataPayload("futures-fok-1", "BUY", "BOTH", "LIMIT", "FOK", "PARTIALLY_FILLED", false, 12001, 22001, "0.1", "0.1", "0.06"),
+			payload: mockFuturesUserDataPayload("futures-fok-1", "BUY", "BOTH", "LIMIT", "FOK", "PARTIALLY_FILLED", false, 12001, 22001, "0.1", "300", "0.1", "300", "0.06"),
 		},
 	}
 
@@ -394,7 +409,7 @@ func TestMockBinanceUserDataStreamRejectsFOKPartialFill(t *testing.T) {
 	}
 }
 
-func mockSpotUserDataPayload(clientID, side, orderType, tif, status string, orderID, tradeID int64, lastQty, accumQty, fee string) string {
+func mockSpotUserDataPayload(clientID, side, orderType, tif, status string, orderID, tradeID int64, lastQty, lastQuote, accumQty, cumulativeQuote, fee string) string {
 	return `{
 		"e": "executionReport",
 		"E": 1710000000123,
@@ -407,15 +422,18 @@ func mockSpotUserDataPayload(clientID, side, orderType, tif, status string, orde
 		"X": "` + status + `",
 		"i": ` + int64Text(orderID) + `,
 		"t": ` + int64Text(tradeID) + `,
+		"q": "1",
 		"l": "` + lastQty + `",
 		"L": "3000",
+		"Y": "` + lastQuote + `",
 		"z": "` + accumQty + `",
+		"Z": "` + cumulativeQuote + `",
 		"n": "` + fee + `",
 		"N": "USDT"
 	}`
 }
 
-func mockFuturesUserDataPayload(clientID, side, positionSide, orderType, tif, status string, reduceOnly bool, orderID, tradeID int64, lastQty, accumQty, fee string) string {
+func mockFuturesUserDataPayload(clientID, side, positionSide, orderType, tif, status string, reduceOnly bool, orderID, tradeID int64, lastQty, lastQuote, accumQty, cumulativeQuote, fee string) string {
 	reduceOnlyText := "false"
 	if reduceOnly {
 		reduceOnlyText = "true"
@@ -434,9 +452,12 @@ func mockFuturesUserDataPayload(clientID, side, positionSide, orderType, tif, st
 			"X": "` + status + `",
 			"i": ` + int64Text(orderID) + `,
 			"t": ` + int64Text(tradeID) + `,
+			"q": "1",
 			"l": "` + lastQty + `",
 			"L": "3000",
+			"Y": "` + lastQuote + `",
 			"z": "` + accumQty + `",
+			"Z": "` + cumulativeQuote + `",
 			"n": "` + fee + `",
 			"N": "USDT",
 			"R": ` + reduceOnlyText + `
@@ -448,7 +469,7 @@ func assertMockPartialFillEvent(
 	t *testing.T,
 	event UserDataOrderEvent,
 	wantSymbol, wantClientID, wantOrderID, wantTradeID, wantSide, wantPositionSide, wantOrderType, wantTIF string,
-	wantLastQty, wantAccumQty, wantFee float64,
+	wantLastQty, wantAccumQty, wantFee string,
 	wantReduceOnly bool,
 ) {
 	t.Helper()
@@ -463,10 +484,10 @@ func assertMockPartialFillEvent(
 		event.TimeInForce != wantTIF ||
 		event.ExecutionType != "TRADE" ||
 		event.OrderStatus != "PARTIALLY_FILLED" ||
-		event.LastFilledQty != wantLastQty ||
-		event.AccumulatedFilledQty != wantAccumQty ||
-		event.LastFilledPrice != 3000 ||
-		event.Fee != wantFee ||
+		event.LastFilledQtyDecimal != wantLastQty ||
+		event.AccumulatedFilledQtyDecimal != wantAccumQty ||
+		event.LastFilledPriceDecimal != "3000" ||
+		event.FeeDecimal != wantFee ||
 		event.FeeAsset != "USDT" ||
 		event.ReduceOnly != wantReduceOnly {
 		t.Fatalf("event = %+v", event)

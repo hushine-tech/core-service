@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,7 +18,7 @@ type BacktestBar struct {
 
 type BacktestLimitOrder struct {
 	SessionID       string
-	PortfolioID       int64
+	PortfolioID     int64
 	VenueID         int64
 	Environment     int32
 	Exchange        int32
@@ -43,14 +44,15 @@ type BacktestMatchResult struct {
 
 func MatchBacktestLimitGTC(order BacktestLimitOrder, bar BacktestBar) BacktestMatchResult {
 	state := OrderState{
-		ExchangeOrderID: order.ExchangeOrderID,
-		ClientOrderID:   order.ClientOrderID,
-		Symbol:          firstNonEmpty(order.Symbol, bar.Symbol),
-		Status:          "NEW",
-		OrigQty:         math.Abs(order.Qty),
-		ExecutedQty:     0,
-		RemainingQty:    math.Abs(order.Qty),
-		UpdatedAt:       bar.Time,
+		ExchangeOrderID:     order.ExchangeOrderID,
+		ClientOrderID:       order.ClientOrderID,
+		Symbol:              firstNonEmpty(order.Symbol, bar.Symbol),
+		Status:              "NEW",
+		OrigQtyDecimal:      calculatedDecimal(math.Abs(order.Qty)),
+		ExecutedQtyDecimal:  "0",
+		RemainingQtyDecimal: calculatedDecimal(math.Abs(order.Qty)),
+		AvgPriceDecimal:     "0",
+		UpdatedAt:           bar.Time,
 	}
 	if order.LimitPrice <= 0 || order.Qty == 0 || !limitTouched(order.Side, order.LimitPrice, bar) {
 		return BacktestMatchResult{State: state}
@@ -59,22 +61,24 @@ func MatchBacktestLimitGTC(order BacktestLimitOrder, bar BacktestBar) BacktestMa
 	qty := math.Abs(order.Qty)
 	fee := qty * order.LimitPrice * order.FeeRate
 	fill := FillDelta{
-		ExchangeOrderID: order.ExchangeOrderID,
-		Symbol:          state.Symbol,
-		Qty:             qty,
-		FillPrice:       order.LimitPrice,
-		Fee:             fee,
-		TradeTime:       bar.Time,
+		ExchangeOrderID:  order.ExchangeOrderID,
+		Symbol:           state.Symbol,
+		QtyDecimal:       calculatedDecimal(qty),
+		FillPriceDecimal: calculatedDecimal(order.LimitPrice),
+		FeeDecimal:       calculatedDecimal(fee),
+		QuoteQtyDecimal:  calculatedDecimal(qty * order.LimitPrice),
+		TradeTime:        bar.Time,
 	}
 	state.Status = "FILLED"
-	state.ExecutedQty = qty
-	state.RemainingQty = 0
-	state.AvgPrice = order.LimitPrice
+	state.ExecutedQtyDecimal = calculatedDecimal(qty)
+	state.RemainingQtyDecimal = "0"
+	state.AvgPriceDecimal = calculatedDecimal(order.LimitPrice)
+	state.CumulativeQuoteQtyDecimal = calculatedDecimal(qty * order.LimitPrice)
 	return BacktestMatchResult{
 		State: state,
 		Event: &Event{
 			SessionID:       order.SessionID,
-			PortfolioID:       order.PortfolioID,
+			PortfolioID:     order.PortfolioID,
 			VenueID:         order.VenueID,
 			Environment:     order.Environment,
 			Exchange:        order.Exchange,
@@ -97,17 +101,19 @@ func MatchBacktestLimitGTC(order BacktestLimitOrder, bar BacktestBar) BacktestMa
 
 func CancelBacktestLimitOrder(order BacktestLimitOrder, at time.Time) Event {
 	state := OrderState{
-		ExchangeOrderID: order.ExchangeOrderID,
-		ClientOrderID:   order.ClientOrderID,
-		Symbol:          order.Symbol,
-		Status:          "CANCELED",
-		OrigQty:         math.Abs(order.Qty),
-		RemainingQty:    math.Abs(order.Qty),
-		UpdatedAt:       at,
+		ExchangeOrderID:     order.ExchangeOrderID,
+		ClientOrderID:       order.ClientOrderID,
+		Symbol:              order.Symbol,
+		Status:              "CANCELED",
+		OrigQtyDecimal:      calculatedDecimal(math.Abs(order.Qty)),
+		ExecutedQtyDecimal:  "0",
+		RemainingQtyDecimal: calculatedDecimal(math.Abs(order.Qty)),
+		AvgPriceDecimal:     "0",
+		UpdatedAt:           at,
 	}
 	return Event{
 		SessionID:       order.SessionID,
-		PortfolioID:       order.PortfolioID,
+		PortfolioID:     order.PortfolioID,
 		VenueID:         order.VenueID,
 		Environment:     order.Environment,
 		Exchange:        order.Exchange,
@@ -123,6 +129,10 @@ func CancelBacktestLimitOrder(order BacktestLimitOrder, at time.Time) Event {
 		OrderState:      state,
 		OccurredAt:      at,
 	}
+}
+
+func calculatedDecimal(value float64) string {
+	return strconv.FormatFloat(value, 'f', -1, 64)
 }
 
 func limitTouched(side string, price float64, bar BacktestBar) bool {

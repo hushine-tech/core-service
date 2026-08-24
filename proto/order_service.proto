@@ -75,9 +75,6 @@ message PlaceOrderRequest {
   int64 portfolio_id = 1;
   string symbol = 2;
   string side = 3;           // "BUY" / "SELL"; direction belongs in position_side
-  double qty = 4;
-  optional double price = 5; // limit price; omit for market order
-  double mark_price = 6;     // current mark price (used for mock fill calculation)
   int64 strategy_id = 7;     // 0 = no strategy (manual order)
   int32 market = 8;          // 1=spot, 2=perpetual_futures, 3=delivery_futures
   string session_id = 9;     // 关联 session（空 = 非 session 触发）
@@ -158,8 +155,6 @@ message OrderIntentEntry {
   int64 portfolio_id = 3;
   string symbol = 4;
   string side = 5;
-  double requested_qty = 6;
-  double requested_price = 7;
   int64 strategy_id = 8;
   int32 market = 9;
   string session_id = 10;
@@ -234,9 +229,6 @@ message OrderAttemptEntry {
   int64 portfolio_id = 6;
   string symbol = 7;
   string side = 8;
-  double requested_qty = 9;
-  double requested_price = 10;
-  double mark_price = 11;
   string status = 12;
   int32 environment = 13;
   string error_message = 14;
@@ -268,17 +260,12 @@ message ExchangeOrderEntry {
   int64 portfolio_id = 6;
   string symbol = 7;
   string side = 8;
-  double orig_qty = 9;
-  double executed_qty = 10;
-  double remaining_qty = 11;
-  double avg_price = 12;
   string status = 13;
   int32 environment = 14;
   string error_message = 15;
   int64 strategy_id = 16;
   int32 market = 17;
   string session_id = 18;
-  double price = 19;
   int64 venue_id = 21;
   int32 exchange = 22;
   int32 position_side = 23;
@@ -309,9 +296,6 @@ message OrderFillEntry {
   int64 portfolio_id = 8;
   string symbol = 9;
   string side = 10;
-  double qty = 11;
-  double fill_price = 12;
-  double fee = 13;
   string status = 14;
   int32 environment = 15;
   int64 strategy_id = 16;
@@ -365,9 +349,6 @@ message FillDeltaEntry {
   string exchange_trade_id = 1;
   string exchange_order_id = 2;
   string symbol = 3;
-  double qty = 4;
-  double fill_price = 5;
-  double fee = 6;
   string fee_asset = 7;
   bool fee_missing = 8;
   google.protobuf.Timestamp trade_time = 9;
@@ -382,10 +363,6 @@ message OrderStateEntry {
   string client_order_id = 2;
   string symbol = 3;
   string status = 4;
-  double orig_qty = 5;
-  double executed_qty = 6;
-  double remaining_qty = 7;
-  double avg_price = 8;
   google.protobuf.Timestamp updated_at = 9;
   string orig_qty_decimal = 10;
   string executed_qty_decimal = 11;

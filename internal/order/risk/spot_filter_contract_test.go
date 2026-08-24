@@ -62,24 +62,22 @@ func TestSpotFilterContract(t *testing.T) {
 }
 
 func contractReviewRequest(vector filtercontract.Case) (ReviewRequest, string, error) {
-	qty, qtyDisplay, err := NormalizeAuthoritativeDecimal(vector.Request.QtyDecimal, true, 0, false)
+	qty, err := CanonicalUnsignedDecimal(vector.Request.QtyDecimal)
 	if err != nil {
 		if errors.Is(err, ErrDecimalOutOfRange) {
 			return ReviewRequest{}, "ORDER_DECIMAL_OUT_OF_RANGE", nil
 		}
 		return ReviewRequest{}, "", err
 	}
-	var price *float64
 	var priceDecimal *string
 	if vector.Request.PriceDecimal != nil {
-		normalized, display, normalizeErr := NormalizeAuthoritativeDecimal(*vector.Request.PriceDecimal, true, 0, false)
+		normalized, normalizeErr := CanonicalUnsignedDecimal(*vector.Request.PriceDecimal)
 		if normalizeErr != nil {
 			if errors.Is(normalizeErr, ErrDecimalOutOfRange) {
 				return ReviewRequest{}, "ORDER_DECIMAL_OUT_OF_RANGE", nil
 			}
 			return ReviewRequest{}, "", normalizeErr
 		}
-		price = &display
 		priceDecimal = &normalized
 	}
 	return ReviewRequest{
@@ -92,9 +90,7 @@ func contractReviewRequest(vector filtercontract.Case) (ReviewRequest, string, e
 		Symbol:       vector.Request.Symbol,
 		Side:         vector.Request.Side,
 		OrderType:    vector.Request.OrderType,
-		Qty:          qtyDisplay,
 		QtyDecimal:   qty,
-		Price:        price,
 		PriceDecimal: priceDecimal,
 		ReduceOnly:   vector.Request.ReduceOnly,
 	}, "", nil

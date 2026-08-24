@@ -10,9 +10,7 @@ import (
 func TestOrderRepositoryExactDecimalBind(t *testing.T) {
 	price := "0.00000001"
 	intentValues, err := orderIntentDecimalBinds(OrderIntent{
-		RequestedQty:          9007199254740992,
 		RequestedQtyDecimal:   "9007199254740993.00000000",
-		RequestedPrice:        0.00000001,
 		RequestedPriceDecimal: &price,
 	})
 	if err != nil {
@@ -21,11 +19,8 @@ func TestOrderRepositoryExactDecimalBind(t *testing.T) {
 	assertExactBindValues(t, intentValues, []any{"9007199254740993.00000000", "0.00000001"})
 
 	attemptValues, err := orderAttemptDecimalBinds(OrderAttempt{
-		RequestedQty:          9007199254740992,
 		RequestedQtyDecimal:   "9007199254740993.00000000",
-		RequestedPrice:        0.00000001,
 		RequestedPriceDecimal: &price,
-		MarkPrice:             50000,
 		MarkPriceDecimal:      "50000.00000000",
 	})
 	if err != nil {
@@ -45,8 +40,7 @@ func TestOrderRepositoryExactDecimalBind(t *testing.T) {
 func TestRecoveryOrderStateBindsExactDecimals(t *testing.T) {
 	price := "0.00000001"
 	values, err := recoveryOrderStateDecimalBinds(lifecycle.OrderState{
-		OrigQty: 9007199254740992, OrigQtyDecimal: "9007199254740993.00000000",
-		ExecutedQty: 9007199254740992, ExecutedQtyDecimal: "9007199254740993.00000000",
+		OrigQtyDecimal: "9007199254740993.00000000", ExecutedQtyDecimal: "9007199254740993.00000000",
 		RemainingQtyDecimal: "0", AvgPriceDecimal: "0.00000001", PriceDecimal: &price,
 		CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
 	})
@@ -104,6 +98,23 @@ func TestOrderRepositoryExecutionFactsScanLosslessly(t *testing.T) {
 	}
 	if fill.QtyDecimal != "9007199254740993.00000000" || fill.QuoteQtyDecimal != "90071992.547409930000000000" {
 		t.Fatalf("fill = %#v", fill)
+	}
+}
+
+func TestOrderRepositoryRejectsMissingExactQuoteFacts(t *testing.T) {
+	if _, err := orderDecimalBinds(Order{
+		OrigQtyDecimal: "1", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1", AvgPriceDecimal: "0",
+	}); err == nil {
+		t.Fatal("order bind accepted missing cumulative_quote_qty exact value")
+	}
+	if _, err := orderFillDecimalBinds(OrderFill{
+		QtyDecimal: "1", FillPriceDecimal: "2500", FeeDecimal: "0",
+	}); err == nil {
+		t.Fatal("fill bind accepted missing quote_qty exact value")
+	}
+	var order Order
+	if err := assignOrderDecimals(&order, "1", "0", "1", "0", sql.NullString{}, sql.NullString{}); err == nil {
+		t.Fatal("order scan accepted missing cumulative_quote_qty exact value")
 	}
 }
 

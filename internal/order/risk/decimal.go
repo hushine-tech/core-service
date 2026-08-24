@@ -3,47 +3,17 @@ package risk
 import (
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
-	"strconv"
 	"strings"
 )
 
-var (
-	ErrDecimalConflict   = errors.New("exact and legacy decimal values conflict")
-	ErrDecimalOutOfRange = errors.New("decimal is outside the supported numeric(38,18) range")
-)
+var ErrDecimalOutOfRange = errors.New("decimal is outside the supported numeric(38,18) range")
 
-// NormalizeAuthoritativeDecimal chooses one lossless business value at the
-// protocol boundary. When an exact value is supplied, the legacy float is only
-// a compatibility display value and may be omitted. When it is not supplied,
-// the legacy value is converted exactly once and never becomes authoritative
-// again downstream.
-func NormalizeAuthoritativeDecimal(exact string, exactPresent bool, legacy float64, legacyPresent bool) (string, float64, error) {
-	if exactPresent {
-		if err := validateNumeric38Scale18(exact); err != nil {
-			return "", 0, fmt.Errorf("%w: %v", ErrDecimalOutOfRange, err)
-		}
-		display, err := strconv.ParseFloat(exact, 64)
-		if err != nil || math.IsNaN(display) || math.IsInf(display, 0) {
-			return "", 0, fmt.Errorf("%w: decimal cannot be represented as a compatibility double", ErrDecimalOutOfRange)
-		}
-		if legacyPresent {
-			if math.IsNaN(legacy) || math.IsInf(legacy, 0) || math.Signbit(legacy) || legacy != display {
-				return "", 0, ErrDecimalConflict
-			}
-		}
-		return exact, display, nil
+func CanonicalUnsignedDecimal(exact string) (string, error) {
+	if err := validateNumeric38Scale18(exact); err != nil {
+		return "", fmt.Errorf("%w: %v", ErrDecimalOutOfRange, err)
 	}
-
-	if !legacyPresent || math.IsNaN(legacy) || math.IsInf(legacy, 0) || math.Signbit(legacy) {
-		return "", 0, fmt.Errorf("%w: a finite unsigned decimal is required", ErrDecimalOutOfRange)
-	}
-	value := strconv.FormatFloat(legacy, 'f', -1, 64)
-	if err := validateNumeric38Scale18(value); err != nil {
-		return "", 0, fmt.Errorf("%w: %v", ErrDecimalOutOfRange, err)
-	}
-	return value, legacy, nil
+	return exact, nil
 }
 
 func DecimalIsZero(raw string) (bool, error) {

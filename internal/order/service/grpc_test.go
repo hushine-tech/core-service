@@ -309,14 +309,14 @@ func testOrderMeta(environment int32) portfoliometa.Meta {
 
 func testPlaceOrderRequest() *orderv1.PlaceOrderRequest {
 	return &orderv1.PlaceOrderRequest{
-		PortfolioId:  1,
-		Exchange:     exchangeBinance,
-		Market:       marketPerpetualFutures,
-		PositionSide: positionSideBoth,
-		Symbol:       "ETHUSDT",
-		Side:         "BUY",
-		Qty:          1,
-		MarkPrice:    2500,
+		PortfolioId:      1,
+		Exchange:         exchangeBinance,
+		Market:           marketPerpetualFutures,
+		PositionSide:     positionSideBoth,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "1",
+		MarkPriceDecimal: "2500",
 	}
 }
 
@@ -327,10 +327,10 @@ func TestPlaceOrder_validationErrors(t *testing.T) {
 		req  *orderv1.PlaceOrderRequest
 		code codes.Code
 	}{
-		{&orderv1.PlaceOrderRequest{PortfolioId: 0, Symbol: "BTCUSDT", Qty: 1}, codes.InvalidArgument},
-		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Symbol: "", Qty: 1}, codes.InvalidArgument},
-		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Symbol: "BTCUSDT", Qty: 0}, codes.InvalidArgument},
-		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Exchange: exchangeBinance, Market: marketPerpetualFutures, PositionSide: positionSideBoth, Symbol: "BTCUSDT", Side: "LONG", Qty: 1}, codes.InvalidArgument},
+		{&orderv1.PlaceOrderRequest{PortfolioId: 0, Symbol: "BTCUSDT"}, codes.InvalidArgument},
+		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Symbol: ""}, codes.InvalidArgument},
+		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Symbol: "BTCUSDT", QtyDecimal: "0", MarkPriceDecimal: "2500"}, codes.InvalidArgument},
+		{&orderv1.PlaceOrderRequest{PortfolioId: 1, Exchange: exchangeBinance, Market: marketPerpetualFutures, PositionSide: positionSideBoth, Symbol: "BTCUSDT", Side: "LONG", QtyDecimal: "1", MarkPriceDecimal: "2500"}, codes.InvalidArgument},
 	}
 	for _, tc := range cases {
 		_, err := svc.PlaceOrder(context.Background(), tc.req)
@@ -348,8 +348,8 @@ func TestMarketOrderRejectsPrice(t *testing.T) {
 	svc, _ := newTestSvc(testOrderMeta(environmentBacktest), nil, executor.OrderResult{}, nil)
 	req := testPlaceOrderRequest()
 	req.OrderType = "MARKET"
-	price := 2500.0
-	req.Price = &price
+	price := "2500"
+	req.PriceDecimal = &price
 
 	_, err := svc.PlaceOrder(context.Background(), req)
 	if status.Code(err) != codes.InvalidArgument {
@@ -361,7 +361,7 @@ func TestLimitOrderRequiresPrice(t *testing.T) {
 	svc, _ := newTestSvc(testOrderMeta(environmentBacktest), nil, executor.OrderResult{}, nil)
 	req := testPlaceOrderRequest()
 	req.OrderType = "LIMIT"
-	req.Price = nil
+	req.PriceDecimal = nil
 
 	_, err := svc.PlaceOrder(context.Background(), req)
 	if status.Code(err) != codes.InvalidArgument {
@@ -371,21 +371,20 @@ func TestLimitOrderRequiresPrice(t *testing.T) {
 
 func TestLimitOrderDefaultsGTC(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
+	price := "2499"
 	router := &stubRouterExec{result: executor.OrderResult{
 		ExchangeOrderID: "limit-order-1",
 		Symbol:          "ETHUSDT",
 		Side:            "BUY",
 		Status:          "NEW",
-		OrigQty:         1,
-		ExecutedQty:     0,
-		RemainingQty:    1,
+		OrigQtyDecimal:  "1", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1",
+		AvgPriceDecimal: "0", PriceDecimal: &price, CumulativeQuoteQtyDecimal: "0",
 	}}
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, repo)
 
 	req := testPlaceOrderRequest()
-	price := 2499.0
-	req.Price = &price
+	req.PriceDecimal = &price
 	req.OrderType = "LIMIT"
 	req.TimeInForce = ""
 	resp, err := svc.PlaceOrder(context.Background(), req)
@@ -417,8 +416,8 @@ func TestPlaceOrderUnsupportedTimeInForcePersistsFailedAttempt(t *testing.T) {
 	req.SessionId = "sess-unsupported-tif"
 	req.OrderType = "LIMIT"
 	req.TimeInForce = "GTX"
-	price := 2501.0
-	req.Price = &price
+	price := "2501"
+	req.PriceDecimal = &price
 
 	resp, err := svc.PlaceOrder(context.Background(), req)
 	if err != nil {
@@ -455,21 +454,20 @@ func TestPlaceOrderUnsupportedTimeInForcePersistsFailedAttempt(t *testing.T) {
 
 func TestPlaceOrder_PassesAdvancedOrderContractToExecutor(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
+	price := "2499"
 	router := &stubRouterExec{result: executor.OrderResult{
 		ExchangeOrderID: "gtd-order-1",
 		Symbol:          "ETHUSDT",
 		Side:            "BUY",
 		Status:          "NEW",
-		OrigQty:         1,
-		ExecutedQty:     0,
-		RemainingQty:    1,
+		OrigQtyDecimal:  "1", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1",
+		AvgPriceDecimal: "0", PriceDecimal: &price, CumulativeQuoteQtyDecimal: "0",
 	}}
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, repo)
 
 	req := testPlaceOrderRequest()
-	price := 2499.0
-	req.Price = &price
+	req.PriceDecimal = &price
 	req.OrderType = "LIMIT"
 	req.TimeInForce = "GTD"
 	req.PostOnly = false
@@ -499,8 +497,6 @@ func TestPlaceOrder_RiskRejectFinalizesAttemptBeforeExecuting(t *testing.T) {
 		ExchangeOrderID: "should-not-execute",
 		Symbol:          "ETHUSDT",
 		Status:          "FILLED",
-		OrigQty:         1,
-		ExecutedQty:     1,
 	}}
 	repo := &stubRepo{}
 	gate := &stubRiskGate{decision: orderrisk.Decision{
@@ -573,13 +569,13 @@ func TestPlaceOrderBacktestLimitRemainsOpenWhenAdapterMarkDoesNotTouch(t *testin
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, executor.NewAdapterRouter(registry), repo)
 
-	price := 19.885
+	price := "19.885"
 	req := testPlaceOrderRequest()
-	req.Price = &price
+	req.PriceDecimal = &price
 	req.OrderType = "LIMIT"
 	req.TimeInForce = "GTC"
-	req.MarkPrice = 1988.5
-	req.Qty = 0.004
+	req.MarkPriceDecimal = "1988.5"
+	req.QtyDecimal = "0.004"
 	req.StrategyId = 29
 	req.SessionId = "sess-limit-open"
 
@@ -594,7 +590,7 @@ func TestPlaceOrderBacktestLimitRemainsOpenWhenAdapterMarkDoesNotTouch(t *testin
 	if order == nil {
 		t.Fatal("response order is nil")
 	}
-	if order.GetStatus() != "NEW" || order.GetExecutedQty() != 0 || order.GetRemainingQty() != 0.004 {
+	if order.GetStatus() != "NEW" || order.GetExecutedQtyDecimal() != "0" || order.GetRemainingQtyDecimal() != "0.004" {
 		t.Fatalf("order = %+v, want open limit order", order)
 	}
 	if len(resp.GetFillDeltas()) != 0 || len(repo.fills) != 0 || len(repo.events) != 0 {
@@ -610,8 +606,8 @@ func TestUnsupportedTimeInForceFailsClosedWithoutExecution(t *testing.T) {
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(&stubMetaGetter{meta: testOrderMeta(environmentBacktest)}, router, repo)
 	req := testPlaceOrderRequest()
-	price := 2500.0
-	req.Price = &price
+	price := "2500"
+	req.PriceDecimal = &price
 	req.OrderType = "LIMIT"
 	req.TimeInForce = "GTX"
 
@@ -641,15 +637,13 @@ func TestPlaceOrderRejectsTerminalSessionBeforePersistingOrExecuting(t *testing.
 			Symbol:          "ETHUSDT",
 			Side:            "BUY",
 			Status:          "FILLED",
-			OrigQty:         0.1,
-			ExecutedQty:     0.1,
 		},
 	}
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(metaGetter, router, repo)
 
 	req := testPlaceOrderRequest()
-	req.Qty = 0.1
+	req.QtyDecimal = "0.1"
 	req.StrategyId = 9
 	req.SessionId = "sess-terminal"
 	_, err := svc.PlaceOrder(context.Background(), req)
@@ -701,22 +695,19 @@ func TestPlaceOrder_filledOrderCreatesAttemptOrderAndFill(t *testing.T) {
 		Symbol:          "BTCUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
-		OrigQty:         0.1,
-		ExecutedQty:     0.1,
-		RemainingQty:    0,
-		AvgPrice:        50025,
+		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
+		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
-			Qty:       0.1,
-			FillPrice: 50025,
-			Fee:       2.001,
+			QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
+			QuoteQtyDecimal: "5002.5",
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
 
 	req := testPlaceOrderRequest()
 	req.Symbol = "BTCUSDT"
-	req.Qty = 0.1
-	req.MarkPrice = 50000
+	req.QtyDecimal = "0.1"
+	req.MarkPriceDecimal = "50000"
 	req.StrategyId = 9
 	req.SessionId = "sess-1"
 	req.IntentId = "intent-1"
@@ -742,8 +733,8 @@ func TestPlaceOrder_filledOrderCreatesAttemptOrderAndFill(t *testing.T) {
 	if repo.orders[0].ExchangeOrderID != "ex-order-1" {
 		t.Fatalf("exchange_order_id = %q", repo.orders[0].ExchangeOrderID)
 	}
-	if repo.fills[0].Qty != 0.1 {
-		t.Fatalf("fill qty = %.4f", repo.fills[0].Qty)
+	if repo.fills[0].QtyDecimal != "0.1" {
+		t.Fatalf("fill qty = %s", repo.fills[0].QtyDecimal)
 	}
 }
 
@@ -754,13 +745,11 @@ func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 		Symbol:          "BTCUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
-		OrigQty:         0.1,
-		ExecutedQty:     0.1,
-		AvgPrice:        50025,
+		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
+		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
-			Qty:       0.1,
-			FillPrice: 50025,
-			Fee:       2.001,
+			QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
+			QuoteQtyDecimal: "5002.5",
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
@@ -768,8 +757,8 @@ func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 
 	req := testPlaceOrderRequest()
 	req.Symbol = "BTCUSDT"
-	req.Qty = 0.1
-	req.MarkPrice = 50000
+	req.QtyDecimal = "0.1"
+	req.MarkPriceDecimal = "50000"
 	req.MarketTime = timestamppb.New(marketTime)
 
 	if _, err := svc.PlaceOrder(context.Background(), req); err != nil {
@@ -793,18 +782,16 @@ func TestPlaceOrder_fillPendingPersistsOrderWithoutSettleableFill(t *testing.T) 
 		Symbol:          "ETHUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
-		OrigQty:         0.5,
-		ExecutedQty:     0.5,
-		RemainingQty:    0,
-		AvgPrice:        2400,
-		ErrorMessage:    "binance trade fee data not available after confirmed execution",
-		FillPending:     true,
+		OrigQtyDecimal:  "0.5", ExecutedQtyDecimal: "0.5", RemainingQtyDecimal: "0",
+		AvgPriceDecimal: "2400", CumulativeQuoteQtyDecimal: "1200",
+		ErrorMessage: "binance trade fee data not available after confirmed execution",
+		FillPending:  true,
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
 
 	req := testPlaceOrderRequest()
-	req.Qty = 0.5
-	req.MarkPrice = 2400
+	req.QtyDecimal = "0.5"
+	req.MarkPriceDecimal = "2400"
 	req.StrategyId = 9
 	req.SessionId = "sess-1"
 	req.IntentId = "intent-missing-fee"
@@ -842,35 +829,36 @@ func TestPlaceOrder_fillPendingPersistsOrderWithoutSettleableFill(t *testing.T) 
 func TestBuildPersistedExecutionSetsRecoveryDeadlineForPartialOrder(t *testing.T) {
 	meta := testOrderMeta(environmentDemo)
 	attempt := repository.OrderAttempt{
-		AttemptID:       "attempt-partial",
-		IntentID:        "intent-partial",
-		PortfolioID:     1,
-		VenueID:         meta.VenueID,
-		UserID:          meta.UserID,
-		StrategyID:      9,
-		SessionID:       "sess-partial",
-		Environment:     environmentDemo,
-		Exchange:        int32(domain.ExchangeBinance),
-		Market:          int32(domain.MarketPerpetualFutures),
-		PositionSide:    0,
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		RequestedQty:    0.5,
-		ClientOrderID:   "client-partial",
-		ExchangeOrderID: "ex-partial",
+		AttemptID:           "attempt-partial",
+		IntentID:            "intent-partial",
+		PortfolioID:         1,
+		VenueID:             meta.VenueID,
+		UserID:              meta.UserID,
+		StrategyID:          9,
+		SessionID:           "sess-partial",
+		Environment:         environmentDemo,
+		Exchange:            int32(domain.ExchangeBinance),
+		Market:              int32(domain.MarketPerpetualFutures),
+		PositionSide:        0,
+		Symbol:              "ETHUSDT",
+		Side:                "BUY",
+		RequestedQtyDecimal: "0.5",
+		ClientOrderID:       "client-partial",
+		ExchangeOrderID:     "ex-partial",
 	}
 	eventTime := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
-	order, _ := buildPersistedExecution(meta, attempt, 9, "sess-partial", int32(domain.MarketPerpetualFutures), executor.OrderResult{
+	order, _, err := buildPersistedExecution(meta, attempt, 9, "sess-partial", int32(domain.MarketPerpetualFutures), executor.OrderResult{
 		ExchangeOrderID: "ex-partial",
 		ClientOrderID:   "client-partial",
 		Symbol:          "ETHUSDT",
 		Side:            "BUY",
 		Status:          "PARTIALLY_FILLED",
-		OrigQty:         0.5,
-		ExecutedQty:     0.2,
-		RemainingQty:    0.3,
-		AvgPrice:        3000,
+		OrigQtyDecimal:  "0.5", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0.3",
+		AvgPriceDecimal: "3000", CumulativeQuoteQtyDecimal: "600",
 	}, eventTime)
+	if err != nil {
+		t.Fatalf("buildPersistedExecution: %v", err)
+	}
 
 	if order.RecoveryStatus != "PARTIALLY_FILLED" {
 		t.Fatalf("recovery_status = %q, want PARTIALLY_FILLED", order.RecoveryStatus)
@@ -892,7 +880,7 @@ func TestPlaceOrder_failedMetaLookup(t *testing.T) {
 	req := testPlaceOrderRequest()
 	req.PortfolioId = 99
 	req.Symbol = "BTCUSDT"
-	req.MarkPrice = 50000
+	req.MarkPriceDecimal = "50000"
 	_, err := svc.PlaceOrder(context.Background(), req)
 	if err == nil {
 		t.Fatal("expected error")
@@ -905,12 +893,12 @@ func TestPlaceOrder_failedMetaLookup(t *testing.T) {
 func TestPlaceOrder_failedAttemptDoesNotCreateOrderOrFill(t *testing.T) {
 	meta := testOrderMeta(environmentLive)
 	meta.UserID = 55
-	result := executor.OrderResult{Status: "FAILED", ErrorMessage: "exchange error", OrigQty: 1, RemainingQty: 1}
+	result := executor.OrderResult{Status: "FAILED", ErrorMessage: "exchange error"}
 	svc, repo := newTestSvc(meta, nil, result, nil)
 
 	req := testPlaceOrderRequest()
 	req.Side = "SELL"
-	req.MarkPrice = 3000
+	req.MarkPriceDecimal = "3000"
 	resp, err := svc.PlaceOrder(context.Background(), req)
 	if err != nil {
 		t.Fatalf("unexpected gRPC error: %v", err)
@@ -936,14 +924,11 @@ func TestPlaceOrder_finalizeFailureAfterExchangeAcceptReturnsRecoverableState(t 
 		Symbol:          "BTCUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
-		OrigQty:         0.1,
-		ExecutedQty:     0.1,
-		RemainingQty:    0,
-		AvgPrice:        50025,
+		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
+		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
-			Qty:       0.1,
-			FillPrice: 50025,
-			Fee:       2.001,
+			QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
+			QuoteQtyDecimal: "5002.5",
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
@@ -951,8 +936,8 @@ func TestPlaceOrder_finalizeFailureAfterExchangeAcceptReturnsRecoverableState(t 
 
 	req := testPlaceOrderRequest()
 	req.Symbol = "BTCUSDT"
-	req.Qty = 0.1
-	req.MarkPrice = 50000
+	req.QtyDecimal = "0.1"
+	req.MarkPriceDecimal = "50000"
 	req.StrategyId = 9
 	req.SessionId = "sess-1"
 	req.IntentId = "intent-1"
@@ -981,22 +966,21 @@ func TestPlaceOrder_executeErrorResolvesRecoveredOrder(t *testing.T) {
 		Symbol:          "BTCUSDT",
 		Side:            "BUY",
 		Status:          "FILLED",
-		OrigQty:         0.1,
-		ExecutedQty:     0.1,
-		RemainingQty:    0,
-		AvgPrice:        50025,
+		OrigQtyDecimal:  "0.1", ExecutedQtyDecimal: "0.1", RemainingQtyDecimal: "0",
+		AvgPriceDecimal: "50025", CumulativeQuoteQtyDecimal: "5002.5",
 		Fills: []executor.FillResult{{
-			ExchangeTradeID: "trade-1",
-			Qty:             0.1,
-			FillPrice:       50025,
-			Fee:             1.2,
+			ExchangeTradeID:  "trade-1",
+			QtyDecimal:       "0.1",
+			FillPriceDecimal: "50025",
+			FeeDecimal:       "1.2",
+			QuoteQtyDecimal:  "5002.5",
 		}},
 	}
 
 	req := testPlaceOrderRequest()
 	req.Symbol = "BTCUSDT"
-	req.Qty = 0.1
-	req.MarkPrice = 50000
+	req.QtyDecimal = "0.1"
+	req.MarkPriceDecimal = "50000"
 	req.StrategyId = 9
 	req.SessionId = "sess-1"
 	req.IntentId = "intent-1"
@@ -1173,19 +1157,19 @@ func TestQueryOrderIntents_returnsItemsAndTotal(t *testing.T) {
 	goodTillDate := time.Unix(1893456000, 0).UTC()
 	repo.intents = append(repo.intents,
 		repository.OrderIntent{
-			IntentID:      "i1",
-			Symbol:        "BTCUSDT",
-			Side:          "BUY",
-			RequestedQty:  1,
-			PostOnly:      true,
-			GoodTillDate:  &goodTillDate,
-			ReduceOnly:    true,
-			SessionID:     "sess-1",
-			Status:        "REJECTED",
-			RejectCode:    "ROUTE_PENDING_EXECUTION",
-			RejectMessage: "route has pending execution",
+			IntentID:            "i1",
+			Symbol:              "BTCUSDT",
+			Side:                "BUY",
+			RequestedQtyDecimal: "1",
+			PostOnly:            true,
+			GoodTillDate:        &goodTillDate,
+			ReduceOnly:          true,
+			SessionID:           "sess-1",
+			Status:              "REJECTED",
+			RejectCode:          "ROUTE_PENDING_EXECUTION",
+			RejectMessage:       "route has pending execution",
 		},
-		repository.OrderIntent{IntentID: "i2", Symbol: "ETHUSDT", Side: "SELL", RequestedQty: 2, SessionID: "sess-1"},
+		repository.OrderIntent{IntentID: "i2", Symbol: "ETHUSDT", Side: "SELL", RequestedQtyDecimal: "2", SessionID: "sess-1"},
 	)
 	resp, err := svc.QueryOrderIntents(context.Background(), &orderv1.QueryOrderIntentsRequest{UserId: 1, Limit: 10})
 	if err != nil {
@@ -1264,7 +1248,7 @@ func TestListOrderLifecycleEventsAfterCursor(t *testing.T) {
 			EventType:    "fill",
 			EventSource:  lifecycle.EventSourceWebsocket,
 			OrderStatus:  "FILLED",
-			FillDelta:    lifecycle.FillDelta{Symbol: "ETHUSDT", Qty: 0.2, FillPrice: 3000},
+			FillDelta:    lifecycle.FillDelta{Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "3000", FeeDecimal: "0", QuoteQtyDecimal: "600"},
 		},
 		lifecycle.Event{EventID: 3, SessionID: "other", EventType: "fill", EventSource: lifecycle.EventSourceRESTRecovery},
 	)
@@ -1296,22 +1280,24 @@ func TestListOrderLifecycleEventsAfterCursor(t *testing.T) {
 func TestEmitLifecycleEventsSkipsAmbiguousRouteFacts(t *testing.T) {
 	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	order := &repository.Order{
-		OrderID:         "order-ambiguous",
-		ExchangeOrderID: "exchange-ambiguous",
-		Symbol:          "ETHUSDT",
-		Status:          "FILLED",
-		OrigQty:         0.1,
-		ExecutedQty:     0.1,
+		OrderID:            "order-ambiguous",
+		ExchangeOrderID:    "exchange-ambiguous",
+		Symbol:             "ETHUSDT",
+		Status:             "FILLED",
+		OrigQtyDecimal:     "0.1",
+		ExecutedQtyDecimal: "0.1",
 	}
 	fills := []repository.OrderFill{{
-		FillID:          "fill-ambiguous",
-		OrderID:         "order-ambiguous",
-		ExchangeOrderID: "exchange-ambiguous",
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		Qty:             0.1,
-		FillPrice:       2500,
-		Status:          "FILLED",
+		FillID:           "fill-ambiguous",
+		OrderID:          "order-ambiguous",
+		ExchangeOrderID:  "exchange-ambiguous",
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "0.1",
+		FillPriceDecimal: "2500",
+		FeeDecimal:       "0",
+		QuoteQtyDecimal:  "250",
+		Status:           "FILLED",
 	}}
 
 	svc.emitLifecycleEvents(context.Background(), order, fills)
@@ -1324,39 +1310,41 @@ func TestEmitLifecycleEventsSkipsAmbiguousRouteFacts(t *testing.T) {
 func TestEmitLifecycleEventsAllowsPositionSideBoth(t *testing.T) {
 	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	order := &repository.Order{
-		OrderID:         "order-1",
-		ExchangeOrderID: "exchange-1",
-		ClientOrderID:   "client-1",
-		PortfolioID:     1,
-		VenueID:         10,
-		UserID:          77,
-		Environment:     environmentBacktest,
-		Exchange:        exchangeBinance,
-		Market:          marketPerpetualFutures,
-		PositionSide:    positionSideBoth,
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		Status:          "FILLED",
-		OrigQty:         0.1,
-		ExecutedQty:     0.1,
+		OrderID:            "order-1",
+		ExchangeOrderID:    "exchange-1",
+		ClientOrderID:      "client-1",
+		PortfolioID:        1,
+		VenueID:            10,
+		UserID:             77,
+		Environment:        environmentBacktest,
+		Exchange:           exchangeBinance,
+		Market:             marketPerpetualFutures,
+		PositionSide:       positionSideBoth,
+		Symbol:             "ETHUSDT",
+		Side:               "BUY",
+		Status:             "FILLED",
+		OrigQtyDecimal:     "0.1",
+		ExecutedQtyDecimal: "0.1",
 	}
 	fills := []repository.OrderFill{{
-		FillID:          "fill-1",
-		ExchangeTradeID: "trade-1",
-		OrderID:         "order-1",
-		ExchangeOrderID: "exchange-1",
-		PortfolioID:     1,
-		VenueID:         10,
-		UserID:          77,
-		Environment:     environmentBacktest,
-		Exchange:        exchangeBinance,
-		Market:          marketPerpetualFutures,
-		PositionSide:    positionSideBoth,
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		Qty:             0.1,
-		FillPrice:       2500,
-		Status:          "FILLED",
+		FillID:           "fill-1",
+		ExchangeTradeID:  "trade-1",
+		OrderID:          "order-1",
+		ExchangeOrderID:  "exchange-1",
+		PortfolioID:      1,
+		VenueID:          10,
+		UserID:           77,
+		Environment:      environmentBacktest,
+		Exchange:         exchangeBinance,
+		Market:           marketPerpetualFutures,
+		PositionSide:     positionSideBoth,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "0.1",
+		FillPriceDecimal: "2500",
+		FeeDecimal:       "0",
+		QuoteQtyDecimal:  "250",
+		Status:           "FILLED",
 	}}
 
 	svc.emitLifecycleEvents(context.Background(), order, fills)

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,11 +18,13 @@ import (
 func (r *TimescaleRepository) ReadOrderState(ctx context.Context, route adapter.Route, symbol, exchangeOrderID string) (adapter.OrderState, error) {
 	var state adapter.OrderState
 	var statusCode int16
+	var origQtyDecimal, executedQtyDecimal, remainingQtyDecimal, avgPriceDecimal string
+	var priceDecimal, cumulativeQuoteQtyDecimal sql.NullString
 	err := r.db.QueryRowContext(ctx, `
 		SELECT o.exchange_order_id, COALESCE(o.client_order_id,''), i.symbol,
 		       o.status, o.orig_qty::text, o.executed_qty::text,
 		       o.remaining_qty::text, o.avg_price::text,
-		       COALESCE(o.price::text,''), COALESCE(o.cumulative_quote_qty::text,''),
+		       o.price::text, o.cumulative_quote_qty::text,
 		       o.updated_at
 		FROM orders AS o
 		JOIN order_intents AS i ON i.intent_id=o.intent_id
@@ -35,8 +36,8 @@ func (r *TimescaleRepository) ReadOrderState(ctx context.Context, route adapter.
 		strings.TrimSpace(symbol), strings.TrimSpace(exchangeOrderID),
 	).Scan(
 		&state.ExchangeOrderID, &state.ClientOrderID, &state.Symbol, &statusCode,
-		&state.OrigQtyDecimal, &state.ExecutedQtyDecimal, &state.RemainingQtyDecimal,
-		&state.AvgPriceDecimal, &state.PriceDecimal, &state.CumulativeQuoteQtyDecimal,
+		&origQtyDecimal, &executedQtyDecimal, &remainingQtyDecimal,
+		&avgPriceDecimal, &priceDecimal, &cumulativeQuoteQtyDecimal,
 		&state.UpdatedAt,
 	)
 	if err == sql.ErrNoRows {
@@ -45,14 +46,17 @@ func (r *TimescaleRepository) ReadOrderState(ctx context.Context, route adapter.
 	if err != nil {
 		return adapter.OrderState{}, fmt.Errorf("read durable order state: %w", err)
 	}
-	state.Status = orderStatusText(statusCode)
-	state.OrigQty = decimalDisplay(state.OrigQtyDecimal)
-	state.ExecutedQty = decimalDisplay(state.ExecutedQtyDecimal)
-	state.RemainingQty = decimalDisplay(state.RemainingQtyDecimal)
-	state.AvgPrice = decimalDisplay(state.AvgPriceDecimal)
-	if state.PriceDecimal != nil {
-		state.Price = decimalDisplay(*state.PriceDecimal)
+	var exact Order
+	if err := assignOrderDecimals(&exact, origQtyDecimal, executedQtyDecimal, remainingQtyDecimal, avgPriceDecimal, priceDecimal, cumulativeQuoteQtyDecimal); err != nil {
+		return adapter.OrderState{}, fmt.Errorf("read durable order state exact decimals: %w", err)
 	}
+	state.OrigQtyDecimal = exact.OrigQtyDecimal
+	state.ExecutedQtyDecimal = exact.ExecutedQtyDecimal
+	state.RemainingQtyDecimal = exact.RemainingQtyDecimal
+	state.AvgPriceDecimal = exact.AvgPriceDecimal
+	state.PriceDecimal = exact.PriceDecimal
+	state.CumulativeQuoteQtyDecimal = exact.CumulativeQuoteQtyDecimal
+	state.Status = orderStatusText(statusCode)
 	return state, nil
 }
 
@@ -576,9 +580,4 @@ func nonEmptySpotClose(values ...string) string {
 		}
 	}
 	return ""
-}
-
-func decimalDisplay(raw string) float64 {
-	value, _ := strconv.ParseFloat(strings.TrimSpace(raw), 64)
-	return value
 }

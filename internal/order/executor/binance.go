@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
+	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/golang-lib/middleware/httpclient"
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
 )
@@ -26,7 +27,6 @@ const (
 
 	defaultTradeLookupAttempts = 5
 	defaultTradeLookupDelay    = 250 * time.Millisecond
-	tradeQtyEpsilon            = 1e-12
 	binanceGTDMinLead          = 600 * time.Second
 )
 
@@ -65,6 +65,7 @@ type binanceOrderResponse struct {
 	Side          string `json:"side"`
 	OrigQty       string `json:"origQty"`
 	AvgPrice      string `json:"avgPrice"`
+	Price         string `json:"price"`
 	ExecutedQty   string `json:"executedQty"`
 	Status        string `json:"status"` // "FILLED", "NEW", "REJECTED", ...
 	Code          int    `json:"code"`   // non-zero on error
@@ -99,8 +100,8 @@ func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta po
 	if contract.TimeInForce != "" {
 		params.Set("timeInForce", contract.TimeInForce)
 	}
-	if contract.Price != nil {
-		params.Set("price", strconv.FormatFloat(*contract.Price, 'f', -1, 64))
+	if contract.PriceDecimal != nil {
+		params.Set("price", *contract.PriceDecimal)
 	}
 	if contract.GoodTillDateMS != "" {
 		params.Set("goodTillDate", contract.GoodTillDateMS)
@@ -109,7 +110,7 @@ func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta po
 		params.Set("reduceOnly", "true")
 	}
 	params.Set("newOrderRespType", "RESULT")
-	params.Set("quantity", strconv.FormatFloat(req.Qty, 'f', -1, 64))
+	params.Set("quantity", req.QtyDecimal)
 	if strings.TrimSpace(req.ClientOrderID) != "" {
 		params.Set("newClientOrderId", strings.TrimSpace(req.ClientOrderID))
 	}
@@ -142,15 +143,19 @@ func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta po
 type binanceFuturesOrderContract struct {
 	OrderType      string
 	TimeInForce    string
-	Price          *float64
+	PriceDecimal   *string
 	GoodTillDateMS string
 	ReduceOnly     bool
 }
 
 func normalizeBinanceFuturesOrderContract(req OrderRequest) (binanceFuturesOrderContract, error) {
+	qty, err := executorDecimalRat(req.QtyDecimal, "quantity")
+	if err != nil || qty.Sign() <= 0 {
+		return binanceFuturesOrderContract{}, fmt.Errorf("quantity must be a positive exact decimal")
+	}
 	orderType := strings.ToUpper(strings.TrimSpace(req.OrderType))
 	if orderType == "" {
-		if req.Price != nil {
+		if req.PriceDecimal != nil {
 			orderType = "LIMIT"
 		} else {
 			orderType = "MARKET"
@@ -158,7 +163,7 @@ func normalizeBinanceFuturesOrderContract(req OrderRequest) (binanceFuturesOrder
 	}
 	switch orderType {
 	case "MARKET":
-		if req.Price != nil {
+		if req.PriceDecimal != nil {
 			return binanceFuturesOrderContract{}, fmt.Errorf("market order must not set price")
 		}
 		if req.PostOnly {
@@ -172,7 +177,11 @@ func normalizeBinanceFuturesOrderContract(req OrderRequest) (binanceFuturesOrder
 		}
 		return binanceFuturesOrderContract{OrderType: "MARKET", ReduceOnly: req.ReduceOnly}, nil
 	case "LIMIT":
-		if req.Price == nil || *req.Price <= 0 {
+		if req.PriceDecimal == nil {
+			return binanceFuturesOrderContract{}, fmt.Errorf("limit order requires positive price")
+		}
+		price, err := executorDecimalRat(*req.PriceDecimal, "price")
+		if err != nil || price.Sign() <= 0 {
 			return binanceFuturesOrderContract{}, fmt.Errorf("limit order requires positive price")
 		}
 		tif := strings.ToUpper(strings.TrimSpace(req.TimeInForce))
@@ -187,10 +196,10 @@ func normalizeBinanceFuturesOrderContract(req OrderRequest) (binanceFuturesOrder
 				return binanceFuturesOrderContract{}, fmt.Errorf("post_only cannot be combined with good_till_date")
 			}
 			return binanceFuturesOrderContract{
-				OrderType:   "LIMIT",
-				TimeInForce: "GTX",
-				Price:       req.Price,
-				ReduceOnly:  req.ReduceOnly,
+				OrderType:    "LIMIT",
+				TimeInForce:  "GTX",
+				PriceDecimal: req.PriceDecimal,
+				ReduceOnly:   req.ReduceOnly,
 			}, nil
 		}
 		if req.GoodTillDate != nil && tif != "GTD" {
@@ -199,10 +208,10 @@ func normalizeBinanceFuturesOrderContract(req OrderRequest) (binanceFuturesOrder
 		switch tif {
 		case "GTC", "IOC", "FOK":
 			return binanceFuturesOrderContract{
-				OrderType:   "LIMIT",
-				TimeInForce: tif,
-				Price:       req.Price,
-				ReduceOnly:  req.ReduceOnly,
+				OrderType:    "LIMIT",
+				TimeInForce:  tif,
+				PriceDecimal: req.PriceDecimal,
+				ReduceOnly:   req.ReduceOnly,
 			}, nil
 		case "GTD":
 			if req.GoodTillDate == nil {
@@ -214,7 +223,7 @@ func normalizeBinanceFuturesOrderContract(req OrderRequest) (binanceFuturesOrder
 			return binanceFuturesOrderContract{
 				OrderType:      "LIMIT",
 				TimeInForce:    "GTD",
-				Price:          req.Price,
+				PriceDecimal:   req.PriceDecimal,
 				GoodTillDateMS: strconv.FormatInt(req.GoodTillDate.UTC().UnixMilli(), 10),
 				ReduceOnly:     req.ReduceOnly,
 			}, nil
@@ -270,7 +279,7 @@ func (e *BinanceExecutor) Resolve(ctx context.Context, req RecoveryRequest, meta
 		return OrderResult{}, fmt.Errorf("binance error %d: %s", orderResp.Code, orderResp.Msg)
 	}
 	return e.orderResultFromResponse(ctx, orderResp, OrderRequest{
-		PortfolioID:     req.PortfolioID,
+		PortfolioID:   req.PortfolioID,
 		Symbol:        req.Symbol,
 		ClientOrderID: req.ClientOrderID,
 	}, meta)
@@ -306,44 +315,55 @@ func sign(payload, secret string) string {
 
 func failed(req OrderRequest, msg string) OrderResult {
 	return OrderResult{
-		Symbol:        req.Symbol,
-		Side:          req.Side,
-		Status:        "FAILED",
-		ClientOrderID: req.ClientOrderID,
-		OrderType:     req.OrderType,
-		TimeInForce:   req.TimeInForce,
-		OrigQty:       math.Abs(req.Qty),
-		ExecutedQty:   0,
-		RemainingQty:  math.Abs(req.Qty),
-		ErrorMessage:  msg,
-		Price: func() float64 {
-			if req.Price != nil {
-				return *req.Price
-			}
-			return 0
-		}(),
+		Symbol:                    req.Symbol,
+		Side:                      req.Side,
+		Status:                    "FAILED",
+		ClientOrderID:             req.ClientOrderID,
+		OrderType:                 req.OrderType,
+		TimeInForce:               req.TimeInForce,
+		OrigQtyDecimal:            req.QtyDecimal,
+		ExecutedQtyDecimal:        "0",
+		RemainingQtyDecimal:       req.QtyDecimal,
+		AvgPriceDecimal:           "0",
+		PriceDecimal:              cloneStringPointer(req.PriceDecimal),
+		CumulativeQuoteQtyDecimal: "0",
+		ErrorMessage:              msg,
 	}
 }
 
 func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp binanceOrderResponse, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
-	fillPrice, err := strconv.ParseFloat(orderResp.AvgPrice, 64)
-	if err != nil || fillPrice == 0 {
-		fillPrice = req.MarkPrice
-	}
-	executedQty, err := strconv.ParseFloat(orderResp.ExecutedQty, 64)
+	avgPrice, err := executorCanonicalDecimal(orderResp.AvgPrice, "average price")
 	if err != nil {
-		return OrderResult{}, fmt.Errorf("invalid executed quantity: %q", orderResp.ExecutedQty)
+		return OrderResult{}, err
 	}
-	origQty, err := strconv.ParseFloat(orderResp.OrigQty, 64)
-	if err != nil || origQty <= 0 {
-		origQty = math.Abs(req.Qty)
+	executedQty, err := executorDecimalRat(orderResp.ExecutedQty, "executed quantity")
+	if err != nil {
+		return OrderResult{}, err
 	}
-	if executedQty < 0 {
-		return OrderResult{}, fmt.Errorf("invalid executed quantity: %q", orderResp.ExecutedQty)
+	origQty, err := executorDecimalRat(orderResp.OrigQty, "original quantity")
+	if err != nil || origQty.Sign() <= 0 {
+		return OrderResult{}, fmt.Errorf("invalid original quantity: %q", orderResp.OrigQty)
 	}
-	remainingQty := origQty - executedQty
-	if remainingQty < 0 {
-		remainingQty = 0
+	if executedQty.Cmp(origQty) > 0 {
+		return OrderResult{}, fmt.Errorf("executed quantity exceeds original quantity")
+	}
+	remainingQty := new(big.Rat).Sub(origQty, executedQty)
+	remainingQtyDecimal := executorRatDecimal(remainingQty)
+	executedQtyDecimal, _ := executorCanonicalDecimal(orderResp.ExecutedQty, "executed quantity")
+	origQtyDecimal, _ := executorCanonicalDecimal(orderResp.OrigQty, "original quantity")
+	avgPriceRat, err := executorDecimalRat(avgPrice, "average price")
+	if err != nil {
+		return OrderResult{}, err
+	}
+	cumulativeQuoteQtyDecimal := executorRatDecimal(new(big.Rat).Mul(executedQty, avgPriceRat))
+	priceRat, err := executorDecimalRat(orderResp.Price, "order price")
+	if err != nil {
+		return OrderResult{}, err
+	}
+	var priceDecimal *string
+	if priceRat.Sign() > 0 {
+		price, _ := executorCanonicalDecimal(orderResp.Price, "order price")
+		priceDecimal = cloneStringPointer(&price)
 	}
 
 	status := strings.ToUpper(strings.TrimSpace(orderResp.Status))
@@ -354,7 +374,7 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	var fills []FillResult
 	missingFeeMessage := ""
 	fillPending := false
-	if executedQty > 0 {
+	if executedQty.Sign() > 0 {
 		var tradeErr error
 		fills, tradeErr = e.queryTradesUntilComplete(ctx, strings.ToUpper(req.Symbol), orderResp.OrderID, executedQty, meta)
 		if tradeErr != nil {
@@ -365,26 +385,22 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	}
 
 	return OrderResult{
-		ExchangeOrderID: strconv.FormatInt(orderResp.OrderID, 10),
-		ClientOrderID:   nonEmptyStr(orderResp.ClientOrderID, req.ClientOrderID),
-		Symbol:          nonEmptyStr(orderResp.Symbol, req.Symbol),
-		Side:            nonEmptyStr(orderResp.Side, req.Side),
-		OrderType:       strings.ToUpper(strings.TrimSpace(req.OrderType)),
-		TimeInForce:     strings.ToUpper(strings.TrimSpace(req.TimeInForce)),
-		Status:          status,
-		OrigQty:         origQty,
-		ExecutedQty:     executedQty,
-		RemainingQty:    remainingQty,
-		AvgPrice:        fillPrice,
-		Price: func() float64 {
-			if req.Price != nil {
-				return *req.Price
-			}
-			return 0
-		}(),
-		Fills:        fills,
-		ErrorMessage: missingFeeMessage,
-		FillPending:  fillPending,
+		ExchangeOrderID:           strconv.FormatInt(orderResp.OrderID, 10),
+		ClientOrderID:             nonEmptyStr(orderResp.ClientOrderID, req.ClientOrderID),
+		Symbol:                    nonEmptyStr(orderResp.Symbol, req.Symbol),
+		Side:                      nonEmptyStr(orderResp.Side, req.Side),
+		OrderType:                 strings.ToUpper(strings.TrimSpace(req.OrderType)),
+		TimeInForce:               strings.ToUpper(strings.TrimSpace(req.TimeInForce)),
+		Status:                    status,
+		OrigQtyDecimal:            origQtyDecimal,
+		ExecutedQtyDecimal:        executedQtyDecimal,
+		RemainingQtyDecimal:       remainingQtyDecimal,
+		AvgPriceDecimal:           avgPrice,
+		PriceDecimal:              priceDecimal,
+		CumulativeQuoteQtyDecimal: cumulativeQuoteQtyDecimal,
+		Fills:                     fills,
+		ErrorMessage:              missingFeeMessage,
+		FillPending:               fillPending,
 	}, nil
 }
 
@@ -392,7 +408,7 @@ func (e *BinanceExecutor) queryTradesUntilComplete(
 	ctx context.Context,
 	symbol string,
 	orderID int64,
-	executedQty float64,
+	executedQty *big.Rat,
 	meta portfoliometa.Meta,
 ) ([]FillResult, error) {
 	attempts, delay := e.tradeLookupRetry()
@@ -400,11 +416,14 @@ func (e *BinanceExecutor) queryTradesUntilComplete(
 	for attempt := 1; attempt <= attempts; attempt++ {
 		fills, err := e.queryTrades(ctx, symbol, orderID, meta)
 		if err == nil {
-			tradeQty := totalFillQty(fills)
-			if tradeQty+tradeQtyEpsilon >= executedQty {
+			tradeQty, qtyErr := totalFillQty(fills)
+			if qtyErr != nil {
+				lastErr = qtyErr
+			} else if tradeQty.Cmp(executedQty) == 0 {
 				return fills, nil
+			} else {
+				lastErr = fmt.Errorf("incomplete trade details: executed_qty=%s trade_qty=%s", executedQty.RatString(), tradeQty.RatString())
 			}
-			lastErr = fmt.Errorf("incomplete trade details: executed_qty=%g trade_qty=%g", executedQty, tradeQty)
 		} else {
 			lastErr = err
 		}
@@ -420,7 +439,7 @@ func (e *BinanceExecutor) queryTradesUntilComplete(
 		}
 	}
 	if lastErr == nil {
-		lastErr = fmt.Errorf("incomplete trade details: executed_qty=%g trade_qty=0", executedQty)
+		lastErr = fmt.Errorf("incomplete trade details: executed_qty=%s trade_qty=0", executedQty.RatString())
 	}
 	return nil, lastErr
 }
@@ -437,12 +456,16 @@ func (e *BinanceExecutor) tradeLookupRetry() (int, time.Duration) {
 	return attempts, delay
 }
 
-func totalFillQty(fills []FillResult) float64 {
-	total := 0.0
+func totalFillQty(fills []FillResult) (*big.Rat, error) {
+	total := new(big.Rat)
 	for _, fill := range fills {
-		total += math.Abs(fill.Qty)
+		qty, err := executorDecimalRat(fill.QtyDecimal, "trade quantity")
+		if err != nil {
+			return nil, err
+		}
+		total.Add(total, qty)
 	}
-	return total
+	return total, nil
 }
 
 func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderID int64, meta portfoliometa.Meta) ([]FillResult, error) {
@@ -466,23 +489,24 @@ func (e *BinanceExecutor) queryTrades(ctx context.Context, symbol string, orderI
 	}
 	out := make([]FillResult, 0, len(trades))
 	for _, trade := range trades {
-		qty, err := strconv.ParseFloat(trade.Qty, 64)
+		qty, err := executorDecimalRat(trade.Qty, "trade quantity")
 		if err != nil {
-			return nil, fmt.Errorf("invalid trade qty: %q", trade.Qty)
+			return nil, err
 		}
-		price, err := strconv.ParseFloat(trade.Price, 64)
+		price, err := executorDecimalRat(trade.Price, "trade price")
 		if err != nil {
-			return nil, fmt.Errorf("invalid trade price: %q", trade.Price)
+			return nil, err
 		}
-		fee, err := strconv.ParseFloat(trade.Commission, 64)
+		fee, err := executorCanonicalDecimal(trade.Commission, "trade commission")
 		if err != nil {
-			return nil, fmt.Errorf("invalid trade commission: %q", trade.Commission)
+			return nil, err
 		}
 		out = append(out, FillResult{
-			ExchangeTradeID: strconv.FormatInt(trade.ID, 10),
-			Qty:             qty,
-			FillPrice:       price,
-			Fee:             fee,
+			ExchangeTradeID:  strconv.FormatInt(trade.ID, 10),
+			QtyDecimal:       trade.Qty,
+			FillPriceDecimal: trade.Price,
+			FeeDecimal:       fee,
+			QuoteQtyDecimal:  executorRatDecimal(new(big.Rat).Mul(qty, price)),
 		})
 	}
 	return out, nil
@@ -529,4 +553,33 @@ func nonEmptyStr(primary, fallback string) string {
 		return primary
 	}
 	return fallback
+}
+
+func executorCanonicalDecimal(raw, field string) (string, error) {
+	value, err := orderrisk.CanonicalUnsignedDecimal(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid %s %q: %w", field, raw, err)
+	}
+	return value, nil
+}
+
+func executorDecimalRat(raw, field string) (*big.Rat, error) {
+	value, err := executorCanonicalDecimal(raw, field)
+	if err != nil {
+		return nil, err
+	}
+	rat, ok := new(big.Rat).SetString(value)
+	if !ok {
+		return nil, fmt.Errorf("invalid %s %q", field, raw)
+	}
+	return rat, nil
+}
+
+func executorRatDecimal(value *big.Rat) string {
+	raw := value.FloatString(18)
+	raw = strings.TrimRight(strings.TrimRight(raw, "0"), ".")
+	if raw == "" {
+		return "0"
+	}
+	return raw
 }

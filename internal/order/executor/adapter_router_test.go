@@ -62,11 +62,14 @@ func (e *recordingAdapterOrderExecutor) PlaceOrder(_ context.Context, req exchan
 		return e.result, nil
 	}
 	return exchangeadapter.OrderResult{
-		ExchangeOrderID: "adapter-order-1",
-		Symbol:          req.Symbol,
-		Status:          "NEW",
-		OrigQty:         req.Qty,
-		RemainingQty:    req.Qty,
+		ExchangeOrderID:           "adapter-order-1",
+		Symbol:                    req.Symbol,
+		Status:                    "NEW",
+		OrigQtyDecimal:            req.QtyDecimal,
+		ExecutedQtyDecimal:        "0",
+		RemainingQtyDecimal:       req.QtyDecimal,
+		AvgPriceDecimal:           "0",
+		CumulativeQuoteQtyDecimal: "0",
 	}, nil
 }
 
@@ -167,19 +170,19 @@ func TestAdapterRouter_ForwardsAdvancedOrderContractFields(t *testing.T) {
 	router := NewAdapterRouter(registry)
 
 	goodTillDate := time.Unix(1893456000, 0).UTC()
-	price := 2499.0
+	price := "2499"
 	_, err := router.Execute(context.Background(), OrderRequest{
-		PortfolioID:  1,
-		Symbol:       "ETHUSDT",
-		Side:         "BUY",
-		OrderType:    "LIMIT",
-		TimeInForce:  "GTD",
-		PostOnly:     true,
-		GoodTillDate: &goodTillDate,
-		ReduceOnly:   true,
-		Qty:          1,
-		Price:        &price,
-		MarkPrice:    2500,
+		PortfolioID:      1,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTD",
+		PostOnly:         true,
+		GoodTillDate:     &goodTillDate,
+		ReduceOnly:       true,
+		QtyDecimal:       "1",
+		PriceDecimal:     &price,
+		MarkPriceDecimal: "2500",
 	}, portfoliometa.Meta{
 		PortfolioID:    1,
 		VenueID:        10,
@@ -291,17 +294,22 @@ func TestAdapterRouter_ResolveMarksInconsistentRecoveredTradesFillPending(t *tes
 	}, stubAdapterFactory{
 		orderStateReader: stubAdapterOrderStateReader{
 			state: exchangeadapter.OrderState{
-				ExchangeOrderID: "spot-order-1",
-				ClientOrderID:   "spot-client-1",
-				Symbol:          "ETHUSDT",
-				Status:          "FILLED",
-				OrigQty:         0.2,
-				ExecutedQty:     0.2,
+				ExchangeOrderID:           "spot-order-1",
+				ClientOrderID:             "spot-client-1",
+				Symbol:                    "ETHUSDT",
+				Status:                    "FILLED",
+				OrigQtyDecimal:            "0.2",
+				ExecutedQtyDecimal:        "0.2",
+				RemainingQtyDecimal:       "0",
+				AvgPriceDecimal:           "2500",
+				CumulativeQuoteQtyDecimal: "500",
 			},
 			trades: []exchangeadapter.FillDelta{{
-				ExchangeTradeID: "spot-trade-1",
-				Qty:             0.3,
-				FillPrice:       2500,
+				ExchangeTradeID:  "spot-trade-1",
+				QtyDecimal:       "0.3",
+				FillPriceDecimal: "2500",
+				FeeDecimal:       "0",
+				QuoteQtyDecimal:  "750",
 			}},
 		},
 	})
@@ -334,13 +342,11 @@ func TestAdapterRouter_ResolveMarksInconsistentRecoveredTradesFillPending(t *tes
 	}
 }
 
-func TestRecoveredFillPendingUsesExactDecimalsBeforeDisplayFloats(t *testing.T) {
+func TestRecoveredFillPendingUsesExactDecimals(t *testing.T) {
 	state := exchangeadapter.OrderState{
-		ExecutedQty:        9007199254740992,
 		ExecutedQtyDecimal: "9007199254740993.00000000",
 	}
 	trades := []exchangeadapter.FillDelta{{
-		Qty:        9007199254740992,
 		QtyDecimal: "9007199254740992.00000000",
 	}}
 	if got := recoveredFillPendingMessage(state, trades); got == "" {

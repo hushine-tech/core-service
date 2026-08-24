@@ -232,11 +232,6 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		return nil, err
 	}
 
-	var price *float64
-	if req.Price != nil {
-		p := req.GetPrice()
-		price = &p
-	}
 	var goodTillDate *time.Time
 	if req.GetGoodTillDate() != nil {
 		t := req.GetGoodTillDate().AsTime().UTC()
@@ -248,7 +243,6 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		side,
 		orderTypeText,
 		timeInForce,
-		price,
 		goodTillDate,
 	)
 	var spotRiskDecision *orderrisk.Decision
@@ -326,9 +320,7 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		OrderType:             orderTypeCode,
 		Symbol:                req.GetSymbol(),
 		Side:                  side,
-		RequestedQty:          req.GetQty(),
 		RequestedQtyDecimal:   req.GetQtyDecimal(),
-		RequestedPrice:        req.GetPrice(),
 		RequestedPriceDecimal: cloneStringPtr(req.PriceDecimal),
 		PostOnly:              req.GetPostOnly(),
 		GoodTillDate:          goodTillDate,
@@ -355,14 +347,11 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		OrderType:             orderTypeCode,
 		Symbol:                req.GetSymbol(),
 		Side:                  side,
-		RequestedQty:          req.GetQty(),
 		RequestedQtyDecimal:   req.GetQtyDecimal(),
-		RequestedPrice:        req.GetPrice(),
 		RequestedPriceDecimal: cloneStringPtr(req.PriceDecimal),
 		PostOnly:              req.GetPostOnly(),
 		GoodTillDate:          goodTillDate,
 		ReduceOnly:            req.GetReduceOnly(),
-		MarkPrice:             req.GetMarkPrice(),
 		MarkPriceDecimal:      req.GetMarkPriceDecimal(),
 		Status:                attemptStatusPending,
 		ClientOrderID:         clientOrderID,
@@ -375,11 +364,8 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		PortfolioID:      portfolioID,
 		Symbol:           req.GetSymbol(),
 		Side:             side,
-		Qty:              req.GetQty(),
 		QtyDecimal:       req.GetQtyDecimal(),
-		Price:            price,
 		PriceDecimal:     cloneStringPtr(req.PriceDecimal),
-		MarkPrice:        req.GetMarkPrice(),
 		MarkPriceDecimal: req.GetMarkPriceDecimal(),
 		ClientOrderID:    clientOrderID,
 		Exchange:         meta.Exchange,
@@ -448,7 +434,20 @@ func (s *OrderGRPCService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrd
 		attempt.ErrorMessage = nonEmpty(result.ErrorMessage, "order attempt failed")
 		attempt.RecoveryError = ""
 	} else {
-		persistedOrder, persistedFills = buildPersistedExecution(meta, attempt, req.GetStrategyId(), req.GetSessionId(), market, result, eventTime)
+		var buildErr error
+		persistedOrder, persistedFills, buildErr = buildPersistedExecution(meta, attempt, req.GetStrategyId(), req.GetSessionId(), market, result, eventTime)
+		if buildErr != nil {
+			attempt.Status = attemptStatusUnknown
+			attempt.ErrorMessage = fmt.Sprintf("execution result exact decimal invalid: %v", buildErr)
+			attempt.RecoveryError = attempt.ErrorMessage
+			attempt.Time = time.Now().UTC()
+			if err := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); err != nil {
+				logger.Error(ctx, "system", fmt.Sprintf("record invalid execution result failed: attempt_id=%s err=%v", attemptID, err))
+			}
+			resp, resolveErr := s.resolveAttempt(ctx, meta, attempt, req.GetStrategyId(), req.GetSessionId(), market)
+			emitSpotRejectedResponse(ctx, resp)
+			return resp, resolveErr
+		}
 		attempt.OrderID = persistedOrder.OrderID
 		attempt.ExchangeOrderID = persistedOrder.ExchangeOrderID
 		if result.FillPending {
@@ -590,7 +589,6 @@ func orderRiskReviewRequest(
 	side string,
 	orderType string,
 	timeInForce string,
-	price *float64,
 	goodTillDate *time.Time,
 ) orderrisk.ReviewRequest {
 	return orderrisk.ReviewRequest{
@@ -604,11 +602,8 @@ func orderRiskReviewRequest(
 		PositionSide:       req.GetPositionSide(),
 		Symbol:             req.GetSymbol(),
 		Side:               side,
-		Qty:                req.GetQty(),
 		QtyDecimal:         req.GetQtyDecimal(),
-		Price:              price,
 		PriceDecimal:       cloneStringPtr(req.PriceDecimal),
-		MarkPrice:          req.GetMarkPrice(),
 		MarkPriceDecimal:   req.GetMarkPriceDecimal(),
 		SpotRiskSnapshotID: req.GetSpotRiskSnapshotId(),
 		Credential:         adapterCredentialFromMeta(meta),
@@ -692,9 +687,7 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 		OrderType:             orderTypeCode,
 		Symbol:                req.GetSymbol(),
 		Side:                  side,
-		RequestedQty:          req.GetQty(),
 		RequestedQtyDecimal:   req.GetQtyDecimal(),
-		RequestedPrice:        req.GetPrice(),
 		RequestedPriceDecimal: cloneStringPtr(req.PriceDecimal),
 		PostOnly:              req.GetPostOnly(),
 		GoodTillDate:          goodTillDate,
@@ -719,14 +712,11 @@ func (s *OrderGRPCService) recordOrderContractFailure(
 		OrderType:             orderTypeCode,
 		Symbol:                req.GetSymbol(),
 		Side:                  side,
-		RequestedQty:          req.GetQty(),
 		RequestedQtyDecimal:   req.GetQtyDecimal(),
-		RequestedPrice:        req.GetPrice(),
 		RequestedPriceDecimal: cloneStringPtr(req.PriceDecimal),
 		PostOnly:              req.GetPostOnly(),
 		GoodTillDate:          goodTillDate,
 		ReduceOnly:            req.GetReduceOnly(),
-		MarkPrice:             req.GetMarkPrice(),
 		MarkPriceDecimal:      req.GetMarkPriceDecimal(),
 		Status:                attemptStatusFailed,
 		ErrorMessage:          message,
@@ -910,7 +900,18 @@ func (s *OrderGRPCService) resolveAttempt(
 		return buildPlaceOrderResponse(attempt, nil, nil), nil
 	}
 
-	persistedOrder, persistedFills := buildPersistedExecution(meta, attempt, strategyID, sessionID, market, result, time.Now().UTC())
+	persistedOrder, persistedFills, buildErr := buildPersistedExecution(meta, attempt, strategyID, sessionID, market, result, time.Now().UTC())
+	if buildErr != nil {
+		attempt.Status = attemptStatusRecoveryFailed
+		attempt.ErrorMessage = nonEmpty(attempt.ErrorMessage, "recovered execution result exact decimal invalid")
+		attempt.RecoveryError = buildErr.Error()
+		attempt.Time = time.Now().UTC()
+		if finalizeErr := s.repo.FinalizeOrderAttempt(ctx, attempt, nil, nil); finalizeErr != nil {
+			logger.Error(ctx, "system", fmt.Sprintf("persist invalid recovered execution failed: attempt_id=%s err=%v", attempt.AttemptID, finalizeErr))
+		}
+		s.publishOrderNotification(ctx, attempt, nil)
+		return buildRecoveryFailedResponse(attempt, buildErr.Error()), nil
+	}
 	attempt.OrderID = persistedOrder.OrderID
 	attempt.ExchangeOrderID = persistedOrder.ExchangeOrderID
 	if result.FillPending {
@@ -973,13 +974,9 @@ func (s *OrderGRPCService) emitLifecycleEvents(ctx context.Context, order *repos
 				ExchangeTradeID:  fill.ExchangeTradeID,
 				ExchangeOrderID:  fill.ExchangeOrderID,
 				Symbol:           fill.Symbol,
-				Qty:              fill.Qty,
 				QtyDecimal:       fill.QtyDecimal,
-				FillPrice:        fill.FillPrice,
 				FillPriceDecimal: fill.FillPriceDecimal,
-				Fee:              fill.Fee,
 				FeeDecimal:       fill.FeeDecimal,
-				QuoteQty:         fill.QuoteQty,
 				QuoteQtyDecimal:  fill.QuoteQtyDecimal,
 				FeeAsset:         fill.FeeAsset,
 				FeeMissing:       strings.EqualFold(fill.Status, "FEE_MISSING"),
@@ -990,15 +987,10 @@ func (s *OrderGRPCService) emitLifecycleEvents(ctx context.Context, order *repos
 				ClientOrderID:             order.ClientOrderID,
 				Symbol:                    order.Symbol,
 				Status:                    order.Status,
-				OrigQty:                   order.OrigQty,
 				OrigQtyDecimal:            order.OrigQtyDecimal,
-				ExecutedQty:               order.ExecutedQty,
 				ExecutedQtyDecimal:        order.ExecutedQtyDecimal,
-				RemainingQty:              order.RemainingQty,
 				RemainingQtyDecimal:       order.RemainingQtyDecimal,
-				AvgPrice:                  order.AvgPrice,
 				AvgPriceDecimal:           order.AvgPriceDecimal,
-				Price:                     order.Price,
 				PriceDecimal:              cloneStringPtr(order.PriceDecimal),
 				CumulativeQuoteQtyDecimal: order.CumulativeQuoteQtyDecimal,
 				UpdatedAt:                 order.Time,
@@ -1081,7 +1073,7 @@ func orderNotificationClass(status string) (eventType, severity, title string, o
 }
 
 func orderNotificationMessage(attempt repository.OrderAttempt, order *repository.Order) string {
-	base := fmt.Sprintf("%s %s qty=%g status=%s", attempt.Side, attempt.Symbol, attempt.RequestedQty, attempt.Status)
+	base := fmt.Sprintf("%s %s qty=%s status=%s", attempt.Side, attempt.Symbol, attempt.RequestedQtyDecimal, attempt.Status)
 	if msg := strings.TrimSpace(nonEmpty(attempt.ErrorMessage, attempt.RecoveryError)); msg != "" {
 		base = fmt.Sprintf("%s: %s", base, msg)
 	}
@@ -1130,7 +1122,10 @@ func buildPersistedExecution(
 	market int32,
 	result executor.OrderResult,
 	eventTime time.Time,
-) (*repository.Order, []repository.OrderFill) {
+) (*repository.Order, []repository.OrderFill, error) {
+	if err := validateExecutionDecimals(result); err != nil {
+		return nil, nil, err
+	}
 	now := eventTime.UTC()
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -1154,15 +1149,10 @@ func buildPersistedExecution(
 		PositionSide:              attempt.PositionSide,
 		Symbol:                    nonEmpty(result.Symbol, attempt.Symbol),
 		Side:                      nonEmpty(result.Side, attempt.Side),
-		OrigQty:                   fallbackPositive(result.OrigQty, abs(attempt.RequestedQty)),
-		OrigQtyDecimal:            firstExecutionDecimal(result.OrigQtyDecimal, attempt.RequestedQtyDecimal, fallbackPositive(result.OrigQty, abs(attempt.RequestedQty))),
-		ExecutedQty:               result.ExecutedQty,
-		ExecutedQtyDecimal:        firstExecutionDecimal(result.ExecutedQtyDecimal, "", result.ExecutedQty),
-		RemainingQty:              fallbackRemaining(result.OrigQty, result.ExecutedQty, result.RemainingQty, abs(attempt.RequestedQty)),
-		RemainingQtyDecimal:       firstExecutionDecimal(result.RemainingQtyDecimal, "", fallbackRemaining(result.OrigQty, result.ExecutedQty, result.RemainingQty, abs(attempt.RequestedQty))),
-		AvgPrice:                  result.AvgPrice,
-		AvgPriceDecimal:           firstExecutionDecimal(result.AvgPriceDecimal, "", result.AvgPrice),
-		Price:                     result.Price,
+		OrigQtyDecimal:            result.OrigQtyDecimal,
+		ExecutedQtyDecimal:        result.ExecutedQtyDecimal,
+		RemainingQtyDecimal:       result.RemainingQtyDecimal,
+		AvgPriceDecimal:           result.AvgPriceDecimal,
 		PriceDecimal:              cloneStringPtr(result.PriceDecimal),
 		CumulativeQuoteQtyDecimal: result.CumulativeQuoteQtyDecimal,
 		PostOnly:                  attempt.PostOnly,
@@ -1196,31 +1186,58 @@ func buildPersistedExecution(
 			PositionSide:     attempt.PositionSide,
 			Symbol:           order.Symbol,
 			Side:             order.Side,
-			Qty:              fill.Qty,
-			QtyDecimal:       firstExecutionDecimal(fill.QtyDecimal, "", fill.Qty),
-			FillPrice:        fill.FillPrice,
-			FillPriceDecimal: firstExecutionDecimal(fill.FillPriceDecimal, "", fill.FillPrice),
-			Fee:              fill.Fee,
-			FeeDecimal:       firstExecutionDecimal(fill.FeeDecimal, "", fill.Fee),
-			QuoteQty:         fill.QuoteQty,
-			QuoteQtyDecimal:  firstExecutionDecimal(fill.QuoteQtyDecimal, "", fill.QuoteQty),
+			QtyDecimal:       fill.QtyDecimal,
+			FillPriceDecimal: fill.FillPriceDecimal,
+			FeeDecimal:       fill.FeeDecimal,
+			QuoteQtyDecimal:  fill.QuoteQtyDecimal,
 			FeeAsset:         fill.FeeAsset,
 			Status:           fillStatus,
 			StrategyID:       strategyID,
 			SessionID:        sessionID,
 		})
 	}
-	return order, fills
+	return order, fills, nil
 }
 
-func firstExecutionDecimal(exact, fallbackExact string, display float64) string {
-	if strings.TrimSpace(exact) != "" {
-		return exact
+func validateExecutionDecimals(result executor.OrderResult) error {
+	fields := []struct {
+		name  string
+		value string
+	}{
+		{name: "orig_qty", value: result.OrigQtyDecimal},
+		{name: "executed_qty", value: result.ExecutedQtyDecimal},
+		{name: "remaining_qty", value: result.RemainingQtyDecimal},
+		{name: "avg_price", value: result.AvgPriceDecimal},
+		{name: "cumulative_quote_qty", value: result.CumulativeQuoteQtyDecimal},
 	}
-	if strings.TrimSpace(fallbackExact) != "" {
-		return fallbackExact
+	if result.PriceDecimal != nil {
+		fields = append(fields, struct {
+			name  string
+			value string
+		}{name: "price", value: *result.PriceDecimal})
 	}
-	return strconv.FormatFloat(display, 'f', -1, 64)
+	for _, field := range fields {
+		if _, err := orderrisk.CanonicalUnsignedDecimal(field.value); err != nil {
+			return fmt.Errorf("%s: %w", field.name, err)
+		}
+	}
+	for index, fill := range result.Fills {
+		fillFields := []struct {
+			name  string
+			value string
+		}{
+			{name: "qty", value: fill.QtyDecimal},
+			{name: "fill_price", value: fill.FillPriceDecimal},
+			{name: "fee", value: fill.FeeDecimal},
+			{name: "quote_qty", value: fill.QuoteQtyDecimal},
+		}
+		for _, field := range fillFields {
+			if _, err := orderrisk.CanonicalUnsignedDecimal(field.value); err != nil {
+				return fmt.Errorf("fill[%d].%s: %w", index, field.name, err)
+			}
+		}
+	}
+	return nil
 }
 
 func applyRecoveryTracking(order *repository.Order, result executor.OrderResult, now time.Time) {
@@ -1410,63 +1427,33 @@ func buildClientOrderID(intentID, attemptID string) string {
 }
 
 func normalizeOrderRequestDecimals(req *orderv1.PlaceOrderRequest) (*orderv1.PlaceOrderResponse, error) {
-	qtyExact := req.GetQtyDecimal()
-	qtyExactPresent := qtyExact != ""
-	qty, qtyDisplay, err := orderrisk.NormalizeAuthoritativeDecimal(
-		qtyExact,
-		qtyExactPresent,
-		req.GetQty(),
-		!qtyExactPresent || req.GetQty() != 0,
-	)
+	qty, err := orderrisk.CanonicalUnsignedDecimal(req.GetQtyDecimal())
 	if err != nil {
 		return decimalRejection(req, "quantity", err), nil
 	}
 
 	var price *string
-	var priceDisplay *float64
-	priceExactPresent := req.PriceDecimal != nil
-	priceLegacyPresent := req.Price != nil
-	if priceExactPresent || priceLegacyPresent {
-		raw := req.GetPriceDecimal()
-		legacy := req.GetPrice()
-		compareLegacy := priceLegacyPresent
-		if priceExactPresent && legacy == 0 {
-			compareLegacy = false
-		}
-		normalized, display, normalizeErr := orderrisk.NormalizeAuthoritativeDecimal(raw, priceExactPresent, legacy, compareLegacy)
+	if req.PriceDecimal != nil {
+		normalized, normalizeErr := orderrisk.CanonicalUnsignedDecimal(req.GetPriceDecimal())
 		if normalizeErr != nil {
 			return decimalRejection(req, "price", normalizeErr), nil
 		}
 		price = &normalized
-		priceDisplay = &display
 	}
 
-	markExact := req.GetMarkPriceDecimal()
-	markExactPresent := markExact != ""
-	mark, markDisplay, err := orderrisk.NormalizeAuthoritativeDecimal(
-		markExact,
-		markExactPresent,
-		req.GetMarkPrice(),
-		!markExactPresent || req.GetMarkPrice() != 0,
-	)
+	mark, err := orderrisk.CanonicalUnsignedDecimal(req.GetMarkPriceDecimal())
 	if err != nil {
 		return decimalRejection(req, "mark_price", err), nil
 	}
 
 	req.QtyDecimal = qty
-	req.Qty = qtyDisplay
 	req.PriceDecimal = price
-	req.Price = priceDisplay
 	req.MarkPriceDecimal = mark
-	req.MarkPrice = markDisplay
 	return nil, nil
 }
 
 func decimalRejection(req *orderv1.PlaceOrderRequest, field string, err error) *orderv1.PlaceOrderResponse {
 	code := "ORDER_DECIMAL_OUT_OF_RANGE"
-	if errors.Is(err, orderrisk.ErrDecimalConflict) {
-		code = "ORDER_DECIMAL_CONFLICT"
-	}
 	return &orderv1.PlaceOrderResponse{
 		AttemptStatus: "REJECTED",
 		ErrorMessage:  fmt.Sprintf("%s: %s %v", code, field, err),
@@ -1611,8 +1598,6 @@ func toProtoIntent(item repository.OrderIntent) *orderv1.OrderIntentEntry {
 		VenueId:             item.VenueID,
 		Symbol:              item.Symbol,
 		Side:                item.Side,
-		RequestedQty:        item.RequestedQty,
-		RequestedPrice:      item.RequestedPrice,
 		StrategyId:          item.StrategyID,
 		Environment:         item.Environment,
 		Exchange:            item.Exchange,
@@ -1643,9 +1628,6 @@ func toProtoAttempt(item repository.OrderAttempt) *orderv1.OrderAttemptEntry {
 		PortfolioId:         item.PortfolioID,
 		Symbol:              item.Symbol,
 		Side:                item.Side,
-		RequestedQty:        item.RequestedQty,
-		RequestedPrice:      item.RequestedPrice,
-		MarkPrice:           item.MarkPrice,
 		Status:              item.Status,
 		Environment:         item.Environment,
 		ErrorMessage:        item.ErrorMessage,
@@ -1682,17 +1664,12 @@ func toProtoOrder(item repository.Order) *orderv1.ExchangeOrderEntry {
 		PortfolioId:               item.PortfolioID,
 		Symbol:                    item.Symbol,
 		Side:                      item.Side,
-		OrigQty:                   item.OrigQty,
-		ExecutedQty:               item.ExecutedQty,
-		RemainingQty:              item.RemainingQty,
-		AvgPrice:                  item.AvgPrice,
 		Status:                    item.Status,
 		Environment:               item.Environment,
 		ErrorMessage:              item.ErrorMessage,
 		StrategyId:                item.StrategyID,
 		Market:                    item.Market,
 		SessionId:                 item.SessionID,
-		Price:                     item.Price,
 		VenueId:                   item.VenueID,
 		Exchange:                  item.Exchange,
 		PositionSide:              item.PositionSide,
@@ -1728,9 +1705,6 @@ func toProtoFill(item repository.OrderFill) *orderv1.OrderFillEntry {
 		PortfolioId:      item.PortfolioID,
 		Symbol:           item.Symbol,
 		Side:             item.Side,
-		Qty:              item.Qty,
-		FillPrice:        item.FillPrice,
-		Fee:              item.Fee,
 		Status:           item.Status,
 		Environment:      item.Environment,
 		StrategyId:       item.StrategyID,
@@ -1770,9 +1744,6 @@ func toProtoLifecycleEvent(item lifecycle.Event) *orderv1.OrderLifecycleEventEnt
 			ExchangeTradeId:  item.FillDelta.ExchangeTradeID,
 			ExchangeOrderId:  item.FillDelta.ExchangeOrderID,
 			Symbol:           item.FillDelta.Symbol,
-			Qty:              item.FillDelta.Qty,
-			FillPrice:        item.FillDelta.FillPrice,
-			Fee:              item.FillDelta.Fee,
 			FeeAsset:         item.FillDelta.FeeAsset,
 			FeeMissing:       item.FillDelta.FeeMissing,
 			TradeTime:        timestampOrNil(item.FillDelta.TradeTime),
@@ -1786,10 +1757,6 @@ func toProtoLifecycleEvent(item lifecycle.Event) *orderv1.OrderLifecycleEventEnt
 			ClientOrderId:             item.OrderState.ClientOrderID,
 			Symbol:                    item.OrderState.Symbol,
 			Status:                    item.OrderState.Status,
-			OrigQty:                   item.OrderState.OrigQty,
-			ExecutedQty:               item.OrderState.ExecutedQty,
-			RemainingQty:              item.OrderState.RemainingQty,
-			AvgPrice:                  item.OrderState.AvgPrice,
 			UpdatedAt:                 timestampOrNil(item.OrderState.UpdatedAt),
 			OrigQtyDecimal:            item.OrderState.OrigQtyDecimal,
 			ExecutedQtyDecimal:        item.OrderState.ExecutedQtyDecimal,
@@ -1828,34 +1795,9 @@ func marketTimeOrNow(value *timestamppb.Timestamp, fallback time.Time) time.Time
 	return out
 }
 
-func fallbackPositive(primary, fallback float64) float64 {
-	if primary > 0 {
-		return primary
-	}
-	return fallback
-}
-
-func fallbackRemaining(origQty, executedQty, remainingQty, fallbackOrig float64) float64 {
-	if remainingQty >= 0 {
-		return remainingQty
-	}
-	orig := fallbackPositive(origQty, fallbackOrig)
-	if orig <= executedQty {
-		return 0
-	}
-	return orig - executedQty
-}
-
 func nonEmpty(v, fallback string) string {
 	if strings.TrimSpace(v) == "" {
 		return fallback
-	}
-	return v
-}
-
-func abs(v float64) float64 {
-	if v < 0 {
-		return -v
 	}
 	return v
 }
@@ -1896,7 +1838,7 @@ func normalizeOrderSide(side string) (string, error) {
 func normalizeOrderContract(req *orderv1.PlaceOrderRequest) (int32, string, string, error) {
 	orderType := strings.ToUpper(strings.TrimSpace(req.GetOrderType()))
 	if orderType == "" {
-		if req.Price != nil {
+		if req.PriceDecimal != nil {
 			orderType = "LIMIT"
 		} else {
 			orderType = "MARKET"
@@ -1904,7 +1846,7 @@ func normalizeOrderContract(req *orderv1.PlaceOrderRequest) (int32, string, stri
 	}
 	switch orderType {
 	case "MARKET":
-		if req.Price != nil {
+		if req.PriceDecimal != nil {
 			return 0, "", "", status.Error(codes.InvalidArgument, "market order must not set price")
 		}
 		if req.GetPostOnly() {
@@ -1918,7 +1860,11 @@ func normalizeOrderContract(req *orderv1.PlaceOrderRequest) (int32, string, stri
 		}
 		return orderTypeMarket, "MARKET", "", nil
 	case "LIMIT":
-		if req.Price == nil || req.GetPrice() <= 0 {
+		if req.PriceDecimal == nil {
+			return 0, "", "", status.Error(codes.InvalidArgument, "limit order requires positive price")
+		}
+		priceIsZero, err := orderrisk.DecimalIsZero(req.GetPriceDecimal())
+		if err != nil || priceIsZero {
 			return 0, "", "", status.Error(codes.InvalidArgument, "limit order requires positive price")
 		}
 		tif := strings.ToUpper(strings.TrimSpace(req.GetTimeInForce()))
@@ -1955,7 +1901,7 @@ func orderTypeCodeForRejectedContract(req *orderv1.PlaceOrderRequest) int32 {
 	case "MARKET":
 		return orderTypeMarket
 	default:
-		if req.Price != nil {
+		if req.PriceDecimal != nil {
 			return orderTypeLimit
 		}
 		return orderTypeMarket

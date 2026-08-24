@@ -72,7 +72,7 @@ func (failingSymbolRulesReader) ReadSymbolRules(context.Context, SnapshotRequest
 }
 
 func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) {
-	price := 2500.0
+	price := "2500"
 	sessionReader := &staticSessionConfigReader{leverage: 1}
 	gate := NewDefaultGate(DefaultGateConfig{
 		CapabilityReader: staticCapabilityReader{capability: adapter.OrderCapability{
@@ -94,20 +94,20 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 	})
 
 	decision, err := gate.Review(context.Background(), ReviewRequest{
-		PortfolioID: 1,
-		VenueID:     10,
-		UserID:      77,
-		SessionID:   "sess-leverage-default",
-		Environment: int32(domain.EnvironmentDemo),
-		Exchange:    int32(domain.ExchangeBinance),
-		Market:      int32(domain.MarketPerpetualFutures),
-		Symbol:      " ethusdt ",
-		Side:        "BUY",
-		Qty:         0.2,
-		Price:       &price,
-		MarkPrice:   2500,
-		OrderType:   "LIMIT",
-		TimeInForce: "GTC",
+		PortfolioID:      1,
+		VenueID:          10,
+		UserID:           77,
+		SessionID:        "sess-leverage-default",
+		Environment:      int32(domain.EnvironmentDemo),
+		Exchange:         int32(domain.ExchangeBinance),
+		Market:           int32(domain.MarketPerpetualFutures),
+		Symbol:           " ethusdt ",
+		Side:             "BUY",
+		QtyDecimal:       "0.2",
+		PriceDecimal:     &price,
+		MarkPriceDecimal: "2500",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTC",
 	})
 	if err != nil {
 		t.Fatalf("Review() error = %v", err)
@@ -122,22 +122,22 @@ func TestDefaultGateUsesSessionLeverageWhenFuturesMetadataMissing(t *testing.T) 
 
 func TestDefaultGateReview(t *testing.T) {
 	baseReq := ReviewRequest{
-		PortfolioID:  1,
-		VenueID:      10,
-		UserID:       77,
-		Environment:  int32(domain.EnvironmentDemo),
-		Exchange:     int32(domain.ExchangeBinance),
-		Market:       int32(domain.MarketPerpetualFutures),
-		PositionSide: 0,
-		Symbol:       "ETHUSDT",
-		Side:         "BUY",
-		Qty:          0.2,
-		MarkPrice:    2500,
-		OrderType:    "LIMIT",
-		TimeInForce:  "GTC",
+		PortfolioID:      1,
+		VenueID:          10,
+		UserID:           77,
+		Environment:      int32(domain.EnvironmentDemo),
+		Exchange:         int32(domain.ExchangeBinance),
+		Market:           int32(domain.MarketPerpetualFutures),
+		PositionSide:     0,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "0.2",
+		MarkPriceDecimal: "2500",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTC",
 	}
-	price := 2499.0
-	baseReq.Price = &price
+	price := "2499"
+	baseReq.PriceDecimal = &price
 
 	baseCapability := adapter.OrderCapability{
 		Market:             domain.MarketPerpetualFutures,
@@ -169,8 +169,7 @@ func TestDefaultGateReview(t *testing.T) {
 			req:        withMarket(baseReq, int32(domain.MarketSpot), "BUY", true),
 			capability: spotCapability(),
 			snapshot: Snapshot{Balances: []Balance{{
-				Asset:     "ETH",
-				Available: 1,
+				Asset: "ETH", AvailableDecimal: "1", LockedDecimal: "0",
 			}}},
 			wantStatus: DecisionReject,
 			wantCode:   "SPOT_REDUCE_ONLY_BUY",
@@ -180,9 +179,7 @@ func TestDefaultGateReview(t *testing.T) {
 			req:        withMarket(baseReq, int32(domain.MarketSpot), "SELL", true),
 			capability: spotCapability(),
 			snapshot: Snapshot{Balances: []Balance{{
-				Asset:     "ETH",
-				Available: 0.1,
-				Locked:    0.1,
+				Asset: "ETH", AvailableDecimal: "0.1", LockedDecimal: "0.1",
 			}}},
 			wantStatus: DecisionReject,
 			wantCode:   "INSUFFICIENT_UNLOCKED_QTY",
@@ -192,8 +189,7 @@ func TestDefaultGateReview(t *testing.T) {
 			req:        withMarket(baseReq, int32(domain.MarketSpot), "BUY", false),
 			capability: spotCapability(),
 			snapshot: Snapshot{Balances: []Balance{{
-				Asset:     "USDT",
-				Available: 100,
+				Asset: "USDT", AvailableDecimal: "100", LockedDecimal: "0",
 			}}},
 			wantStatus: DecisionReject,
 			wantCode:   "INSUFFICIENT_QUOTE_BALANCE",
@@ -203,8 +199,7 @@ func TestDefaultGateReview(t *testing.T) {
 			req:        spotMarketBuyWithoutPrice(baseReq),
 			capability: spotCapability(),
 			snapshot: Snapshot{Balances: []Balance{{
-				Asset:     "USDT",
-				Available: 1000,
+				Asset: "USDT", AvailableDecimal: "1000", LockedDecimal: "0",
 			}}},
 			wantStatus: DecisionReject,
 			wantCode:   "SPOT_REFERENCE_PRICE_UNAVAILABLE",
@@ -214,8 +209,7 @@ func TestDefaultGateReview(t *testing.T) {
 			req:        withMarket(baseReq, int32(domain.MarketSpot), "BUY", false),
 			capability: spotCapability(),
 			snapshot: Snapshot{Balances: []Balance{{
-				Asset:     "USDT",
-				Available: 1000,
+				Asset: "USDT", AvailableDecimal: "1000", LockedDecimal: "0",
 			}}},
 			wantStatus: DecisionAllow,
 		},
@@ -325,7 +319,7 @@ func TestDefaultGateReview(t *testing.T) {
 }
 
 func TestDefaultGateMergesSymbolRulesWithoutDroppingConfiguredLeverage(t *testing.T) {
-	price := 2499.0
+	price := "2499"
 	gate := NewDefaultGate(DefaultGateConfig{
 		CapabilityReader: staticCapabilityReader{capability: adapter.OrderCapability{
 			Market:             domain.MarketPerpetualFutures,
@@ -353,19 +347,19 @@ func TestDefaultGateMergesSymbolRulesWithoutDroppingConfiguredLeverage(t *testin
 	})
 
 	decision, err := gate.Review(context.Background(), ReviewRequest{
-		PortfolioID: 1,
-		VenueID:     10,
-		UserID:      77,
-		Environment: int32(domain.EnvironmentDemo),
-		Exchange:    int32(domain.ExchangeBinance),
-		Market:      int32(domain.MarketPerpetualFutures),
-		Symbol:      "ETHUSDT",
-		Side:        "BUY",
-		Qty:         0.2,
-		Price:       &price,
-		MarkPrice:   2500,
-		OrderType:   "LIMIT",
-		TimeInForce: "GTC",
+		PortfolioID:      1,
+		VenueID:          10,
+		UserID:           77,
+		Environment:      int32(domain.EnvironmentDemo),
+		Exchange:         int32(domain.ExchangeBinance),
+		Market:           int32(domain.MarketPerpetualFutures),
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "0.2",
+		PriceDecimal:     &price,
+		MarkPriceDecimal: "2500",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTC",
 	})
 	if err != nil {
 		t.Fatalf("Review() error = %v", err)
@@ -377,21 +371,21 @@ func TestDefaultGateMergesSymbolRulesWithoutDroppingConfiguredLeverage(t *testin
 
 func TestDefaultGateRejectsSymbolRuleStepAndTickMisalignment(t *testing.T) {
 	baseReq := ReviewRequest{
-		PortfolioID: 1,
-		VenueID:     10,
-		UserID:      77,
-		Environment: int32(domain.EnvironmentDemo),
-		Exchange:    int32(domain.ExchangeBinance),
-		Market:      int32(domain.MarketPerpetualFutures),
-		Symbol:      "ETHUSDT",
-		Side:        "BUY",
-		Qty:         0.2,
-		MarkPrice:   2500,
-		OrderType:   "LIMIT",
-		TimeInForce: "GTC",
+		PortfolioID:      1,
+		VenueID:          10,
+		UserID:           77,
+		Environment:      int32(domain.EnvironmentDemo),
+		Exchange:         int32(domain.ExchangeBinance),
+		Market:           int32(domain.MarketPerpetualFutures),
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "0.2",
+		MarkPriceDecimal: "2500",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTC",
 	}
-	price := 2499.0
-	baseReq.Price = &price
+	price := "2499"
+	baseReq.PriceDecimal = &price
 	gate := NewDefaultGate(DefaultGateConfig{
 		CapabilityReader: staticCapabilityReader{capability: adapter.OrderCapability{
 			Market:             domain.MarketPerpetualFutures,
@@ -416,7 +410,7 @@ func TestDefaultGateRejectsSymbolRuleStepAndTickMisalignment(t *testing.T) {
 	})
 
 	stepReq := baseReq
-	stepReq.Qty = 0.2005
+	stepReq.QtyDecimal = "0.2005"
 	decision, err := gate.Review(context.Background(), stepReq)
 	if err != nil {
 		t.Fatalf("Review(step) error = %v", err)
@@ -426,8 +420,8 @@ func TestDefaultGateRejectsSymbolRuleStepAndTickMisalignment(t *testing.T) {
 	}
 
 	tickReq := baseReq
-	tickPrice := 2499.005
-	tickReq.Price = &tickPrice
+	tickPrice := "2499.005"
+	tickReq.PriceDecimal = &tickPrice
 	decision, err = gate.Review(context.Background(), tickReq)
 	if err != nil {
 		t.Fatalf("Review(tick) error = %v", err)
@@ -574,9 +568,8 @@ func spotMarketBuyWithoutPrice(req ReviewRequest) ReviewRequest {
 	req = withMarket(req, int32(domain.MarketSpot), "BUY", false)
 	req.OrderType = "MARKET"
 	req.TimeInForce = ""
-	req.Price = nil
 	req.PriceDecimal = nil
-	req.MarkPrice = 0
+	req.MarkPriceDecimal = "0"
 	facts := *req.SpotFacts
 	facts.ReferencePriceDecimal = ""
 	req.SpotFacts = &facts

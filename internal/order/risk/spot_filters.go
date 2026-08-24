@@ -3,7 +3,6 @@ package risk
 import (
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
@@ -377,13 +376,8 @@ func exactBalance(snapshot Snapshot, asset string, locked bool) (*big.Rat, bool,
 			continue
 		}
 		raw := balance.AvailableDecimal
-		compatibility := balance.Available
 		if locked {
 			raw = balance.LockedDecimal
-			compatibility = balance.Locked
-		}
-		if raw == "" {
-			raw = strconv.FormatFloat(compatibility, 'f', -1, 64)
 		}
 		value, err := parseUnsignedDecimal(raw)
 		return value, true, err

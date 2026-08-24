@@ -40,7 +40,7 @@ func TestBinanceExecutor_OneWayBuyPassesThrough(t *testing.T) {
 			t.Fatalf("parse query: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"orderId":1,"symbol":"ETHUSDT","side":"BUY","origQty":"1.065","avgPrice":"2500","executedQty":"1.065","status":"FILLED"}`))
+		_, _ = w.Write([]byte(`{"orderId":1,"symbol":"ETHUSDT","side":"BUY","origQty":"1.065","avgPrice":"2500","price":"0","executedQty":"1.065","status":"FILLED"}`))
 	}))
 	defer srv.Close()
 
@@ -50,10 +50,10 @@ func TestBinanceExecutor_OneWayBuyPassesThrough(t *testing.T) {
 	}
 
 	res, err := exec.Execute(context.Background(), OrderRequest{
-		Symbol:    "ETHUSDT",
-		Side:      "BUY",
-		Qty:       1.065,
-		MarkPrice: 2500,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "1.065",
+		MarkPriceDecimal: "2500",
 	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
@@ -71,7 +71,7 @@ func TestBinanceExecutor_OneWayBuyPassesThrough(t *testing.T) {
 	if len(res.Fills) != 1 {
 		t.Fatalf("fills = %d, want 1", len(res.Fills))
 	}
-	if res.Fills[0].ExchangeTradeID != "11" || res.Fills[0].Fee != 0.1 || res.Fills[0].FeeMissing {
+	if res.Fills[0].ExchangeTradeID != "11" || res.Fills[0].FeeDecimal != "0.1" || res.Fills[0].FeeMissing {
 		t.Fatalf("fill fee backfill = %+v, want trade_id=11 fee=0.1 confirmed", res.Fills[0])
 	}
 	if got.Get("side") != "BUY" {
@@ -104,7 +104,7 @@ func TestBinanceExecutor_OneWaySellPassesThrough(t *testing.T) {
 			t.Fatalf("parse query: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"orderId":2,"symbol":"ETHUSDT","side":"SELL","origQty":"0.5","avgPrice":"2400","executedQty":"0.5","status":"FILLED"}`))
+		_, _ = w.Write([]byte(`{"orderId":2,"symbol":"ETHUSDT","side":"SELL","origQty":"0.5","avgPrice":"2400","price":"0","executedQty":"0.5","status":"FILLED"}`))
 	}))
 	defer srv.Close()
 
@@ -114,10 +114,10 @@ func TestBinanceExecutor_OneWaySellPassesThrough(t *testing.T) {
 	}
 
 	res, err := exec.Execute(context.Background(), OrderRequest{
-		Symbol:    "ETHUSDT",
-		Side:      "SELL",
-		Qty:       0.5,
-		MarkPrice: 2400,
+		Symbol:           "ETHUSDT",
+		Side:             "SELL",
+		QtyDecimal:       "0.5",
+		MarkPriceDecimal: "2400",
 	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
@@ -154,10 +154,10 @@ func TestBinanceExecutor_OneWayRejectsDirectionSide(t *testing.T) {
 	}
 
 	res, err := exec.Execute(context.Background(), OrderRequest{
-		Symbol:    "ETHUSDT",
-		Side:      "LONG",
-		Qty:       1,
-		MarkPrice: 2500,
+		Symbol:           "ETHUSDT",
+		Side:             "LONG",
+		QtyDecimal:       "1",
+		MarkPriceDecimal: "2500",
 	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
@@ -180,16 +180,16 @@ func TestBinanceExecutor_OneWayRejectsDirectionSide(t *testing.T) {
 func TestBinanceFuturesPostOnlyMapsToGTX(t *testing.T) {
 	t.Parallel()
 
-	price := 2500.0
+	price := "2500"
 	got := executeAndCaptureBinanceOrderParams(t, OrderRequest{
-		Symbol:      "ETHUSDT",
-		Side:        "BUY",
-		OrderType:   "LIMIT",
-		TimeInForce: "GTC",
-		PostOnly:    true,
-		Qty:         1,
-		Price:       &price,
-		MarkPrice:   2500,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTC",
+		PostOnly:         true,
+		QtyDecimal:       "1",
+		PriceDecimal:     &price,
+		MarkPriceDecimal: "2500",
 	})
 
 	if got.Get("type") != "LIMIT" {
@@ -206,17 +206,17 @@ func TestBinanceFuturesPostOnlyMapsToGTX(t *testing.T) {
 func TestBinanceFuturesGTDIncludesGoodTillDate(t *testing.T) {
 	t.Parallel()
 
-	price := 2500.0
+	price := "2500"
 	gtd := time.Now().Add(20 * time.Minute).UTC()
 	got := executeAndCaptureBinanceOrderParams(t, OrderRequest{
-		Symbol:       "ETHUSDT",
-		Side:         "BUY",
-		OrderType:    "LIMIT",
-		TimeInForce:  "GTD",
-		GoodTillDate: &gtd,
-		Qty:          1,
-		Price:        &price,
-		MarkPrice:    2500,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		OrderType:        "LIMIT",
+		TimeInForce:      "GTD",
+		GoodTillDate:     &gtd,
+		QtyDecimal:       "1",
+		PriceDecimal:     &price,
+		MarkPriceDecimal: "2500",
 	})
 
 	if got.Get("timeInForce") != "GTD" {
@@ -232,12 +232,12 @@ func TestBinanceFuturesReduceOnlyParam(t *testing.T) {
 	t.Parallel()
 
 	got := executeAndCaptureBinanceOrderParams(t, OrderRequest{
-		Symbol:     "ETHUSDT",
-		Side:       "SELL",
-		OrderType:  "MARKET",
-		ReduceOnly: true,
-		Qty:        1,
-		MarkPrice:  2500,
+		Symbol:           "ETHUSDT",
+		Side:             "SELL",
+		OrderType:        "MARKET",
+		ReduceOnly:       true,
+		QtyDecimal:       "1",
+		MarkPriceDecimal: "2500",
 	})
 
 	if got.Get("type") != "MARKET" {
@@ -252,7 +252,7 @@ func TestBinanceFuturesReduceOnlyParam(t *testing.T) {
 }
 
 func TestBinanceExecutor_UnsupportedOrderCombinationsFailBeforeHTTP(t *testing.T) {
-	price := 2500.0
+	price := "2500"
 	gtd := time.Unix(1893456000, 0).UTC()
 	cases := []struct {
 		name    string
@@ -262,22 +262,22 @@ func TestBinanceExecutor_UnsupportedOrderCombinationsFailBeforeHTTP(t *testing.T
 		{
 			name: "market price",
 			req: OrderRequest{
-				Symbol:    "ETHUSDT",
-				Side:      "BUY",
-				OrderType: "MARKET",
-				Qty:       1,
-				Price:     &price,
+				Symbol:       "ETHUSDT",
+				Side:         "BUY",
+				OrderType:    "MARKET",
+				QtyDecimal:   "1",
+				PriceDecimal: &price,
 			},
 			wantMsg: "market order must not set price",
 		},
 		{
 			name: "market post-only",
 			req: OrderRequest{
-				Symbol:    "ETHUSDT",
-				Side:      "BUY",
-				OrderType: "MARKET",
-				PostOnly:  true,
-				Qty:       1,
+				Symbol:     "ETHUSDT",
+				Side:       "BUY",
+				OrderType:  "MARKET",
+				PostOnly:   true,
+				QtyDecimal: "1",
 			},
 			wantMsg: "market order must not set post_only",
 		},
@@ -288,7 +288,7 @@ func TestBinanceExecutor_UnsupportedOrderCombinationsFailBeforeHTTP(t *testing.T
 				Side:        "BUY",
 				OrderType:   "MARKET",
 				TimeInForce: "GTC",
-				Qty:         1,
+				QtyDecimal:  "1",
 			},
 			wantMsg: "market order must not set time_in_force",
 		},
@@ -299,20 +299,20 @@ func TestBinanceExecutor_UnsupportedOrderCombinationsFailBeforeHTTP(t *testing.T
 				Side:         "BUY",
 				OrderType:    "MARKET",
 				GoodTillDate: &gtd,
-				Qty:          1,
+				QtyDecimal:   "1",
 			},
 			wantMsg: "market order must not set good_till_date",
 		},
 		{
 			name: "ioc post-only",
 			req: OrderRequest{
-				Symbol:      "ETHUSDT",
-				Side:        "BUY",
-				OrderType:   "LIMIT",
-				TimeInForce: "IOC",
-				PostOnly:    true,
-				Qty:         1,
-				Price:       &price,
+				Symbol:       "ETHUSDT",
+				Side:         "BUY",
+				OrderType:    "LIMIT",
+				TimeInForce:  "IOC",
+				PostOnly:     true,
+				QtyDecimal:   "1",
+				PriceDecimal: &price,
 			},
 			wantMsg: "post_only cannot be combined with time_in_force=IOC",
 		},
@@ -324,8 +324,8 @@ func TestBinanceExecutor_UnsupportedOrderCombinationsFailBeforeHTTP(t *testing.T
 				OrderType:    "LIMIT",
 				TimeInForce:  "GTD",
 				GoodTillDate: ptrTime(time.Now().Add(599 * time.Second)),
-				Qty:          1,
-				Price:        &price,
+				QtyDecimal:   "1",
+				PriceDecimal: &price,
 			},
 			wantMsg: "good_till_date must be at least 600s in the future",
 		},
@@ -383,7 +383,7 @@ func executeAndCaptureBinanceOrderParams(t *testing.T, req OrderRequest) url.Val
 			t.Fatalf("parse query: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"orderId":9,"symbol":"ETHUSDT","side":"BUY","origQty":"1","avgPrice":"0","executedQty":"0","status":"NEW"}`))
+		_, _ = w.Write([]byte(`{"orderId":9,"symbol":"ETHUSDT","side":"BUY","origQty":"1","avgPrice":"0","price":"0","executedQty":"0","status":"NEW"}`))
 	}))
 	defer srv.Close()
 
@@ -419,7 +419,7 @@ func TestBinanceExecutor_ConfirmedFillMissingTradeFeeIsObservable(t *testing.T) 
 			return
 		}
 		_, _ = io.Copy(io.Discard, r.Body)
-		_, _ = w.Write([]byte(`{"orderId":3,"symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","executedQty":"0.5","status":"FILLED"}`))
+		_, _ = w.Write([]byte(`{"orderId":3,"symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","price":"0","executedQty":"0.5","status":"FILLED"}`))
 	}))
 	defer srv.Close()
 
@@ -431,10 +431,10 @@ func TestBinanceExecutor_ConfirmedFillMissingTradeFeeIsObservable(t *testing.T) 
 	}
 
 	res, err := exec.Execute(context.Background(), OrderRequest{
-		Symbol:    "ETHUSDT",
-		Side:      "BUY",
-		Qty:       0.5,
-		MarkPrice: 2400,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "0.5",
+		MarkPriceDecimal: "2400",
 	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
@@ -467,7 +467,7 @@ func TestBinanceExecutor_PartialTradeBackfillStaysFillPending(t *testing.T) {
 			return
 		}
 		_, _ = io.Copy(io.Discard, r.Body)
-		_, _ = w.Write([]byte(`{"orderId":3,"symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","executedQty":"0.5","status":"FILLED"}`))
+		_, _ = w.Write([]byte(`{"orderId":3,"symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","price":"0","executedQty":"0.5","status":"FILLED"}`))
 	}))
 	defer srv.Close()
 
@@ -479,10 +479,10 @@ func TestBinanceExecutor_PartialTradeBackfillStaysFillPending(t *testing.T) {
 	}
 
 	res, err := exec.Execute(context.Background(), OrderRequest{
-		Symbol:    "ETHUSDT",
-		Side:      "BUY",
-		Qty:       0.5,
-		MarkPrice: 2400,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "0.5",
+		MarkPriceDecimal: "2400",
 	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
@@ -514,7 +514,7 @@ func TestBinanceExecutor_TradeLookupRetryEventuallySucceeds(t *testing.T) {
 			return
 		}
 		_, _ = io.Copy(io.Discard, r.Body)
-		_, _ = w.Write([]byte(`{"orderId":4,"symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","executedQty":"0.5","status":"FILLED"}`))
+		_, _ = w.Write([]byte(`{"orderId":4,"symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","price":"0","executedQty":"0.5","status":"FILLED"}`))
 	}))
 	defer srv.Close()
 
@@ -526,10 +526,10 @@ func TestBinanceExecutor_TradeLookupRetryEventuallySucceeds(t *testing.T) {
 	}
 
 	res, err := exec.Execute(context.Background(), OrderRequest{
-		Symbol:    "ETHUSDT",
-		Side:      "BUY",
-		Qty:       0.5,
-		MarkPrice: 2400,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "0.5",
+		MarkPriceDecimal: "2400",
 	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",
@@ -544,7 +544,7 @@ func TestBinanceExecutor_TradeLookupRetryEventuallySucceeds(t *testing.T) {
 	if got := tradeCalls.Load(); got != 2 {
 		t.Fatalf("userTrades calls = %d, want 2", got)
 	}
-	if len(res.Fills) != 1 || res.Fills[0].ExchangeTradeID != "41" || res.Fills[0].Fee != 0.08 {
+	if len(res.Fills) != 1 || res.Fills[0].ExchangeTradeID != "41" || res.Fills[0].FeeDecimal != "0.08" {
 		t.Fatalf("fills = %+v, want confirmed retried fill", res.Fills)
 	}
 }
@@ -563,7 +563,7 @@ func TestBinanceExecutor_ResolveUsesTradeLookupRetry(t *testing.T) {
 			_, _ = w.Write([]byte(`[{"id":51,"orderId":5,"price":"2400","qty":"0.5","commission":"0.08"}]`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"orderId":5,"clientOrderId":"coid-5","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","executedQty":"0.5","status":"FILLED"}`))
+		_, _ = w.Write([]byte(`{"orderId":5,"clientOrderId":"coid-5","symbol":"ETHUSDT","side":"BUY","origQty":"0.5","avgPrice":"2400","price":"0","executedQty":"0.5","status":"FILLED"}`))
 	}))
 	defer srv.Close()
 
@@ -575,7 +575,7 @@ func TestBinanceExecutor_ResolveUsesTradeLookupRetry(t *testing.T) {
 	}
 
 	res, err := exec.Resolve(context.Background(), RecoveryRequest{
-		PortfolioID:     13,
+		PortfolioID:   13,
 		Symbol:        "ETHUSDT",
 		ClientOrderID: "coid-5",
 	}, portfoliometa.Meta{
@@ -614,10 +614,10 @@ func TestBinanceExecutor_HedgeModeRejected(t *testing.T) {
 	}
 
 	res, err := exec.Execute(context.Background(), OrderRequest{
-		Symbol:    "ETHUSDT",
-		Side:      "BUY",
-		Qty:       1,
-		MarkPrice: 2500,
+		Symbol:           "ETHUSDT",
+		Side:             "BUY",
+		QtyDecimal:       "1",
+		MarkPriceDecimal: "2500",
 	}, portfoliometa.Meta{
 		APIKey:       "key",
 		APISecret:    "secret",

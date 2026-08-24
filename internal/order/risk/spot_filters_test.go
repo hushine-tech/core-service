@@ -24,7 +24,6 @@ func TestSpotRiskUsesMetadataAssetsAndExactFilters(t *testing.T) {
 		{name: "market lot takes precedence", mutate: func(req *ReviewRequest, _ *Snapshot, facts *SpotRiskFacts) {
 			req.OrderType = "MARKET"
 			req.TimeInForce = ""
-			req.Price = nil
 			req.PriceDecimal = nil
 			setSpotQty(req, "0.0002")
 			facts.Metadata.Filters = append(facts.Metadata.Filters, adapter.SymbolFilter{FilterType: "MARKET_LOT_SIZE", MinQty: "0.001", MaxQty: "100", StepSize: "0.001"})
@@ -32,7 +31,6 @@ func TestSpotRiskUsesMetadataAssetsAndExactFilters(t *testing.T) {
 		{name: "market lot zero bounds falls back to lot", mutate: func(req *ReviewRequest, _ *Snapshot, facts *SpotRiskFacts) {
 			req.OrderType = "MARKET"
 			req.TimeInForce = ""
-			req.Price = nil
 			req.PriceDecimal = nil
 			facts.Metadata.Filters = append(facts.Metadata.Filters, adapter.SymbolFilter{FilterType: "MARKET_LOT_SIZE", MinQty: "0", MaxQty: "0.00000000", StepSize: "0"})
 		}},
@@ -159,14 +157,12 @@ func TestSpotRiskAdvancedExactFilters(t *testing.T) {
 }
 
 func validSpotRiskCase() (ReviewRequest, Snapshot, SpotRiskFacts) {
-	qty := 0.0002
-	price := 50000.0
 	priceDecimal := "50000.00"
 	req := ReviewRequest{
 		PortfolioID: 1, VenueID: 10, UserID: 77,
 		Environment: int32(domain.EnvironmentDemo), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
-		Symbol: "BTCUSDT", Side: "BUY", Qty: qty, QtyDecimal: "0.00020000", Price: &price, PriceDecimal: &priceDecimal,
-		MarkPrice: 50000, MarkPriceDecimal: "50000", OrderType: "LIMIT", TimeInForce: "GTC",
+		Symbol: "BTCUSDT", Side: "BUY", QtyDecimal: "0.00020000", PriceDecimal: &priceDecimal,
+		MarkPriceDecimal: "50000", OrderType: "LIMIT", TimeInForce: "GTC",
 	}
 	snapshot := Snapshot{Balances: []Balance{{Asset: "USDT", AvailableDecimal: "10.00000000"}}}
 	facts := SpotRiskFacts{
@@ -186,19 +182,17 @@ func validSpotRiskCase() (ReviewRequest, Snapshot, SpotRiskFacts) {
 }
 
 func setSpotQty(req *ReviewRequest, value string) {
-	_, display, err := NormalizeAuthoritativeDecimal(value, true, 0, false)
+	_, err := CanonicalUnsignedDecimal(value)
 	if err != nil {
 		panic(err)
 	}
 	req.QtyDecimal = value
-	req.Qty = display
 }
 
 func setSpotPrice(req *ReviewRequest, value string) {
-	_, display, err := NormalizeAuthoritativeDecimal(value, true, 0, false)
+	_, err := CanonicalUnsignedDecimal(value)
 	if err != nil {
 		panic(err)
 	}
 	req.PriceDecimal = &value
-	req.Price = &display
 }

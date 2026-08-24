@@ -24,7 +24,7 @@ func TestRouter_routesByVenueRoute(t *testing.T) {
 	testnet := &stubExecutor{"testnet"}
 	router := NewRouter(mock, live, testnet)
 
-	req := OrderRequest{Symbol: "BTCUSDT", Side: "BUY", Qty: 1}
+	req := OrderRequest{Symbol: "BTCUSDT", Side: "BUY", QtyDecimal: "1"}
 
 	for _, tc := range []struct {
 		name        string

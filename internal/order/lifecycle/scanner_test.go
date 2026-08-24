@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -91,8 +93,8 @@ func TestScannerWritesFillLifecycleEvent(t *testing.T) {
 		Symbol:          "ETHUSDT",
 	}}}
 	reader := &stateReaderStub{
-		state:  OrderState{ExchangeOrderID: "ex-1", Status: "FILLED", ExecutedQty: 0.2},
-		trades: []FillDelta{{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", Qty: 0.2, FillPrice: 3000, TradeTime: now}},
+		state:  OrderState{ExchangeOrderID: "ex-1", Status: "FILLED", OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0", AvgPriceDecimal: "3000", CumulativeQuoteQtyDecimal: "600"},
+		trades: []FillDelta{{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "3000", FeeDecimal: "0", QuoteQtyDecimal: "600", TradeTime: now}},
 	}
 
 	written, err := NewScanner(store, reader, ScannerConfig{}).ScanOnce(context.Background(), now)
@@ -132,7 +134,7 @@ func TestScannerReportsAcceptedSpotOrderForAuthoritativeWalletRepair(t *testing.
 	store := &scannerStoreStub{orders: []OpenOrder{order}}
 	reader := &stateReaderStub{state: OrderState{
 		ExchangeOrderID: "ex-1", ClientOrderID: "cid-1", Symbol: "BTCUSDT", Status: "NEW",
-		OrigQty: 0.01, OrigQtyDecimal: "0.01000000", RemainingQty: 0.01, RemainingQtyDecimal: "0.01000000",
+		OrigQtyDecimal: "0.01000000", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "0.01000000", AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0",
 		UpdatedAt: now,
 	}}
 	var observed []OpenOrder
@@ -154,8 +156,8 @@ func TestScannerReportsAcceptedSpotOrderForAuthoritativeWalletRepair(t *testing.
 }
 
 func TestHasCompleteFillDetailsUsesExactDecimals(t *testing.T) {
-	state := OrderState{ExecutedQty: 0.3, ExecutedQtyDecimal: "0.300000000000000001"}
-	trades := []FillDelta{{Qty: 0.3, QtyDecimal: "0.300000000000000000"}}
+	state := OrderState{ExecutedQtyDecimal: "0.300000000000000001"}
+	trades := []FillDelta{{QtyDecimal: "0.300000000000000000"}}
 	if hasCompleteFillDetails(state, trades) {
 		t.Fatal("binary-float-equal but exact-decimal-incomplete trades were accepted")
 	}
@@ -193,8 +195,8 @@ func TestScannerQueriesTradesWithRecoveredExchangeOrderID(t *testing.T) {
 		Symbol:        "ETHUSDT",
 	}}}
 	reader := &stateReaderStub{
-		state:  OrderState{ExchangeOrderID: "ex-from-query", Symbol: "ETHUSDT", Status: "FILLED", ExecutedQty: 0.2},
-		trades: []FillDelta{{ExchangeOrderID: "ex-from-query", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", Qty: 0.2, FillPrice: 3000, TradeTime: now}},
+		state:  OrderState{ExchangeOrderID: "ex-from-query", Symbol: "ETHUSDT", Status: "FILLED", OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0", AvgPriceDecimal: "3000", CumulativeQuoteQtyDecimal: "600"},
+		trades: []FillDelta{{ExchangeOrderID: "ex-from-query", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "3000", FeeDecimal: "0", QuoteQtyDecimal: "600", TradeTime: now}},
 	}
 
 	if _, err := NewScanner(store, reader, ScannerConfig{}).ScanOnce(context.Background(), now); err != nil {
@@ -225,18 +227,19 @@ func TestScannerMarksTerminalRecoveredOrderResolved(t *testing.T) {
 	}}}
 	reader := &stateReaderStub{
 		state: OrderState{
-			ExchangeOrderID: "ex-1",
-			Symbol:          "ETHUSDT",
-			Status:          "FILLED",
-			OrigQty:         0.5,
-			ExecutedQty:     0.5,
-			RemainingQty:    0,
-			AvgPrice:        3000,
-			UpdatedAt:       now,
+			ExchangeOrderID:           "ex-1",
+			Symbol:                    "ETHUSDT",
+			Status:                    "FILLED",
+			OrigQtyDecimal:            "0.5",
+			ExecutedQtyDecimal:        "0.5",
+			RemainingQtyDecimal:       "0",
+			AvgPriceDecimal:           "3000",
+			CumulativeQuoteQtyDecimal: "1500",
+			UpdatedAt:                 now,
 		},
 		trades: []FillDelta{
-			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", Qty: 0.2, FillPrice: 2990, TradeTime: now.Add(-time.Minute)},
-			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-2", Symbol: "ETHUSDT", Qty: 0.3, FillPrice: 3006.6667, TradeTime: now},
+			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "2990", FeeDecimal: "0", QuoteQtyDecimal: "598", TradeTime: now.Add(-time.Minute)},
+			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-2", Symbol: "ETHUSDT", QtyDecimal: "0.3", FillPriceDecimal: "3006.6667", FeeDecimal: "0", QuoteQtyDecimal: "902.00001", TradeTime: now},
 		},
 	}
 
@@ -276,17 +279,18 @@ func TestScannerKeepsTerminalOrderRecoverableWhenTradesIncomplete(t *testing.T) 
 	}}}
 	reader := &stateReaderStub{
 		state: OrderState{
-			ExchangeOrderID: "ex-1",
-			Symbol:          "ETHUSDT",
-			Status:          "FILLED",
-			OrigQty:         0.5,
-			ExecutedQty:     0.5,
-			RemainingQty:    0,
-			AvgPrice:        3000,
-			UpdatedAt:       now,
+			ExchangeOrderID:           "ex-1",
+			Symbol:                    "ETHUSDT",
+			Status:                    "FILLED",
+			OrigQtyDecimal:            "0.5",
+			ExecutedQtyDecimal:        "0.5",
+			RemainingQtyDecimal:       "0",
+			AvgPriceDecimal:           "3000",
+			CumulativeQuoteQtyDecimal: "1500",
+			UpdatedAt:                 now,
 		},
 		trades: []FillDelta{
-			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", Qty: 0.2, FillPrice: 2990, TradeTime: now.Add(-time.Minute)},
+			{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "2990", FeeDecimal: "0", QuoteQtyDecimal: "598", TradeTime: now.Add(-time.Minute)},
 		},
 	}
 
@@ -371,7 +375,7 @@ func TestScannerRestRecoveryCompletesPartialOrderWithMockBinance(t *testing.T) {
 		t.Fatalf("fill events = %+v, want two mock Binance trades", store.events[:2])
 	}
 	terminal := store.events[2]
-	if terminal.EventType != "terminal" || terminal.OrderStatus != "FILLED" || terminal.OrderState.ExecutedQty != 0.5 {
+	if terminal.EventType != "terminal" || terminal.OrderStatus != "FILLED" || terminal.OrderState.ExecutedQtyDecimal != "0.5" {
 		t.Fatalf("terminal event = %+v, want final FILLED state", terminal)
 	}
 	if store.resolvedOrderID != "order-1" || store.resolvedState.ExchangeOrderID != "9001" || !store.resolvedAt.Equal(now) {
@@ -401,21 +405,25 @@ func TestScannerForceClosesExpiredRecoveryOrder(t *testing.T) {
 	}}}
 	reader := &stateReaderStub{
 		state: OrderState{
-			ExchangeOrderID: "ex-1",
-			Symbol:          "ETHUSDT",
-			Status:          "CANCELED",
-			OrigQty:         0.5,
-			ExecutedQty:     0.2,
-			RemainingQty:    0.3,
-			UpdatedAt:       now,
+			ExchangeOrderID:           "ex-1",
+			Symbol:                    "ETHUSDT",
+			Status:                    "CANCELED",
+			OrigQtyDecimal:            "0.5",
+			ExecutedQtyDecimal:        "0.2",
+			RemainingQtyDecimal:       "0.3",
+			AvgPriceDecimal:           "3000",
+			CumulativeQuoteQtyDecimal: "600",
+			UpdatedAt:                 now,
 		},
 		trades: []FillDelta{{
-			ExchangeOrderID: "ex-1",
-			ExchangeTradeID: "trade-1",
-			Symbol:          "ETHUSDT",
-			Qty:             0.2,
-			FillPrice:       3000,
-			TradeTime:       now.Add(-time.Minute),
+			ExchangeOrderID:  "ex-1",
+			ExchangeTradeID:  "trade-1",
+			Symbol:           "ETHUSDT",
+			QtyDecimal:       "0.2",
+			FillPriceDecimal: "3000",
+			FeeDecimal:       "0",
+			QuoteQtyDecimal:  "600",
+			TradeTime:        now.Add(-time.Minute),
 		}},
 	}
 
@@ -503,7 +511,7 @@ func TestScannerBackoffsWhenForceCloseCancelFailsAndOrderStillOpen(t *testing.T)
 		RecoveryDeadlineAt: now.Add(-time.Second),
 	}}}
 	reader := &stateReaderStub{
-		state:     OrderState{ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", Status: "NEW", RemainingQty: 0.3, UpdatedAt: now},
+		state:     OrderState{ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", Status: "NEW", OrigQtyDecimal: "0.3", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "0.3", AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0", UpdatedAt: now},
 		cancelErr: errors.New("cancel failed"),
 	}
 	scanner := NewScanner(store, reader, ScannerConfig{InitialBackoff: time.Minute})
@@ -576,7 +584,7 @@ func TestValidateEventRouteFactsAllowsPositionSideBoth(t *testing.T) {
 		EventType:    "fill",
 		EventSource:  EventSourceRESTRecovery,
 		OrderStatus:  "FILLED",
-		FillDelta:    FillDelta{Symbol: "ETHUSDT", Qty: 0.2, FillPrice: 3000},
+		FillDelta:    FillDelta{Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "3000", FeeDecimal: "0", QuoteQtyDecimal: "600"},
 		OrderState:   OrderState{Symbol: "ETHUSDT", Status: "FILLED"},
 		OccurredAt:   time.Now().UTC(),
 	})
@@ -595,8 +603,8 @@ func TestScannerRejectsLifecycleEventWithoutRouteFacts(t *testing.T) {
 		Symbol:          "ETHUSDT",
 	}}}
 	reader := &stateReaderStub{
-		state:  OrderState{ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", Status: "FILLED", ExecutedQty: 0.2},
-		trades: []FillDelta{{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", Qty: 0.2, FillPrice: 3000, TradeTime: now}},
+		state:  OrderState{ExchangeOrderID: "ex-1", Symbol: "ETHUSDT", Status: "FILLED", OrigQtyDecimal: "0.2", ExecutedQtyDecimal: "0.2", RemainingQtyDecimal: "0", AvgPriceDecimal: "3000", CumulativeQuoteQtyDecimal: "600"},
+		trades: []FillDelta{{ExchangeOrderID: "ex-1", ExchangeTradeID: "trade-1", Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "3000", FeeDecimal: "0", QuoteQtyDecimal: "600", TradeTime: now}},
 	}
 
 	written, err := NewScanner(store, reader, ScannerConfig{}).ScanOnce(context.Background(), now)
@@ -641,7 +649,7 @@ func TestValidateEventRouteFactsRejectsUnsupportedEventSource(t *testing.T) {
 		EventType:    "fill",
 		EventSource:  "unknown",
 		OrderStatus:  "FILLED",
-		FillDelta:    FillDelta{Symbol: "ETHUSDT", Qty: 0.2, FillPrice: 3000},
+		FillDelta:    FillDelta{Symbol: "ETHUSDT", QtyDecimal: "0.2", FillPriceDecimal: "3000", FeeDecimal: "0", QuoteQtyDecimal: "600"},
 		OccurredAt:   time.Now().UTC(),
 	})
 	if err == nil {
@@ -696,28 +704,20 @@ func (r *mockBinanceRESTReader) QueryOrder(ctx context.Context, order OpenOrder)
 	if err := r.getJSON(ctx, "/fapi/v1/order", params, &raw); err != nil {
 		return OrderState{}, err
 	}
-	origQty, err := parseMockBinanceFloat(raw.OrigQty)
+	remainingQty, err := subtractMockBinanceDecimal(raw.OrigQty, raw.ExecutedQty)
 	if err != nil {
-		return OrderState{}, fmt.Errorf("parse origQty: %w", err)
-	}
-	executedQty, err := parseMockBinanceFloat(raw.ExecutedQty)
-	if err != nil {
-		return OrderState{}, fmt.Errorf("parse executedQty: %w", err)
-	}
-	avgPrice, err := parseMockBinanceFloat(raw.AvgPrice)
-	if err != nil {
-		return OrderState{}, fmt.Errorf("parse avgPrice: %w", err)
+		return OrderState{}, err
 	}
 	return OrderState{
-		ExchangeOrderID: strconv.FormatInt(raw.OrderID, 10),
-		ClientOrderID:   raw.ClientOrderID,
-		Symbol:          raw.Symbol,
-		Status:          raw.Status,
-		OrigQty:         origQty,
-		ExecutedQty:     executedQty,
-		RemainingQty:    maxFloat(origQty-executedQty, 0),
-		AvgPrice:        avgPrice,
-		UpdatedAt:       time.UnixMilli(raw.UpdateTime).UTC(),
+		ExchangeOrderID:     strconv.FormatInt(raw.OrderID, 10),
+		ClientOrderID:       raw.ClientOrderID,
+		Symbol:              raw.Symbol,
+		Status:              raw.Status,
+		OrigQtyDecimal:      raw.OrigQty,
+		ExecutedQtyDecimal:  raw.ExecutedQty,
+		RemainingQtyDecimal: remainingQty,
+		AvgPriceDecimal:     raw.AvgPrice,
+		UpdatedAt:           time.UnixMilli(raw.UpdateTime).UTC(),
 	}, nil
 }
 
@@ -741,27 +741,20 @@ func (r *mockBinanceRESTReader) QueryTrades(ctx context.Context, order OpenOrder
 	}
 	out := make([]FillDelta, 0, len(raw))
 	for _, item := range raw {
-		qty, err := parseMockBinanceFloat(item.Qty)
+		quoteQty, err := multiplyMockBinanceDecimal(item.Qty, item.Price)
 		if err != nil {
-			return nil, fmt.Errorf("parse trade qty: %w", err)
-		}
-		price, err := parseMockBinanceFloat(item.Price)
-		if err != nil {
-			return nil, fmt.Errorf("parse trade price: %w", err)
-		}
-		fee, err := parseMockBinanceFloat(item.Commission)
-		if err != nil {
-			return nil, fmt.Errorf("parse trade commission: %w", err)
+			return nil, err
 		}
 		out = append(out, FillDelta{
-			ExchangeTradeID: strconv.FormatInt(item.ID, 10),
-			ExchangeOrderID: strconv.FormatInt(item.OrderID, 10),
-			Symbol:          item.Symbol,
-			Qty:             qty,
-			FillPrice:       price,
-			Fee:             fee,
-			FeeAsset:        item.CommissionAsset,
-			TradeTime:       time.UnixMilli(item.Time).UTC(),
+			ExchangeTradeID:  strconv.FormatInt(item.ID, 10),
+			ExchangeOrderID:  strconv.FormatInt(item.OrderID, 10),
+			Symbol:           item.Symbol,
+			QtyDecimal:       item.Qty,
+			FillPriceDecimal: item.Price,
+			FeeDecimal:       item.Commission,
+			QuoteQtyDecimal:  quoteQty,
+			FeeAsset:         item.CommissionAsset,
+			TradeTime:        time.UnixMilli(item.Time).UTC(),
 		})
 	}
 	return out, nil
@@ -783,13 +776,32 @@ func (r *mockBinanceRESTReader) getJSON(ctx context.Context, path string, params
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-func parseMockBinanceFloat(value string) (float64, error) {
-	return strconv.ParseFloat(value, 64)
+func subtractMockBinanceDecimal(leftRaw, rightRaw string) (string, error) {
+	left, leftOK := new(big.Rat).SetString(leftRaw)
+	right, rightOK := new(big.Rat).SetString(rightRaw)
+	if !leftOK || !rightOK {
+		return "", fmt.Errorf("invalid mock Binance decimal")
+	}
+	value := new(big.Rat).Sub(left, right)
+	if value.Sign() < 0 {
+		return "", fmt.Errorf("negative mock Binance decimal result")
+	}
+	return exactTestDecimal(value), nil
 }
 
-func maxFloat(a, b float64) float64 {
-	if a > b {
-		return a
+func multiplyMockBinanceDecimal(leftRaw, rightRaw string) (string, error) {
+	left, leftOK := new(big.Rat).SetString(leftRaw)
+	right, rightOK := new(big.Rat).SetString(rightRaw)
+	if !leftOK || !rightOK {
+		return "", fmt.Errorf("invalid mock Binance decimal")
 	}
-	return b
+	return exactTestDecimal(new(big.Rat).Mul(left, right)), nil
+}
+
+func exactTestDecimal(value *big.Rat) string {
+	raw := strings.TrimRight(strings.TrimRight(value.FloatString(18), "0"), ".")
+	if raw == "" {
+		return "0"
+	}
+	return raw
 }

@@ -19,7 +19,7 @@ func validateCapability(req ReviewRequest, capability adapter.OrderCapability) V
 		return Violation{Code: "ORDER_TYPE_UNSUPPORTED", Message: fmt.Sprintf("order_type %s is unsupported", orderType)}
 	}
 	if orderType == "MARKET" {
-		if req.Price != nil {
+		if req.PriceDecimal != nil {
 			return Violation{Code: "UNSUPPORTED_ORDER_COMBINATION", Message: "market order must not set price"}
 		}
 		if req.PostOnly {
@@ -55,15 +55,25 @@ func validateCapability(req ReviewRequest, capability adapter.OrderCapability) V
 }
 
 func validateSymbolRules(req ReviewRequest, metadata FuturesRiskMetadata) Violation {
-	qty := math.Abs(req.Qty)
+	qtyValue, ok := decimalFloat(req.QtyDecimal)
+	if !ok {
+		return Violation{Code: "ORDER_DECIMAL_OUT_OF_RANGE", Message: "quantity must be a positive unsigned decimal"}
+	}
+	qty := math.Abs(qtyValue)
 	if metadata.MinQty > 0 && qty+riskEpsilon < metadata.MinQty {
 		return Violation{Code: "MIN_QTY_VIOLATION", Message: fmt.Sprintf("qty %g is below min_qty %g", qty, metadata.MinQty)}
 	}
 	if metadata.StepSize > 0 && !alignsToIncrement(qty, metadata.StepSize) {
 		return Violation{Code: "STEP_SIZE_VIOLATION", Message: fmt.Sprintf("qty %g is not aligned to step_size %g", qty, metadata.StepSize)}
 	}
-	if strings.EqualFold(strings.TrimSpace(req.OrderType), "LIMIT") && req.Price != nil && metadata.TickSize > 0 && !alignsToIncrement(*req.Price, metadata.TickSize) {
-		return Violation{Code: "TICK_SIZE_VIOLATION", Message: fmt.Sprintf("price %g is not aligned to tick_size %g", *req.Price, metadata.TickSize)}
+	if strings.EqualFold(strings.TrimSpace(req.OrderType), "LIMIT") && req.PriceDecimal != nil && metadata.TickSize > 0 {
+		price, priceOK := decimalFloat(*req.PriceDecimal)
+		if !priceOK {
+			return Violation{Code: "ORDER_DECIMAL_OUT_OF_RANGE", Message: "price must be a positive unsigned decimal"}
+		}
+		if !alignsToIncrement(price, metadata.TickSize) {
+			return Violation{Code: "TICK_SIZE_VIOLATION", Message: fmt.Sprintf("price %g is not aligned to tick_size %g", price, metadata.TickSize)}
+		}
 	}
 	if metadata.MinNotional > 0 {
 		notional := orderNotional(req)

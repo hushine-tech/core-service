@@ -69,7 +69,7 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 	if state.ExchangeOrderID != "2001" || state.ClientOrderID != "spot-client-1" || state.Status != "FILLED" {
 		t.Fatalf("state = %+v, want parsed spot order state", state)
 	}
-	if state.ExecutedQty != 0.2 || state.RemainingQty != 0 || state.AvgPrice != 2500 {
+	if state.ExecutedQtyDecimal != "0.2" || state.RemainingQtyDecimal != "0" || state.AvgPriceDecimal != "2500" {
 		t.Fatalf("state quantities = %+v, want executed spot state", state)
 	}
 	if want := time.UnixMilli(1710000000000).UTC(); !state.UpdatedAt.Equal(want) {
@@ -90,7 +90,7 @@ func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 	if len(trades) != 1 || trades[0].ExchangeTradeID != "3001" || trades[0].FeeAsset != "USDT" {
 		t.Fatalf("trades = %+v, want parsed spot trade", trades)
 	}
-	if trades[0].Qty != 0.2 || trades[0].FillPrice != 2500 || trades[0].Fee != 0.25 {
+	if trades[0].QtyDecimal != "0.2" || trades[0].FillPriceDecimal != "2500.00" || trades[0].FeeDecimal != "0.25" {
 		t.Fatalf("trade values = %+v, want parsed spot trade values", trades[0])
 	}
 }

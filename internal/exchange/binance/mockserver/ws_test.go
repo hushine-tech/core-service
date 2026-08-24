@@ -40,8 +40,10 @@ func TestMockServerBroadcastsFuturesPartialFill(t *testing.T) {
 		Symbol: "ETHUSDT", ClientOrderID: "cid-1", ExchangeOrderID: "1001", ExchangeTradeID: "9001",
 		Side: "BUY", PositionSide: "LONG", OrderType: "LIMIT", TimeInForce: "GTC",
 		ExecutionType: "TRADE", OrderStatus: "PARTIALLY_FILLED",
-		LastFilledQty: 0.2, LastFilledPrice: 2000, AccumulatedFilledQty: 0.2,
-		Fee: 0.08, FeeAsset: "USDT", EventTime: time.UnixMilli(1700000000000).UTC(),
+		OrigQtyDecimal: "1", PriceDecimal: "2000", LastFilledQtyDecimal: "0.2",
+		LastFilledPriceDecimal: "2000", LastQuoteQtyDecimal: "400",
+		AccumulatedFilledQtyDecimal: "0.2", CumulativeQuoteQtyDecimal: "400",
+		FeeDecimal: "0.08", FeeAsset: "USDT", EventTime: time.UnixMilli(1700000000000).UTC(),
 	})
 
 	_, payload, err := conn.ReadMessage()

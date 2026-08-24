@@ -53,7 +53,7 @@ func TestBinanceSignedCapabilitiesRedactCredentialAndRequestMaterial(t *testing.
 		httpClient: server.Client(),
 	}
 	orderResult, orderErr := order.PlaceOrder(context.Background(), adapter.OrderRequest{
-		Market: domain.MarketSpot, Symbol: "BTCUSDT", Side: "BUY", OrderType: "MARKET", Qty: 0.001, Credential: credential,
+		Market: domain.MarketSpot, Symbol: "BTCUSDT", Side: "BUY", OrderType: "MARKET", QtyDecimal: "0.001", Credential: credential,
 	})
 	assertBinanceRedacted(t, "order", errorText(orderErr)+" "+orderResult.ErrorMessage)
 	futuresOrder := orderExecutor{
@@ -61,7 +61,7 @@ func TestBinanceSignedCapabilitiesRedactCredentialAndRequestMaterial(t *testing.
 		exec:  leakyLegacyOrderExecutor{message: leak},
 	}
 	futuresResult, futuresErr := futuresOrder.PlaceOrder(context.Background(), adapter.OrderRequest{
-		Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", Side: "BUY", OrderType: "MARKET", Qty: 0.001, Credential: credential,
+		Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", Side: "BUY", OrderType: "MARKET", QtyDecimal: "0.001", Credential: credential,
 	})
 	assertBinanceRedacted(t, "futures order", errorText(futuresErr)+" "+futuresResult.ErrorMessage)
 

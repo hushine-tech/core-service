@@ -151,30 +151,16 @@ type BinanceFill struct {
 }
 
 type BinanceOrderEvent struct {
-	Symbol               string
-	ClientOrderID        string
-	ExchangeOrderID      string
-	ExchangeTradeID      string
-	Side                 string
-	PositionSide         string
-	OrderType            string
-	TimeInForce          string
-	ExecutionType        string
-	OrderStatus          string
-	OrigQty              float64
-	Price                float64
-	LastFilledQty        float64
-	LastFilledPrice      float64
-	LastQuoteQty         float64
-	AccumulatedFilledQty float64
-	CumulativeQuoteQty   float64
-	Fee                  float64
-	FeeAsset             string
-	ReduceOnly           bool
-	EventTime            time.Time
-
-	// Exact decimal fields take precedence over their float counterparts. They
-	// let fixtures exercise the same lossless wire contract returned by Binance.
+	Symbol                      string
+	ClientOrderID               string
+	ExchangeOrderID             string
+	ExchangeTradeID             string
+	Side                        string
+	PositionSide                string
+	OrderType                   string
+	TimeInForce                 string
+	ExecutionType               string
+	OrderStatus                 string
 	OrigQtyDecimal              string
 	PriceDecimal                string
 	LastFilledQtyDecimal        string
@@ -183,4 +169,7 @@ type BinanceOrderEvent struct {
 	AccumulatedFilledQtyDecimal string
 	CumulativeQuoteQtyDecimal   string
 	FeeDecimal                  string
+	FeeAsset                    string
+	ReduceOnly                  bool
+	EventTime                   time.Time
 }

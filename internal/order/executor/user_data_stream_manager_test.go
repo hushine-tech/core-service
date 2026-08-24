@@ -209,9 +209,9 @@ func (reconnectStateReader) QueryOrder(context.Context, exchangeadapter.QueryOrd
 	price := "50000.00000000"
 	return exchangeadapter.OrderState{
 		ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT", Status: "FILLED",
-		OrigQty: 1, OrigQtyDecimal: "1.00000000", ExecutedQty: 1, ExecutedQtyDecimal: "1.00000000",
-		RemainingQty: 0, RemainingQtyDecimal: "0.00000000", AvgPrice: 50000, AvgPriceDecimal: "50000.00000000",
-		Price: 50000, PriceDecimal: &price, CumulativeQuoteQtyDecimal: "50000.00000000",
+		OrigQtyDecimal: "1.00000000", ExecutedQtyDecimal: "1.00000000",
+		RemainingQtyDecimal: "0.00000000", AvgPriceDecimal: "50000.00000000",
+		PriceDecimal: &price, CumulativeQuoteQtyDecimal: "50000.00000000",
 		UpdatedAt: time.UnixMilli(1700000000000).UTC(),
 	}, nil
 }
@@ -219,8 +219,8 @@ func (reconnectStateReader) QueryOrder(context.Context, exchangeadapter.QueryOrd
 func (reconnectStateReader) QueryTrades(context.Context, exchangeadapter.QueryTradesRequest) ([]exchangeadapter.FillDelta, error) {
 	return []exchangeadapter.FillDelta{{
 		ExchangeTradeID: "9001", ExchangeOrderID: "1001", Symbol: "BTCUSDT",
-		Qty: 1, QtyDecimal: "1.00000000", FillPrice: 50000, FillPriceDecimal: "50000.00000000",
-		QuoteQty: 50000, QuoteQtyDecimal: "50000.00000000", Fee: 0.00001, FeeDecimal: "0.00001000", FeeAsset: "BNB",
+		QtyDecimal: "1.00000000", FillPriceDecimal: "50000.00000000",
+		QuoteQtyDecimal: "50000.00000000", FeeDecimal: "0.00001000", FeeAsset: "BNB",
 		TradeTime: time.UnixMilli(1700000000000).UTC(),
 	}}, nil
 }
@@ -431,20 +431,24 @@ func TestUserDataStreamManagerStartsStreamAndIngestsPartialFill(t *testing.T) {
 	}
 	handle := <-stream.handlers
 	if err := handle(ctx, exchangeadapter.UserDataOrderEvent{
-		EventSource:          "websocket",
-		EventTime:            time.UnixMilli(1700000000000).UTC(),
-		Symbol:               "ETHUSDT",
-		ClientOrderID:        "cid-1",
-		ExchangeOrderID:      "1001",
-		ExchangeTradeID:      "9001",
-		Side:                 "BUY",
-		OrderStatus:          "PARTIALLY_FILLED",
-		ExecutionType:        "TRADE",
-		LastFilledQty:        0.2,
-		LastFilledPrice:      2000,
-		AccumulatedFilledQty: 0.2,
-		Fee:                  0.08,
-		FeeAsset:             "USDT",
+		EventSource:                 "websocket",
+		EventTime:                   time.UnixMilli(1700000000000).UTC(),
+		Symbol:                      "ETHUSDT",
+		ClientOrderID:               "cid-1",
+		ExchangeOrderID:             "1001",
+		ExchangeTradeID:             "9001",
+		Side:                        "BUY",
+		OrderStatus:                 "PARTIALLY_FILLED",
+		ExecutionType:               "TRADE",
+		LastFilledQtyDecimal:        "0.2",
+		LastFilledPriceDecimal:      "2000",
+		LastQuoteQtyDecimal:         "400",
+		AccumulatedFilledQtyDecimal: "0.2",
+		CumulativeQuoteQtyDecimal:   "400",
+		OrigQtyDecimal:              "1",
+		RemainingQtyDecimal:         "0.8",
+		FeeDecimal:                  "0.08",
+		FeeAsset:                    "USDT",
 	}); err != nil {
 		t.Fatalf("handle event: %v", err)
 	}
@@ -490,10 +494,9 @@ func TestUserDataStreamManagerRepairsAuthoritativeSpotWalletAfterFill(t *testing
 	if err := handle(ctx, exchangeadapter.UserDataOrderEvent{
 		EventTime: time.UnixMilli(1700000000000).UTC(), Symbol: "BTCUSDT", ClientOrderID: "cid-1",
 		ExchangeOrderID: "1001", ExchangeTradeID: "0", Side: "BUY", OrderStatus: "FILLED", ExecutionType: "TRADE",
-		LastFilledQty: 0.01, LastFilledQtyDecimal: "0.01000000", LastFilledPrice: 50000,
-		LastFilledPriceDecimal: "50000.00000000", LastQuoteQty: 500, LastQuoteQtyDecimal: "500.00000000",
-		AccumulatedFilledQty: 0.01, AccumulatedFilledQtyDecimal: "0.01000000", CumulativeQuoteQtyDecimal: "500.00000000",
-		OrigQty: 0.01, OrigQtyDecimal: "0.01000000", RemainingQtyDecimal: "0.00000000", Fee: 0.001,
+		LastFilledQtyDecimal: "0.01000000", LastFilledPriceDecimal: "50000.00000000", LastQuoteQtyDecimal: "500.00000000",
+		AccumulatedFilledQtyDecimal: "0.01000000", CumulativeQuoteQtyDecimal: "500.00000000",
+		OrigQtyDecimal: "0.01000000", RemainingQtyDecimal: "0.00000000",
 		FeeDecimal: "0.00100000", FeeAsset: "BNB",
 	}); err != nil {
 		t.Fatalf("handle Spot fill: %v", err)

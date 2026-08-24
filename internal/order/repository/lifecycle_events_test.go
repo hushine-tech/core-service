@@ -44,24 +44,26 @@ func lifecycleTestEvent(sessionID string, seq int) lifecycle.Event {
 		EventSource:     lifecycle.EventSourceRESTRecovery,
 		OrderStatus:     "FILLED",
 		FillDelta: lifecycle.FillDelta{
-			ExchangeTradeID: fmt.Sprintf("trade-%s-%d", sessionID, seq),
-			ExchangeOrderID: fmt.Sprintf("exchange-order-%s-%d", sessionID, seq),
-			Symbol:          "ETHUSDT",
-			Qty:             0.1,
-			FillPrice:       3000 + float64(seq),
-			Fee:             0.12,
-			FeeAsset:        "USDT",
-			TradeTime:       now,
+			ExchangeTradeID:  fmt.Sprintf("trade-%s-%d", sessionID, seq),
+			ExchangeOrderID:  fmt.Sprintf("exchange-order-%s-%d", sessionID, seq),
+			Symbol:           "ETHUSDT",
+			QtyDecimal:       "0.1",
+			FillPriceDecimal: fmt.Sprintf("%d", 3000+seq),
+			FeeDecimal:       "0.12",
+			QuoteQtyDecimal:  fmt.Sprintf("300.%d", seq),
+			FeeAsset:         "USDT",
+			TradeTime:        now,
 		},
 		OrderState: lifecycle.OrderState{
-			ExchangeOrderID: fmt.Sprintf("exchange-order-%s-%d", sessionID, seq),
-			Symbol:          "ETHUSDT",
-			Status:          "FILLED",
-			OrigQty:         0.1,
-			ExecutedQty:     0.1,
-			RemainingQty:    0,
-			AvgPrice:        3000 + float64(seq),
-			UpdatedAt:       now,
+			ExchangeOrderID:           fmt.Sprintf("exchange-order-%s-%d", sessionID, seq),
+			Symbol:                    "ETHUSDT",
+			Status:                    "FILLED",
+			OrigQtyDecimal:            "0.1",
+			ExecutedQtyDecimal:        "0.1",
+			RemainingQtyDecimal:       "0",
+			AvgPriceDecimal:           fmt.Sprintf("%d", 3000+seq),
+			CumulativeQuoteQtyDecimal: fmt.Sprintf("300.%d", seq),
+			UpdatedAt:                 now,
 		},
 		OccurredAt: now,
 	}
@@ -75,7 +77,7 @@ func seedLifecycleLinkedOrder(t *testing.T, repo *TimescaleRepository, ctx conte
 		PortfolioID: event.PortfolioID, VenueID: event.VenueID, UserID: event.PortfolioID + 1000,
 		SessionID: event.SessionID, Environment: event.Environment, Exchange: event.Exchange, Market: event.Market,
 		PositionSide: event.PositionSide, OrderType: 2, Symbol: event.OrderState.Symbol, Side: event.Side,
-		RequestedQty: 0.3, RequestedQtyDecimal: "0.3", RequestedPrice: 3000, RequestedPriceDecimal: &price,
+		RequestedQtyDecimal: "0.3", RequestedPriceDecimal: &price,
 		Status: "REQUESTED",
 	}
 	if err := repo.UpsertOrderIntent(ctx, intent); err != nil {
@@ -86,8 +88,8 @@ func seedLifecycleLinkedOrder(t *testing.T, repo *TimescaleRepository, ctx conte
 		PortfolioID: intent.PortfolioID, VenueID: intent.VenueID, UserID: intent.UserID,
 		SessionID: intent.SessionID, Environment: intent.Environment, Exchange: intent.Exchange, Market: intent.Market,
 		PositionSide: intent.PositionSide, OrderType: intent.OrderType, Symbol: intent.Symbol, Side: intent.Side,
-		RequestedQty: 0.3, RequestedQtyDecimal: "0.3", RequestedPrice: 3000, RequestedPriceDecimal: &price,
-		MarkPrice: 3000, MarkPriceDecimal: "3000", Status: "PENDING", ClientOrderID: "client-" + event.AttemptID,
+		RequestedQtyDecimal: "0.3", RequestedPriceDecimal: &price,
+		MarkPriceDecimal: "3000", Status: "PENDING", ClientOrderID: "client-" + event.AttemptID,
 	}
 	if err := repo.CreateOrderAttempt(ctx, attempt); err != nil {
 		t.Fatalf("seed lifecycle attempt: %v", err)
@@ -101,8 +103,9 @@ func seedLifecycleLinkedOrder(t *testing.T, repo *TimescaleRepository, ctx conte
 		PortfolioID: intent.PortfolioID, VenueID: intent.VenueID, UserID: intent.UserID,
 		SessionID: intent.SessionID, Environment: intent.Environment, Exchange: intent.Exchange, Market: intent.Market,
 		PositionSide: intent.PositionSide, Symbol: intent.Symbol, Side: intent.Side,
-		OrigQty: 0.3, ExecutedQty: 0, RemainingQty: 0.3, AvgPrice: 0, Price: 3000, PriceDecimal: &price,
-		Status: "NEW", RecoveryStatus: "OPEN",
+		OrigQtyDecimal: "0.3", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "0.3", AvgPriceDecimal: "0", PriceDecimal: &price,
+		CumulativeQuoteQtyDecimal: "0",
+		Status:                    "NEW", RecoveryStatus: "OPEN",
 	}
 	if err := repo.FinalizeOrderAttempt(ctx, attempt, order, nil); err != nil {
 		t.Fatalf("seed lifecycle order: %v", err)
@@ -128,13 +131,15 @@ func lifecycleTestStateEvent(sessionID string, seq int) lifecycle.Event {
 		EventSource:     lifecycle.EventSourceWebsocket,
 		OrderStatus:     "CANCELED",
 		OrderState: lifecycle.OrderState{
-			ExchangeOrderID: fmt.Sprintf("exchange-order-state-%s", sessionID),
-			Symbol:          "ETHUSDT",
-			Status:          "CANCELED",
-			OrigQty:         0.3,
-			ExecutedQty:     0.1,
-			RemainingQty:    0.2,
-			UpdatedAt:       now,
+			ExchangeOrderID:           fmt.Sprintf("exchange-order-state-%s", sessionID),
+			Symbol:                    "ETHUSDT",
+			Status:                    "CANCELED",
+			OrigQtyDecimal:            "0.3",
+			ExecutedQtyDecimal:        "0.1",
+			RemainingQtyDecimal:       "0.2",
+			AvgPriceDecimal:           "3000",
+			CumulativeQuoteQtyDecimal: "300",
+			UpdatedAt:                 now,
 		},
 		OccurredAt: now,
 	}
@@ -161,7 +166,7 @@ func TestSaveLifecycleEventPersistsFillDelta(t *testing.T) {
 		t.Fatalf("events len = %d, want 1", len(events))
 	}
 	got := events[0]
-	if got.FillDelta.ExchangeTradeID != saved.ExchangeTradeID || got.FillDelta.FillPrice == 0 || got.OrderState.Status != "FILLED" {
+	if got.FillDelta.ExchangeTradeID != saved.ExchangeTradeID || got.FillDelta.FillPriceDecimal == "" || got.OrderState.Status != "FILLED" {
 		t.Fatalf("event payload not persisted: %+v", got)
 	}
 	if got.Environment != 2 || got.Exchange != 1 || got.Market != 2 || got.PositionSide != 0 || got.Side != "BUY" {
@@ -183,7 +188,7 @@ func TestSaveLifecycleEventDeduplicatesExchangeTrade(t *testing.T) {
 		t.Fatalf("first SaveLifecycleEvent: %v", err)
 	}
 	event.OrderStatus = "PARTIALLY_FILLED"
-	event.FillDelta.Fee = 9.99
+	event.FillDelta.FeeDecimal = "9.99"
 	event.FillDelta.FeeMissing = true
 	second, err := repo.SaveLifecycleEvent(ctx, event)
 	if err != nil {
@@ -200,7 +205,7 @@ func TestSaveLifecycleEventDeduplicatesExchangeTrade(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events len = %d, want 1", len(events))
 	}
-	if events[0].FillDelta.FeeMissing || events[0].FillDelta.Fee == 9.99 || events[0].OrderStatus != "FILLED" {
+	if events[0].FillDelta.FeeMissing || events[0].FillDelta.FeeDecimal == "9.99" || events[0].OrderStatus != "FILLED" {
 		t.Fatalf("duplicate trade mutated the original lifecycle payload: %+v", events[0])
 	}
 }
@@ -231,9 +236,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 		OrderType:             2,
 		Symbol:                "ETHUSDT",
 		Side:                  "BUY",
-		RequestedQty:          0.5,
 		RequestedQtyDecimal:   "0.5",
-		RequestedPrice:        3000,
 		RequestedPriceDecimal: cloneDecimalString("3000"),
 		Status:                "REQUESTED",
 	}
@@ -257,11 +260,8 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 		OrderType:             intent.OrderType,
 		Symbol:                intent.Symbol,
 		Side:                  intent.Side,
-		RequestedQty:          intent.RequestedQty,
 		RequestedQtyDecimal:   intent.RequestedQtyDecimal,
-		RequestedPrice:        intent.RequestedPrice,
 		RequestedPriceDecimal: cloneDecimalString("3000"),
-		MarkPrice:             3000,
 		MarkPriceDecimal:      "3000",
 		Status:                "PENDING",
 		ClientOrderID:         fmt.Sprintf("client-%d", seed),
@@ -274,30 +274,31 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	attempt.OrderID = orderID
 	attempt.ExchangeOrderID = exchangeOrderID
 	order := &Order{
-		OrderID:         orderID,
-		ExchangeOrderID: exchangeOrderID,
-		ClientOrderID:   attempt.ClientOrderID,
-		AttemptID:       attemptID,
-		IntentID:        intentID,
-		Time:            baseTime.Add(2 * time.Second),
-		PortfolioID:     intent.PortfolioID,
-		VenueID:         intent.VenueID,
-		UserID:          intent.UserID,
-		StrategyID:      intent.StrategyID,
-		SessionID:       sessionID,
-		Environment:     intent.Environment,
-		Exchange:        intent.Exchange,
-		Market:          intent.Market,
-		PositionSide:    intent.PositionSide,
-		Symbol:          intent.Symbol,
-		Side:            intent.Side,
-		OrigQty:         0.5,
-		ExecutedQty:     0.2,
-		RemainingQty:    0.3,
-		AvgPrice:        3000,
-		Price:           3000,
-		Status:          "PARTIALLY_FILLED",
-		RecoveryStatus:  "PARTIALLY_FILLED",
+		OrderID:                   orderID,
+		ExchangeOrderID:           exchangeOrderID,
+		ClientOrderID:             attempt.ClientOrderID,
+		AttemptID:                 attemptID,
+		IntentID:                  intentID,
+		Time:                      baseTime.Add(2 * time.Second),
+		PortfolioID:               intent.PortfolioID,
+		VenueID:                   intent.VenueID,
+		UserID:                    intent.UserID,
+		StrategyID:                intent.StrategyID,
+		SessionID:                 sessionID,
+		Environment:               intent.Environment,
+		Exchange:                  intent.Exchange,
+		Market:                    intent.Market,
+		PositionSide:              intent.PositionSide,
+		Symbol:                    intent.Symbol,
+		Side:                      intent.Side,
+		OrigQtyDecimal:            "0.5",
+		ExecutedQtyDecimal:        "0.2",
+		RemainingQtyDecimal:       "0.3",
+		AvgPriceDecimal:           "3000",
+		PriceDecimal:              cloneDecimalString("3000"),
+		CumulativeQuoteQtyDecimal: "600",
+		Status:                    "PARTIALLY_FILLED",
+		RecoveryStatus:            "PARTIALLY_FILLED",
 	}
 	if err := repo.FinalizeOrderAttempt(ctx, attempt, order, nil); err != nil {
 		t.Fatalf("FinalizeOrderAttempt: %v", err)
@@ -321,25 +322,28 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 		EventSource:     lifecycle.EventSourceRESTRecovery,
 		OrderStatus:     "FILLED",
 		FillDelta: lifecycle.FillDelta{
-			ExchangeTradeID: tradeID,
-			ExchangeOrderID: exchangeOrderID,
-			Symbol:          intent.Symbol,
-			Qty:             0.3,
-			FillPrice:       3010,
-			Fee:             0.3612,
-			FeeAsset:        "USDT",
-			TradeTime:       baseTime.Add(3 * time.Second),
+			ExchangeTradeID:  tradeID,
+			ExchangeOrderID:  exchangeOrderID,
+			Symbol:           intent.Symbol,
+			QtyDecimal:       "0.3",
+			FillPriceDecimal: "3010",
+			FeeDecimal:       "0.3612",
+			QuoteQtyDecimal:  "903",
+			FeeAsset:         "USDT",
+			TradeTime:        baseTime.Add(3 * time.Second),
 		},
 		OrderState: lifecycle.OrderState{
-			ExchangeOrderID: exchangeOrderID,
-			ClientOrderID:   attempt.ClientOrderID,
-			Symbol:          intent.Symbol,
-			Status:          "FILLED",
-			OrigQty:         0.5,
-			ExecutedQty:     0.5,
-			RemainingQty:    0,
-			AvgPrice:        3006,
-			UpdatedAt:       baseTime.Add(3 * time.Second),
+			ExchangeOrderID:           exchangeOrderID,
+			ClientOrderID:             attempt.ClientOrderID,
+			Symbol:                    intent.Symbol,
+			Status:                    "FILLED",
+			OrigQtyDecimal:            "0.5",
+			ExecutedQtyDecimal:        "0.5",
+			RemainingQtyDecimal:       "0",
+			AvgPriceDecimal:           "3006",
+			PriceDecimal:              cloneDecimalString("3000"),
+			CumulativeQuoteQtyDecimal: "1503",
+			UpdatedAt:                 baseTime.Add(3 * time.Second),
 		},
 		OccurredAt: baseTime.Add(3 * time.Second),
 	}
@@ -354,11 +358,11 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	if total != 1 || len(fills) != 1 {
 		t.Fatalf("fills total=%d len=%d, want 1/1", total, len(fills))
 	}
-	if fills[0].AttemptID != attemptID || fills[0].OrderID != orderID || fills[0].ExchangeTradeID != tradeID || fills[0].Qty != 0.3 {
+	if fills[0].AttemptID != attemptID || fills[0].OrderID != orderID || fills[0].ExchangeTradeID != tradeID || fills[0].QtyDecimal != "0.3" {
 		t.Fatalf("backfilled fill = %+v, want recovered trade on original attempt/order", fills[0])
 	}
 
-	event.FillDelta.Fee = 0.42
+	event.FillDelta.FeeDecimal = "0.42"
 	event.OrderStatus = "FILLED"
 	if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
 		t.Fatalf("second SaveLifecycleEvent: %v", err)
@@ -367,7 +371,7 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryOrderFillsPaginated after duplicate: %v", err)
 	}
-	if total != 1 || len(fills) != 1 || fills[0].Fee != 0.3612 {
+	if total != 1 || len(fills) != 1 || fills[0].FeeDecimal != "0.3612" {
 		t.Fatalf("duplicate lifecycle fill should be a no-op, total=%d fills=%+v", total, fills)
 	}
 }
@@ -376,7 +380,6 @@ func TestSaveLifecycleEventEnrichesMissingFeeOnce(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 	sessionID := fmt.Sprintf("life-fee-enrich-%d", time.Now().UnixNano())
 	event := lifecycleTestEvent(sessionID, 1)
-	event.FillDelta.Fee = 0
 	event.FillDelta.FeeDecimal = "0"
 	event.FillDelta.FeeAsset = ""
 	event.FillDelta.FeeMissing = true
@@ -386,7 +389,6 @@ func TestSaveLifecycleEventEnrichesMissingFeeOnce(t *testing.T) {
 		t.Fatalf("save missing-fee lifecycle event: %v", err)
 	}
 
-	event.FillDelta.Fee = 0.12
 	event.FillDelta.FeeDecimal = "0.12"
 	event.FillDelta.FeeAsset = "USDT"
 	event.FillDelta.FeeMissing = false
@@ -407,7 +409,6 @@ func TestSaveLifecycleEventEnrichesMissingFeeOnce(t *testing.T) {
 		t.Fatalf("enriched fill total=%d fills=%+v", total, fills)
 	}
 
-	event.FillDelta.Fee = 9.99
 	event.FillDelta.FeeDecimal = "9.99"
 	if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
 		t.Fatalf("replay completed fee: %v", err)
@@ -429,7 +430,7 @@ func TestSaveLifecycleEventDeduplicatesOrderStateWithoutTradeID(t *testing.T) {
 		t.Fatalf("first SaveLifecycleEvent: %v", err)
 	}
 	event.EventSource = lifecycle.EventSourceRESTRecovery
-	event.OrderState.RemainingQty = 0.15
+	event.OrderState.RemainingQtyDecimal = "0.15"
 	second, err := repo.SaveLifecycleEvent(ctx, event)
 	if err != nil {
 		t.Fatalf("second SaveLifecycleEvent: %v", err)
@@ -445,7 +446,7 @@ func TestSaveLifecycleEventDeduplicatesOrderStateWithoutTradeID(t *testing.T) {
 	if len(events) != 1 {
 		t.Fatalf("events len = %d, want 1", len(events))
 	}
-	if events[0].EventSource != lifecycle.EventSourceWebsocket || events[0].OrderState.RemainingQty != 0.2 {
+	if events[0].EventSource != lifecycle.EventSourceWebsocket || events[0].OrderState.RemainingQtyDecimal != "0.2" {
 		t.Fatalf("duplicate state event mutated the original lifecycle payload: %+v", events[0])
 	}
 }

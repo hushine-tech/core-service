@@ -23,7 +23,7 @@ func TestIngestorPassesDuplicateTradeToStore(t *testing.T) {
 	ingestor := NewIngestor(store)
 	event := Event{
 		SessionID:       "sess-1",
-		PortfolioID:       1,
+		PortfolioID:     1,
 		VenueID:         10,
 		Environment:     2,
 		Exchange:        1,
@@ -36,12 +36,14 @@ func TestIngestorPassesDuplicateTradeToStore(t *testing.T) {
 		ExchangeOrderID: "ex-1",
 		ExchangeTradeID: "trade-1",
 		FillDelta: FillDelta{
-			ExchangeOrderID: "ex-1",
-			ExchangeTradeID: "trade-1",
-			Symbol:          "ETHUSDT",
-			Qty:             0.1,
-			FillPrice:       3000,
-			TradeTime:       time.Now().UTC(),
+			ExchangeOrderID:  "ex-1",
+			ExchangeTradeID:  "trade-1",
+			Symbol:           "ETHUSDT",
+			QtyDecimal:       "0.1",
+			FillPriceDecimal: "3000",
+			FeeDecimal:       "0",
+			QuoteQtyDecimal:  "300",
+			TradeTime:        time.Now().UTC(),
 		},
 		OccurredAt: time.Now().UTC(),
 	}

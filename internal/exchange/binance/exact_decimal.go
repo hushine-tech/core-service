@@ -10,7 +10,11 @@ import (
 )
 
 func parseExactBinanceDecimal(raw, field string, positive bool) (string, float64, *big.Rat, error) {
-	normalized, display, err := orderrisk.NormalizeAuthoritativeDecimal(raw, true, 0, false)
+	normalized, err := orderrisk.CanonicalUnsignedDecimal(raw)
+	if err != nil {
+		return "", 0, nil, fmt.Errorf("invalid %s: %w", field, err)
+	}
+	display, err := strconv.ParseFloat(normalized, 64)
 	if err != nil {
 		return "", 0, nil, fmt.Errorf("invalid %s: %w", field, err)
 	}
@@ -54,7 +58,11 @@ func exactDecimalQuotient(numerator, denominator *big.Rat, field string) (string
 	if rounded == "" {
 		rounded = "0"
 	}
-	normalized, display, err := orderrisk.NormalizeAuthoritativeDecimal(rounded, true, 0, false)
+	normalized, err := orderrisk.CanonicalUnsignedDecimal(rounded)
+	if err != nil {
+		return "", 0, fmt.Errorf("invalid %s: %w", field, err)
+	}
+	display, err := strconv.ParseFloat(normalized, 64)
 	if err != nil {
 		return "", 0, fmt.Errorf("invalid %s: %w", field, err)
 	}
@@ -71,7 +79,11 @@ func exactDecimalFromRat(value *big.Rat, field string) (string, float64, error) 
 			continue
 		}
 		raw := formatScaledInteger(scaled.Num(), scale)
-		normalized, display, err := orderrisk.NormalizeAuthoritativeDecimal(raw, true, 0, false)
+		normalized, err := orderrisk.CanonicalUnsignedDecimal(raw)
+		if err != nil {
+			return "", 0, fmt.Errorf("invalid %s: %w", field, err)
+		}
+		display, err := strconv.ParseFloat(normalized, 64)
 		if err != nil {
 			return "", 0, fmt.Errorf("invalid %s: %w", field, err)
 		}
@@ -100,19 +112,6 @@ func formatScaledInteger(value *big.Int, scale int) string {
 		return "0"
 	}
 	return result
-}
-
-func spotDecimalSource(authoritative, fallbackExact string, fallbackDisplay float64) string {
-	if authoritative != "" {
-		return authoritative
-	}
-	if fallbackExact != "" {
-		return fallbackExact
-	}
-	if fallbackDisplay == 0 {
-		return "0"
-	}
-	return strconv.FormatFloat(fallbackDisplay, 'f', -1, 64)
 }
 
 func stringPointerValue(value *string) string {

@@ -21,11 +21,8 @@ type OrderRequest struct {
 	PostOnly         bool
 	GoodTillDate     *time.Time
 	ReduceOnly       bool
-	Qty              float64
 	QtyDecimal       string
-	Price            *float64 // nil = market order
-	PriceDecimal     *string
-	MarkPrice        float64 // current mark price (used by mock executor)
+	PriceDecimal     *string // nil = market order
 	MarkPriceDecimal string
 	ClientOrderID    string
 }
@@ -39,13 +36,9 @@ type RecoveryRequest struct {
 
 type FillResult struct {
 	ExchangeTradeID  string
-	Qty              float64
 	QtyDecimal       string
-	FillPrice        float64
 	FillPriceDecimal string
-	Fee              float64
 	FeeDecimal       string
-	QuoteQty         float64
 	QuoteQtyDecimal  string
 	FeeAsset         string
 	FeeMissing       bool
@@ -60,15 +53,10 @@ type OrderResult struct {
 	OrderType                 string
 	TimeInForce               string
 	Status                    string // "NEW" / "PARTIALLY_FILLED" / "FILLED" / "FAILED" / ...
-	OrigQty                   float64
 	OrigQtyDecimal            string
-	ExecutedQty               float64
 	ExecutedQtyDecimal        string
-	RemainingQty              float64
 	RemainingQtyDecimal       string
-	AvgPrice                  float64
 	AvgPriceDecimal           string
-	Price                     float64
 	PriceDecimal              *string
 	CumulativeQuoteQtyDecimal string
 	Fills                     []FillResult

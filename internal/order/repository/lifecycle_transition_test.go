@@ -57,8 +57,7 @@ func TestRequireLifecycleFillRowRejectsMissingOrder(t *testing.T) {
 
 func TestRecoveryResolvedStatusUsesExactQuantities(t *testing.T) {
 	status, err := recoveryResolvedStatus(lifecycle.OrderState{
-		OrigQty: 0, OrigQtyDecimal: "0.000000000000000001",
-		RemainingQty: 0, RemainingQtyDecimal: "0.000000000000000000",
+		OrigQtyDecimal: "0.000000000000000001", RemainingQtyDecimal: "0.000000000000000000",
 	})
 	if err != nil {
 		t.Fatal(err)

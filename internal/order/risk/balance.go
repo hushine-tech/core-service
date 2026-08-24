@@ -7,6 +7,10 @@ import (
 )
 
 func validateFuturesBalance(req ReviewRequest, snapshot Snapshot) Violation {
+	qty, qtyOK := decimalFloat(req.QtyDecimal)
+	if !qtyOK || qty <= 0 {
+		return Violation{Code: "ORDER_DECIMAL_OUT_OF_RANGE", Message: "quantity must be a positive unsigned decimal"}
+	}
 	metadata, ok := futuresMetadata(snapshot, req.Symbol)
 	if !ok || metadata.ConfiguredLeverage <= 0 {
 		return Violation{Code: "RISK_METADATA_MISSING", Message: "futures risk metadata is missing"}
@@ -36,7 +40,11 @@ func validateFuturesReduceOnly(req ReviewRequest, snapshot Snapshot) Violation {
 	if !ok || math.Abs(position.Qty) <= riskEpsilon {
 		return Violation{Code: "REDUCE_ONLY_POSITION_MISSING", Message: "reduce_only requires an existing position"}
 	}
-	qty := math.Abs(req.Qty)
+	qty, qtyOK := decimalFloat(req.QtyDecimal)
+	if !qtyOK {
+		return Violation{Code: "ORDER_DECIMAL_OUT_OF_RANGE", Message: "quantity must be a positive unsigned decimal"}
+	}
+	qty = math.Abs(qty)
 	if strings.EqualFold(req.Side, "SELL") {
 		if position.Qty <= 0 {
 			return Violation{Code: "REDUCE_ONLY_POSITION_MISMATCH", Message: "reduce_only SELL requires a long position"}

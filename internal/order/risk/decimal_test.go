@@ -2,7 +2,6 @@ package risk
 
 import (
 	"errors"
-	"math"
 	"testing"
 )
 
@@ -78,38 +77,32 @@ func TestDecimalNumericEqualityIgnoresLexicalSpelling(t *testing.T) {
 	}
 }
 
-func TestNormalizeAuthoritativeDecimal(t *testing.T) {
+func TestCanonicalUnsignedDecimal(t *testing.T) {
 	tests := []struct {
-		name          string
-		exact         string
-		exactPresent  bool
-		legacy        float64
-		legacyPresent bool
-		want          string
-		wantDisplay   float64
-		wantErr       error
+		name    string
+		exact   string
+		want    string
+		wantErr error
 	}{
-		{name: "exact only", exact: "9007199254740993.00000000", exactPresent: true, want: "9007199254740993.00000000", wantDisplay: 9007199254740992},
-		{name: "legacy only", legacy: 0.00000001, legacyPresent: true, want: "0.00000001", wantDisplay: 0.00000001},
-		{name: "numeric spelling equivalent", exact: "1.000", exactPresent: true, legacy: 1, legacyPresent: true, want: "1.000", wantDisplay: 1},
-		{name: "legacy matches derived display", exact: "9007199254740993", exactPresent: true, legacy: 9007199254740992, legacyPresent: true, want: "9007199254740993", wantDisplay: 9007199254740992},
-		{name: "conflict", exact: "1.25", exactPresent: true, legacy: 1.5, legacyPresent: true, wantErr: ErrDecimalConflict},
-		{name: "too many integer digits", exact: "999999999999999999999", exactPresent: true, wantErr: ErrDecimalOutOfRange},
-		{name: "too much scale", exact: "0.1234567890123456789", exactPresent: true, wantErr: ErrDecimalOutOfRange},
-		{name: "negative zero legacy", legacy: math.Copysign(0, -1), legacyPresent: true, wantErr: ErrDecimalOutOfRange},
+		{name: "preserves exact text", exact: "9007199254740993.00000000", want: "9007199254740993.00000000"},
+		{name: "preserves leading zeroes", exact: "000001.2300", want: "000001.2300"},
+		{name: "zero", exact: "0", want: "0"},
+		{name: "too many integer digits", exact: "999999999999999999999", wantErr: ErrDecimalOutOfRange},
+		{name: "too much scale", exact: "0.1234567890123456789", wantErr: ErrDecimalOutOfRange},
+		{name: "negative", exact: "-0", wantErr: ErrDecimalOutOfRange},
 		{name: "missing", wantErr: ErrDecimalOutOfRange},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, display, err := NormalizeAuthoritativeDecimal(tc.exact, tc.exactPresent, tc.legacy, tc.legacyPresent)
+			got, err := CanonicalUnsignedDecimal(tc.exact)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("error=%v, want %v", err, tc.wantErr)
 				}
 				return
 			}
-			if err != nil || got != tc.want || display != tc.wantDisplay {
-				t.Fatalf("NormalizeAuthoritativeDecimal()=(%q,%v,%v), want (%q,%v,nil)", got, display, err, tc.want, tc.wantDisplay)
+			if err != nil || got != tc.want {
+				t.Fatalf("CanonicalUnsignedDecimal(%q)=(%q,%v), want (%q,nil)", tc.exact, got, err, tc.want)
 			}
 		})
 	}

@@ -22,15 +22,21 @@ func TestSpotOrderUsesExactDecimalEndToEnd(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
 	meta.Market = marketPerpetualFutures
 	metaGetter := &stubMetaGetter{meta: meta}
+	priceDecimal := "49999.990000000000000000"
 	router := &stubRouterExec{result: executor.OrderResult{
-		ExchangeOrderID: "exact-1",
-		Symbol:          "BTCUSDT",
-		Side:            "BUY",
-		Status:          "NEW",
+		ExchangeOrderID:           "exact-1",
+		Symbol:                    "BTCUSDT",
+		Side:                      "BUY",
+		Status:                    "NEW",
+		OrigQtyDecimal:            "9007199254740993.00000000",
+		ExecutedQtyDecimal:        "0",
+		RemainingQtyDecimal:       "9007199254740993.00000000",
+		AvgPriceDecimal:           "0",
+		PriceDecimal:              &priceDecimal,
+		CumulativeQuoteQtyDecimal: "0",
 	}}
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(metaGetter, router, repo)
-	priceDecimal := "49999.990000000000000000"
 	req := &orderv1.PlaceOrderRequest{
 		PortfolioId:      1,
 		Exchange:         exchangeBinance,
@@ -86,23 +92,24 @@ func TestSpotExactExecutionFactsSurvivePersistenceAndProtoMapping(t *testing.T) 
 		AttemptID: "attempt-exact-result", IntentID: "intent-exact-result", PortfolioID: 1,
 		VenueID: meta.VenueID, UserID: meta.UserID, Environment: environmentDemo,
 		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot),
-		Symbol: "ETHUSDT", Side: "BUY", RequestedQty: 9007199254740992,
+		Symbol: "ETHUSDT", Side: "BUY",
 		RequestedQtyDecimal: "9007199254740993.00000000",
 	}
 	result := executor.OrderResult{
 		ExchangeOrderID: "exact-order", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
-		OrigQty: 9007199254740992, OrigQtyDecimal: "9007199254740993.00000000",
-		ExecutedQty: 9007199254740992, ExecutedQtyDecimal: "9007199254740993.00000000",
-		RemainingQtyDecimal: "0", AvgPrice: 0.00000001, AvgPriceDecimal: "0.00000001",
-		Price: 0.00000001, PriceDecimal: &price, CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
+		OrigQtyDecimal: "9007199254740993.00000000", ExecutedQtyDecimal: "9007199254740993.00000000",
+		RemainingQtyDecimal: "0", AvgPriceDecimal: "0.00000001",
+		PriceDecimal: &price, CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
 		Fills: []executor.FillResult{{
-			ExchangeTradeID: "exact-trade", Qty: 9007199254740992, QtyDecimal: "9007199254740993.00000000",
-			FillPrice: 0.00000001, FillPriceDecimal: "0.00000001", Fee: 0.00000001,
-			FeeDecimal: "0.00000001", QuoteQty: 90071992.54740992,
+			ExchangeTradeID: "exact-trade", QtyDecimal: "9007199254740993.00000000",
+			FillPriceDecimal: "0.00000001", FeeDecimal: "0.00000001",
 			QuoteQtyDecimal: "90071992.547409930000000000", FeeAsset: "BNB",
 		}},
 	}
-	order, fills := buildPersistedExecution(meta, attempt, 9, "sess-exact", int32(domain.MarketSpot), result, time.Unix(1, 0).UTC())
+	order, fills, err := buildPersistedExecution(meta, attempt, 9, "sess-exact", int32(domain.MarketSpot), result, time.Unix(1, 0).UTC())
+	if err != nil {
+		t.Fatalf("buildPersistedExecution: %v", err)
+	}
 	if order.OrigQtyDecimal != result.OrigQtyDecimal || order.ExecutedQtyDecimal != result.ExecutedQtyDecimal ||
 		order.PriceDecimal == nil || *order.PriceDecimal != price || order.CumulativeQuoteQtyDecimal != result.CumulativeQuoteQtyDecimal {
 		t.Fatalf("persisted order = %#v", order)
@@ -187,7 +194,11 @@ func TestPlaceOrderCapabilityPolicyAndFuturesIsolation(t *testing.T) {
 
 	t.Run("live futures remains admitted", func(t *testing.T) {
 		metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentLive)}
-		router := &stubRouterExec{result: executor.OrderResult{ExchangeOrderID: "f-live", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW"}}
+		router := &stubRouterExec{result: executor.OrderResult{
+			ExchangeOrderID: "f-live", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW",
+			OrigQtyDecimal: "1.25", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1.25",
+			AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0",
+		}}
 		repo := &stubRepo{}
 		svc := NewOrderGRPCService(metaGetter, router, repo)
 
@@ -217,8 +228,8 @@ func TestSpotCapabilityGuardPrecedesAuditableContractFailure(t *testing.T) {
 			req.Market = marketSpot
 			req.OrderType = "LIMIT"
 			req.TimeInForce = "GTX"
-			price := 2500.0
-			req.Price = &price
+			price := "2500"
+			req.PriceDecimal = &price
 
 			resp, err := svc.PlaceOrder(context.Background(), req)
 			if err != nil {
@@ -466,10 +477,9 @@ func TestPlaceOrderReusesTrustedSpotFactsForRiskReview(t *testing.T) {
 	meta.Market = marketSpot
 	metaGetter := &stubMetaGetter{meta: meta}
 	router := &stubRouterExec{result: executor.OrderResult{
-		ExchangeOrderID: "spot-trusted-facts",
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
-		Status:          "NEW",
+		ExchangeOrderID: "spot-trusted-facts", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW",
+		OrigQtyDecimal: "1.25", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1.25",
+		AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0",
 	}}
 	repo := &stubRepo{}
 	reader := &countingOrderSpotFactsReader{
@@ -586,22 +596,103 @@ func setTrustedUSDTSpotFacts(
 	})
 }
 
-func TestExactDecimalRequestRejectsFloatOnlyBusinessValues(t *testing.T) {
+func TestExactDecimalRequestRejectsMissingBusinessValues(t *testing.T) {
 	metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentBacktest)}
 	router := &stubRouterExec{}
 	repo := &stubRepo{}
 	svc := NewOrderGRPCService(metaGetter, router, repo)
 	req := testPlaceOrderRequest()
+	req.QtyDecimal = ""
+	req.MarkPriceDecimal = ""
 
 	resp, err := svc.PlaceOrder(context.Background(), req)
 	if err != nil {
 		t.Fatalf("PlaceOrder: %v", err)
 	}
 	if resp.GetError().GetCode() != "ORDER_DECIMAL_OUT_OF_RANGE" {
-		t.Fatalf("float-only request used legacy decimal fallback: response=%+v", resp)
+		t.Fatalf("request without exact decimals was not rejected: response=%+v", resp)
 	}
 	if metaGetter.getCalls != 0 || router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
-		t.Fatalf("float-only request had side effects: meta=%d execute=%d intents=%d attempts=%d",
+		t.Fatalf("request without exact decimals had side effects: meta=%d execute=%d intents=%d attempts=%d",
 			metaGetter.getCalls, router.executeCalls, len(repo.intents), len(repo.attempts))
+	}
+}
+
+func TestExactDecimalRequestRejectsMissingOrInvalidValuesWithoutSideEffects(t *testing.T) {
+	invalidPrice := "1e3"
+	emptyPrice := ""
+	for _, tc := range []struct {
+		name   string
+		mutate func(*orderv1.PlaceOrderRequest)
+	}{
+		{name: "missing quantity", mutate: func(req *orderv1.PlaceOrderRequest) { req.QtyDecimal = "" }},
+		{name: "invalid quantity", mutate: func(req *orderv1.PlaceOrderRequest) { req.QtyDecimal = "1e-3" }},
+		{name: "missing optional price text when present", mutate: func(req *orderv1.PlaceOrderRequest) {
+			req.PriceDecimal = &emptyPrice
+		}},
+		{name: "invalid price", mutate: func(req *orderv1.PlaceOrderRequest) { req.PriceDecimal = &invalidPrice }},
+		{name: "missing mark price", mutate: func(req *orderv1.PlaceOrderRequest) { req.MarkPriceDecimal = "" }},
+		{name: "invalid mark price", mutate: func(req *orderv1.PlaceOrderRequest) { req.MarkPriceDecimal = " 2500" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentBacktest)}
+			router := &stubRouterExec{}
+			repo := &stubRepo{}
+			svc := NewOrderGRPCService(metaGetter, router, repo)
+			req := testPlaceOrderRequest()
+			tc.mutate(req)
+
+			resp, err := svc.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			if resp.GetError().GetCode() != "ORDER_DECIMAL_OUT_OF_RANGE" {
+				t.Fatalf("response=%+v, want exact decimal rejection", resp)
+			}
+			if metaGetter.getCalls != 0 || router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 {
+				t.Fatalf("invalid exact value had side effects: meta=%d execute=%d intents=%d attempts=%d",
+					metaGetter.getCalls, router.executeCalls, len(repo.intents), len(repo.attempts))
+			}
+		})
+	}
+}
+
+func TestExecutionResultInvalidExactDecimalsFailClosed(t *testing.T) {
+	validOrder := executor.OrderResult{
+		ExchangeOrderID: "exchange-invalid-exact", Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
+		OrigQtyDecimal: "1", ExecutedQtyDecimal: "1", RemainingQtyDecimal: "0",
+		AvgPriceDecimal: "2500", CumulativeQuoteQtyDecimal: "2500",
+	}
+	invalidOrder := validOrder
+	invalidOrder.OrigQtyDecimal = ""
+	invalidFill := validOrder
+	invalidFill.Fills = []executor.FillResult{{
+		ExchangeTradeID: "trade-invalid-exact", QtyDecimal: "1", FillPriceDecimal: "2500",
+		FeeDecimal: "", QuoteQtyDecimal: "2500", FeeAsset: "USDT",
+	}}
+
+	for _, tc := range []struct {
+		name   string
+		result executor.OrderResult
+	}{
+		{name: "missing order quantity", result: invalidOrder},
+		{name: "missing fill fee", result: invalidFill},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router := &stubRouterExec{result: tc.result, resolveResult: tc.result}
+			repo := &stubRepo{}
+			svc := NewOrderGRPCService(&stubMetaGetter{meta: testOrderMeta(environmentBacktest)}, router, repo)
+
+			resp, err := svc.PlaceOrder(context.Background(), testPlaceOrderRequest())
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			if resp.GetAttemptStatus() != attemptStatusRecoveryFailed || router.resolveCalls != 1 {
+				t.Fatalf("response=%+v resolve_calls=%d, want fail-closed recovery", resp, router.resolveCalls)
+			}
+			if len(repo.orders) != 0 || len(repo.fills) != 0 || resp.GetOrder() != nil || len(resp.GetFillDeltas()) != 0 {
+				t.Fatalf("invalid exact execution was persisted: orders=%+v fills=%+v response=%+v", repo.orders, repo.fills, resp)
+			}
+		})
 	}
 }

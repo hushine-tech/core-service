@@ -16,7 +16,7 @@ import (
 
 func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 	futureGoodTill := time.Now().UTC().Add(time.Hour)
-	limitPrice := 2000.0
+	limitPrice := "2000"
 	cases := []struct {
 		name            string
 		market          domain.Market
@@ -25,7 +25,7 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 		timeInForce     string
 		postOnly        bool
 		reduceOnly      bool
-		price           *float64
+		price           *string
 		goodTillDate    *time.Time
 		path            string
 		wantType        string
@@ -188,8 +188,8 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 				PostOnly:     tc.postOnly,
 				ReduceOnly:   tc.reduceOnly,
 				GoodTillDate: tc.goodTillDate,
-				Qty:          1,
-				Price:        tc.price,
+				QtyDecimal:   "1",
+				PriceDecimal: tc.price,
 				Credential: adapter.ParsedCredential{Metadata: map[string]string{
 					"api_key":    "key",
 					"api_secret": "secret",
@@ -222,7 +222,7 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 }
 
 func TestBinanceFactoryMockMapsSpotAndFuturesOrderOutcomes(t *testing.T) {
-	limitPrice := 2000.0
+	limitPrice := "2000"
 	tests := []struct {
 		name         string
 		market       domain.Market
@@ -292,18 +292,18 @@ func TestBinanceFactoryMockMapsSpotAndFuturesOrderOutcomes(t *testing.T) {
 					}
 					return ""
 				}(),
-				OrderType:   tt.orderType,
-				TimeInForce: tt.timeInForce,
-				PostOnly:    tt.postOnly,
-				Qty:         1,
-				MarkPrice:   limitPrice,
+				OrderType:        tt.orderType,
+				TimeInForce:      tt.timeInForce,
+				PostOnly:         tt.postOnly,
+				QtyDecimal:       "1",
+				MarkPriceDecimal: limitPrice,
 				Credential: adapter.ParsedCredential{Metadata: map[string]string{
 					"api_key":    "key",
 					"api_secret": "secret",
 				}},
 			}
 			if tt.orderType == "LIMIT" {
-				req.Price = &limitPrice
+				req.PriceDecimal = &limitPrice
 			}
 			if tt.goodTillDate {
 				goodTillDate := time.Now().UTC().Add(time.Hour)
@@ -314,8 +314,9 @@ func TestBinanceFactoryMockMapsSpotAndFuturesOrderOutcomes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result.Status != tt.wantStatus || result.ExecutedQty != tt.wantExecuted {
-				t.Fatalf("result = status %s executed %v, want status %s executed %v; result=%+v", result.Status, result.ExecutedQty, tt.wantStatus, tt.wantExecuted, result)
+			wantExecutedDecimal := strconv.FormatFloat(tt.wantExecuted, 'f', -1, 64)
+			if result.Status != tt.wantStatus || result.ExecutedQtyDecimal != wantExecutedDecimal {
+				t.Fatalf("result = status %s executed %s, want status %s executed %s; result=%+v", result.Status, result.ExecutedQtyDecimal, tt.wantStatus, wantExecutedDecimal, result)
 			}
 			if tt.wantStatus == "FAILED" && strings.TrimSpace(result.ErrorMessage) == "" {
 				t.Fatalf("FAILED result must include an error message: %+v", result)
@@ -338,21 +339,21 @@ func TestBinanceFactoryMockPropagatesSpotAndFuturesTimeout(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			price := 2000.0
+			price := "2000"
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
 			defer cancel()
 			_, err = exec.PlaceOrder(ctx, adapter.OrderRequest{
-				PortfolioID: 1,
-				VenueID:     2,
-				Exchange:    domain.ExchangeBinance,
-				Environment: domain.EnvironmentDemo,
-				Market:      market,
-				Symbol:      "ETHUSDT",
-				Side:        "BUY",
-				OrderType:   "LIMIT",
-				TimeInForce: "GTC",
-				Qty:         1,
-				Price:       &price,
+				PortfolioID:  1,
+				VenueID:      2,
+				Exchange:     domain.ExchangeBinance,
+				Environment:  domain.EnvironmentDemo,
+				Market:       market,
+				Symbol:       "ETHUSDT",
+				Side:         "BUY",
+				OrderType:    "LIMIT",
+				TimeInForce:  "GTC",
+				QtyDecimal:   "1",
+				PriceDecimal: &price,
 				Credential: adapter.ParsedCredential{Metadata: map[string]string{
 					"api_key":    "key",
 					"api_secret": "secret",
@@ -448,7 +449,7 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	price := 2000.0
+	price := "2000"
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
 		PortfolioID:   1,
 		VenueID:       2,
@@ -460,8 +461,8 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 		PositionSide:  "LONG",
 		OrderType:     "LIMIT",
 		TimeInForce:   "GTC",
-		Qty:           1,
-		Price:         &price,
+		QtyDecimal:    "1",
+		PriceDecimal:  &price,
 		ClientOrderID: "cid-1",
 		Credential: adapter.ParsedCredential{Metadata: map[string]string{
 			"api_key":    "key",
@@ -499,22 +500,26 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 	}()
 	waitForSubscribers(t, mock, 1)
 	mock.EmitFuturesOrderEvent(mockserver.BinanceOrderEvent{
-		Symbol:               "ETHUSDT",
-		ClientOrderID:        "cid-1",
-		ExchangeOrderID:      "1001",
-		ExchangeTradeID:      "9001",
-		Side:                 "BUY",
-		PositionSide:         "LONG",
-		OrderType:            "LIMIT",
-		TimeInForce:          "GTC",
-		ExecutionType:        "TRADE",
-		OrderStatus:          "PARTIALLY_FILLED",
-		LastFilledQty:        0.2,
-		LastFilledPrice:      2000,
-		AccumulatedFilledQty: 0.2,
-		Fee:                  0.08,
-		FeeAsset:             "USDT",
-		EventTime:            time.UnixMilli(1700000000000).UTC(),
+		Symbol:                      "ETHUSDT",
+		ClientOrderID:               "cid-1",
+		ExchangeOrderID:             "1001",
+		ExchangeTradeID:             "9001",
+		Side:                        "BUY",
+		PositionSide:                "LONG",
+		OrderType:                   "LIMIT",
+		TimeInForce:                 "GTC",
+		ExecutionType:               "TRADE",
+		OrderStatus:                 "PARTIALLY_FILLED",
+		OrigQtyDecimal:              "1",
+		PriceDecimal:                "2000",
+		LastFilledQtyDecimal:        "0.2",
+		LastFilledPriceDecimal:      "2000",
+		LastQuoteQtyDecimal:         "400",
+		AccumulatedFilledQtyDecimal: "0.2",
+		CumulativeQuoteQtyDecimal:   "400",
+		FeeDecimal:                  "0.08",
+		FeeAsset:                    "USDT",
+		EventTime:                   time.UnixMilli(1700000000000).UTC(),
 	})
 
 	select {

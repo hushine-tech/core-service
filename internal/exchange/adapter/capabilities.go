@@ -283,11 +283,8 @@ type OrderRequest struct {
 	PostOnly         bool
 	GoodTillDate     *time.Time
 	ReduceOnly       bool
-	Qty              float64
 	QtyDecimal       string
-	Price            *float64
 	PriceDecimal     *string
-	MarkPrice        float64
 	MarkPriceDecimal string
 	DefaultFeeRate   float64
 	SlippageBps      float64
@@ -313,15 +310,10 @@ type OrderResult struct {
 	OrderType                 string
 	TimeInForce               string
 	Status                    string
-	OrigQty                   float64
 	OrigQtyDecimal            string
-	ExecutedQty               float64
 	ExecutedQtyDecimal        string
-	RemainingQty              float64
 	RemainingQtyDecimal       string
-	AvgPrice                  float64
 	AvgPriceDecimal           string
-	Price                     float64
 	PriceDecimal              *string
 	CumulativeQuoteQtyDecimal string
 	Fills                     []FillDelta
@@ -357,15 +349,10 @@ type OrderState struct {
 	ClientOrderID             string
 	Symbol                    string
 	Status                    string
-	OrigQty                   float64
 	OrigQtyDecimal            string
-	ExecutedQty               float64
 	ExecutedQtyDecimal        string
-	RemainingQty              float64
 	RemainingQtyDecimal       string
-	AvgPrice                  float64
 	AvgPriceDecimal           string
-	Price                     float64
 	PriceDecimal              *string
 	CumulativeQuoteQtyDecimal string
 	UpdatedAt                 time.Time
@@ -375,13 +362,9 @@ type FillDelta struct {
 	ExchangeTradeID  string
 	ExchangeOrderID  string
 	Symbol           string
-	Qty              float64
 	QtyDecimal       string
-	FillPrice        float64
 	FillPriceDecimal string
-	Fee              float64
 	FeeDecimal       string
-	QuoteQty         float64
 	QuoteQtyDecimal  string
 	FeeAsset         string
 	FeeMissing       bool
@@ -437,21 +420,13 @@ type UserDataOrderEvent struct {
 	TimeInForce                 string
 	OrderStatus                 string
 	ExecutionType               string
-	LastFilledQty               float64
 	LastFilledQtyDecimal        string
-	LastFilledPrice             float64
 	LastFilledPriceDecimal      string
-	LastQuoteQty                float64
 	LastQuoteQtyDecimal         string
-	AccumulatedFilledQty        float64
 	AccumulatedFilledQtyDecimal string
-	CumulativeQuoteQty          float64
 	CumulativeQuoteQtyDecimal   string
-	OrigQty                     float64
 	OrigQtyDecimal              string
-	RemainingQty                float64
 	RemainingQtyDecimal         string
-	Fee                         float64
 	FeeDecimal                  string
 	FeeAsset                    string
 	ReduceOnly                  bool

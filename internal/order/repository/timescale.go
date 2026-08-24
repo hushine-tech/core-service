@@ -1173,12 +1173,12 @@ func (r *TimescaleRepository) MarkRecoveryResolved(ctx context.Context, orderID 
 	if err != nil {
 		return fmt.Errorf("bind exact recovery state: %w", err)
 	}
-	origRat, err := lifecycleDecimalRat(state.OrigQtyDecimal, state.OrigQty, "recovery orig_qty")
+	origRat, err := lifecycleDecimalRat(state.OrigQtyDecimal, "recovery orig_qty")
 	if err != nil {
 		return err
 	}
 	hasQtyState := origRat.Sign() > 0
-	hasAvgPrice := strings.TrimSpace(state.AvgPriceDecimal) != "" || state.AvgPrice > 0
+	hasAvgPrice := strings.TrimSpace(state.AvgPriceDecimal) != ""
 	hasPrice := decimalValues[4] != nil
 	hasCumulativeQuote := decimalValues[5] != nil
 	res, err := r.db.ExecContext(ctx, `
@@ -1373,29 +1373,28 @@ func applyLifecycleOrderStateTx(ctx context.Context, tx *sql.Tx, event lifecycle
 	if err != nil || !apply {
 		return false, repeat, err
 	}
-	orig, err := exactOrLegacyDecimal(event.OrderState.OrigQtyDecimal, event.OrderState.OrigQty, "lifecycle orig_qty")
+	orig, err := validatedExactDecimal(event.OrderState.OrigQtyDecimal, "lifecycle orig_qty")
 	if err != nil {
 		return false, false, err
 	}
-	executed, err := exactOrLegacyDecimal(event.OrderState.ExecutedQtyDecimal, event.OrderState.ExecutedQty, "lifecycle executed_qty")
+	executed, err := validatedExactDecimal(event.OrderState.ExecutedQtyDecimal, "lifecycle executed_qty")
 	if err != nil {
 		return false, false, err
 	}
-	remaining, err := exactOrLegacyDecimal(event.OrderState.RemainingQtyDecimal, event.OrderState.RemainingQty, "lifecycle remaining_qty")
+	remaining, err := validatedExactDecimal(event.OrderState.RemainingQtyDecimal, "lifecycle remaining_qty")
 	if err != nil {
 		return false, false, err
 	}
-	average, err := exactOrLegacyDecimal(event.OrderState.AvgPriceDecimal, event.OrderState.AvgPrice, "lifecycle avg_price")
+	average, err := validatedExactDecimal(event.OrderState.AvgPriceDecimal, "lifecycle avg_price")
 	if err != nil {
 		return false, false, err
 	}
-	hasOrig := event.OrderState.OrigQtyDecimal != "" && event.OrderState.OrigQty > 0
-	if !hasOrig {
-		if value, parseErr := lifecycleDecimalRat(event.OrderState.OrigQtyDecimal, event.OrderState.OrigQty, "lifecycle orig_qty"); parseErr == nil {
-			hasOrig = value.Sign() > 0
-		}
+	origRat, err := lifecycleDecimalRat(event.OrderState.OrigQtyDecimal, "lifecycle orig_qty")
+	if err != nil {
+		return false, false, err
 	}
-	hasAverage := event.OrderState.AvgPriceDecimal != "" || event.OrderState.AvgPrice > 0
+	hasOrig := origRat.Sign() > 0
+	hasAverage := event.OrderState.AvgPriceDecimal != ""
 	hasPrice := event.OrderState.PriceDecimal != nil
 	var price any
 	if hasPrice {
@@ -1444,7 +1443,7 @@ func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle
 	if !isLifecycleFillCandidate(event) {
 		return false, nil
 	}
-	qty, err := lifecycleDecimalRat(event.FillDelta.QtyDecimal, event.FillDelta.Qty, "lifecycle fill qty")
+	qty, err := lifecycleDecimalRat(event.FillDelta.QtyDecimal, "lifecycle fill qty")
 	if err != nil {
 		return false, err
 	}
@@ -1471,10 +1470,10 @@ func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle
 	}
 
 	decimalValues, err := orderFillDecimalBinds(OrderFill{
-		Qty: event.FillDelta.Qty, QtyDecimal: event.FillDelta.QtyDecimal,
-		FillPrice: event.FillDelta.FillPrice, FillPriceDecimal: event.FillDelta.FillPriceDecimal,
-		Fee: event.FillDelta.Fee, FeeDecimal: event.FillDelta.FeeDecimal,
-		QuoteQty: event.FillDelta.QuoteQty, QuoteQtyDecimal: event.FillDelta.QuoteQtyDecimal,
+		QtyDecimal:       event.FillDelta.QtyDecimal,
+		FillPriceDecimal: event.FillDelta.FillPriceDecimal,
+		FeeDecimal:       event.FillDelta.FeeDecimal,
+		QuoteQtyDecimal:  event.FillDelta.QuoteQtyDecimal,
 	})
 	if err != nil {
 		return false, err
@@ -1559,7 +1558,7 @@ func shouldBackfillOrderFill(event lifecycle.Event) bool {
 	if !isLifecycleFillCandidate(event) {
 		return false
 	}
-	qty, err := lifecycleDecimalRat(event.FillDelta.QtyDecimal, event.FillDelta.Qty, "lifecycle fill qty")
+	qty, err := lifecycleDecimalRat(event.FillDelta.QtyDecimal, "lifecycle fill qty")
 	return err == nil && qty.Sign() > 0
 }
 

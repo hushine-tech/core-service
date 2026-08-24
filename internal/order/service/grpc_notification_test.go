@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
-	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/core-service/internal/order/executor"
 	ordernotify "github.com/hushine-tech/core-service/internal/order/notification"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -38,7 +38,7 @@ func notificationRequest() *orderv1.PlaceOrderRequest {
 	req.PortfolioId = 7
 	req.Symbol = "ETHUSDT"
 	req.Side = "BUY"
-	req.Qty = 1
+	req.QtyDecimal = "1"
 	return req
 }
 
@@ -48,14 +48,16 @@ func TestPlaceOrderPublishesSucceededNotification(t *testing.T) {
 	svc := NewOrderGRPCService(
 		&stubMetaGetter{meta: notificationMeta(environmentDemo)},
 		&stubRouterExec{result: executor.OrderResult{
-			ExchangeOrderID: "ex-1",
-			ClientOrderID:   "client-1",
-			Symbol:          "ETHUSDT",
-			Side:            "BUY",
-			OrigQty:         1,
-			ExecutedQty:     1,
-			AvgPrice:        2500,
-			Status:          "FILLED",
+			ExchangeOrderID:           "ex-1",
+			ClientOrderID:             "client-1",
+			Symbol:                    "ETHUSDT",
+			Side:                      "BUY",
+			OrigQtyDecimal:            "1",
+			ExecutedQtyDecimal:        "1",
+			RemainingQtyDecimal:       "0",
+			AvgPriceDecimal:           "2500",
+			CumulativeQuoteQtyDecimal: "2500",
+			Status:                    "FILLED",
 		}},
 		repo,
 		pub,
@@ -181,14 +183,16 @@ func TestPlaceOrderSkipsOrderNotificationForBacktestEnvironment(t *testing.T) {
 		{
 			name: "accepted",
 			result: executor.OrderResult{
-				ExchangeOrderID: "ex-1",
-				ClientOrderID:   "client-1",
-				Symbol:          "ETHUSDT",
-				Side:            "BUY",
-				OrigQty:         1,
-				ExecutedQty:     1,
-				AvgPrice:        2500,
-				Status:          "FILLED",
+				ExchangeOrderID:           "ex-1",
+				ClientOrderID:             "client-1",
+				Symbol:                    "ETHUSDT",
+				Side:                      "BUY",
+				OrigQtyDecimal:            "1",
+				ExecutedQtyDecimal:        "1",
+				RemainingQtyDecimal:       "0",
+				AvgPriceDecimal:           "2500",
+				CumulativeQuoteQtyDecimal: "2500",
+				Status:                    "FILLED",
 			},
 			want: attemptStatusAccepted,
 		},
@@ -233,13 +237,15 @@ func TestPlaceOrderNotificationFailureDoesNotBlockOrder(t *testing.T) {
 	svc := NewOrderGRPCService(
 		&stubMetaGetter{meta: notificationMeta(environmentDemo)},
 		&stubRouterExec{result: executor.OrderResult{
-			ExchangeOrderID: "ex-1",
-			Symbol:          "ETHUSDT",
-			Side:            "BUY",
-			OrigQty:         1,
-			ExecutedQty:     1,
-			AvgPrice:        2500,
-			Status:          "FILLED",
+			ExchangeOrderID:           "ex-1",
+			Symbol:                    "ETHUSDT",
+			Side:                      "BUY",
+			OrigQtyDecimal:            "1",
+			ExecutedQtyDecimal:        "1",
+			RemainingQtyDecimal:       "0",
+			AvgPriceDecimal:           "2500",
+			CumulativeQuoteQtyDecimal: "2500",
+			Status:                    "FILLED",
 		}},
 		repo,
 		pub,

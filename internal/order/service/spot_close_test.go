@@ -104,8 +104,9 @@ func TestInternalCloseAdmissionUsesDrainPolicyAndPersistedClientIdentity(t *test
 	repo := &stubRepo{}
 	router := &stubRouterExec{result: executor.OrderResult{
 		ExchangeOrderID: "exchange-1", ClientOrderID: "close-client-1", Symbol: "BTCUSDT", Side: "SELL",
-		Status: "FILLED", OrigQty: 0.01, OrigQtyDecimal: "0.01000000",
-		ExecutedQty: 0.01, ExecutedQtyDecimal: "0.01000000", RemainingQtyDecimal: "0",
+		Status: "FILLED", OrigQtyDecimal: "0.01000000",
+		ExecutedQtyDecimal: "0.01000000", RemainingQtyDecimal: "0",
+		AvgPriceDecimal: "50000", CumulativeQuoteQtyDecimal: "500",
 	}}
 	guard := &stubAdmissionGuard{}
 	metaGetter := &stubMetaGetter{meta: meta}
@@ -141,7 +142,7 @@ func spotPlaceRequest(sessionID string) *orderv1.PlaceOrderRequest {
 	return &orderv1.PlaceOrderRequest{
 		PortfolioId: 8, StrategyId: 9, SessionId: sessionID,
 		Exchange: exchangeBinance, Market: marketSpot, Symbol: "BTCUSDT",
-		Side: "SELL", Qty: 0.01, QtyDecimal: "0.01000000",
-		MarkPrice: 50000, MarkPriceDecimal: "50000", OrderType: "MARKET",
+		Side: "SELL", QtyDecimal: "0.01000000",
+		MarkPriceDecimal: "50000", OrderType: "MARKET",
 	}
 }

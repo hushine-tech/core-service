@@ -2,7 +2,6 @@ package lifecycle
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -11,13 +10,9 @@ type FillDelta struct {
 	ExchangeTradeID  string    `json:"exchange_trade_id,omitempty"`
 	ExchangeOrderID  string    `json:"exchange_order_id,omitempty"`
 	Symbol           string    `json:"symbol,omitempty"`
-	Qty              float64   `json:"qty,omitempty"`
 	QtyDecimal       string    `json:"qty_decimal,omitempty"`
-	FillPrice        float64   `json:"fill_price,omitempty"`
 	FillPriceDecimal string    `json:"fill_price_decimal,omitempty"`
-	Fee              float64   `json:"fee,omitempty"`
 	FeeDecimal       string    `json:"fee_decimal,omitempty"`
-	QuoteQty         float64   `json:"quote_qty,omitempty"`
 	QuoteQtyDecimal  string    `json:"quote_qty_decimal,omitempty"`
 	FeeAsset         string    `json:"fee_asset,omitempty"`
 	FeeMissing       bool      `json:"fee_missing,omitempty"`
@@ -29,15 +24,10 @@ type OrderState struct {
 	ClientOrderID             string    `json:"client_order_id,omitempty"`
 	Symbol                    string    `json:"symbol,omitempty"`
 	Status                    string    `json:"status,omitempty"`
-	OrigQty                   float64   `json:"orig_qty,omitempty"`
 	OrigQtyDecimal            string    `json:"orig_qty_decimal,omitempty"`
-	ExecutedQty               float64   `json:"executed_qty,omitempty"`
 	ExecutedQtyDecimal        string    `json:"executed_qty_decimal,omitempty"`
-	RemainingQty              float64   `json:"remaining_qty,omitempty"`
 	RemainingQtyDecimal       string    `json:"remaining_qty_decimal,omitempty"`
-	AvgPrice                  float64   `json:"avg_price,omitempty"`
 	AvgPriceDecimal           string    `json:"avg_price_decimal,omitempty"`
-	Price                     float64   `json:"price,omitempty"`
 	PriceDecimal              *string   `json:"price_decimal,omitempty"`
 	CumulativeQuoteQtyDecimal string    `json:"cumulative_quote_qty_decimal,omitempty"`
 	UpdatedAt                 time.Time `json:"updated_at,omitempty"`
@@ -146,7 +136,7 @@ func EventIdentityKey(event Event) string {
 		"state",
 		strings.ToUpper(orderID),
 		strings.ToUpper(status),
-		firstNonEmpty(event.OrderState.ExecutedQtyDecimal, strconv.FormatFloat(event.OrderState.ExecutedQty, 'f', -1, 64)),
+		event.OrderState.ExecutedQtyDecimal,
 		identityTime.UTC().Format(time.RFC3339Nano),
 	}, "|")
 }

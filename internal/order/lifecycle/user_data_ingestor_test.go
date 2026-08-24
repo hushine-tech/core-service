@@ -66,21 +66,25 @@ func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 	}}
 	ingestor := NewUserDataIngestor(store)
 	err := ingestor.Ingest(context.Background(), 2, 1, 2, adapter.UserDataOrderEvent{
-		EventSource:          "websocket",
-		EventTime:            time.UnixMilli(1700000000000).UTC(),
-		Symbol:               "ETHUSDT",
-		ClientOrderID:        "cid-1",
-		ExchangeOrderID:      "1001",
-		ExchangeTradeID:      "9001",
-		Side:                 "BUY",
-		PositionSide:         "LONG",
-		OrderStatus:          "PARTIALLY_FILLED",
-		ExecutionType:        "TRADE",
-		LastFilledQty:        0.2,
-		LastFilledPrice:      2000,
-		AccumulatedFilledQty: 0.2,
-		Fee:                  0.08,
-		FeeAsset:             "USDT",
+		EventSource:                 "websocket",
+		EventTime:                   time.UnixMilli(1700000000000).UTC(),
+		Symbol:                      "ETHUSDT",
+		ClientOrderID:               "cid-1",
+		ExchangeOrderID:             "1001",
+		ExchangeTradeID:             "9001",
+		Side:                        "BUY",
+		PositionSide:                "LONG",
+		OrderStatus:                 "PARTIALLY_FILLED",
+		ExecutionType:               "TRADE",
+		LastFilledQtyDecimal:        "0.2",
+		LastFilledPriceDecimal:      "2000",
+		LastQuoteQtyDecimal:         "400",
+		AccumulatedFilledQtyDecimal: "0.2",
+		CumulativeQuoteQtyDecimal:   "400",
+		OrigQtyDecimal:              "1",
+		RemainingQtyDecimal:         "0.8",
+		FeeDecimal:                  "0.08",
+		FeeAsset:                    "USDT",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -92,10 +96,10 @@ func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 	if got.EventType != "fill" || got.EventSource != EventSourceWebsocket || got.FillDelta.ExchangeTradeID != "9001" {
 		t.Fatalf("unexpected event: %+v", got)
 	}
-	if got.FillDelta.Qty != 0.2 || got.FillDelta.FillPrice != 2000 || got.FillDelta.Fee != 0.08 {
+	if got.FillDelta.QtyDecimal != "0.2" || got.FillDelta.FillPriceDecimal != "2000" || got.FillDelta.FeeDecimal != "0.08" {
 		t.Fatalf("unexpected fill delta: %+v", got.FillDelta)
 	}
-	if got.OrderState.Status != "PARTIALLY_FILLED" || got.OrderState.ExecutedQty != 0.2 {
+	if got.OrderState.Status != "PARTIALLY_FILLED" || got.OrderState.ExecutedQtyDecimal != "0.2" {
 		t.Fatalf("unexpected order state: %+v", got.OrderState)
 	}
 }
@@ -119,23 +123,27 @@ func TestUserDataIngestorWritesLiquidationEvent(t *testing.T) {
 	}}
 	ingestor := NewUserDataIngestor(store)
 	err := ingestor.Ingest(context.Background(), 2, 1, 2, adapter.UserDataOrderEvent{
-		EventSource:          "websocket",
-		EventTime:            time.UnixMilli(1700000000000).UTC(),
-		Symbol:               "ETHUSDT",
-		ClientOrderID:        "autoclose-1700000000",
-		ExchangeOrderID:      "1001",
-		ExchangeTradeID:      "9001",
-		Side:                 "SELL",
-		PositionSide:         "BOTH",
-		OrderStatus:          "FILLED",
-		ExecutionType:        "CALCULATED",
-		LastFilledQty:        0.2,
-		LastFilledPrice:      2000,
-		AccumulatedFilledQty: 0.2,
-		Fee:                  0.08,
-		FeeAsset:             "USDT",
-		Liquidation:          true,
-		LiquidationReason:    "AUTO_CLOSE",
+		EventSource:                 "websocket",
+		EventTime:                   time.UnixMilli(1700000000000).UTC(),
+		Symbol:                      "ETHUSDT",
+		ClientOrderID:               "autoclose-1700000000",
+		ExchangeOrderID:             "1001",
+		ExchangeTradeID:             "9001",
+		Side:                        "SELL",
+		PositionSide:                "BOTH",
+		OrderStatus:                 "FILLED",
+		ExecutionType:               "CALCULATED",
+		LastFilledQtyDecimal:        "0.2",
+		LastFilledPriceDecimal:      "2000",
+		LastQuoteQtyDecimal:         "400",
+		AccumulatedFilledQtyDecimal: "0.2",
+		CumulativeQuoteQtyDecimal:   "400",
+		OrigQtyDecimal:              "0.2",
+		RemainingQtyDecimal:         "0",
+		FeeDecimal:                  "0.08",
+		FeeAsset:                    "USDT",
+		Liquidation:                 true,
+		LiquidationReason:           "AUTO_CLOSE",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +155,7 @@ func TestUserDataIngestorWritesLiquidationEvent(t *testing.T) {
 	if got.EventType != "liquidation" || got.EventSource != EventSourceWebsocket {
 		t.Fatalf("unexpected event: %+v", got)
 	}
-	if got.FillDelta.ExchangeTradeID != "9001" || got.FillDelta.Qty != 0.2 || got.FillDelta.FillPrice != 2000 {
+	if got.FillDelta.ExchangeTradeID != "9001" || got.FillDelta.QtyDecimal != "0.2" || got.FillDelta.FillPriceDecimal != "2000" {
 		t.Fatalf("unexpected fill delta: %+v", got.FillDelta)
 	}
 }
@@ -160,14 +168,17 @@ func TestUserDataIngestorPersistsNonTradeNewState(t *testing.T) {
 	}}
 	ingestor := NewUserDataIngestor(store)
 	err := ingestor.Ingest(context.Background(), 2, 1, 1, adapter.UserDataOrderEvent{
-		EventSource:     "websocket",
-		EventTime:       time.Now().UTC(),
-		ExchangeOrderID: "1001",
-		ClientOrderID:   "cid-1",
-		OrderStatus:     "NEW",
-		ExecutionType:   "NEW",
-		Symbol:          "ETHUSDT",
-		Side:            "BUY",
+		EventSource:          "websocket",
+		EventTime:            time.Now().UTC(),
+		ExchangeOrderID:      "1001",
+		ClientOrderID:        "cid-1",
+		OrderStatus:          "NEW",
+		ExecutionType:        "NEW",
+		Symbol:               "ETHUSDT",
+		Side:                 "BUY",
+		LastFilledQtyDecimal: "0", LastFilledPriceDecimal: "0", LastQuoteQtyDecimal: "0",
+		AccumulatedFilledQtyDecimal: "0", CumulativeQuoteQtyDecimal: "0",
+		OrigQtyDecimal: "1", RemainingQtyDecimal: "1", FeeDecimal: "0",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -188,13 +199,13 @@ func TestUserDataIngestorPreservesSpotExactLifecycleFacts(t *testing.T) {
 		EventTime: time.UnixMilli(1700000000000).UTC(), Symbol: "ETHUSDT", ClientOrderID: "cid-exact",
 		ExchangeOrderID: "1002", ExchangeTradeID: "9002", Side: "BUY",
 		OrderStatus: "PARTIALLY_FILLED", ExecutionType: "TRADE",
-		OrigQty: 9007199254740994, OrigQtyDecimal: "9007199254740994.00000000",
-		LastFilledQty: 9007199254740992, LastFilledQtyDecimal: "9007199254740993.00000000",
-		LastFilledPrice: 0.00000001, LastFilledPriceDecimal: "0.00000001",
-		LastQuoteQty: 90071992.54740992, LastQuoteQtyDecimal: "90071992.547409930000000000",
-		AccumulatedFilledQty: 9007199254740992, AccumulatedFilledQtyDecimal: "9007199254740993.00000000",
-		CumulativeQuoteQty: 90071992.54740992, CumulativeQuoteQtyDecimal: "90071992.547409930000000000",
-		RemainingQty: 1, RemainingQtyDecimal: "1", Fee: 0.00000001, FeeDecimal: "0.00000001", FeeAsset: "BNB",
+		OrigQtyDecimal:              "9007199254740994.00000000",
+		LastFilledQtyDecimal:        "9007199254740993.00000000",
+		LastFilledPriceDecimal:      "0.00000001",
+		LastQuoteQtyDecimal:         "90071992.547409930000000000",
+		AccumulatedFilledQtyDecimal: "9007199254740993.00000000",
+		CumulativeQuoteQtyDecimal:   "90071992.547409930000000000",
+		RemainingQtyDecimal:         "1", FeeDecimal: "0.00000001", FeeAsset: "BNB",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -227,9 +238,9 @@ func TestUserDataIngestorUsesExactQuantityWhenDisplayUnderflows(t *testing.T) {
 		EventTime: time.Now().UTC(), Symbol: "BTCUSDT", ClientOrderID: "cid-tiny",
 		ExchangeOrderID: "1003", ExchangeTradeID: "9003", Side: "BUY",
 		OrderStatus: "PARTIALLY_FILLED", ExecutionType: "TRADE",
-		LastFilledQty: 0, LastFilledQtyDecimal: "0.000000000000000001",
-		LastFilledPrice: 1, LastFilledPriceDecimal: "1.000000000000000000",
-		LastQuoteQtyDecimal: "0.000000000000000001", AccumulatedFilledQtyDecimal: "0.000000000000000001",
+		LastFilledQtyDecimal:   "0.000000000000000001",
+		LastFilledPriceDecimal: "1.000000000000000000",
+		LastQuoteQtyDecimal:    "0.000000000000000001", AccumulatedFilledQtyDecimal: "0.000000000000000001",
 		CumulativeQuoteQtyDecimal: "0.000000000000000001", OrigQtyDecimal: "1.000000000000000000",
 		RemainingQtyDecimal: "0.999999999999999999", FeeDecimal: "0", FeeAsset: "BNB",
 	})
@@ -251,6 +262,9 @@ func TestUserDataIngestorResolvesSameExchangeOrderIDByFullRoute(t *testing.T) {
 	err := ingestor.Ingest(context.Background(), 2, 1, 1, adapter.UserDataOrderEvent{
 		EventTime: time.Now().UTC(), Symbol: "ETHUSDT", ExchangeOrderID: "777", Side: "BUY",
 		OrderStatus: "CANCELED", ExecutionType: "CANCELED",
+		LastFilledQtyDecimal: "0", LastFilledPriceDecimal: "0", LastQuoteQtyDecimal: "0",
+		AccumulatedFilledQtyDecimal: "0", CumulativeQuoteQtyDecimal: "0",
+		OrigQtyDecimal: "1", RemainingQtyDecimal: "1", FeeDecimal: "0",
 	})
 	if err != nil {
 		t.Fatal(err)

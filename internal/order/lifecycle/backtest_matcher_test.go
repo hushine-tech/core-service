@@ -20,11 +20,11 @@ func TestBacktestBuyLimitFillsWhenLowTouchesPrice(t *testing.T) {
 	if !result.Filled || result.Event == nil {
 		t.Fatal("expected buy limit to fill when low touches limit price")
 	}
-	if result.State.Status != "FILLED" || result.State.AvgPrice != 3000 {
+	if result.State.Status != "FILLED" || result.State.AvgPriceDecimal != "3000" {
 		t.Fatalf("state = %+v, want filled at limit", result.State)
 	}
-	if result.Event.FillDelta.Fee != 0.6 {
-		t.Fatalf("fee = %v, want 0.6", result.Event.FillDelta.Fee)
+	if result.Event.FillDelta.FeeDecimal != "0.6" {
+		t.Fatalf("fee = %s, want 0.6", result.Event.FillDelta.FeeDecimal)
 	}
 }
 
@@ -38,7 +38,7 @@ func TestBacktestSellLimitFillsWhenHighTouchesPrice(t *testing.T) {
 		LimitPrice:      3000,
 	}, BacktestBar{Symbol: "ETHUSDT", High: 3000, Low: 2990})
 
-	if !result.Filled || result.State.Status != "FILLED" || result.State.AvgPrice != 3000 {
+	if !result.Filled || result.State.Status != "FILLED" || result.State.AvgPriceDecimal != "3000" {
 		t.Fatalf("result = %+v, want sell limit filled at 3000", result)
 	}
 }
@@ -56,7 +56,7 @@ func TestBacktestLimitNotFilledWhenPriceNotTouched(t *testing.T) {
 	if result.Filled || result.Event != nil {
 		t.Fatalf("result = %+v, want no fill", result)
 	}
-	if result.State.Status != "NEW" || result.State.RemainingQty != 0.2 {
+	if result.State.Status != "NEW" || result.State.RemainingQtyDecimal != "0.2" {
 		t.Fatalf("state = %+v, want open order", result.State)
 	}
 }
@@ -75,7 +75,7 @@ func TestBacktestSessionEndCancelsOpenLimitOrders(t *testing.T) {
 	if event.EventType != "canceled" || event.OrderStatus != "CANCELED" {
 		t.Fatalf("event = %+v, want canceled", event)
 	}
-	if event.OrderState.RemainingQty != 0.2 || !event.OccurredAt.Equal(at) {
+	if event.OrderState.RemainingQtyDecimal != "0.2" || !event.OccurredAt.Equal(at) {
 		t.Fatalf("event state = %+v at %s, want remaining qty and timestamp", event.OrderState, event.OccurredAt)
 	}
 }

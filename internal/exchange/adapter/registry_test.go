@@ -552,26 +552,26 @@ func TestRegistryReturnsUserDataStreamForRegisteredRoute(t *testing.T) {
 
 func TestUserDataOrderEventShape(t *testing.T) {
 	event := UserDataOrderEvent{
-		EventSource:          "websocket",
-		EventTime:            time.Unix(1700000000, 0).UTC(),
-		Symbol:               "ETHUSDT",
-		ClientOrderID:        "cid-1",
-		ExchangeOrderID:      "1001",
-		ExchangeTradeID:      "9001",
-		Side:                 "BUY",
-		PositionSide:         "LONG",
-		OrderType:            "LIMIT",
-		TimeInForce:          "GTC",
-		OrderStatus:          "PARTIALLY_FILLED",
-		ExecutionType:        "TRADE",
-		LastFilledQty:        0.2,
-		LastFilledPrice:      2000,
-		AccumulatedFilledQty: 0.2,
-		Fee:                  0.08,
-		FeeAsset:             "USDT",
-		ReduceOnly:           false,
+		EventSource:                 "websocket",
+		EventTime:                   time.Unix(1700000000, 0).UTC(),
+		Symbol:                      "ETHUSDT",
+		ClientOrderID:               "cid-1",
+		ExchangeOrderID:             "1001",
+		ExchangeTradeID:             "9001",
+		Side:                        "BUY",
+		PositionSide:                "LONG",
+		OrderType:                   "LIMIT",
+		TimeInForce:                 "GTC",
+		OrderStatus:                 "PARTIALLY_FILLED",
+		ExecutionType:               "TRADE",
+		LastFilledQtyDecimal:        "0.2",
+		LastFilledPriceDecimal:      "2000",
+		AccumulatedFilledQtyDecimal: "0.2",
+		FeeDecimal:                  "0.08",
+		FeeAsset:                    "USDT",
+		ReduceOnly:                  false,
 	}
-	if event.ExchangeTradeID != "9001" || event.LastFilledQty != 0.2 {
+	if event.ExchangeTradeID != "9001" || event.LastFilledQtyDecimal != "0.2" {
 		t.Fatalf("unexpected event: %+v", event)
 	}
 }

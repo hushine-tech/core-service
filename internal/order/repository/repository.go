@@ -25,9 +25,7 @@ type OrderIntent struct {
 	OrderType             int32
 	Symbol                string
 	Side                  string
-	RequestedQty          float64
 	RequestedQtyDecimal   string
-	RequestedPrice        float64
 	RequestedPriceDecimal *string
 	PostOnly              bool
 	GoodTillDate          *time.Time
@@ -53,14 +51,11 @@ type OrderAttempt struct {
 	OrderType             int32
 	Symbol                string
 	Side                  string
-	RequestedQty          float64
 	RequestedQtyDecimal   string
-	RequestedPrice        float64
 	RequestedPriceDecimal *string
 	PostOnly              bool
 	GoodTillDate          *time.Time
 	ReduceOnly            bool
-	MarkPrice             float64
 	MarkPriceDecimal      string
 	Status                string // "PENDING" / "FAILED" / "ACCEPTED" / "UNKNOWN" / ...
 	ErrorMessage          string
@@ -90,15 +85,10 @@ type Order struct {
 	PositionSide              int32
 	Symbol                    string
 	Side                      string
-	OrigQty                   float64
 	OrigQtyDecimal            string
-	ExecutedQty               float64
 	ExecutedQtyDecimal        string
-	RemainingQty              float64
 	RemainingQtyDecimal       string
-	AvgPrice                  float64
 	AvgPriceDecimal           string
-	Price                     float64
 	PriceDecimal              *string
 	CumulativeQuoteQtyDecimal string
 	PostOnly                  bool
@@ -127,13 +117,9 @@ type OrderFill struct {
 	UserID           int64
 	Symbol           string
 	Side             string
-	Qty              float64
 	QtyDecimal       string
-	FillPrice        float64
 	FillPriceDecimal string
-	Fee              float64
 	FeeDecimal       string
-	QuoteQty         float64
 	QuoteQtyDecimal  string
 	FeeAsset         string
 	Status           string

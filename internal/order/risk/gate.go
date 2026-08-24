@@ -55,7 +55,7 @@ func (g *DefaultGate) Review(ctx context.Context, req ReviewRequest) (Decision, 
 	req.OrderType = strings.ToUpper(strings.TrimSpace(req.OrderType))
 	req.TimeInForce = strings.ToUpper(strings.TrimSpace(req.TimeInForce))
 	if req.OrderType == "" {
-		if req.Price != nil {
+		if req.PriceDecimal != nil {
 			req.OrderType = "LIMIT"
 		} else {
 			req.OrderType = "MARKET"
@@ -194,10 +194,13 @@ func rejectViolation(reviewedAt time.Time, violation Violation) Decision {
 }
 
 func priceBasis(req ReviewRequest) float64 {
-	if req.Price != nil && *req.Price > 0 {
-		return *req.Price
+	if req.PriceDecimal != nil {
+		if price, ok := decimalFloat(*req.PriceDecimal); ok && price > 0 {
+			return price
+		}
 	}
-	return req.MarkPrice
+	markPrice, _ := decimalFloat(req.MarkPriceDecimal)
+	return markPrice
 }
 
 func orderNotional(req ReviewRequest) float64 {
@@ -205,7 +208,20 @@ func orderNotional(req ReviewRequest) float64 {
 	if price <= 0 {
 		return 0
 	}
-	return math.Abs(req.Qty) * price
+	qty, ok := decimalFloat(req.QtyDecimal)
+	if !ok {
+		return 0
+	}
+	return math.Abs(qty) * price
+}
+
+func decimalFloat(raw string) (float64, bool) {
+	value, err := parseUnsignedDecimal(raw)
+	if err != nil {
+		return 0, false
+	}
+	display, _ := value.Float64()
+	return display, true
 }
 
 func mergeRiskMetadata(primary, secondary []FuturesRiskMetadata) []FuturesRiskMetadata {

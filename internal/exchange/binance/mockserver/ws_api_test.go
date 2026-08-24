@@ -49,8 +49,10 @@ func TestSpotWebSocketAPISubscriptionUsesOfficialEnvelope(t *testing.T) {
 	mock.EmitSpotOrderEvent(BinanceOrderEvent{
 		Symbol: "BTCUSDT", ClientOrderID: "cid-1", ExchangeOrderID: "1001", ExchangeTradeID: "9001",
 		Side: "BUY", OrderType: "LIMIT", TimeInForce: "GTC", ExecutionType: "TRADE", OrderStatus: "PARTIALLY_FILLED",
-		LastFilledQty: 0.2, LastFilledPrice: 50000, AccumulatedFilledQty: 0.2,
-		Fee: 0.00001, FeeAsset: "BNB", EventTime: time.UnixMilli(1700000000001).UTC(),
+		OrigQtyDecimal: "1", PriceDecimal: "50000", LastFilledQtyDecimal: "0.2",
+		LastFilledPriceDecimal: "50000", LastQuoteQtyDecimal: "10000",
+		AccumulatedFilledQtyDecimal: "0.2", CumulativeQuoteQtyDecimal: "10000",
+		FeeDecimal: "0.00001", FeeAsset: "BNB", EventTime: time.UnixMilli(1700000000001).UTC(),
 	})
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	_, payload, err := conn.ReadMessage()

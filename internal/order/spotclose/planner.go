@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -584,14 +583,13 @@ func (p *Planner) executePlan(ctx context.Context, req Request, owner Owner, lea
 			IntentID: claimed.IntentID, ClientOrderID: claimed.ClientOrderID,
 		}
 		facts := state.facts[candidate.key]
-		markPrice := decimalFloat(facts.ReferencePriceDecimal)
 		placeReq := &orderv1.PlaceOrderRequest{
 			PortfolioId: req.PortfolioID, StrategyId: req.StrategyID, SessionId: owner.SessionID,
 			IntentId: claimed.IntentID, Exchange: int32(candidate.resolved.Target.Exchange),
 			Market: int32(candidate.resolved.Target.Market), Symbol: candidate.resolved.Target.Symbol,
-			Side: "SELL", Qty: decimalFloat(claimed.PlannedQtyDecimal), QtyDecimal: claimed.PlannedQtyDecimal,
-			MarkPrice: markPrice, MarkPriceDecimal: facts.ReferencePriceDecimal,
-			OrderType: "MARKET", ReduceOnly: true,
+			Side: "SELL", QtyDecimal: claimed.PlannedQtyDecimal,
+			MarkPriceDecimal: facts.ReferencePriceDecimal,
+			OrderType:        "MARKET", ReduceOnly: true,
 		}
 		response, err := p.deps.Placer.PlaceOrder(WithAdmissionOwner(ctx, admission), placeReq)
 		if err != nil {
@@ -838,13 +836,11 @@ func (p *Planner) releaseSafely(ctx context.Context, owner Owner, leases []Lease
 }
 
 func riskRequest(req Request, candidate closeCandidate, qty string, account adapter.PortfolioSnapshot) orderrisk.ReviewRequest {
-	factsQty := qty
-	qtyFloat := decimalFloat(factsQty)
 	return orderrisk.ReviewRequest{
 		PortfolioID: req.PortfolioID, VenueID: candidate.resolved.Target.VenueID, UserID: req.UserID,
 		SessionID: req.SessionID, Environment: int32(candidate.resolved.Environment),
 		Exchange: int32(candidate.resolved.Target.Exchange), Market: int32(candidate.resolved.Target.Market),
-		Symbol: candidate.resolved.Target.Symbol, Side: "SELL", Qty: qtyFloat, QtyDecimal: factsQty,
+		Symbol: candidate.resolved.Target.Symbol, Side: "SELL", QtyDecimal: qty,
 		MarkPriceDecimal: "", SpotRiskSnapshotID: candidate.resolved.SpotRiskSnapshotID,
 		Credential: candidate.resolved.Credential, OrderType: "MARKET", ReduceOnly: true,
 	}
@@ -857,12 +853,8 @@ func riskSnapshot(account adapter.PortfolioSnapshot) (orderrisk.Snapshot, error)
 		if err != nil {
 			return orderrisk.Snapshot{}, fmt.Errorf("Spot asset %s: %w", normalizeAsset(balance.Asset), err)
 		}
-		freeRat, _ := new(big.Rat).SetString(free)
-		lockedRat, _ := new(big.Rat).SetString(locked)
-		freeDisplay, _ := freeRat.Float64()
-		lockedDisplay, _ := lockedRat.Float64()
 		out.Balances = append(out.Balances, orderrisk.Balance{
-			Asset: normalizeAsset(balance.Asset), Available: freeDisplay, Locked: lockedDisplay,
+			Asset:            normalizeAsset(balance.Asset),
 			AvailableDecimal: free, LockedDecimal: locked,
 		})
 	}
@@ -947,15 +939,6 @@ func decimalIsZero(raw string) bool {
 	return err == nil && value.Sign() == 0
 }
 
-func decimalFloat(raw string) float64 {
-	value, err := parseUnsignedDecimal(raw)
-	if err != nil {
-		return 0
-	}
-	result, _ := value.Float64()
-	return result
-}
-
 func decimalsEqual(a, b string) bool {
 	left, leftErr := parseUnsignedDecimal(a)
 	right, rightErr := parseUnsignedDecimal(b)
@@ -968,10 +951,10 @@ func protoOrderState(order *orderv1.ExchangeOrderEntry) adapter.OrderState {
 	}
 	return adapter.OrderState{
 		ExchangeOrderID: order.GetExchangeOrderId(), ClientOrderID: order.GetClientOrderId(), Symbol: order.GetSymbol(),
-		Status: order.GetStatus(), OrigQty: order.GetOrigQty(), OrigQtyDecimal: order.GetOrigQtyDecimal(),
-		ExecutedQty: order.GetExecutedQty(), ExecutedQtyDecimal: order.GetExecutedQtyDecimal(),
-		RemainingQty: order.GetRemainingQty(), RemainingQtyDecimal: order.GetRemainingQtyDecimal(),
-		AvgPrice: order.GetAvgPrice(), AvgPriceDecimal: order.GetAvgPriceDecimal(),
+		Status: order.GetStatus(), OrigQtyDecimal: order.GetOrigQtyDecimal(),
+		ExecutedQtyDecimal:  order.GetExecutedQtyDecimal(),
+		RemainingQtyDecimal: order.GetRemainingQtyDecimal(),
+		AvgPriceDecimal:     order.GetAvgPriceDecimal(), PriceDecimal: order.PriceDecimal,
 		CumulativeQuoteQtyDecimal: order.GetCumulativeQuoteQtyDecimal(),
 	}
 }
@@ -981,13 +964,7 @@ func validateTerminalFill(state adapter.OrderState, planned string) error {
 		return fmt.Errorf("terminal Spot close order status=%s, want FILLED", strings.TrimSpace(state.Status))
 	}
 	executed := strings.TrimSpace(state.ExecutedQtyDecimal)
-	if executed == "" {
-		executed = strconv.FormatFloat(state.ExecutedQty, 'f', -1, 64)
-	}
 	remaining := strings.TrimSpace(state.RemainingQtyDecimal)
-	if remaining == "" {
-		remaining = strconv.FormatFloat(state.RemainingQty, 'f', -1, 64)
-	}
 	if !decimalsEqual(executed, planned) || !decimalIsZero(remaining) {
 		return fmt.Errorf("terminal Spot close quantity executed=%s remaining=%s planned=%s", executed, remaining, planned)
 	}

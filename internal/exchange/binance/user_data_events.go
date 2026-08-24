@@ -24,21 +24,13 @@ type UserDataOrderEvent struct {
 	TimeInForce                 string
 	OrderStatus                 string
 	ExecutionType               string
-	LastFilledQty               float64
 	LastFilledQtyDecimal        string
-	LastFilledPrice             float64
 	LastFilledPriceDecimal      string
-	LastQuoteQty                float64
 	LastQuoteQtyDecimal         string
-	AccumulatedFilledQty        float64
 	AccumulatedFilledQtyDecimal string
-	CumulativeQuoteQty          float64
 	CumulativeQuoteQtyDecimal   string
-	OrigQty                     float64
 	OrigQtyDecimal              string
-	RemainingQty                float64
 	RemainingQtyDecimal         string
-	Fee                         float64
 	FeeDecimal                  string
 	FeeAsset                    string
 	ReduceOnly                  bool
@@ -133,35 +125,35 @@ func ParseFuturesUserDataOrderEvent(payload []byte) (UserDataOrderEvent, error) 
 }
 
 func normalizeSpotUserDataOrder(raw spotUserDataOrderPayload) (UserDataOrderEvent, error) {
-	origQtyDecimal, origQty, origQtyRat, err := parseUserDataDecimal(raw.OrigQty, "orig qty")
+	origQtyDecimal, origQtyRat, err := parseUserDataDecimal(raw.OrigQty, "orig qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	lastFilledQtyDecimal, lastFilledQty, lastFilledQtyRat, err := parseUserDataDecimal(raw.LastFilledQty, "last filled qty")
+	lastFilledQtyDecimal, lastFilledQtyRat, err := parseUserDataDecimal(raw.LastFilledQty, "last filled qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	lastFilledPriceDecimal, lastFilledPrice, lastFilledPriceRat, err := parseUserDataDecimal(raw.LastFilledPrice, "last filled price")
+	lastFilledPriceDecimal, lastFilledPriceRat, err := parseUserDataDecimal(raw.LastFilledPrice, "last filled price")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	lastQuoteQtyDecimal, lastQuoteQty, err := userDataQuoteDecimal(raw.LastQuoteQty, lastFilledQtyRat, lastFilledPriceRat, "last quote qty")
+	lastQuoteQtyDecimal, err := userDataQuoteDecimal(raw.LastQuoteQty, lastFilledQtyRat, lastFilledPriceRat, "last quote qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	accumulatedFilledQtyDecimal, accumulatedFilledQty, accumulatedFilledQtyRat, err := parseUserDataDecimal(raw.AccumulatedFilledQty, "accumulated filled qty")
+	accumulatedFilledQtyDecimal, accumulatedFilledQtyRat, err := parseUserDataDecimal(raw.AccumulatedFilledQty, "accumulated filled qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	cumulativeQuoteQtyDecimal, cumulativeQuoteQty, _, err := parseUserDataDecimal(raw.CumulativeQuoteQty, "cumulative quote qty")
+	cumulativeQuoteQtyDecimal, _, err := parseUserDataDecimal(raw.CumulativeQuoteQty, "cumulative quote qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	remainingQtyDecimal, remainingQty, err := userDataRemainingQty(origQtyRat, accumulatedFilledQtyRat)
+	remainingQtyDecimal, err := userDataRemainingQty(origQtyRat, accumulatedFilledQtyRat)
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	feeDecimal, fee, _, err := parseUserDataDecimal(raw.Fee, "fee")
+	feeDecimal, _, err := parseUserDataDecimal(raw.Fee, "fee")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
@@ -177,56 +169,48 @@ func normalizeSpotUserDataOrder(raw spotUserDataOrderPayload) (UserDataOrderEven
 		TimeInForce:                 normalizeUserDataText(raw.TimeInForce),
 		OrderStatus:                 normalizeUserDataText(raw.OrderStatus),
 		ExecutionType:               normalizeUserDataText(raw.ExecutionType),
-		LastFilledQty:               lastFilledQty,
 		LastFilledQtyDecimal:        lastFilledQtyDecimal,
-		LastFilledPrice:             lastFilledPrice,
 		LastFilledPriceDecimal:      lastFilledPriceDecimal,
-		LastQuoteQty:                lastQuoteQty,
 		LastQuoteQtyDecimal:         lastQuoteQtyDecimal,
-		AccumulatedFilledQty:        accumulatedFilledQty,
 		AccumulatedFilledQtyDecimal: accumulatedFilledQtyDecimal,
-		CumulativeQuoteQty:          cumulativeQuoteQty,
 		CumulativeQuoteQtyDecimal:   cumulativeQuoteQtyDecimal,
-		OrigQty:                     origQty,
 		OrigQtyDecimal:              origQtyDecimal,
-		RemainingQty:                remainingQty,
 		RemainingQtyDecimal:         remainingQtyDecimal,
-		Fee:                         fee,
 		FeeDecimal:                  feeDecimal,
 		FeeAsset:                    normalizeUserDataText(raw.FeeAsset),
 	}, nil
 }
 
 func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayload) (UserDataOrderEvent, error) {
-	origQtyDecimal, origQty, origQtyRat, err := parseUserDataDecimal(raw.OrigQty, "orig qty")
+	origQtyDecimal, origQtyRat, err := parseUserDataDecimal(raw.OrigQty, "orig qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	lastFilledQtyDecimal, lastFilledQty, lastFilledQtyRat, err := parseUserDataDecimal(raw.LastFilledQty, "last filled qty")
+	lastFilledQtyDecimal, lastFilledQtyRat, err := parseUserDataDecimal(raw.LastFilledQty, "last filled qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	lastFilledPriceDecimal, lastFilledPrice, lastFilledPriceRat, err := parseUserDataDecimal(raw.LastFilledPrice, "last filled price")
+	lastFilledPriceDecimal, lastFilledPriceRat, err := parseUserDataDecimal(raw.LastFilledPrice, "last filled price")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	lastQuoteQtyDecimal, lastQuoteQty, err := userDataQuoteDecimal(raw.LastQuoteQty, lastFilledQtyRat, lastFilledPriceRat, "last quote qty")
+	lastQuoteQtyDecimal, err := userDataQuoteDecimal(raw.LastQuoteQty, lastFilledQtyRat, lastFilledPriceRat, "last quote qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	accumulatedFilledQtyDecimal, accumulatedFilledQty, accumulatedFilledQtyRat, err := parseUserDataDecimal(raw.AccumulatedFilledQty, "accumulated filled qty")
+	accumulatedFilledQtyDecimal, accumulatedFilledQtyRat, err := parseUserDataDecimal(raw.AccumulatedFilledQty, "accumulated filled qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	cumulativeQuoteQtyDecimal, cumulativeQuoteQty, _, err := parseUserDataDecimal(raw.CumulativeQuoteQty, "cumulative quote qty")
+	cumulativeQuoteQtyDecimal, _, err := parseUserDataDecimal(raw.CumulativeQuoteQty, "cumulative quote qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	remainingQtyDecimal, remainingQty, err := userDataRemainingQty(origQtyRat, accumulatedFilledQtyRat)
+	remainingQtyDecimal, err := userDataRemainingQty(origQtyRat, accumulatedFilledQtyRat)
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	feeDecimal, fee, _, err := parseUserDataDecimal(raw.Fee, "fee")
+	feeDecimal, _, err := parseUserDataDecimal(raw.Fee, "fee")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
@@ -244,21 +228,13 @@ func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayl
 		TimeInForce:                 normalizeUserDataText(raw.TimeInForce),
 		OrderStatus:                 normalizeUserDataText(raw.OrderStatus),
 		ExecutionType:               normalizeUserDataText(raw.ExecutionType),
-		LastFilledQty:               lastFilledQty,
 		LastFilledQtyDecimal:        lastFilledQtyDecimal,
-		LastFilledPrice:             lastFilledPrice,
 		LastFilledPriceDecimal:      lastFilledPriceDecimal,
-		LastQuoteQty:                lastQuoteQty,
 		LastQuoteQtyDecimal:         lastQuoteQtyDecimal,
-		AccumulatedFilledQty:        accumulatedFilledQty,
 		AccumulatedFilledQtyDecimal: accumulatedFilledQtyDecimal,
-		CumulativeQuoteQty:          cumulativeQuoteQty,
 		CumulativeQuoteQtyDecimal:   cumulativeQuoteQtyDecimal,
-		OrigQty:                     origQty,
 		OrigQtyDecimal:              origQtyDecimal,
-		RemainingQty:                remainingQty,
 		RemainingQtyDecimal:         remainingQtyDecimal,
-		Fee:                         fee,
 		FeeDecimal:                  feeDecimal,
 		FeeAsset:                    normalizeUserDataText(raw.FeeAsset),
 		ReduceOnly:                  raw.ReduceOnly,
@@ -286,33 +262,29 @@ func futuresLiquidationReason(raw futuresUserDataOrderPayload) (bool, string) {
 	return false, ""
 }
 
-func parseUserDataDecimal(raw, label string) (string, float64, *big.Rat, error) {
-	if raw == "" {
-		raw = "0"
-	}
-	return parseExactBinanceDecimal(raw, label, false)
+func parseUserDataDecimal(raw, label string) (string, *big.Rat, error) {
+	exact, _, value, err := parseExactBinanceDecimal(raw, label, false)
+	return exact, value, err
 }
 
-func userDataQuoteDecimal(raw string, qty, price *big.Rat, label string) (string, float64, error) {
+func userDataQuoteDecimal(raw string, qty, price *big.Rat, label string) (string, error) {
 	derived := new(big.Rat).Mul(qty, price)
-	if raw == "" {
-		return exactDecimalFromRat(derived, label)
-	}
-	exact, display, value, err := parseUserDataDecimal(raw, label)
+	exact, value, err := parseUserDataDecimal(raw, label)
 	if err != nil {
-		return "", 0, err
+		return "", err
 	}
 	if value.Cmp(derived) != 0 {
-		return "", 0, fmt.Errorf("inconsistent %s: value=%s derived=%s", label, exact, exactDecimalText(derived))
+		return "", fmt.Errorf("inconsistent %s: value=%s derived=%s", label, exact, exactDecimalText(derived))
 	}
-	return exact, display, nil
+	return exact, nil
 }
 
-func userDataRemainingQty(origQty, accumulatedFilledQty *big.Rat) (string, float64, error) {
+func userDataRemainingQty(origQty, accumulatedFilledQty *big.Rat) (string, error) {
 	if origQty.Sign() == 0 {
-		return "0", 0, nil
+		return "0", nil
 	}
-	return exactDecimalSubtract(origQty, accumulatedFilledQty, "remaining qty")
+	exact, _, err := exactDecimalSubtract(origQty, accumulatedFilledQty, "remaining qty")
+	return exact, err
 }
 
 func validateUserDataOrderEvent(event UserDataOrderEvent) error {

@@ -3,7 +3,6 @@ package repository
 import (
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
@@ -15,19 +14,19 @@ func evaluateOrderStateTransition(currentStatus, currentExecuted, currentQuote s
 	if nextStatus == "" {
 		return false, false, nil
 	}
-	currentExecutedRat, err := lifecycleDecimalRat(currentExecuted, 0, "current executed_qty")
+	currentExecutedRat, err := lifecycleDecimalRat(currentExecuted, "current executed_qty")
 	if err != nil {
 		return false, false, err
 	}
-	nextExecutedRat, err := lifecycleDecimalRat(next.ExecutedQtyDecimal, next.ExecutedQty, "next executed_qty")
+	nextExecutedRat, err := lifecycleDecimalRat(next.ExecutedQtyDecimal, "next executed_qty")
 	if err != nil {
 		return false, false, err
 	}
-	currentQuoteRat, err := lifecycleDecimalRat(currentQuote, 0, "current cumulative_quote_qty")
+	currentQuoteRat, err := lifecycleDecimalRat(currentQuote, "current cumulative_quote_qty")
 	if err != nil {
 		return false, false, err
 	}
-	nextQuoteRat, err := lifecycleDecimalRat(next.CumulativeQuoteQtyDecimal, 0, "next cumulative_quote_qty")
+	nextQuoteRat, err := lifecycleDecimalRat(next.CumulativeQuoteQtyDecimal, "next cumulative_quote_qty")
 	if err != nil {
 		return false, false, err
 	}
@@ -46,10 +45,7 @@ func evaluateOrderStateTransition(currentStatus, currentExecuted, currentQuote s
 	return true, false, nil
 }
 
-func lifecycleDecimalRat(exact string, display float64, field string) (*big.Rat, error) {
-	if exact == "" {
-		exact = strconv.FormatFloat(display, 'f', -1, 64)
-	}
+func lifecycleDecimalRat(exact, field string) (*big.Rat, error) {
 	value, ok := new(big.Rat).SetString(exact)
 	if !ok || value.Sign() < 0 {
 		return nil, fmt.Errorf("invalid %s: %q", field, exact)
@@ -70,11 +66,11 @@ func recoveryResolvedStatus(state lifecycle.OrderState) (string, error) {
 	if status != "" {
 		return status, nil
 	}
-	orig, err := lifecycleDecimalRat(state.OrigQtyDecimal, state.OrigQty, "recovery orig_qty")
+	orig, err := lifecycleDecimalRat(state.OrigQtyDecimal, "recovery orig_qty")
 	if err != nil {
 		return "", err
 	}
-	remaining, err := lifecycleDecimalRat(state.RemainingQtyDecimal, state.RemainingQty, "recovery remaining_qty")
+	remaining, err := lifecycleDecimalRat(state.RemainingQtyDecimal, "recovery remaining_qty")
 	if err != nil {
 		return "", err
 	}

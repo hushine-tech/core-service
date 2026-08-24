@@ -3,7 +3,6 @@ package lifecycle
 import (
 	"context"
 	"errors"
-	"math"
 	"math/big"
 	"strings"
 	"time"
@@ -249,8 +248,8 @@ func isTerminalOrderState(state OrderState) bool {
 	case "FILLED", "CANCELED", "EXPIRED", "REJECTED", "RECOVERY_EXPIRED", "FORCE_CLOSED":
 		return true
 	default:
-		origSign, origOK := lifecycleQuantitySign(state.OrigQtyDecimal, state.OrigQty)
-		remainingSign, remainingOK := lifecycleQuantitySign(state.RemainingQtyDecimal, state.RemainingQty)
+		origSign, origOK := lifecycleQuantitySign(state.OrigQtyDecimal)
+		remainingSign, remainingOK := lifecycleQuantitySign(state.RemainingQtyDecimal)
 		return origOK && remainingOK && origSign > 0 && remainingSign == 0
 	}
 }
@@ -362,24 +361,17 @@ func (s *Scanner) backoffVenue(venueID int64, now time.Time) {
 func hasFillDelta(state OrderState) bool {
 	switch strings.ToUpper(strings.TrimSpace(state.Status)) {
 	case "FILLED", "PARTIALLY_FILLED":
-		sign, ok := lifecycleQuantitySign(state.ExecutedQtyDecimal, state.ExecutedQty)
+		sign, ok := lifecycleQuantitySign(state.ExecutedQtyDecimal)
 		return ok && sign > 0
 	default:
 		return false
 	}
 }
 
-func lifecycleQuantitySign(exact string, display float64) (int, bool) {
+func lifecycleQuantitySign(exact string) (int, bool) {
 	exact = strings.TrimSpace(exact)
 	if exact == "" {
-		switch {
-		case display < 0:
-			return -1, false
-		case display > 0:
-			return 1, true
-		default:
-			return 0, true
-		}
+		return 0, false
 	}
 	value, ok := new(big.Rat).SetString(exact)
 	if !ok || value.Sign() < 0 {
@@ -389,30 +381,20 @@ func lifecycleQuantitySign(exact string, display float64) (int, bool) {
 }
 
 func hasCompleteFillDetails(state OrderState, trades []FillDelta) bool {
-	if strings.TrimSpace(state.ExecutedQtyDecimal) != "" {
-		executed, ok := new(big.Rat).SetString(strings.TrimSpace(state.ExecutedQtyDecimal))
-		if !ok || executed.Sign() < 0 {
-			return false
-		}
-		if executed.Sign() == 0 {
-			return true
-		}
-		total := new(big.Rat)
-		for _, trade := range trades {
-			qty, ok := new(big.Rat).SetString(strings.TrimSpace(trade.QtyDecimal))
-			if !ok {
-				return false
-			}
-			total.Add(total, new(big.Rat).Abs(qty))
-		}
-		return total.Cmp(executed) >= 0
+	executed, ok := new(big.Rat).SetString(strings.TrimSpace(state.ExecutedQtyDecimal))
+	if !ok || executed.Sign() < 0 {
+		return false
 	}
-	if state.ExecutedQty <= 0 {
+	if executed.Sign() == 0 {
 		return true
 	}
-	total := 0.0
+	total := new(big.Rat)
 	for _, trade := range trades {
-		total += math.Abs(trade.Qty)
+		qty, ok := new(big.Rat).SetString(strings.TrimSpace(trade.QtyDecimal))
+		if !ok {
+			return false
+		}
+		total.Add(total, new(big.Rat).Abs(qty))
 	}
-	return total+1e-12 >= state.ExecutedQty
+	return total.Cmp(executed) >= 0
 }

@@ -21,23 +21,16 @@ func TestFuturesMarketLimitRiskLifecycleControlUnchanged(t *testing.T) {
 			Symbol:                    "ETHUSDT",
 			Side:                      "BUY",
 			Status:                    "FILLED",
-			OrigQty:                   1,
 			OrigQtyDecimal:            "1.00000000",
-			ExecutedQty:               1,
 			ExecutedQtyDecimal:        "1.00000000",
 			RemainingQtyDecimal:       "0.00000000",
-			AvgPrice:                  2500,
 			AvgPriceDecimal:           "2500.00000000",
 			CumulativeQuoteQtyDecimal: "2500.00000000",
 			Fills: []executor.FillResult{{
 				ExchangeTradeID:  "futures-market-trade",
-				Qty:              1,
 				QtyDecimal:       "1.00000000",
-				FillPrice:        2500,
 				FillPriceDecimal: "2500.00000000",
-				QuoteQty:         2500,
 				QuoteQtyDecimal:  "2500.00000000",
-				Fee:              1,
 				FeeDecimal:       "1.00000000",
 				FeeAsset:         "USDT",
 			}},
@@ -78,24 +71,26 @@ func TestFuturesMarketLimitRiskLifecycleControlUnchanged(t *testing.T) {
 
 	t.Run("limit remains open and defaults to GTC", func(t *testing.T) {
 		meta := testOrderMeta(environmentBacktest)
+		price := "2600.00000000"
 		router := &stubRouterExec{result: executor.OrderResult{
-			ExchangeOrderID:     "futures-limit-order",
-			Symbol:              "ETHUSDT",
-			Side:                "SELL",
-			Status:              "NEW",
-			OrigQty:             2,
-			OrigQtyDecimal:      "2.00000000",
-			RemainingQty:        2,
-			RemainingQtyDecimal: "2.00000000",
+			ExchangeOrderID:           "futures-limit-order",
+			Symbol:                    "ETHUSDT",
+			Side:                      "SELL",
+			Status:                    "NEW",
+			OrigQtyDecimal:            "2.00000000",
+			ExecutedQtyDecimal:        "0.00000000",
+			RemainingQtyDecimal:       "2.00000000",
+			AvgPriceDecimal:           "0.00000000",
+			PriceDecimal:              &price,
+			CumulativeQuoteQtyDecimal: "0.00000000",
 		}}
 		repo := &stubRepo{}
 		svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, repo)
 		req := testPlaceOrderRequest()
 		req.Side = "SELL"
-		req.Qty = 2
+		req.QtyDecimal = "2.00000000"
 		req.OrderType = "LIMIT"
-		price := 2600.0
-		req.Price = &price
+		req.PriceDecimal = &price
 		req.StrategyId = 92
 		req.SessionId = "futures-limit-session"
 

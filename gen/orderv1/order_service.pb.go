@@ -363,10 +363,7 @@ type PlaceOrderRequest struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	PortfolioId        int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol             string                 `protobuf:"bytes,2,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	Side               string                 `protobuf:"bytes,3,opt,name=side,proto3" json:"side,omitempty"` // "BUY" / "SELL"; direction belongs in position_side
-	Qty                float64                `protobuf:"fixed64,4,opt,name=qty,proto3" json:"qty,omitempty"`
-	Price              *float64               `protobuf:"fixed64,5,opt,name=price,proto3,oneof" json:"price,omitempty"`                              // limit price; omit for market order
-	MarkPrice          float64                `protobuf:"fixed64,6,opt,name=mark_price,json=markPrice,proto3" json:"mark_price,omitempty"`           // current mark price (used for mock fill calculation)
+	Side               string                 `protobuf:"bytes,3,opt,name=side,proto3" json:"side,omitempty"`                                        // "BUY" / "SELL"; direction belongs in position_side
 	StrategyId         int64                  `protobuf:"varint,7,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`         // 0 = no strategy (manual order)
 	Market             int32                  `protobuf:"varint,8,opt,name=market,proto3" json:"market,omitempty"`                                   // 1=spot, 2=perpetual_futures, 3=delivery_futures
 	SessionId          string                 `protobuf:"bytes,9,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`             // 关联 session（空 = 非 session 触发）
@@ -436,27 +433,6 @@ func (x *PlaceOrderRequest) GetSide() string {
 		return x.Side
 	}
 	return ""
-}
-
-func (x *PlaceOrderRequest) GetQty() float64 {
-	if x != nil {
-		return x.Qty
-	}
-	return 0
-}
-
-func (x *PlaceOrderRequest) GetPrice() float64 {
-	if x != nil && x.Price != nil {
-		return *x.Price
-	}
-	return 0
-}
-
-func (x *PlaceOrderRequest) GetMarkPrice() float64 {
-	if x != nil {
-		return x.MarkPrice
-	}
-	return 0
 }
 
 func (x *PlaceOrderRequest) GetStrategyId() int64 {
@@ -1098,8 +1074,6 @@ type OrderIntentEntry struct {
 	PortfolioId           int64                  `protobuf:"varint,3,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol                string                 `protobuf:"bytes,4,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side                  string                 `protobuf:"bytes,5,opt,name=side,proto3" json:"side,omitempty"`
-	RequestedQty          float64                `protobuf:"fixed64,6,opt,name=requested_qty,json=requestedQty,proto3" json:"requested_qty,omitempty"`
-	RequestedPrice        float64                `protobuf:"fixed64,7,opt,name=requested_price,json=requestedPrice,proto3" json:"requested_price,omitempty"`
 	StrategyId            int64                  `protobuf:"varint,8,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
 	Market                int32                  `protobuf:"varint,9,opt,name=market,proto3" json:"market,omitempty"`
 	SessionId             string                 `protobuf:"bytes,10,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -1182,20 +1156,6 @@ func (x *OrderIntentEntry) GetSide() string {
 		return x.Side
 	}
 	return ""
-}
-
-func (x *OrderIntentEntry) GetRequestedQty() float64 {
-	if x != nil {
-		return x.RequestedQty
-	}
-	return 0
-}
-
-func (x *OrderIntentEntry) GetRequestedPrice() float64 {
-	if x != nil {
-		return x.RequestedPrice
-	}
-	return 0
 }
 
 func (x *OrderIntentEntry) GetStrategyId() int64 {
@@ -1769,9 +1729,6 @@ type OrderAttemptEntry struct {
 	PortfolioId           int64                  `protobuf:"varint,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol                string                 `protobuf:"bytes,7,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side                  string                 `protobuf:"bytes,8,opt,name=side,proto3" json:"side,omitempty"`
-	RequestedQty          float64                `protobuf:"fixed64,9,opt,name=requested_qty,json=requestedQty,proto3" json:"requested_qty,omitempty"`
-	RequestedPrice        float64                `protobuf:"fixed64,10,opt,name=requested_price,json=requestedPrice,proto3" json:"requested_price,omitempty"`
-	MarkPrice             float64                `protobuf:"fixed64,11,opt,name=mark_price,json=markPrice,proto3" json:"mark_price,omitempty"`
 	Status                string                 `protobuf:"bytes,12,opt,name=status,proto3" json:"status,omitempty"`
 	Environment           int32                  `protobuf:"varint,13,opt,name=environment,proto3" json:"environment,omitempty"`
 	ErrorMessage          string                 `protobuf:"bytes,14,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
@@ -1879,27 +1836,6 @@ func (x *OrderAttemptEntry) GetSide() string {
 		return x.Side
 	}
 	return ""
-}
-
-func (x *OrderAttemptEntry) GetRequestedQty() float64 {
-	if x != nil {
-		return x.RequestedQty
-	}
-	return 0
-}
-
-func (x *OrderAttemptEntry) GetRequestedPrice() float64 {
-	if x != nil {
-		return x.RequestedPrice
-	}
-	return 0
-}
-
-func (x *OrderAttemptEntry) GetMarkPrice() float64 {
-	if x != nil {
-		return x.MarkPrice
-	}
-	return 0
 }
 
 func (x *OrderAttemptEntry) GetStatus() string {
@@ -2046,17 +1982,12 @@ type ExchangeOrderEntry struct {
 	PortfolioId               int64                  `protobuf:"varint,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol                    string                 `protobuf:"bytes,7,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side                      string                 `protobuf:"bytes,8,opt,name=side,proto3" json:"side,omitempty"`
-	OrigQty                   float64                `protobuf:"fixed64,9,opt,name=orig_qty,json=origQty,proto3" json:"orig_qty,omitempty"`
-	ExecutedQty               float64                `protobuf:"fixed64,10,opt,name=executed_qty,json=executedQty,proto3" json:"executed_qty,omitempty"`
-	RemainingQty              float64                `protobuf:"fixed64,11,opt,name=remaining_qty,json=remainingQty,proto3" json:"remaining_qty,omitempty"`
-	AvgPrice                  float64                `protobuf:"fixed64,12,opt,name=avg_price,json=avgPrice,proto3" json:"avg_price,omitempty"`
 	Status                    string                 `protobuf:"bytes,13,opt,name=status,proto3" json:"status,omitempty"`
 	Environment               int32                  `protobuf:"varint,14,opt,name=environment,proto3" json:"environment,omitempty"`
 	ErrorMessage              string                 `protobuf:"bytes,15,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
 	StrategyId                int64                  `protobuf:"varint,16,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
 	Market                    int32                  `protobuf:"varint,17,opt,name=market,proto3" json:"market,omitempty"`
 	SessionId                 string                 `protobuf:"bytes,18,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Price                     float64                `protobuf:"fixed64,19,opt,name=price,proto3" json:"price,omitempty"`
 	VenueId                   int64                  `protobuf:"varint,21,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
 	Exchange                  int32                  `protobuf:"varint,22,opt,name=exchange,proto3" json:"exchange,omitempty"`
 	PositionSide              int32                  `protobuf:"varint,23,opt,name=position_side,json=positionSide,proto3" json:"position_side,omitempty"`
@@ -2171,34 +2102,6 @@ func (x *ExchangeOrderEntry) GetSide() string {
 	return ""
 }
 
-func (x *ExchangeOrderEntry) GetOrigQty() float64 {
-	if x != nil {
-		return x.OrigQty
-	}
-	return 0
-}
-
-func (x *ExchangeOrderEntry) GetExecutedQty() float64 {
-	if x != nil {
-		return x.ExecutedQty
-	}
-	return 0
-}
-
-func (x *ExchangeOrderEntry) GetRemainingQty() float64 {
-	if x != nil {
-		return x.RemainingQty
-	}
-	return 0
-}
-
-func (x *ExchangeOrderEntry) GetAvgPrice() float64 {
-	if x != nil {
-		return x.AvgPrice
-	}
-	return 0
-}
-
 func (x *ExchangeOrderEntry) GetStatus() string {
 	if x != nil {
 		return x.Status
@@ -2239,13 +2142,6 @@ func (x *ExchangeOrderEntry) GetSessionId() string {
 		return x.SessionId
 	}
 	return ""
-}
-
-func (x *ExchangeOrderEntry) GetPrice() float64 {
-	if x != nil {
-		return x.Price
-	}
-	return 0
 }
 
 func (x *ExchangeOrderEntry) GetVenueId() int64 {
@@ -2379,9 +2275,6 @@ type OrderFillEntry struct {
 	PortfolioId      int64                  `protobuf:"varint,8,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
 	Symbol           string                 `protobuf:"bytes,9,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Side             string                 `protobuf:"bytes,10,opt,name=side,proto3" json:"side,omitempty"`
-	Qty              float64                `protobuf:"fixed64,11,opt,name=qty,proto3" json:"qty,omitempty"`
-	FillPrice        float64                `protobuf:"fixed64,12,opt,name=fill_price,json=fillPrice,proto3" json:"fill_price,omitempty"`
-	Fee              float64                `protobuf:"fixed64,13,opt,name=fee,proto3" json:"fee,omitempty"`
 	Status           string                 `protobuf:"bytes,14,opt,name=status,proto3" json:"status,omitempty"`
 	Environment      int32                  `protobuf:"varint,15,opt,name=environment,proto3" json:"environment,omitempty"`
 	StrategyId       int64                  `protobuf:"varint,16,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
@@ -2497,27 +2390,6 @@ func (x *OrderFillEntry) GetSide() string {
 		return x.Side
 	}
 	return ""
-}
-
-func (x *OrderFillEntry) GetQty() float64 {
-	if x != nil {
-		return x.Qty
-	}
-	return 0
-}
-
-func (x *OrderFillEntry) GetFillPrice() float64 {
-	if x != nil {
-		return x.FillPrice
-	}
-	return 0
-}
-
-func (x *OrderFillEntry) GetFee() float64 {
-	if x != nil {
-		return x.Fee
-	}
-	return 0
 }
 
 func (x *OrderFillEntry) GetStatus() string {
@@ -2924,9 +2796,6 @@ type FillDeltaEntry struct {
 	ExchangeTradeId  string                 `protobuf:"bytes,1,opt,name=exchange_trade_id,json=exchangeTradeId,proto3" json:"exchange_trade_id,omitempty"`
 	ExchangeOrderId  string                 `protobuf:"bytes,2,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
 	Symbol           string                 `protobuf:"bytes,3,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	Qty              float64                `protobuf:"fixed64,4,opt,name=qty,proto3" json:"qty,omitempty"`
-	FillPrice        float64                `protobuf:"fixed64,5,opt,name=fill_price,json=fillPrice,proto3" json:"fill_price,omitempty"`
-	Fee              float64                `protobuf:"fixed64,6,opt,name=fee,proto3" json:"fee,omitempty"`
 	FeeAsset         string                 `protobuf:"bytes,7,opt,name=fee_asset,json=feeAsset,proto3" json:"fee_asset,omitempty"`
 	FeeMissing       bool                   `protobuf:"varint,8,opt,name=fee_missing,json=feeMissing,proto3" json:"fee_missing,omitempty"`
 	TradeTime        *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=trade_time,json=tradeTime,proto3" json:"trade_time,omitempty"`
@@ -2989,27 +2858,6 @@ func (x *FillDeltaEntry) GetSymbol() string {
 	return ""
 }
 
-func (x *FillDeltaEntry) GetQty() float64 {
-	if x != nil {
-		return x.Qty
-	}
-	return 0
-}
-
-func (x *FillDeltaEntry) GetFillPrice() float64 {
-	if x != nil {
-		return x.FillPrice
-	}
-	return 0
-}
-
-func (x *FillDeltaEntry) GetFee() float64 {
-	if x != nil {
-		return x.Fee
-	}
-	return 0
-}
-
 func (x *FillDeltaEntry) GetFeeAsset() string {
 	if x != nil {
 		return x.FeeAsset
@@ -3065,10 +2913,6 @@ type OrderStateEntry struct {
 	ClientOrderId             string                 `protobuf:"bytes,2,opt,name=client_order_id,json=clientOrderId,proto3" json:"client_order_id,omitempty"`
 	Symbol                    string                 `protobuf:"bytes,3,opt,name=symbol,proto3" json:"symbol,omitempty"`
 	Status                    string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
-	OrigQty                   float64                `protobuf:"fixed64,5,opt,name=orig_qty,json=origQty,proto3" json:"orig_qty,omitempty"`
-	ExecutedQty               float64                `protobuf:"fixed64,6,opt,name=executed_qty,json=executedQty,proto3" json:"executed_qty,omitempty"`
-	RemainingQty              float64                `protobuf:"fixed64,7,opt,name=remaining_qty,json=remainingQty,proto3" json:"remaining_qty,omitempty"`
-	AvgPrice                  float64                `protobuf:"fixed64,8,opt,name=avg_price,json=avgPrice,proto3" json:"avg_price,omitempty"`
 	UpdatedAt                 *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	OrigQtyDecimal            string                 `protobuf:"bytes,10,opt,name=orig_qty_decimal,json=origQtyDecimal,proto3" json:"orig_qty_decimal,omitempty"`
 	ExecutedQtyDecimal        string                 `protobuf:"bytes,11,opt,name=executed_qty_decimal,json=executedQtyDecimal,proto3" json:"executed_qty_decimal,omitempty"`
@@ -3136,34 +2980,6 @@ func (x *OrderStateEntry) GetStatus() string {
 		return x.Status
 	}
 	return ""
-}
-
-func (x *OrderStateEntry) GetOrigQty() float64 {
-	if x != nil {
-		return x.OrigQty
-	}
-	return 0
-}
-
-func (x *OrderStateEntry) GetExecutedQty() float64 {
-	if x != nil {
-		return x.ExecutedQty
-	}
-	return 0
-}
-
-func (x *OrderStateEntry) GetRemainingQty() float64 {
-	if x != nil {
-		return x.RemainingQty
-	}
-	return 0
-}
-
-func (x *OrderStateEntry) GetAvgPrice() float64 {
-	if x != nil {
-		return x.AvgPrice
-	}
-	return 0
 }
 
 func (x *OrderStateEntry) GetUpdatedAt() *timestamppb.Timestamp {
@@ -3250,15 +3066,11 @@ const file_order_service_proto_rawDesc = "" +
 	"\x0ffinal_snapshots\x18\x04 \x03(\v2\x1b.portfolio.v1.VenueSnapshotR\x0efinalSnapshots\x122\n" +
 	"\x15reconciliation_run_id\x18\x05 \x01(\tR\x13reconciliationRunId\x127\n" +
 	"\x17reconciliation_required\x18\x06 \x01(\bR\x16reconciliationRequired\x12!\n" +
-	"\foperation_id\x18\a \x01(\tR\voperationId\"\xac\x06\n" +
+	"\foperation_id\x18\a \x01(\tR\voperationId\"\xd6\x05\n" +
 	"\x11PlaceOrderRequest\x12!\n" +
 	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x12\n" +
-	"\x04side\x18\x03 \x01(\tR\x04side\x12\x10\n" +
-	"\x03qty\x18\x04 \x01(\x01R\x03qty\x12\x19\n" +
-	"\x05price\x18\x05 \x01(\x01H\x00R\x05price\x88\x01\x01\x12\x1d\n" +
-	"\n" +
-	"mark_price\x18\x06 \x01(\x01R\tmarkPrice\x12\x1f\n" +
+	"\x04side\x18\x03 \x01(\tR\x04side\x12\x1f\n" +
 	"\vstrategy_id\x18\a \x01(\x03R\n" +
 	"strategyId\x12\x16\n" +
 	"\x06market\x18\b \x01(\x05R\x06market\x12\x1d\n" +
@@ -3279,10 +3091,9 @@ const file_order_service_proto_rawDesc = "" +
 	"reduceOnly\x12\x1f\n" +
 	"\vqty_decimal\x18\x13 \x01(\tR\n" +
 	"qtyDecimal\x12(\n" +
-	"\rprice_decimal\x18\x14 \x01(\tH\x01R\fpriceDecimal\x88\x01\x01\x12,\n" +
+	"\rprice_decimal\x18\x14 \x01(\tH\x00R\fpriceDecimal\x88\x01\x01\x12,\n" +
 	"\x12mark_price_decimal\x18\x15 \x01(\tR\x10markPriceDecimal\x121\n" +
-	"\x15spot_risk_snapshot_id\x18\x16 \x01(\tR\x12spotRiskSnapshotIdB\b\n" +
-	"\x06_priceB\x10\n" +
+	"\x15spot_risk_snapshot_id\x18\x16 \x01(\tR\x12spotRiskSnapshotIdB\x10\n" +
 	"\x0e_price_decimal\"\xe5\x02\n" +
 	"\x12PlaceOrderResponse\x12\x1b\n" +
 	"\tintent_id\x18\x01 \x01(\tR\bintentId\x12\x1d\n" +
@@ -3336,15 +3147,13 @@ const file_order_service_proto_rawDesc = "" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"g\n" +
 	"\x19QueryOrderIntentsResponse\x124\n" +
 	"\aintents\x18\x01 \x03(\v2\x1a.order.v1.OrderIntentEntryR\aintents\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\xbf\x06\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\xf1\x05\n" +
 	"\x10OrderIntentEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x1b\n" +
 	"\tintent_id\x18\x02 \x01(\tR\bintentId\x12!\n" +
 	"\fportfolio_id\x18\x03 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\x04 \x01(\tR\x06symbol\x12\x12\n" +
-	"\x04side\x18\x05 \x01(\tR\x04side\x12#\n" +
-	"\rrequested_qty\x18\x06 \x01(\x01R\frequestedQty\x12'\n" +
-	"\x0frequested_price\x18\a \x01(\x01R\x0erequestedPrice\x12\x1f\n" +
+	"\x04side\x18\x05 \x01(\tR\x04side\x12\x1f\n" +
 	"\vstrategy_id\x18\b \x01(\x03R\n" +
 	"strategyId\x12\x16\n" +
 	"\x06market\x18\t \x01(\x05R\x06market\x12\x1d\n" +
@@ -3409,7 +3218,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"_\n" +
 	"\x17QueryOrderFillsResponse\x12.\n" +
 	"\x05fills\x18\x01 \x03(\v2\x18.order.v1.OrderFillEntryR\x05fills\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\xec\b\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\xff\a\n" +
 	"\x11OrderAttemptEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x1d\n" +
 	"\n" +
@@ -3419,12 +3228,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\x11exchange_order_id\x18\x05 \x01(\tR\x0fexchangeOrderId\x12!\n" +
 	"\fportfolio_id\x18\x06 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\a \x01(\tR\x06symbol\x12\x12\n" +
-	"\x04side\x18\b \x01(\tR\x04side\x12#\n" +
-	"\rrequested_qty\x18\t \x01(\x01R\frequestedQty\x12'\n" +
-	"\x0frequested_price\x18\n" +
-	" \x01(\x01R\x0erequestedPrice\x12\x1d\n" +
-	"\n" +
-	"mark_price\x18\v \x01(\x01R\tmarkPrice\x12\x16\n" +
+	"\x04side\x18\b \x01(\tR\x04side\x12\x16\n" +
 	"\x06status\x18\f \x01(\tR\x06status\x12 \n" +
 	"\venvironment\x18\r \x01(\x05R\venvironment\x12#\n" +
 	"\rerror_message\x18\x0e \x01(\tR\ferrorMessage\x12\x1f\n" +
@@ -3448,7 +3252,8 @@ const file_order_service_proto_rawDesc = "" +
 	"\x15requested_qty_decimal\x18\x1c \x01(\tR\x13requestedQtyDecimal\x12;\n" +
 	"\x17requested_price_decimal\x18\x1d \x01(\tH\x00R\x15requestedPriceDecimal\x88\x01\x01\x12,\n" +
 	"\x12mark_price_decimal\x18\x1e \x01(\tR\x10markPriceDecimalB\x1a\n" +
-	"\x18_requested_price_decimal\"\xcb\v\n" +
+	"\x18_requested_price_decimal\"\xb5\n" +
+	"\n" +
 	"\x12ExchangeOrderEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x19\n" +
 	"\border_id\x18\x02 \x01(\tR\aorderId\x12*\n" +
@@ -3459,12 +3264,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\tintent_id\x18\x05 \x01(\tR\bintentId\x12!\n" +
 	"\fportfolio_id\x18\x06 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\a \x01(\tR\x06symbol\x12\x12\n" +
-	"\x04side\x18\b \x01(\tR\x04side\x12\x19\n" +
-	"\borig_qty\x18\t \x01(\x01R\aorigQty\x12!\n" +
-	"\fexecuted_qty\x18\n" +
-	" \x01(\x01R\vexecutedQty\x12#\n" +
-	"\rremaining_qty\x18\v \x01(\x01R\fremainingQty\x12\x1b\n" +
-	"\tavg_price\x18\f \x01(\x01R\bavgPrice\x12\x16\n" +
+	"\x04side\x18\b \x01(\tR\x04side\x12\x16\n" +
 	"\x06status\x18\r \x01(\tR\x06status\x12 \n" +
 	"\venvironment\x18\x0e \x01(\x05R\venvironment\x12#\n" +
 	"\rerror_message\x18\x0f \x01(\tR\ferrorMessage\x12\x1f\n" +
@@ -3472,8 +3272,7 @@ const file_order_service_proto_rawDesc = "" +
 	"strategyId\x12\x16\n" +
 	"\x06market\x18\x11 \x01(\x05R\x06market\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x12 \x01(\tR\tsessionId\x12\x14\n" +
-	"\x05price\x18\x13 \x01(\x01R\x05price\x12\x19\n" +
+	"session_id\x18\x12 \x01(\tR\tsessionId\x12\x19\n" +
 	"\bvenue_id\x18\x15 \x01(\x03R\avenueId\x12\x1a\n" +
 	"\bexchange\x18\x16 \x01(\x05R\bexchange\x12#\n" +
 	"\rposition_side\x18\x17 \x01(\x05R\fpositionSide\x12\x1b\n" +
@@ -3492,7 +3291,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\x11avg_price_decimal\x18# \x01(\tR\x0favgPriceDecimal\x12(\n" +
 	"\rprice_decimal\x18$ \x01(\tH\x00R\fpriceDecimal\x88\x01\x01\x12?\n" +
 	"\x1ccumulative_quote_qty_decimal\x18% \x01(\tR\x19cumulativeQuoteQtyDecimalB\x10\n" +
-	"\x0e_price_decimal\"\xc1\x06\n" +
+	"\x0e_price_decimal\"\xfe\x05\n" +
 	"\x0eOrderFillEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x17\n" +
 	"\afill_id\x18\x02 \x01(\tR\x06fillId\x12*\n" +
@@ -3505,11 +3304,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\fportfolio_id\x18\b \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\t \x01(\tR\x06symbol\x12\x12\n" +
 	"\x04side\x18\n" +
-	" \x01(\tR\x04side\x12\x10\n" +
-	"\x03qty\x18\v \x01(\x01R\x03qty\x12\x1d\n" +
-	"\n" +
-	"fill_price\x18\f \x01(\x01R\tfillPrice\x12\x10\n" +
-	"\x03fee\x18\r \x01(\x01R\x03fee\x12\x16\n" +
+	" \x01(\tR\x04side\x12\x16\n" +
 	"\x06status\x18\x0e \x01(\tR\x06status\x12 \n" +
 	"\venvironment\x18\x0f \x01(\x05R\venvironment\x12\x1f\n" +
 	"\vstrategy_id\x18\x10 \x01(\x03R\n" +
@@ -3563,15 +3358,11 @@ const file_order_service_proto_rawDesc = "" +
 	"\x06market\x18\x12 \x01(\x05R\x06market\x12#\n" +
 	"\rposition_side\x18\x13 \x01(\x05R\fpositionSide\x12\x12\n" +
 	"\x04side\x18\x14 \x01(\tR\x04side\x12!\n" +
-	"\fevent_source\x18\x15 \x01(\tR\veventSource\"\xd8\x03\n" +
+	"\fevent_source\x18\x15 \x01(\tR\veventSource\"\x95\x03\n" +
 	"\x0eFillDeltaEntry\x12*\n" +
 	"\x11exchange_trade_id\x18\x01 \x01(\tR\x0fexchangeTradeId\x12*\n" +
 	"\x11exchange_order_id\x18\x02 \x01(\tR\x0fexchangeOrderId\x12\x16\n" +
-	"\x06symbol\x18\x03 \x01(\tR\x06symbol\x12\x10\n" +
-	"\x03qty\x18\x04 \x01(\x01R\x03qty\x12\x1d\n" +
-	"\n" +
-	"fill_price\x18\x05 \x01(\x01R\tfillPrice\x12\x10\n" +
-	"\x03fee\x18\x06 \x01(\x01R\x03fee\x12\x1b\n" +
+	"\x06symbol\x18\x03 \x01(\tR\x06symbol\x12\x1b\n" +
 	"\tfee_asset\x18\a \x01(\tR\bfeeAsset\x12\x1f\n" +
 	"\vfee_missing\x18\b \x01(\bR\n" +
 	"feeMissing\x129\n" +
@@ -3583,16 +3374,12 @@ const file_order_service_proto_rawDesc = "" +
 	"\x12fill_price_decimal\x18\v \x01(\tR\x10fillPriceDecimal\x12\x1f\n" +
 	"\vfee_decimal\x18\f \x01(\tR\n" +
 	"feeDecimal\x12*\n" +
-	"\x11quote_qty_decimal\x18\r \x01(\tR\x0fquoteQtyDecimal\"\x89\x05\n" +
+	"\x11quote_qty_decimal\x18\r \x01(\tR\x0fquoteQtyDecimal\"\x89\x04\n" +
 	"\x0fOrderStateEntry\x12*\n" +
 	"\x11exchange_order_id\x18\x01 \x01(\tR\x0fexchangeOrderId\x12&\n" +
 	"\x0fclient_order_id\x18\x02 \x01(\tR\rclientOrderId\x12\x16\n" +
 	"\x06symbol\x18\x03 \x01(\tR\x06symbol\x12\x16\n" +
-	"\x06status\x18\x04 \x01(\tR\x06status\x12\x19\n" +
-	"\borig_qty\x18\x05 \x01(\x01R\aorigQty\x12!\n" +
-	"\fexecuted_qty\x18\x06 \x01(\x01R\vexecutedQty\x12#\n" +
-	"\rremaining_qty\x18\a \x01(\x01R\fremainingQty\x12\x1b\n" +
-	"\tavg_price\x18\b \x01(\x01R\bavgPrice\x129\n" +
+	"\x06status\x18\x04 \x01(\tR\x06status\x129\n" +
 	"\n" +
 	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12(\n" +
 	"\x10orig_qty_decimal\x18\n" +

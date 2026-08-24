@@ -8,6 +8,7 @@ import (
 func TestSpotExecutionReportPreservesOfficialExactExecutionFields(t *testing.T) {
 	payload := SpotExecutionReport(BinanceOrderEvent{
 		Symbol: "BTCUSDT", ExchangeOrderID: "1001", ExchangeTradeID: "9001",
+		PriceDecimal:   "0",
 		OrigQtyDecimal: "9007199254740993.00000000", LastFilledQtyDecimal: "9007199254740993.00000000",
 		LastFilledPriceDecimal: "0.00000001", LastQuoteQtyDecimal: "90071992.547409930000000000",
 		AccumulatedFilledQtyDecimal: "9007199254740993.00000000", CumulativeQuoteQtyDecimal: "90071992.547409930000000000",

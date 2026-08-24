@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
@@ -59,9 +58,6 @@ func exactBacktestCloseFill(
 		return nil, nil, nil, "", "", fmt.Errorf("%s durable fill route does not match the fenced target", candidate.resolved.Target.Symbol)
 	}
 	qtyRaw := strings.TrimSpace(fill.GetQtyDecimal())
-	if qtyRaw == "" {
-		qtyRaw = strconv.FormatFloat(fill.GetQty(), 'f', -1, 64)
-	}
 	qty, err := parseUnsignedDecimal(qtyRaw)
 	if err != nil || qty.Sign() <= 0 {
 		return nil, nil, nil, "", "", fmt.Errorf("%s durable fill has invalid quantity", candidate.resolved.Target.Symbol)
@@ -72,9 +68,6 @@ func exactBacktestCloseFill(
 		quote, err = parseUnsignedDecimal(quoteRaw)
 	} else {
 		priceRaw := strings.TrimSpace(fill.GetFillPriceDecimal())
-		if priceRaw == "" {
-			priceRaw = strconv.FormatFloat(fill.GetFillPrice(), 'f', -1, 64)
-		}
 		price, priceErr := parseUnsignedDecimal(priceRaw)
 		if priceErr != nil || price.Sign() <= 0 {
 			return nil, nil, nil, "", "", fmt.Errorf("%s durable fill has no exact quote or price", candidate.resolved.Target.Symbol)
@@ -85,9 +78,6 @@ func exactBacktestCloseFill(
 		return nil, nil, nil, "", "", fmt.Errorf("%s durable fill has invalid quote quantity", candidate.resolved.Target.Symbol)
 	}
 	feeRaw := strings.TrimSpace(fill.GetFeeDecimal())
-	if feeRaw == "" {
-		feeRaw = strconv.FormatFloat(fill.GetFee(), 'f', -1, 64)
-	}
 	fee, feeErr := parseUnsignedDecimal(feeRaw)
 	if feeErr != nil {
 		return nil, nil, nil, "", "", fmt.Errorf("%s durable fill has invalid fee", candidate.resolved.Target.Symbol)

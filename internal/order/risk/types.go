@@ -72,11 +72,8 @@ type ReviewRequest struct {
 	PositionSide       int32
 	Symbol             string
 	Side               string
-	Qty                float64
 	QtyDecimal         string
-	Price              *float64
 	PriceDecimal       *string
-	MarkPrice          float64
 	MarkPriceDecimal   string
 	SpotRiskSnapshotID string
 	SpotFacts          *SpotRiskFacts

@@ -521,6 +521,7 @@ type reconciliationPortfolioDiffJSON struct {
 	LocalSnapshot    domain.OnlinePortfolioInfo `json:"local_snapshot"`
 	FieldDiffs       []domain.FieldDiff         `json:"field_diffs"`
 	AdvisoryDiffs    []domain.FieldDiff         `json:"advisory_diffs"`
+	FailureCause     string                     `json:"failure_cause,omitempty"`
 }
 
 type reconciliationVenueDiffJSON []domain.VenueReconciliationDiff
@@ -4092,11 +4093,9 @@ func insertSpotRepairRunTx(ctx context.Context, tx *sql.Tx, commit reconciliatio
 	portfolioDiff := reconciliationPortfolioDiffJSON{
 		ExchangeSnapshot: commit.Authoritative, LocalSnapshot: commit.Local,
 		FieldDiffs: commit.ObservedDiff.FieldDiffs, AdvisoryDiffs: commit.ObservedDiff.AdvisoryDiffs,
+		FailureCause: failureCause,
 	}
-	portfolioDiffJSON, err := json.Marshal(struct {
-		reconciliationPortfolioDiffJSON
-		FailureCause string `json:"failure_cause,omitempty"`
-	}{reconciliationPortfolioDiffJSON: portfolioDiff, FailureCause: failureCause})
+	portfolioDiffJSON, err := json.Marshal(portfolioDiff)
 	if err != nil {
 		return fmt.Errorf("encode Spot repair diff: %w", err)
 	}

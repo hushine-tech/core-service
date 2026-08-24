@@ -124,11 +124,21 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 
 	failureReq := req
 	failureReq.RunID = fmt.Sprintf("repair-failure-%d", seed)
+	failureReq.RepairSource = reconciliation.SpotRepairSourceAcceptedTimeout
 	if err := repo.FailSpotRepair(ctx, reconciliation.SpotRepairFailure{
 		Request: failureReq, RepairSource: reconciliation.SpotRepairSourceAcceptedTimeout,
 		Cause: "account unavailable", SessionError: "SPOT_RECONCILIATION_FAILED:" + failureReq.RunID,
 	}); err != nil {
 		t.Fatal(err)
+	}
+	var failureCause string
+	if err := repo.db.QueryRowContext(ctx, `
+		SELECT portfolio_diff_json->>'failure_cause'
+		FROM reconciliation_runs WHERE run_id=$1`, failureReq.RunID).Scan(&failureCause); err != nil {
+		t.Fatal(err)
+	}
+	if failureCause != "account unavailable" {
+		t.Fatalf("failed repair cause=%q, want account unavailable", failureCause)
 	}
 	session, err := repo.GetSession(ctx, sessionID, user.ID)
 	if err != nil {
@@ -140,6 +150,32 @@ func TestApplySpotRepairIsAtomicIdempotentAndMarksFailureRecoverable(t *testing.
 	found, ok, err := repo.FindSpotRepair(ctx, failureReq.RunID)
 	if err != nil || !ok || found.RepairStatus != reconciliation.SpotRepairStatusFailed {
 		t.Fatalf("failed repair lookup=%+v ok=%t err=%v", found, ok, err)
+	}
+	runs, total, hasMore, err := repo.ListReconciliationRuns(ctx, sessionID, user.ID, 20, 0)
+	if err != nil {
+		t.Fatalf("list failed Spot repair: %v", err)
+	}
+	if total != 3 || hasMore {
+		t.Fatalf("failed repair list total=%d hasMore=%t, want 3/false", total, hasMore)
+	}
+	var failedRun *domain.ReconciliationRun
+	for i := range runs {
+		if runs[i].RunID == failureReq.RunID {
+			failedRun = &runs[i]
+			break
+		}
+	}
+	if failedRun == nil {
+		t.Fatalf("failed repair %q missing from runs: %+v", failureReq.RunID, runs)
+	}
+	if failedRun.PortfolioID != portfolioID || failedRun.UserID != user.ID ||
+		failedRun.SessionID != sessionID || failedRun.Environment != domain.EnvironmentDemo ||
+		failedRun.SnapshotReason != domain.SnapshotReasonRestartRecovery ||
+		failedRun.RunType != domain.ReconciliationRunEvent ||
+		failedRun.RepairSource != string(reconciliation.SpotRepairSourceAcceptedTimeout) ||
+		failedRun.RepairStatus != reconciliation.SpotRepairStatusFailed ||
+		failedRun.HardPass || failedRun.SoftPass {
+		t.Fatalf("failed repair round-trip = %+v", *failedRun)
 	}
 }
 

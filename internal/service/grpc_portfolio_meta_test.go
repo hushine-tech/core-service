@@ -377,6 +377,7 @@ func (s *stubRepo) SaveSnapshot(_ context.Context, _ int64, _ domain.SnapshotRea
 type preflightFactory struct {
 	symbolRulesReader       adapter.SymbolRulesReader
 	spotRulesSnapshotReader adapter.SpotSymbolRulesSnapshotReader
+	spotRiskFactsReader     adapter.SpotRiskFactsReader
 	portfolioSnapshotReader adapter.PortfolioSnapshotReader
 	leverageManager         adapter.FuturesLeverageManager
 	credentialValidator     adapter.CredentialValidator
@@ -428,6 +429,12 @@ func (f preflightFactory) SpotSymbolRulesSnapshotReader() (adapter.SpotSymbolRul
 	}
 	if f.spotRulesSnapshotReader != nil {
 		return f.spotRulesSnapshotReader, nil
+	}
+	return nil, errors.New("not implemented")
+}
+func (f preflightFactory) SpotRiskFactsReader() (adapter.SpotRiskFactsReader, error) {
+	if f.spotRiskFactsReader != nil {
+		return f.spotRiskFactsReader, nil
 	}
 	return nil, errors.New("not implemented")
 }

@@ -44,6 +44,22 @@ type countingPortfolioSnapshotReader struct {
 	err      error
 }
 
+type countingSpotRiskFactsReader struct {
+	calls     int
+	requests  []adapter.SpotRiskFactsRequest
+	snapshots map[string]adapter.SpotRiskFactsSnapshot
+	err       error
+}
+
+func (r *countingSpotRiskFactsReader) ReadSpotRiskFacts(_ context.Context, req adapter.SpotRiskFactsRequest) (adapter.SpotRiskFactsSnapshot, error) {
+	r.calls++
+	r.requests = append(r.requests, req)
+	if r.err != nil {
+		return adapter.SpotRiskFactsSnapshot{}, r.err
+	}
+	return r.snapshots[strings.ToUpper(strings.TrimSpace(req.Symbol))], nil
+}
+
 func (r *countingPortfolioSnapshotReader) ReadPortfolioSnapshot(_ context.Context, req adapter.PortfolioSnapshotRequest) (adapter.PortfolioSnapshot, error) {
 	r.calls++
 	r.requests = append(r.requests, req)
@@ -67,6 +83,7 @@ type spotPreflightHarness struct {
 	service *PortfolioGRPCService
 	repo    *stubRepo
 	rules   *countingSpotRulesReader
+	risk    *countingSpotRiskFactsReader
 	account *countingPortfolioSnapshotReader
 }
 
@@ -110,6 +127,14 @@ func newSpotPreflightHarness(t *testing.T, environment domain.Environment, flags
 		account = &adapter.SpotAccountCapability{CanTrade: true, AccountType: "SPOT", Permissions: []string{"SPOT"}}
 	}
 	accountReader := &countingPortfolioSnapshotReader{snapshot: adapter.PortfolioSnapshot{SpotAccount: account}}
+	riskSnapshots := make(map[string]adapter.SpotRiskFactsSnapshot, len(snapshot.RulesBySymbol))
+	for symbol, rule := range snapshot.RulesBySymbol {
+		riskSnapshots[symbol] = adapter.SpotRiskFactsSnapshot{
+			Rule: rule, AccountFilters: snapshot.AccountFilters,
+			ReferencePriceDecimal: "50000", ReadAt: snapshot.ReadAt,
+		}
+	}
+	riskReader := &countingSpotRiskFactsReader{snapshots: riskSnapshots}
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.ImplementationRoute{
 		Exchange: domain.ExchangeBinance, Environment: environment, Market: domain.MarketSpot,
@@ -117,6 +142,7 @@ func newSpotPreflightHarness(t *testing.T, environment domain.Environment, flags
 		credentialValidator:     preflightCredentialValidator{},
 		portfolioSnapshotReader: accountReader,
 		spotRulesSnapshotReader: rules,
+		spotRiskFactsReader:     riskReader,
 	})
 	opts := []any{
 		WithExchangeRegistry(registry),
@@ -129,6 +155,7 @@ func newSpotPreflightHarness(t *testing.T, environment domain.Environment, flags
 		service: NewPortfolioGRPCService(repo, nil, nil, nil, opts...),
 		repo:    repo,
 		rules:   rules,
+		risk:    riskReader,
 		account: accountReader,
 	}
 }
@@ -358,6 +385,28 @@ func TestPreflightBacktestSpotReturnsImmutableRiskFactsWithoutPersisting(t *test
 	snapshot.Metadata.Filters = nil
 	if len(harness.repo.spotFacts) != 0 {
 		t.Fatal("mutating wire response created persisted risk facts")
+	}
+}
+
+func TestPreflightDemoSpotCarriesAuthoritativeReferencePriceToWorker(t *testing.T) {
+	harness := newSpotPreflightHarness(t, domain.EnvironmentDemo, config.SpotUSDTFlags{Demo: true}, validSpotRulesSnapshot(
+		domain.EnvironmentDemo, validSpotRule("BTCUSDT", "BTC"),
+	), nil)
+	req := spotPreflightRequest(requiredSpotTarget("BTCUSDT", "MARKET"))
+	req.SessionId = "session-demo-risk-facts"
+
+	resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	if !resp.GetOk() || len(resp.GetSpotRiskSnapshots()) != 1 {
+		t.Fatalf("response=%+v", resp)
+	}
+	if got := resp.GetSpotRiskSnapshots()[0].GetReferencePriceDecimal(); got != "50000" {
+		t.Fatalf("reference_price_decimal=%q, want authoritative adapter value", got)
+	}
+	if harness.risk.calls != 1 || len(harness.risk.requests) != 1 || harness.risk.requests[0].Symbol != "BTCUSDT" {
+		t.Fatalf("risk-fact requests=%+v, want one BTCUSDT request", harness.risk.requests)
 	}
 }
 
@@ -629,11 +678,18 @@ func TestPreflightSameSymbolSpotAndFuturesStayRouteIsolated(t *testing.T) {
 		},
 	}
 	spotRules := &countingSpotRulesReader{snapshot: validSpotRulesSnapshot(domain.EnvironmentDemo, validSpotRule("BTCUSDT", "BTC"))}
+	spotRisk := &countingSpotRiskFactsReader{snapshots: map[string]adapter.SpotRiskFactsSnapshot{
+		"BTCUSDT": {
+			Rule: validSpotRule("BTCUSDT", "BTC"), ReferencePriceDecimal: "50000",
+			ReadAt: time.UnixMilli(1784000000000).UTC(),
+		},
+	}}
 	account := &countingPortfolioSnapshotReader{snapshot: adapter.PortfolioSnapshot{SpotAccount: &adapter.SpotAccountCapability{CanTrade: true, AccountType: "SPOT", Permissions: []string{"SPOT"}}}}
 	futuresRules := &countingLegacyRulesReader{rules: adapter.SymbolRules{Symbols: []adapter.SymbolRule{{Symbol: "BTCUSDT"}}}}
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}, preflightFactory{
-		credentialValidator: preflightCredentialValidator{}, portfolioSnapshotReader: account, spotRulesSnapshotReader: spotRules,
+		credentialValidator: preflightCredentialValidator{}, portfolioSnapshotReader: account,
+		spotRulesSnapshotReader: spotRules, spotRiskFactsReader: spotRisk,
 	})
 	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, preflightFactory{
 		symbolRulesReader: futuresRules,
@@ -656,8 +712,8 @@ func TestPreflightSameSymbolSpotAndFuturesStayRouteIsolated(t *testing.T) {
 	if !resp.GetOk() {
 		t.Fatalf("issues=%+v", resp.GetIssues())
 	}
-	if spotRules.calls != 1 || futuresRules.calls != 1 || account.calls != 1 {
-		t.Fatalf("calls spot=%d futures=%d account=%d, want 1/1/1", spotRules.calls, futuresRules.calls, account.calls)
+	if spotRules.calls != 1 || spotRisk.calls != 1 || futuresRules.calls != 1 || account.calls != 1 {
+		t.Fatalf("calls spot=%d risk=%d futures=%d account=%d, want 1/1/1/1", spotRules.calls, spotRisk.calls, futuresRules.calls, account.calls)
 	}
 }
 

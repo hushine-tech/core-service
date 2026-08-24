@@ -152,6 +152,11 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 	if err != nil || reader == nil {
 		return append(issues, adapterSpotPreflightIssues(requirement, meta.VenueID, "SPOT_METADATA_UNAVAILABLE", "Spot metadata reader is unavailable.", true)...)
 	}
+	var riskReader adapter.SpotRiskFactsReader
+	var riskReaderErr error
+	if requirement.Route.Environment != domain.EnvironmentBacktest {
+		riskReader, riskReaderErr = s.registry.SpotRiskFactsReader(route)
+	}
 	snapshot, err := reader.ReadSpotSymbolRulesSnapshot(ctx, adapter.SpotSymbolRulesSnapshotRequest{
 		VenueID: meta.VenueID, Exchange: meta.Exchange, Environment: meta.Environment, Market: meta.Market,
 		Credential: credential, Symbols: append([]string(nil), symbols...),
@@ -207,17 +212,51 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 				issues = append(issues, newSpotPreflightIssue(requirement.Route, meta.VenueID, required.Symbol, "SPOT_ORDER_TYPE_UNSUPPORTED", fmt.Sprintf("Spot order type %s is unsupported for this symbol.", orderType)))
 			}
 		}
+		factRule := rule
+		factFilters := snapshot.AccountFilters
+		factCapturedAt := snapshot.ReadAt.UTC()
+		factReferencePrice := ""
+		factAveragePrice := ""
+		var factAveragePriceMins int32
+		if len(issues) == issueStart && required.OrderTarget && requirement.Route.Environment != domain.EnvironmentBacktest {
+			if riskReaderErr != nil || riskReader == nil {
+				issue := newSpotPreflightIssue(requirement.Route, meta.VenueID, required.Symbol, "SPOT_RISK_FACTS_UNAVAILABLE", "Spot risk facts reader is unavailable.")
+				issue.Source = "adapter"
+				issue.Retryable = true
+				issues = append(issues, issue)
+			} else {
+				fresh, freshErr := riskReader.ReadSpotRiskFacts(ctx, adapter.SpotRiskFactsRequest{
+					VenueID: meta.VenueID, Exchange: meta.Exchange, Environment: meta.Environment,
+					Market: meta.Market, Symbol: required.Symbol, Credential: credential,
+				})
+				if freshErr != nil || !validSpotRiskSnapshot(required, account, fresh) {
+					issue := newSpotPreflightIssue(requirement.Route, meta.VenueID, required.Symbol, "SPOT_RISK_FACTS_UNAVAILABLE", "Authoritative Spot risk facts are unavailable.")
+					issue.Source = "adapter"
+					issue.Retryable = true
+					issues = append(issues, issue)
+				} else {
+					factRule = fresh.Rule
+					factFilters = fresh.AccountFilters
+					factCapturedAt = fresh.ReadAt.UTC()
+					factReferencePrice = strings.TrimSpace(fresh.ReferencePriceDecimal)
+					factAveragePrice = strings.TrimSpace(fresh.AveragePriceDecimal)
+					factAveragePriceMins = fresh.AveragePriceMins
+				}
+			}
+		}
 		if len(issues) == issueStart && factSink != nil && required.OrderTarget {
-			capturedAt := snapshot.ReadAt.UTC()
+			capturedAt := factCapturedAt
 			if capturedAt.IsZero() {
 				capturedAt = time.Now().UTC()
 			}
 			snapshotID := spotRiskSnapshotID(sessionID, meta, required.Symbol)
 			facts := orderrisk.SpotRiskFacts{
-				SnapshotID: snapshotID, CapturedAt: capturedAt, OrderTarget: required.OrderTarget, Metadata: rule,
-				ExchangeFilters: append([]adapter.SymbolFilter(nil), snapshot.AccountFilters.ExchangeFilters...),
-				SymbolFilters:   append([]adapter.SymbolFilter(nil), snapshot.AccountFilters.SymbolFilters...),
-				AssetFilters:    append([]adapter.AssetFilter(nil), snapshot.AccountFilters.AssetFilters...),
+				SnapshotID: snapshotID, CapturedAt: capturedAt, OrderTarget: required.OrderTarget, Metadata: factRule,
+				ExchangeFilters:       append([]adapter.SymbolFilter(nil), factFilters.ExchangeFilters...),
+				SymbolFilters:         append([]adapter.SymbolFilter(nil), factFilters.SymbolFilters...),
+				AssetFilters:          append([]adapter.AssetFilter(nil), factFilters.AssetFilters...),
+				ReferencePriceDecimal: factReferencePrice, AveragePriceDecimal: factAveragePrice,
+				AveragePriceMins: factAveragePriceMins,
 			}
 			*factSink = append(*factSink, orderrisk.StoredSpotRiskFact{
 				SnapshotID: snapshotID, SessionID: strings.TrimSpace(sessionID),
@@ -228,6 +267,24 @@ func (s *PortfolioGRPCService) preflightSpotRoute(
 		}
 	}
 	return issues
+}
+
+func validSpotRiskSnapshot(required spotPreflightSymbolRequirement, account *adapter.SpotAccountCapability, snapshot adapter.SpotRiskFactsSnapshot) bool {
+	rule := snapshot.Rule
+	if !strings.EqualFold(strings.TrimSpace(rule.Symbol), required.Symbol) ||
+		!strings.EqualFold(strings.TrimSpace(rule.QuoteAsset), "USDT") ||
+		!strings.EqualFold(strings.TrimSpace(rule.Status), "TRADING") ||
+		!rule.SpotTradingAllowed || strings.TrimSpace(rule.BaseAsset) == "" ||
+		!spotAccountSatisfiesPermissionSets(account.Permissions, rule.PermissionSets) ||
+		strings.TrimSpace(snapshot.ReferencePriceDecimal) == "" {
+		return false
+	}
+	for _, orderType := range required.RequiredOrderTypes {
+		if !stringSliceContainsFold(rule.OrderTypes, orderType) {
+			return false
+		}
+	}
+	return true
 }
 
 func spotRiskSnapshotID(sessionID string, meta domain.VenueRouteMeta, symbol string) string {

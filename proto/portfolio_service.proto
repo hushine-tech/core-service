@@ -48,10 +48,6 @@ service PortfolioService {
   // plus per-venue balances/positions.
   rpc GetPortfolioSnapshot(GetPortfolioSnapshotRequest) returns (GetPortfolioSnapshotResponse);
 
-  // Refresh and persist the current portfolio snapshot. Exchange-backed
-  // portfolios read from active venues; backtest portfolios read local state.
-  rpc UpdatePortfolioSnapshot(UpdatePortfolioSnapshotRequest) returns (UpdatePortfolioSnapshotResponse);
-
   // Push strategy-computed wallet state for snapshot/audit sync.
   // Backtest portfolios persist it as authoritative local state; exchange-backed
   // portfolios use it as the local side of reconciliation.
@@ -437,20 +433,6 @@ message GetPortfolioSnapshotRequest {
 }
 
 message GetPortfolioSnapshotResponse {
-  PortfolioSnapshot snapshot = 1;
-}
-
-message UpdatePortfolioSnapshotRequest {
-  int64 portfolio_id = 1;
-  int64 user_id = 2;
-  int32 snapshot_reason = 3;
-  int64 strategy_id = 4;
-  string session_id = 5;
-  // 回测/行情事件时间；为空时快照使用服务端处理时间。
-  google.protobuf.Timestamp snapshot_time = 6;
-}
-
-message UpdatePortfolioSnapshotResponse {
   PortfolioSnapshot snapshot = 1;
 }
 

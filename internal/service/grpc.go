@@ -1853,43 +1853,6 @@ func (s *PortfolioGRPCService) GetPortfolioSnapshot(ctx context.Context, req *po
 	return &portfoliov1.GetPortfolioSnapshotResponse{Snapshot: snapshotProto}, nil
 }
 
-func (s *PortfolioGRPCService) UpdatePortfolioSnapshot(ctx context.Context, req *portfoliov1.UpdatePortfolioSnapshotRequest) (*portfoliov1.UpdatePortfolioSnapshotResponse, error) {
-	if err := requireUserID(req.GetUserId()); err != nil {
-		return nil, err
-	}
-	portfolioID := req.GetPortfolioId()
-	if portfolioID == 0 {
-		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
-	}
-	portfolio, err := s.repo.GetPortfolio(ctx, portfolioID, req.GetUserId())
-	if err != nil {
-		return nil, mapRepoErr(err)
-	}
-	reason := domain.SnapshotReason(req.GetSnapshotReason())
-	allowPending := reason == domain.SnapshotReasonStrategyStart
-	if err := s.requireActiveSessionForPortfolio(ctx, req.GetSessionId(), portfolioID, req.GetStrategyId(), portfolio.UserID, false, allowPending); err != nil {
-		return nil, err
-	}
-	snapshot, err := s.readPortfolioSnapshot(ctx, portfolio, nil)
-	if err != nil {
-		return nil, err
-	}
-	info := onlineInfoFromPortfolioSnapshot(snapshot, portfolio)
-	if err := s.repo.UpdatePortfolioState(ctx, info); err != nil {
-		return nil, status.Errorf(codes.Unavailable, "update portfolio state: %v", err)
-	}
-	if reason > 0 {
-		if err := s.repo.SaveSnapshot(ctx, portfolioID, reason, req.GetStrategyId(), req.GetSessionId(), requestTimestampOrZero(req.GetSnapshotTime())); err != nil {
-			return nil, status.Errorf(codes.Unavailable, "save snapshot: %v", err)
-		}
-	}
-	snapshotProto, err := toProtoPortfolioSnapshot(snapshot)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "map Portfolio snapshot: %v", err)
-	}
-	return &portfoliov1.UpdatePortfolioSnapshotResponse{Snapshot: snapshotProto}, nil
-}
-
 func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, req *portfoliov1.UpdatePortfolioWalletStateRequest) (*portfoliov1.UpdatePortfolioWalletStateResponse, error) {
 	if err := requireUserID(req.GetUserId()); err != nil {
 		return nil, err

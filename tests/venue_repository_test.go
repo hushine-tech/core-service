@@ -8,21 +8,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/repository"
 )
 
 func venueTestRepo(t *testing.T) (*repository.TimescaleRepository, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("TIMESCALEDB_DSN")
-	if dsn == "" {
-		t.Skip("skip: TIMESCALEDB_DSN is required for destructive venue repository migration tests")
+	if os.Getenv("DATABASE_HOST") == "" {
+		t.Skip("skip: canonical DATABASE_* fields are required for destructive venue repository migration tests")
 	}
+	dsn := venueTestDSN()
 	repo, err := repository.NewTimescaleRepository(dsn, nil)
 	if err != nil {
-		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set TIMESCALEDB_DSN or ensure DB is up.", err)
+		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set canonical DATABASE_* fields or ensure DB is up.", err)
 	}
 	return repo, context.Background()
+}
+
+func venueTestDSN() string {
+	cfg := config.Default()
+	_ = cfg.ApplyEnvOverrides()
+	return cfg.Database.DSN()
 }
 
 func createVenueTestUser(t *testing.T, ctx context.Context, repo *repository.TimescaleRepository) domain.User {
@@ -126,7 +133,7 @@ func TestVenueRepositoryBindRejectsActiveSessionPortfolio(t *testing.T) {
 
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:   fmt.Sprintf("venue-active-%d", time.Now().UnixNano()),
-		PortfolioID:   portfolioID,
+		PortfolioID: portfolioID,
 		UserID:      user.ID,
 		Environment: domain.EnvironmentDemo,
 		Status:      "running",
@@ -191,7 +198,7 @@ func TestVenueRepositorySaveSessionSnapshotsActiveVenues(t *testing.T) {
 	sessionID := fmt.Sprintf("venue-session-%d", time.Now().UnixNano())
 	if err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentDemo,
 		Status:         "running",
@@ -202,7 +209,7 @@ func TestVenueRepositorySaveSessionSnapshotsActiveVenues(t *testing.T) {
 		t.Fatalf("save session: %v", err)
 	}
 
-	db, err := sql.Open("postgres", os.Getenv("TIMESCALEDB_DSN"))
+	db, err := sql.Open("postgres", venueTestDSN())
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
@@ -234,7 +241,7 @@ func TestVenueRepositoryFailedSessionSaveDoesNotSnapshotVenues(t *testing.T) {
 	sessionID := fmt.Sprintf("venue-session-fail-%d", time.Now().UnixNano())
 	err := repo.SaveSession(ctx, domain.StrategySession{
 		SessionID:      sessionID,
-		PortfolioID:      portfolioID,
+		PortfolioID:    portfolioID,
 		UserID:         user.ID,
 		Environment:    domain.EnvironmentLive,
 		Status:         "running",
@@ -246,7 +253,7 @@ func TestVenueRepositoryFailedSessionSaveDoesNotSnapshotVenues(t *testing.T) {
 		t.Fatalf("save session err = %v, want ErrNotFound", err)
 	}
 
-	db, err := sql.Open("postgres", os.Getenv("TIMESCALEDB_DSN"))
+	db, err := sql.Open("postgres", venueTestDSN())
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}

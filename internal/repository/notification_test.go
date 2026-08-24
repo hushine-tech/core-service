@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/domain"
 )
 
 func TestNotificationTestDSNDefaultsToBoundedLocalConnection(t *testing.T) {
-	t.Setenv("TIMESCALEDB_DSN", "")
+	t.Setenv("DATABASE_HOST", "")
 
 	dsn := notificationTestDSN()
 
@@ -28,8 +29,10 @@ func TestNotificationTestDSNDefaultsToBoundedLocalConnection(t *testing.T) {
 }
 
 func notificationTestDSN() string {
-	if dsn := os.Getenv("TIMESCALEDB_DSN"); dsn != "" {
-		return dsn
+	if strings.TrimSpace(os.Getenv("DATABASE_HOST")) != "" {
+		cfg := config.Default()
+		_ = cfg.ApplyEnvOverrides()
+		return cfg.Database.DSN()
 	}
 	return "host=127.0.0.1 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable connect_timeout=1"
 }
@@ -38,7 +41,7 @@ func notificationTestRepo(t *testing.T) (*TimescaleRepository, context.Context) 
 	t.Helper()
 	repo, err := NewTimescaleRepository(notificationTestDSN(), nil)
 	if err != nil {
-		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set TIMESCALEDB_DSN or ensure DB is up.", err)
+		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set canonical DATABASE_* fields or ensure DB is up.", err)
 	}
 	return repo, context.Background()
 }

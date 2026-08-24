@@ -8,18 +8,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 )
 
 func lifecycleTestRepo(t *testing.T) (*TimescaleRepository, context.Context) {
 	t.Helper()
-	dsn := os.Getenv("TIMESCALEDB_DSN")
-	if dsn == "" {
-		t.Skip("skip: TIMESCALEDB_DSN is required for order lifecycle repository tests")
+	if os.Getenv("ORDER_DATABASE_HOST") == "" {
+		t.Skip("skip: canonical ORDER_DATABASE_* fields are required for order lifecycle repository tests")
 	}
+	cfg := config.Default()
+	_ = cfg.ApplyEnvOverrides()
+	dsn := cfg.OrderDatabase.DSN()
 	repo, err := NewTimescaleRepository(dsn, nil)
 	if err != nil {
-		t.Fatalf("TIMESCALEDB_DSN is set but order database is unavailable: %v", err)
+		t.Fatalf("canonical order database is unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = repo.Close() })
 	return repo, context.Background()

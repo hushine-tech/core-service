@@ -54,6 +54,26 @@ func TestPortfolioProtoInitialStatusDescriptor(t *testing.T) {
 	}
 }
 
+func TestPortfolioProtoExposesOnlyCurrentSnapshotRPCs(t *testing.T) {
+	service := portfoliov1.File_portfolio_service_proto.Services().ByName("PortfolioService")
+	if service == nil {
+		t.Fatal("PortfolioService is missing")
+	}
+	if method := service.Methods().ByName("UpdatePortfolioSnapshot"); method != nil {
+		t.Fatalf("removed UpdatePortfolioSnapshot RPC still exists at index %d", method.Index())
+	}
+	for _, methodName := range []protoreflect.Name{"GetPortfolioSnapshot", "UpdatePortfolioWalletState"} {
+		if service.Methods().ByName(methodName) == nil {
+			t.Fatalf("current %s RPC is missing", methodName)
+		}
+	}
+	for _, messageName := range []protoreflect.Name{"UpdatePortfolioSnapshotRequest", "UpdatePortfolioSnapshotResponse"} {
+		if message := portfoliov1.File_portfolio_service_proto.Messages().ByName(messageName); message != nil {
+			t.Fatalf("removed %s message still exists", messageName)
+		}
+	}
+}
+
 func TestPortfolioProtoSessionWideLeverageFieldsDoNotExist(t *testing.T) {
 	for _, messageName := range []string{
 		"PreflightStrategySessionRequest",
@@ -1089,35 +1109,6 @@ func pendingSessionService(t *testing.T, sessionID string) (*PortfolioGRPCServic
 	return NewPortfolioGRPCService(repo, nil, nil, nil), repo
 }
 
-func TestPendingStrategyStartSnapshotIsAccepted(t *testing.T) {
-	svc, repo := pendingSessionService(t, "sess-pending-snapshot")
-
-	_, err := svc.UpdatePortfolioSnapshot(context.Background(), &portfoliov1.UpdatePortfolioSnapshotRequest{
-		PortfolioId:    42,
-		UserId:         strategyTestUserID,
-		StrategyId:     7,
-		SessionId:      "sess-pending-snapshot",
-		SnapshotReason: int32(domain.SnapshotReasonStrategyStart),
-	})
-	if err != nil {
-		t.Fatalf("strategy_start snapshot for pending session: %v", err)
-	}
-	if len(repo.snapshotTimes) != 1 {
-		t.Fatalf("saved snapshot count = %d, want 1", len(repo.snapshotTimes))
-	}
-
-	_, err = svc.UpdatePortfolioSnapshot(context.Background(), &portfoliov1.UpdatePortfolioSnapshotRequest{
-		PortfolioId:    42,
-		UserId:         strategyTestUserID,
-		StrategyId:     7,
-		SessionId:      "sess-pending-snapshot",
-		SnapshotReason: int32(domain.SnapshotReasonPeriodicSample),
-	})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("periodic pending snapshot code = %v, want FailedPrecondition (err=%v)", status.Code(err), err)
-	}
-}
-
 func TestPendingStrategyStartWalletSnapshotIsAccepted(t *testing.T) {
 	svc, repo := pendingSessionService(t, "sess-pending-wallet-snapshot")
 	portfolioID := repo.portfolio.PortfolioID
@@ -1359,57 +1350,6 @@ func TestUpdateSessionAllowsIdempotentTerminalFinalization(t *testing.T) {
 	}
 	if got := repo.sessions["sess-terminal-final"]; got.Status != "stopped" || got.BarsProcessed != 4 {
 		t.Fatalf("terminal finalization not persisted: %+v", got)
-	}
-}
-
-func TestUpdatePortfolioSnapshotRejectsTerminalSession(t *testing.T) {
-	repo := newSessionStubRepo()
-	repo.portfolio = domain.Portfolio{
-		PortfolioID: 42,
-		UserID:      strategyTestUserID,
-		Environment: domain.EnvironmentBacktest,
-	}
-	portfolioID := repo.portfolio.PortfolioID
-	repo.venues = []domain.Venue{{
-		VenueID:      88,
-		UserID:       strategyTestUserID,
-		PortfolioID:  &portfolioID,
-		Exchange:     domain.ExchangeBinance,
-		Environment:  domain.EnvironmentBacktest,
-		Market:       domain.MarketPerpetualFutures,
-		Status:       domain.VenueStatusActive,
-		MarginMode:   domain.MarginModeCross,
-		PositionMode: domain.PositionModeOneWay,
-	}}
-	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId:   "sess-wallet-terminal",
-		PortfolioId: 42,
-		StrategyId:  7,
-		RuntimeId:   "rt-owning",
-	})
-	if err != nil {
-		t.Fatalf("SaveSession: %v", err)
-	}
-	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
-		SessionId: "sess-wallet-terminal",
-		Status:    "recoverable",
-		Error:     "runtime failed",
-		RuntimeId: "rt-owning",
-	})
-	if err != nil {
-		t.Fatalf("terminal UpdateSession: %v", err)
-	}
-
-	_, err = svc.UpdatePortfolioSnapshot(context.Background(), &portfoliov1.UpdatePortfolioSnapshotRequest{
-		PortfolioId:    42,
-		UserId:         strategyTestUserID,
-		StrategyId:     7,
-		SessionId:      "sess-wallet-terminal",
-		SnapshotReason: int32(domain.SnapshotReasonPeriodicSample),
-	})
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("terminal portfolio update code = %v, want FailedPrecondition (err=%v)", status.Code(err), err)
 	}
 }
 

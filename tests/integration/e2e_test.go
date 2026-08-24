@@ -11,12 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/catalog"
+	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange"
 	"github.com/hushine-tech/core-service/internal/httpserver"
@@ -26,17 +26,20 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
+func canonicalPortfolioTestDSN() string {
+	cfg := config.Default()
+	_ = cfg.ApplyEnvOverrides()
+	return cfg.Database.DSN()
+}
+
 // TestTimescaleHTTPCreateAndGRPC exercises the same paths as scripts/integration_e2e.sh:
 // POST /portfolios creates a backtest portfolio context, then gRPC reads/updates
 // backtest wallet state against TimescaleDB.
 func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
-	dsn := os.Getenv("TIMESCALEDB_DSN")
-	if dsn == "" {
-		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable"
-	}
+	dsn := canonicalPortfolioTestDSN()
 	repo, err := repository.NewTimescaleRepository(dsn, nil)
 	if err != nil {
-		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set TIMESCALEDB_DSN or ensure DB is up.", err)
+		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set canonical DATABASE_* fields or ensure DB is up.", err)
 	}
 
 	ctx := context.Background()
@@ -83,7 +86,7 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 	btID := mustPostPortfolio(t, ts.URL, btBody)
 	if _, err := cli.CreateVenue(ctx, &portfoliov1.CreateVenueRequest{
 		UserId:       userID,
-		PortfolioId:    btID,
+		PortfolioId:  btID,
 		Exchange:     int32(domain.ExchangeBinance),
 		Market:       int32(domain.MarketPerpetualFutures),
 		Environment:  int32(domain.EnvironmentBacktest),
@@ -115,13 +118,10 @@ func TestTimescaleHTTPCreateAndGRPC(t *testing.T) {
 
 // TestRegistryGRPC exercises CreatePortfolio / ListPortfolios / GetPortfolio over gRPC.
 func TestRegistryGRPC(t *testing.T) {
-	dsn := os.Getenv("TIMESCALEDB_DSN")
-	if dsn == "" {
-		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable"
-	}
+	dsn := canonicalPortfolioTestDSN()
 	repo, err := repository.NewTimescaleRepository(dsn, nil)
 	if err != nil {
-		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set TIMESCALEDB_DSN or ensure DB is up.", err)
+		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set canonical DATABASE_* fields or ensure DB is up.", err)
 	}
 
 	ctx := context.Background()
@@ -195,13 +195,10 @@ func TestRegistryGRPC(t *testing.T) {
 
 // TestBacktestFuturesVenueWalletBootstrap persists futures wallet state via venue creation.
 func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
-	dsn := os.Getenv("TIMESCALEDB_DSN")
-	if dsn == "" {
-		dsn = "host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable"
-	}
+	dsn := canonicalPortfolioTestDSN()
 	repo, err := repository.NewTimescaleRepository(dsn, nil)
 	if err != nil {
-		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set TIMESCALEDB_DSN or ensure DB is up.", err)
+		t.Skipf("skip: cannot connect to TimescaleDB (%v). Set canonical DATABASE_* fields or ensure DB is up.", err)
 	}
 
 	ctx := context.Background()
@@ -241,7 +238,7 @@ func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 	}
 	_, err = cli.CreateVenue(ctx, &portfoliov1.CreateVenueRequest{
 		UserId:           userID,
-		PortfolioId:        created.GetPortfolioId(),
+		PortfolioId:      created.GetPortfolioId(),
 		Exchange:         int32(domain.ExchangeBinance),
 		Market:           int32(domain.MarketPerpetualFutures),
 		Environment:      int32(domain.EnvironmentBacktest),

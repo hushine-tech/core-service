@@ -829,58 +829,6 @@ func TestGetVenueOnlineInfoCredentialErrorReturnsFailedPrecondition(t *testing.T
 	}
 }
 
-func TestUpdatePortfolioSnapshotReadsVenueThroughRegistry(t *testing.T) {
-	portfolioID := int64(15)
-	venueID := int64(88)
-	mgr := testPortfolioCredentialManager(t)
-	encrypted, err := mgr.Encrypt(`{"api_secret":"s1"}`)
-	if err != nil {
-		t.Fatalf("Encrypt: %v", err)
-	}
-	reader := &snapshotReader{resp: adapter.PortfolioSnapshot{
-		Exchange:         domain.ExchangeBinance,
-		Environment:      domain.EnvironmentDemo,
-		Market:           domain.MarketPerpetualFutures,
-		TotalValue:       1200,
-		WalletBalance:    1100,
-		AvailableBalance: 1000,
-		Balances:         []adapter.BalanceEntry{{Asset: "USDT", WalletBalance: 1100, AvailableBalance: 1000}},
-	}}
-	registry := adapter.NewRegistry()
-	registry.Register(adapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}, snapshotFactory{reader: reader})
-	repo := &stubRepo{
-		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
-		venues: []domain.Venue{{
-			VenueID:        venueID,
-			UserID:         serviceTestUserID,
-			PortfolioID:    &portfolioID,
-			Exchange:       domain.ExchangeBinance,
-			Environment:    domain.EnvironmentDemo,
-			Market:         domain.MarketPerpetualFutures,
-			Status:         domain.VenueStatusActive,
-			APIKey:         "k1",
-			CredentialInfo: encrypted,
-			MarginMode:     domain.MarginModeCross,
-			PositionMode:   domain.PositionModeOneWay,
-		}},
-	}
-	svc := NewPortfolioGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
-
-	resp, err := svc.UpdatePortfolioSnapshot(context.Background(), &portfoliov1.UpdatePortfolioSnapshotRequest{PortfolioId: portfolioID, UserId: serviceTestUserID})
-	if err != nil {
-		t.Fatalf("UpdatePortfolioSnapshot() error = %v", err)
-	}
-	if reader.calls != 1 {
-		t.Fatalf("snapshot reader calls = %d, want 1", reader.calls)
-	}
-	if reader.req.VenueID != venueID {
-		t.Fatalf("reader venue_id = %d, want %d", reader.req.VenueID, venueID)
-	}
-	if repo.state.TotalValue != 1200 || resp.GetSnapshot().GetTotalValue() != 1200 {
-		t.Fatalf("state=%+v snapshot=%+v, want total value persisted", repo.state, resp.GetSnapshot())
-	}
-}
-
 func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 	portfolioID := int64(15)
 	venueID := int64(88)

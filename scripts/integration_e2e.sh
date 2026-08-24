@@ -5,27 +5,32 @@
 #
 # Usage:
 #   ./scripts/integration_e2e.sh
-#   TIMESCALEDB_DSN="host=... dbname=portfolio ..." ./scripts/integration_e2e.sh
+#   DATABASE_HOST=127.0.0.1 DATABASE_DBNAME=portfolio ./scripts/integration_e2e.sh
 #
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-export TIMESCALEDB_DSN="${TIMESCALEDB_DSN:-host=192.168.88.10 port=5432 user=postgres password=postgres dbname=portfolio sslmode=disable}"
-export HTTP_ADDR="${HTTP_ADDR:-:18080}"
-export GRPC_ADDR="${GRPC_ADDR:-:18081}"
+export DATABASE_HOST="${DATABASE_HOST:-192.168.88.10}"
+export DATABASE_PORT="${DATABASE_PORT:-5432}"
+export DATABASE_USER="${DATABASE_USER:-postgres}"
+export DATABASE_PASSWORD="${DATABASE_PASSWORD:-postgres}"
+export DATABASE_DBNAME="${DATABASE_DBNAME:-portfolio}"
+export DATABASE_SSLMODE="${DATABASE_SSLMODE:-disable}"
+export SERVER_HTTP_ADDR="${SERVER_HTTP_ADDR:-:18080}"
+export SERVER_GRPC_ADDR="${SERVER_GRPC_ADDR:-:18081}"
 export BINLOG_PATH="${BINLOG_PATH:-./logs}"
 
-if [[ "$HTTP_ADDR" == :* ]]; then
-  HTTP_BASE="http://127.0.0.1${HTTP_ADDR}"
+if [[ "$SERVER_HTTP_ADDR" == :* ]]; then
+  HTTP_BASE="http://127.0.0.1${SERVER_HTTP_ADDR}"
 else
-  HTTP_BASE="http://${HTTP_ADDR}"
+  HTTP_BASE="http://${SERVER_HTTP_ADDR}"
 fi
-if [[ "$GRPC_ADDR" == :* ]]; then
-  GRPC_HOSTPORT="127.0.0.1${GRPC_ADDR}"
+if [[ "$SERVER_GRPC_ADDR" == :* ]]; then
+  GRPC_HOSTPORT="127.0.0.1${SERVER_GRPC_ADDR}"
 else
-  GRPC_HOSTPORT="${GRPC_ADDR}"
+  GRPC_HOSTPORT="${SERVER_GRPC_ADDR}"
 fi
 
 mkdir -p "$BINLOG_PATH"

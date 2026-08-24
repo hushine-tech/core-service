@@ -106,44 +106,61 @@ func TestOrderDatabaseDefault(t *testing.T) {
 	}
 }
 
-func TestOrderTimescaleDBDSNOnlyOverridesOrderDatabase(t *testing.T) {
+func TestRemovedDatabaseDSNAliasesDoNotOverrideCanonicalConfiguration(t *testing.T) {
 	cfg := Default()
 	t.Setenv("ORDER_TIMESCALEDB_DSN", "host=order-db port=15432 user=order-user password=secret dbname=orders_test sslmode=require")
-	cfg.ApplyEnvOverrides()
-
-	if cfg.Database.DBName != "portfolio" {
-		t.Fatalf("portfolio dbname = %q, want portfolio", cfg.Database.DBName)
-	}
-	if cfg.OrderDatabase.Host != "order-db" {
-		t.Fatalf("order host = %q, want order-db", cfg.OrderDatabase.Host)
-	}
-	if cfg.OrderDatabase.Port != 15432 {
-		t.Fatalf("order port = %d, want 15432", cfg.OrderDatabase.Port)
-	}
-	if cfg.OrderDatabase.User != "order-user" {
-		t.Fatalf("order user = %q, want order-user", cfg.OrderDatabase.User)
-	}
-	if cfg.OrderDatabase.Password != "secret" {
-		t.Fatalf("order password = %q, want secret", cfg.OrderDatabase.Password)
-	}
-	if cfg.OrderDatabase.DBName != "orders_test" {
-		t.Fatalf("order dbname = %q, want orders_test", cfg.OrderDatabase.DBName)
-	}
-	if cfg.OrderDatabase.SSLMode != "require" {
-		t.Fatalf("order sslmode = %q, want require", cfg.OrderDatabase.SSLMode)
-	}
-}
-
-func TestTimescaleDBDSNOnlyOverridesPortfolioDatabase(t *testing.T) {
-	cfg := Default()
 	t.Setenv("TIMESCALEDB_DSN", "host=portfolio-db port=25432 user=portfolio-user password=secret dbname=portfolio_test sslmode=require")
 	cfg.ApplyEnvOverrides()
 
-	if cfg.Database.DBName != "portfolio_test" {
-		t.Fatalf("portfolio dbname = %q, want portfolio_test", cfg.Database.DBName)
+	if cfg.Database.DBName != "portfolio" {
+		t.Fatalf("portfolio dbname = %q, want canonical default", cfg.Database.DBName)
 	}
 	if cfg.OrderDatabase.DBName != "order" {
-		t.Fatalf("order dbname = %q, want order", cfg.OrderDatabase.DBName)
+		t.Fatalf("order dbname = %q, want canonical default", cfg.OrderDatabase.DBName)
+	}
+}
+
+func TestRemovedProcessAliasesDoNotOverrideCanonicalConfiguration(t *testing.T) {
+	cfg := Default()
+	t.Setenv("HTTP_ADDR", "legacy-http:1")
+	t.Setenv("GRPC_ADDR", "legacy-grpc:2")
+	t.Setenv("MOCK_BINANCE", "true")
+	t.Setenv("SYMBOL_CACHE_TTL", "1m")
+	if err := cfg.ApplyEnvOverrides(); err != nil {
+		t.Fatalf("ApplyEnvOverrides: %v", err)
+	}
+	if cfg.Server.HTTPAddr != ":8080" || cfg.Server.GRPCAddr != ":50051" {
+		t.Fatalf("server = %+v, want canonical defaults", cfg.Server)
+	}
+	if cfg.Exchange.MockBinance || cfg.Exchange.SymbolCacheTTL != "6h" {
+		t.Fatalf("exchange = %+v, want canonical defaults", cfg.Exchange)
+	}
+}
+
+func TestCanonicalServerAndDatabaseEnvironmentOverrides(t *testing.T) {
+	t.Setenv("SERVER_HTTP_ADDR", ":18080")
+	t.Setenv("SERVER_GRPC_ADDR", ":18051")
+	t.Setenv("DATABASE_HOST", "portfolio.internal")
+	t.Setenv("DATABASE_DBNAME", "portfolio_current")
+	t.Setenv("ORDER_DATABASE_HOST", "order.internal")
+	t.Setenv("ORDER_DATABASE_DBNAME", "order_current")
+	t.Setenv("EXCHANGE_MOCK_BINANCE", "true")
+	t.Setenv("EXCHANGE_SYMBOL_CACHE_TTL", "12h")
+	cfg := Default()
+	if err := cfg.ApplyEnvOverrides(); err != nil {
+		t.Fatalf("ApplyEnvOverrides: %v", err)
+	}
+	if cfg.Server.HTTPAddr != ":18080" || cfg.Server.GRPCAddr != ":18051" {
+		t.Fatalf("server = %+v", cfg.Server)
+	}
+	if cfg.Database.Host != "portfolio.internal" || cfg.Database.DBName != "portfolio_current" {
+		t.Fatalf("portfolio database = %+v", cfg.Database)
+	}
+	if cfg.OrderDatabase.Host != "order.internal" || cfg.OrderDatabase.DBName != "order_current" {
+		t.Fatalf("order database = %+v", cfg.OrderDatabase)
+	}
+	if !cfg.Exchange.MockBinance || cfg.Exchange.SymbolCacheTTL != "12h" {
+		t.Fatalf("exchange = %+v", cfg.Exchange)
 	}
 }
 

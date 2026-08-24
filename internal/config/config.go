@@ -256,26 +256,17 @@ func Load(path string) (*Config, error) {
 	return cfg, nil
 }
 
-// ApplyEnvOverrides overrides config fields from environment variables.
-// Legacy names (TIMESCALEDB_DSN, MOCK_BINANCE, SYMBOL_CACHE_TTL, HTTP_ADDR, GRPC_ADDR)
-// are honored for backward compatibility.
+// ApplyEnvOverrides overrides config fields from canonical environment variables.
 func (c *Config) ApplyEnvOverrides() error {
 	// Server overrides
 	if v := os.Getenv("SERVER_HTTP_ADDR"); v != "" {
 		c.Server.HTTPAddr = v
-	} else if v := os.Getenv("HTTP_ADDR"); v != "" {
-		c.Server.HTTPAddr = v
 	}
 	if v := os.Getenv("SERVER_GRPC_ADDR"); v != "" {
 		c.Server.GRPCAddr = v
-	} else if v := os.Getenv("GRPC_ADDR"); v != "" {
-		c.Server.GRPCAddr = v
 	}
 
-	// Database overrides via DSN (legacy) or individual fields
-	if dsn := os.Getenv("TIMESCALEDB_DSN"); dsn != "" {
-		c.Database.parseDSN(dsn)
-	}
+	// Database overrides use individual fields.
 	if v := os.Getenv("DATABASE_HOST"); v != "" {
 		c.Database.Host = v
 	}
@@ -297,10 +288,7 @@ func (c *Config) ApplyEnvOverrides() error {
 		c.Database.SSLMode = v
 	}
 
-	// Order database overrides are intentionally independent from TIMESCALEDB_DSN.
-	if dsn := os.Getenv("ORDER_TIMESCALEDB_DSN"); dsn != "" {
-		c.OrderDatabase.parseDSN(dsn)
-	}
+	// Order database overrides are intentionally independent.
 	if v := os.Getenv("ORDER_DATABASE_HOST"); v != "" {
 		c.OrderDatabase.Host = v
 	}
@@ -321,14 +309,17 @@ func (c *Config) ApplyEnvOverrides() error {
 	if v := os.Getenv("ORDER_DATABASE_SSLMODE"); v != "" {
 		c.OrderDatabase.SSLMode = v
 	}
-
-	// Exchange overrides
-	if v := os.Getenv("MOCK_BINANCE"); v != "" {
-		c.Exchange.MockBinance = v == "1" || strings.EqualFold(v, "true")
+	if v := os.Getenv("EXCHANGE_MOCK_BINANCE"); v != "" {
+		mock, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("EXCHANGE_MOCK_BINANCE must be a boolean: %w", err)
+		}
+		c.Exchange.MockBinance = mock
 	}
-	if v := os.Getenv("SYMBOL_CACHE_TTL"); v != "" {
+	if v := os.Getenv("EXCHANGE_SYMBOL_CACHE_TTL"); v != "" {
 		c.Exchange.SymbolCacheTTL = v
 	}
+
 	spotFlags := c.ProductCapabilities.SpotUSDT
 	for _, override := range []struct {
 		name   string
@@ -411,29 +402,4 @@ func splitCSV(v string) []string {
 		}
 	}
 	return out
-}
-
-// parseDSN parses a Postgres DSN string (key=value space-separated) into DatabaseConfig.
-func (d *DatabaseConfig) parseDSN(dsn string) {
-	for _, kv := range strings.Fields(dsn) {
-		parts := strings.SplitN(kv, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		key, val := parts[0], parts[1]
-		switch key {
-		case "host":
-			d.Host = val
-		case "port":
-			fmt.Sscanf(val, "%d", &d.Port)
-		case "user":
-			d.User = val
-		case "password":
-			d.Password = val
-		case "dbname":
-			d.DBName = val
-		case "sslmode":
-			d.SSLMode = val
-		}
-	}
 }

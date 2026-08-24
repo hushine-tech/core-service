@@ -9,18 +9,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
 
 func TestSpotRiskFactRepositoryImmutableExactRoundTrip(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("TIMESCALEDB_DSN"))
-	if dsn == "" {
-		t.Skip("TIMESCALEDB_DSN is required for Spot risk fact round-trip acceptance")
+	if strings.TrimSpace(os.Getenv("ORDER_DATABASE_HOST")) == "" {
+		t.Skip("canonical ORDER_DATABASE_* fields are required for Spot risk fact round-trip acceptance")
 	}
+	cfg := config.Default()
+	_ = cfg.ApplyEnvOverrides()
+	dsn := cfg.OrderDatabase.DSN()
 	repo, err := NewTimescaleRepository(dsn, nil)
 	if err != nil {
-		t.Fatalf("TIMESCALEDB_DSN is set but repository cannot start: %v", err)
+		t.Fatalf("canonical order database is unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = repo.db.Close() })
 

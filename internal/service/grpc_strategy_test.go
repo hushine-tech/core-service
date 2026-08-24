@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 const validCode = `
@@ -48,11 +49,25 @@ func TestPortfolioProtoInitialStatusDescriptor(t *testing.T) {
 	if field.Number() != 15 {
 		t.Fatalf("SaveSessionRequest.initial_status tag = %d, want 15", field.Number())
 	}
-	if leverage := request.Fields().ByName("leverage"); leverage == nil || leverage.Number() != 14 {
-		t.Fatalf("SaveSessionRequest.leverage = %v, want tag 14", leverage)
-	}
 	if userID := request.Fields().ByName("user_id"); userID == nil || userID.Number() != 100 {
 		t.Fatalf("SaveSessionRequest.user_id = %v, want tag 100", userID)
+	}
+}
+
+func TestPortfolioProtoSessionWideLeverageFieldsDoNotExist(t *testing.T) {
+	for _, messageName := range []string{
+		"PreflightStrategySessionRequest",
+		"StrategySessionEntry",
+		"SaveSessionRequest",
+	} {
+		message := portfoliov1.File_portfolio_service_proto.Messages().ByName(protoreflect.Name(messageName))
+		if message == nil {
+			t.Errorf("%s is missing", messageName)
+			continue
+		}
+		if field := message.Fields().ByName("leverage"); field != nil {
+			t.Errorf("%s.leverage still exists at tag %d", messageName, field.Number())
+		}
 	}
 }
 

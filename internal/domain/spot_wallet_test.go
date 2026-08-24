@@ -1,30 +1,23 @@
 package domain
 
 import (
-	"encoding/json"
 	"reflect"
 	"testing"
 )
 
+type spotWalletValidator interface {
+	Validate() error
+}
+
 func TestSpotWalletAcceptsCanonicalAssetsOnly(t *testing.T) {
-	wallet := SpotWallet{Assets: []SpotAsset{{
-		Asset:         "BTC",
-		FreeDecimal:   "1.25",
-		LockedDecimal: "0.10",
-	}}}
+	wallet := SpotWallet{Assets: []SpotAsset{
+		{Asset: "BTC", FreeDecimal: "1.25", LockedDecimal: "0.10"},
+		{Asset: "USDT", FreeDecimal: "100.00", LockedDecimal: "0"},
+	}}
 
-	encoded, err := json.Marshal(wallet)
-	if err != nil {
-		t.Fatalf("canonical exact-only wallet must validate without display-number conflicts: %v", err)
-	}
-
-	var decoded SpotWallet
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatalf("canonical exact-only wallet must round trip: %v", err)
-	}
-	if len(decoded.Assets) != 1 || decoded.Assets[0].Asset != "BTC" ||
-		decoded.Assets[0].FreeDecimal != "1.25" || decoded.Assets[0].LockedDecimal != "0.10" {
-		t.Fatalf("canonical exact-only wallet = %#v", decoded)
+	validator := requireSpotWalletValidator(t, wallet)
+	if err := validator.Validate(); err != nil {
+		t.Fatalf("uppercase unique canonical wallet failed validation: %v", err)
 	}
 }
 
@@ -49,48 +42,53 @@ func TestSpotWalletDomainShapeContainsNoLegacyAliasesOrDisplayBalances(t *testin
 	}
 }
 
-func TestSpotWalletRejectsLegacyJSONAliases(t *testing.T) {
+func TestSpotWalletValidateRejectsNonCanonicalAssetsAndDecimals(t *testing.T) {
 	tests := []struct {
-		name string
-		raw  string
+		name   string
+		wallet SpotWallet
 	}{
-		{name: "wallet free", raw: `{"free": 1, "assets": [{"asset": "USDT", "free_decimal": "1", "locked_decimal": "0"}]}`},
-		{name: "wallet locked", raw: `{"locked": 1, "assets": [{"asset": "USDT", "free_decimal": "0", "locked_decimal": "1"}]}`},
-		{name: "asset symbol", raw: `{"assets": [{"symbol": "BTC", "free_decimal": "1", "locked_decimal": "0"}]}`},
-		{name: "asset qty", raw: `{"assets": [{"asset": "BTC", "qty": 1, "free_decimal": "1", "locked_decimal": "0"}]}`},
+		{
+			name: "lowercase asset",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "btc", FreeDecimal: "1", LockedDecimal: "0",
+			}}},
+		},
+		{
+			name: "duplicate asset",
+			wallet: SpotWallet{Assets: []SpotAsset{
+				{Asset: "BTC", FreeDecimal: "1", LockedDecimal: "0"},
+				{Asset: "BTC", FreeDecimal: "2", LockedDecimal: "0"},
+			}},
+		},
+		{
+			name: "negative balance",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC", FreeDecimal: "-0.01", LockedDecimal: "0",
+			}}},
+		},
+		{
+			name: "invalid decimal",
+			wallet: SpotWallet{Assets: []SpotAsset{{
+				Asset: "BTC", FreeDecimal: "1e3", LockedDecimal: "0",
+			}}},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var wallet SpotWallet
-			if err := json.Unmarshal([]byte(tc.raw), &wallet); err == nil {
-				t.Fatalf("legacy Spot alias was accepted: %s", tc.raw)
+			validator := requireSpotWalletValidator(t, tc.wallet)
+			if err := validator.Validate(); err == nil {
+				t.Fatalf("non-canonical Spot wallet passed validation: %#v", tc.wallet)
 			}
 		})
 	}
 }
 
-func TestSpotWalletRejectsNormalizationAndDuplicateMergeCompatibility(t *testing.T) {
-	tests := []struct {
-		name string
-		raw  string
-	}{
-		{
-			name: "lowercase asset",
-			raw:  `{"assets": [{"asset": "btc", "free_decimal": "1", "locked_decimal": "0"}]}`,
-		},
-		{
-			name: "duplicate asset",
-			raw:  `{"assets": [{"asset": "BTC", "free_decimal": "1", "locked_decimal": "0"}, {"asset": "BTC", "free_decimal": "1", "locked_decimal": "0"}]}`,
-		},
+func requireSpotWalletValidator(t *testing.T, wallet SpotWallet) spotWalletValidator {
+	t.Helper()
+	validator, ok := any(wallet).(spotWalletValidator)
+	if !ok {
+		t.Fatal("SpotWallet is missing the canonical Validate() contract")
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var wallet SpotWallet
-			if err := json.Unmarshal([]byte(tc.raw), &wallet); err == nil {
-				t.Fatalf("non-canonical asset compatibility was accepted: %s", tc.raw)
-			}
-		})
-	}
+	return validator
 }

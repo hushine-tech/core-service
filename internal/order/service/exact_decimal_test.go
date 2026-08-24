@@ -15,6 +15,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	"github.com/hushine-tech/core-service/internal/order/repository"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 func TestSpotOrderUsesExactDecimalEndToEnd(t *testing.T) {
@@ -60,6 +61,21 @@ func TestSpotOrderUsesExactDecimalEndToEnd(t *testing.T) {
 	}
 	if len(repo.attempts) != 1 || repo.attempts[0].RequestedQtyDecimal != req.GetQtyDecimal() || repo.attempts[0].MarkPriceDecimal != req.GetMarkPriceDecimal() {
 		t.Fatalf("attempt exact decimals=%+v", repo.attempts)
+	}
+}
+
+func TestExactDecimalPlaceOrderRequestContainsNoParallelFloatFields(t *testing.T) {
+	fields := (&orderv1.PlaceOrderRequest{}).ProtoReflect().Descriptor().Fields()
+
+	for _, name := range []protoreflect.Name{"qty_decimal", "price_decimal", "mark_price_decimal"} {
+		if fields.ByName(name) == nil {
+			t.Errorf("PlaceOrderRequest lost exact field %s", name)
+		}
+	}
+	for _, name := range []protoreflect.Name{"qty", "price", "mark_price"} {
+		if fields.ByName(name) != nil {
+			t.Errorf("PlaceOrderRequest still exposes parallel legacy field %s", name)
+		}
 	}
 }
 
@@ -568,55 +584,6 @@ func setTrustedUSDTSpotFacts(
 			},
 		},
 	})
-}
-
-func TestExactDecimalRequestIgnoresParallelFloatConflicts(t *testing.T) {
-	tests := []struct {
-		name   string
-		mutate func(*orderv1.PlaceOrderRequest)
-	}{
-		{name: "quantity conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
-			req.QtyDecimal = "1.25"
-			req.Qty = 1.5
-		}},
-		{name: "price conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
-			exact := "100.00"
-			legacy := 101.0
-			req.OrderType = "LIMIT"
-			req.PriceDecimal = &exact
-			req.Price = &legacy
-		}},
-		{name: "mark conflict", mutate: func(req *orderv1.PlaceOrderRequest) {
-			req.MarkPriceDecimal = "2500.00"
-			req.MarkPrice = 2501
-		}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			metaGetter := &stubMetaGetter{meta: testOrderMeta(environmentBacktest)}
-			router := &stubRouterExec{result: executor.OrderResult{
-				ExchangeOrderID: "exact-authoritative", Symbol: "ETHUSDT", Side: "BUY", Status: "NEW",
-			}}
-			repo := &stubRepo{}
-			svc := NewOrderGRPCService(metaGetter, router, repo)
-			req := testPlaceOrderRequest()
-			req.QtyDecimal = "1"
-			req.MarkPriceDecimal = "2500"
-			tc.mutate(req)
-
-			resp, err := svc.PlaceOrder(context.Background(), req)
-			if err != nil {
-				t.Fatalf("PlaceOrder: %v", err)
-			}
-			if resp.GetError() != nil {
-				t.Fatalf("parallel float created an exact-decimal conflict: %+v", resp.GetError())
-			}
-			if router.executeCalls != 1 || router.lastReq.QtyDecimal != req.GetQtyDecimal() ||
-				router.lastReq.MarkPriceDecimal != req.GetMarkPriceDecimal() {
-				t.Fatalf("exact values were not authoritative: request=%+v executor=%+v", req, router.lastReq)
-			}
-		})
-	}
 }
 
 func TestExactDecimalRequestRejectsFloatOnlyBusinessValues(t *testing.T) {

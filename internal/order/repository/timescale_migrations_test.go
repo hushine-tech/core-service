@@ -113,7 +113,7 @@ func TestOrderMigrationsIncludeRiskRecoveryContractColumns(t *testing.T) {
 	}
 }
 
-func TestOrderMigrationsIncludeLifecycleEventIdentityIndex(t *testing.T) {
+func TestOrderMigrationsIncludeRouteQualifiedLifecycleEventIdentityIndex(t *testing.T) {
 	t.Setenv("ORDER_MIGRATIONS", "")
 
 	migrationsDir, err := resolveMigrationsDir()
@@ -136,9 +136,9 @@ func TestOrderMigrationsIncludeLifecycleEventIdentityIndex(t *testing.T) {
 		combined.Write(content)
 		combined.WriteByte('\n')
 	}
-	pattern := regexp.MustCompile(`(?is)CREATE\s+UNIQUE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+uidx_order_lifecycle_event_identity\s+ON\s+order_lifecycle_events(?:\s+USING\s+btree)?\s*\(\s*venue_id\s*,\s*event_identity\s*\)\s+WHERE\s*\(?\s*event_identity\s+IS\s+NOT\s+NULL\s*\)?`)
+	pattern := regexp.MustCompile(`(?is)CREATE\s+UNIQUE\s+INDEX(?:\s+IF\s+NOT\s+EXISTS)?\s+uidx_order_lifecycle_event_identity_route\s+ON\s+order_lifecycle_events(?:\s+USING\s+btree)?\s*\(\s*venue_id\s*,\s*exchange\s*,\s*market\s*,\s*symbol\s*,\s*event_identity\s*\)\s+WHERE\s*[^;]*event_identity\s+IS\s+NOT\s+NULL`)
 	if !pattern.MatchString(combined.String()) {
-		t.Fatal("migrations must add unique lifecycle event_identity index")
+		t.Fatal("migrations must add the route-qualified lifecycle event_identity index")
 	}
 }
 

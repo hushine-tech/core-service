@@ -14,7 +14,13 @@ func TestCurrentOrderBaselineContainsFinalContracts(t *testing.T) {
 	}
 	sql := strings.ToLower(string(raw))
 
-	for _, forbidden := range []string{"rename column", "drop table", "drop column", "account_id"} {
+	for _, forbidden := range []string{
+		"rename column",
+		"drop table",
+		"drop column",
+		"add column if not exists",
+		"account_id",
+	} {
 		if strings.Contains(sql, forbidden) {
 			t.Fatalf("current baseline contains historical operation/name %q", forbidden)
 		}
@@ -41,7 +47,18 @@ func TestCurrentOrderBaselineContainsFinalContracts(t *testing.T) {
 		"recovery_status text default ''::text not null",
 		"event_source text default ''::text not null",
 		"event_identity text",
-		"uidx_order_lifecycle_event_identity",
+		"chk_order_lifecycle_events_new_symbol",
+		"cumulative_quote_qty numeric(38,18)",
+		"quote_qty numeric(38,18)",
+		"quote_qty_unresolved boolean default false not null",
+		"create table if not exists order_fill_identities",
+		"uidx_order_lifecycle_event_identity_route",
+		"uidx_order_lifecycle_exchange_trade_route",
+		"create table if not exists spot_close_operations",
+		"create table if not exists spot_close_targets",
+		"create table if not exists spot_order_admission_leases",
+		"create table if not exists order_recovery_signals",
+		"idx_order_attempts_recovery_due",
 		"create_hypertable",
 	} {
 		if !strings.Contains(sql, required) {

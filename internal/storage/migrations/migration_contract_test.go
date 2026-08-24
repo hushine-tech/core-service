@@ -15,13 +15,20 @@ func readCurrentBaseline(t *testing.T) string {
 	return strings.ToLower(string(raw))
 }
 
-func readMigration(t *testing.T, name string) string {
+func currentBaselineTable(t *testing.T, table string) string {
 	t.Helper()
-	raw, err := os.ReadFile(name)
-	if err != nil {
-		t.Fatalf("read migration %s: %v", name, err)
+	sql := readCurrentBaseline(t)
+	startMarker := "create table if not exists " + table
+	start := strings.Index(sql, startMarker)
+	if start < 0 {
+		t.Fatalf("current baseline is missing %s", table)
 	}
-	return strings.ToLower(string(raw))
+	tableSQL := sql[start:]
+	end := strings.Index(tableSQL, "\n);\n")
+	if end < 0 {
+		t.Fatalf("current baseline table %s has no terminator", table)
+	}
+	return tableSQL[:end]
 }
 
 func TestCurrentPortfolioBaselineContainsFinalContracts(t *testing.T) {
@@ -30,6 +37,8 @@ func TestCurrentPortfolioBaselineContainsFinalContracts(t *testing.T) {
 		"rename column",
 		"drop table",
 		"drop column",
+		"add column if not exists",
+		"hushine.indicator_v2_cutover",
 		"account_id",
 		"recovered-user-",
 	} {
@@ -70,6 +79,23 @@ func TestCurrentPortfolioBaselineContainsFinalContracts(t *testing.T) {
 		"end_sequence bigint not null",
 		"strategy_indicator_chunks_v2_validate",
 		"strategy_indicator_chunks_definition_fkey",
+		"create table if not exists spot_session_risk_facts",
+		"uq_spot_session_risk_facts_route",
+		"idx_spot_session_risk_facts_session",
+		"repair_source text default ''::text not null",
+		"repair_status text default 'compare_only'::text not null",
+		"repaired_identities_json jsonb default '[]'::jsonb not null",
+		"chk_reconciliation_runs_repair_source",
+		"repair_status in ('compare_only', 'pending', 'succeeded', 'failed')",
+		"idx_reconciliation_runs_run_id",
+		"idx_reconciliation_runs_pending_run_id",
+		"create table if not exists strategy_launch_operations",
+		"create table if not exists strategy_leverage_apply_attempts",
+		"create table if not exists strategy_target_admissions",
+		"create table if not exists strategy_session_target_facts",
+		"uidx_strategy_target_admissions_holder",
+		"create table if not exists strategy_leverage_notification_outbox",
+		"idx_strategy_leverage_notification_outbox_drain",
 	} {
 		if !strings.Contains(sql, required) {
 			t.Fatalf("current baseline missing final contract %q", required)
@@ -107,8 +133,8 @@ func TestCurrentPortfolioBaselinePreservesRoutingAndOwnershipBoundaries(t *testi
 	}
 }
 
-func TestStrategyOwnedFuturesLeverageMigrationDefinesDurableLifecycle(t *testing.T) {
-	sql := readMigration(t, "0006_strategy_owned_futures_leverage.sql")
+func TestCurrentPortfolioBaselineDefinesStrategyOwnedFuturesLeverageLifecycle(t *testing.T) {
+	sql := readCurrentBaseline(t)
 	for _, required := range []string{
 		"create table if not exists strategy_launch_operations",
 		"operation_id text primary key",
@@ -142,22 +168,18 @@ func TestStrategyOwnedFuturesLeverageMigrationDefinesDurableLifecycle(t *testing
 		"references session_venues(session_id, venue_id)",
 	} {
 		if !strings.Contains(sql, required) {
-			t.Fatalf("strategy leverage migration missing lifecycle contract %q", required)
+			t.Fatalf("current baseline missing strategy leverage lifecycle contract %q", required)
 		}
 	}
 
-	launchTableSQL := strings.SplitN(
-		sql,
-		"create table if not exists strategy_leverage_apply_attempts",
-		2,
-	)[0]
+	launchTableSQL := currentBaselineTable(t, "strategy_launch_operations")
 	if strings.Contains(launchTableSQL, "foreign key (session_id)") {
 		t.Fatal("failed launch operations must not require a Session foreign key")
 	}
 }
 
-func TestStrategyLeverageNotificationOutboxMigrationDefinesDeduplicatedClaimLifecycle(t *testing.T) {
-	sql := readMigration(t, "0007_strategy_leverage_notification_outbox.sql")
+func TestCurrentPortfolioBaselineDefinesDeduplicatedLeverageNotificationLifecycle(t *testing.T) {
+	outboxSQL := currentBaselineTable(t, "strategy_leverage_notification_outbox")
 	for _, required := range []string{
 		"create table if not exists strategy_leverage_notification_outbox",
 		"dedupe_key text primary key",
@@ -170,16 +192,16 @@ func TestStrategyLeverageNotificationOutboxMigrationDefinesDeduplicatedClaimLife
 		"references strategy_launch_operations(operation_id)",
 		"check (status in ('pending', 'delivering', 'retry', 'delivered'))",
 	} {
-		if !strings.Contains(sql, required) {
-			t.Fatalf("strategy leverage notification outbox migration missing %q", required)
+		if !strings.Contains(outboxSQL, required) {
+			t.Fatalf("current baseline strategy leverage notification outbox missing %q", required)
 		}
 	}
 	for _, forbidden := range []string{
 		"session_id", "strategy_id", "credential", "api_key", "ciphertext",
 		"fingerprint", "access_token", "bot_token", "runtime_id", "endpoint",
 	} {
-		if strings.Contains(sql, forbidden) {
-			t.Fatalf("strategy leverage notification outbox migration contains forbidden payload field %q", forbidden)
+		if strings.Contains(outboxSQL, forbidden) {
+			t.Fatalf("current baseline strategy leverage notification outbox contains forbidden payload field %q", forbidden)
 		}
 	}
 }

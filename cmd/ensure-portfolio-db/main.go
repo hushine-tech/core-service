@@ -7,7 +7,6 @@
 package main
 
 import (
-	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -35,7 +34,6 @@ func main() {
 }
 
 func run() (string, error) {
-	ctx := context.Background()
 	host := getenv("PGHOST", "127.0.0.1")
 	port := getenv("PGPORT", "5432")
 	user := getenv("PGUSER", "postgres")
@@ -132,25 +130,6 @@ func run() (string, error) {
 		sqlText := strings.TrimSpace(string(body))
 		if sqlText == "" {
 			continue
-		}
-		destructiveAuthorized, err := guardIndicatorV2Migration(
-			ctx,
-			base,
-			portfolioDatabase,
-			sqlIndicatorV2Inspector{db: acc},
-			indicatorV2GuardOptions{
-				Mode:                os.Getenv("HUSHINE_INDICATOR_V2_DESTRUCTIVE_MODE"),
-				AcceptanceOwnerFile: os.Getenv("HUSHINE_INDICATOR_V2_ACCEPTANCE_OWNER_FILE"),
-				PrecutoverSealFile:  os.Getenv("HUSHINE_INDICATOR_V2_PRECUTOVER_SEAL"),
-				CurrentSHAsFile:     os.Getenv("HUSHINE_INDICATOR_V2_CURRENT_SHAS"),
-			},
-			fileIndicatorV2Verifier{},
-		)
-		if err != nil {
-			return "", fmt.Errorf("guard migration %s: %w", base, err)
-		}
-		if destructiveAuthorized {
-			sqlText = "SET LOCAL hushine.indicator_v2_cutover = 'approved';\n" + sqlText
 		}
 		if err := applyMigrationAtomically(func() (migrationTransaction, error) {
 			return acc.Begin()

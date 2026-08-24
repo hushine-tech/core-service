@@ -86,7 +86,7 @@ func TestSpotWalletValidateRejectsNonCanonicalAssetsAndDecimals(t *testing.T) {
 
 func requireSpotWalletValidator(t *testing.T, wallet SpotWallet) spotWalletValidator {
 	t.Helper()
-	validator, ok := any(wallet).(spotWalletValidator)
+	validator, ok := any(&wallet).(spotWalletValidator)
 	if !ok {
 		t.Fatal("SpotWallet is missing the canonical Validate() contract")
 	}

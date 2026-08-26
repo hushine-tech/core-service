@@ -2016,11 +2016,17 @@ func validatePositionSide(meta portfoliometa.Meta, positionSide int32) error {
 		}
 		return nil
 	}
-	if strings.EqualFold(meta.PositionMode, "hedge") {
-		return status.Error(codes.FailedPrecondition, "hedge futures orders are not supported yet")
-	}
-	if positionSide != positionSideBoth {
-		return status.Error(codes.InvalidArgument, "one-way futures orders must use position_side=BOTH")
+	switch strings.ToLower(strings.TrimSpace(meta.PositionMode)) {
+	case "hedge":
+		if positionSide != positionSideLong && positionSide != positionSideShort {
+			return status.Error(codes.InvalidArgument, "hedge futures orders must use position_side=LONG or SHORT")
+		}
+	case "one_way":
+		if positionSide != positionSideBoth {
+			return status.Error(codes.InvalidArgument, "one-way futures orders must use position_side=BOTH")
+		}
+	default:
+		return status.Error(codes.FailedPrecondition, "unsupported futures position mode")
 	}
 	return nil
 }

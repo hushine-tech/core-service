@@ -534,6 +534,9 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 			{Rows: []mockserver.BinanceIncome{{Symbol: "BTCUSDT", IncomeType: "FUNDING_FEE", Income: "-1.250000000000000001", Asset: "USDT", Time: at, TranID: "9301"}}},
 		},
 	})
+	// The initial reconnect refresh consumes this empty authoritative page and
+	// establishes a long healthy next_due before any order/account trigger exists.
+	mock.EnqueueIncomePage(mockserver.BinanceIncomePage{})
 	server := mock.StartHTTP(t)
 	defer server.Close()
 
@@ -562,7 +565,8 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 		poller.TriggerSettlement(gotRoute, sessionID, settlementKey)
 	}})
 	poller = income.NewPoller(registry, source, integrationCredentialProvider{}, coordinator, income.NewWeightedLimiter(30), income.PollerConfig{
-		Overlap: 24 * time.Hour, PageLimit: 1000, RequestWeight: 30, Now: func() time.Time { return at.Add(time.Minute) },
+		Overlap: 24 * time.Hour, HealthyInterval: 24 * time.Hour, PageLimit: 1000, RequestWeight: 30,
+		Now: func() time.Time { return at.Add(time.Minute) },
 	})
 	recoveryCalls := make(chan income.ReconciliationCandidate, 4)
 	fundingErrors := make(chan error, 4)
@@ -595,6 +599,21 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 	case <-recoveryCalls:
 	case <-time.After(time.Second):
 		t.Fatal("actual user-data stream did not recover projection before delivery")
+	}
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatalf("baseline Funding Tick: %v", err)
+	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 1 {
+		t.Fatalf("baseline Funding Income GETs = %d, want 1", got)
+	}
+	if nextDue := poller.NextDue(candidate); !nextDue.After(at.Add(time.Minute)) {
+		t.Fatalf("baseline next_due = %v, want a long healthy future due time", nextDue)
+	}
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatalf("non-due baseline Funding Tick: %v", err)
+	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 1 {
+		t.Fatalf("non-due baseline unexpectedly polled Funding Income: GETs=%d", got)
 	}
 
 	orderExecutor, err := registry.OrderExecutor(route)
@@ -629,8 +648,14 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 	case <-time.After(time.Second):
 		t.Fatal("actual Binance parser/manager Account Update did not trigger Coordinator scheduling")
 	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 1 {
+		t.Fatalf("ACCOUNT_UPDATE trigger performed an eager Income GET: got=%d, want baseline 1 before Tick", got)
+	}
 	if err := poller.Tick(context.Background()); err != nil {
 		t.Fatalf("scheduled Funding Tick: %v", err)
+	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 2 {
+		t.Fatalf("ACCOUNT_UPDATE-triggered Tick Income GETs = %d, want exact increment 1->2", got)
 	}
 	if repo.applyCount != 1 {
 		t.Fatalf("scheduled Funding wallet applies = %d, want 1 (Income GETs=%d entries=%+v requests=%+v)", repo.applyCount,
@@ -644,6 +669,12 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 	}
 	if len(details) != 1 || details[0].SignedQtyDecimal != result.ExecutedQtyDecimal {
 		t.Fatalf("projected qty = %+v, want actual order executed qty %s", details, result.ExecutedQtyDecimal)
+	}
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatalf("post-settlement non-due Funding Tick: %v", err)
+	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 2 {
+		t.Fatalf("post-settlement non-due Tick unexpectedly polled: GETs=%d", got)
 	}
 
 	source.Set(nil)
@@ -675,8 +706,14 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 	case <-time.After(time.Second):
 		t.Fatal("replayed raw Binance Account Update did not retrigger Coordinator scheduling")
 	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 2 {
+		t.Fatalf("reconnect/replay trigger performed an eager Income GET: got=%d, want 2 before Tick", got)
+	}
 	if err := poller.Tick(context.Background()); err != nil {
 		t.Fatalf("reconnect scheduled Funding Tick: %v", err)
+	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 3 {
+		t.Fatalf("reconnect/replay-triggered Tick Income GETs = %d, want exact increment 2->3", got)
 	}
 	if repo.applyCount != 1 || len(repo.entries) != 1 {
 		t.Fatalf("reconnect replay changed wallet: applies=%d entries=%d", repo.applyCount, len(repo.entries))

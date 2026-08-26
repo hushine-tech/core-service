@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -727,29 +728,81 @@ func TestPlaceOrderRejectsTerminalSessionBeforePersistingOrExecuting(t *testing.
 	}
 }
 
-func TestPlaceOrderRejectsUnsupportedHedgeBeforePersistingOrExecuting(t *testing.T) {
-	meta := testOrderMeta(environmentDemo)
-	meta.PositionMode = "hedge"
-	metaGetter := &stubMetaGetter{meta: meta}
-	router := &stubRouterExec{}
-	repo := &stubRepo{}
-	svc := NewOrderGRPCService(metaGetter, router, repo)
+func TestPlaceOrderHedgePersistsAndExecutesExplicitPositionSides(t *testing.T) {
+	for _, tc := range []struct {
+		name, marginMode, side, positionSideText string
+		positionSide                             int32
+	}{
+		{name: "Cross LONG BUY", marginMode: "cross", side: "BUY", positionSide: positionSideLong, positionSideText: "LONG"},
+		{name: "Cross SHORT SELL", marginMode: "cross", side: "SELL", positionSide: positionSideShort, positionSideText: "SHORT"},
+		{name: "Isolated LONG SELL", marginMode: "isolated", side: "SELL", positionSide: positionSideLong, positionSideText: "LONG"},
+		{name: "Isolated SHORT BUY", marginMode: "isolated", side: "BUY", positionSide: positionSideShort, positionSideText: "SHORT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := mockserver.New()
+			server := mock.StartHTTP(t)
+			defer server.Close()
+			mock.EnqueueScenario(mockserver.BinanceScenario{
+				Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", Side: tc.side, PositionSide: tc.positionSideText, OrderType: "MARKET",
+				Events: []mockserver.BinanceOrderEventStep{{Kind: mockserver.EventRESTTradesComplete, Fills: []mockserver.BinanceFill{{
+					TradeID: "7101", Qty: 1, Price: 2500, Fee: 1, FeeAsset: "USDT",
+				}}}},
+			})
+			route := exchangeadapter.Route{VenueID: 10, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+			registry := exchangeadapter.NewRegistry()
+			registry.Register(route.Implementation(), exchangebinance.NewFactoryWithEndpoints(route, logger.Instance(), exchangebinance.Endpoints{RESTBaseURL: server.URL}))
+			meta := testOrderMeta(environmentDemo)
+			meta.PositionMode, meta.MarginMode, meta.APIKey, meta.APISecret = "hedge", tc.marginMode, "test-key", "test-secret"
+			repo := &stubRepo{}
+			svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, executor.NewAdapterRouter(registry), repo)
+			req := testPlaceOrderRequest()
+			req.Side, req.PositionSide = tc.side, tc.positionSide
 
-	req := testPlaceOrderRequest()
-	req.PositionSide = positionSideLong
-	req.StrategyId = 9
-	req.SessionId = "sess-hedge"
+			resp, err := svc.PlaceOrder(context.Background(), req)
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			if resp.GetAttemptStatus() != attemptStatusRecovered || len(repo.intents) != 1 || len(repo.attempts) != 1 || len(repo.orders) != 1 || len(repo.fills) != 1 {
+				t.Fatalf("response=%+v intents=%+v attempts=%+v orders=%+v fills=%+v", resp, repo.intents, repo.attempts, repo.orders, repo.fills)
+			}
+			if repo.intents[0].PositionSide != tc.positionSide || repo.attempts[0].PositionSide != tc.positionSide || repo.orders[0].PositionSide != tc.positionSide {
+				t.Fatalf("persisted position sides = intent:%d attempt:%d order:%d, want %d", repo.intents[0].PositionSide, repo.attempts[0].PositionSide, repo.orders[0].PositionSide, tc.positionSide)
+			}
+			if got := mock.Count(http.MethodPost, "/fapi/v1/order"); got != 1 {
+				t.Fatalf("exchange order requests = %d, want 1 matching side=%s positionSide=%s", got, tc.side, tc.positionSideText)
+			}
+		})
+	}
+}
 
-	_, err := svc.PlaceOrder(context.Background(), req)
-	if status.Code(err) != codes.FailedPrecondition {
-		t.Fatalf("code = %v, want FailedPrecondition (err=%v)", status.Code(err), err)
-	}
-	if router.executeCalls != 0 {
-		t.Fatalf("executor called %d time(s), want 0", router.executeCalls)
-	}
-	if len(repo.intents) != 0 || len(repo.attempts) != 0 || len(repo.orders) != 0 || len(repo.fills) != 0 {
-		t.Fatalf("order state persisted despite unsupported hedge mode: intents=%d attempts=%d orders=%d fills=%d",
-			len(repo.intents), len(repo.attempts), len(repo.orders), len(repo.fills))
+func TestPlaceOrderPositionModeRejectsAmbiguousPositionSideBeforePersistence(t *testing.T) {
+	for _, tc := range []struct {
+		name, positionMode string
+		positionSide       int32
+	}{
+		{name: "HEDGE missing or BOTH", positionMode: "hedge", positionSide: positionSideBoth},
+		{name: "HEDGE invalid", positionMode: "hedge", positionSide: 3},
+		{name: "ONE_WAY LONG", positionMode: "one_way", positionSide: positionSideLong},
+		{name: "ONE_WAY SHORT", positionMode: "one_way", positionSide: positionSideShort},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta := testOrderMeta(environmentDemo)
+			meta.PositionMode = tc.positionMode
+			router := &stubRouterExec{}
+			repo := &stubRepo{}
+			svc := NewOrderGRPCService(&stubMetaGetter{meta: meta}, router, repo)
+			req := testPlaceOrderRequest()
+			req.PositionSide = tc.positionSide
+
+			_, err := svc.PlaceOrder(context.Background(), req)
+			if status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+			}
+			if router.executeCalls != 0 || len(repo.intents) != 0 || len(repo.attempts) != 0 || len(repo.orders) != 0 || len(repo.fills) != 0 {
+				t.Fatalf("ambiguous position side escaped preflight: calls=%d intents=%d attempts=%d orders=%d fills=%d",
+					router.executeCalls, len(repo.intents), len(repo.attempts), len(repo.orders), len(repo.fills))
+			}
+		})
 	}
 }
 

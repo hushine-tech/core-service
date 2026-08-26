@@ -11,6 +11,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/income"
 )
 
@@ -40,7 +41,7 @@ func findIncomeSessionVenueAt(
 	lock bool,
 ) (income.SessionVenue, error) {
 	query := `
-		SELECT sv.session_id, sv.venue_id, sv.portfolio_id, sv.user_id,
+		SELECT sv.session_id, sv.venue_id, sv.portfolio_id, sv.user_id, s.strategy_id,
 		       sv.exchange, sv.market, sv.environment, sv.margin_mode, sv.position_mode,
 		       s.started_at, s.completed_at
 		FROM session_venues sv
@@ -63,9 +64,11 @@ func findIncomeSessionVenueAt(
 	matches := make([]income.SessionVenue, 0, 2)
 	for rows.Next() {
 		var match income.SessionVenue
+		var strategyID sql.NullInt64
 		var completedAt sql.NullTime
 		if err := rows.Scan(
 			&match.SessionID, &match.VenueID, &match.PortfolioID, &match.UserID,
+			&strategyID,
 			&match.Exchange, &match.Market, &match.Environment, &match.MarginMode, &match.PositionMode,
 			&match.StartedAt, &completedAt,
 		); err != nil {
@@ -74,6 +77,9 @@ func findIncomeSessionVenueAt(
 		if completedAt.Valid {
 			completed := completedAt.Time
 			match.CompletedAt = &completed
+		}
+		if strategyID.Valid {
+			match.StrategyID = strategyID.Int64
 		}
 		matches = append(matches, match)
 	}
@@ -94,7 +100,7 @@ func (r *TimescaleRepository) UpsertAndApply(
 	ctx context.Context,
 	request income.ApplyRequest,
 ) (income.Entry, income.ApplyOutcome, error) {
-	if err := validateIncomeApplyRequest(request); err != nil {
+	if err := r.validateIncomeApplyRequest(ctx, request); err != nil {
 		return income.Entry{}, income.ApplyOutcome{}, err
 	}
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -142,6 +148,9 @@ func (r *TimescaleRepository) UpsertAndApply(
 		if err := applyIncomeToWallets(ctx, tx, owner, entry, request.WalletLegs); err != nil {
 			return income.Entry{}, income.ApplyOutcome{}, err
 		}
+		if err := insertIncomeHistoricalSnapshot(ctx, tx, owner, entry.OccurredAt); err != nil {
+			return income.Entry{}, income.ApplyOutcome{}, err
+		}
 		outcome.Applied = true
 	}
 	if err := tx.Commit(); err != nil {
@@ -150,7 +159,40 @@ func (r *TimescaleRepository) UpsertAndApply(
 	return entry, outcome, nil
 }
 
-func validateIncomeApplyRequest(request income.ApplyRequest) error {
+func insertIncomeHistoricalSnapshot(
+	ctx context.Context,
+	tx *sql.Tx,
+	owner income.SessionVenue,
+	occurredAt time.Time,
+) error {
+	result, err := tx.ExecContext(ctx, `
+		INSERT INTO portfolio_snapshots (
+			time, portfolio_id, user_id, environment,
+			total_value, wallet_balance, available_balance,
+			snapshot_reason, strategy_id, session_id, snapshot_json
+		)
+		SELECT $1, portfolio_id, user_id, environment,
+		       total_value, wallet_balance, available_balance,
+		       $2, NULLIF($3, 0), $4, snapshot_json
+		FROM portfolios
+		WHERE portfolio_id = $5`,
+		occurredAt.UTC(), int16(domain.SnapshotReasonIncomeApplied), owner.StrategyID,
+		owner.SessionID, owner.PortfolioID,
+	)
+	if err != nil {
+		return fmt.Errorf("insert historical Income Portfolio snapshot: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count historical Income Portfolio snapshot insert: %w", err)
+	}
+	if rows != 1 {
+		return fmt.Errorf("insert historical Income Portfolio snapshot: %w", ErrNotFound)
+	}
+	return nil
+}
+
+func (r *TimescaleRepository) validateIncomeApplyRequest(ctx context.Context, request income.ApplyRequest) error {
 	entry := request.Entry
 	if entry.VenueID <= 0 || strings.TrimSpace(entry.IncomeType) == "" || strings.TrimSpace(entry.SettlementKey) == "" ||
 		strings.TrimSpace(entry.Symbol) == "" || strings.TrimSpace(entry.Asset) == "" || entry.OccurredAt.IsZero() {
@@ -170,8 +212,55 @@ func validateIncomeApplyRequest(request income.ApplyRequest) error {
 		strings.TrimSpace(entry.ReconciliationDeltaDecimal) == "" {
 		return fmt.Errorf("invalid Income decimal fields")
 	}
-	if entry.Status == income.EntryConfirmed && entry.ExchangeAmountDecimal == nil {
-		return fmt.Errorf("confirmed Income requires exchange amount")
+	switch entry.Source {
+	case income.SourceExchange:
+		switch entry.Status {
+		case income.EntryPendingActual:
+			return nil
+		case income.EntryConfirmed:
+			if strings.TrimSpace(entry.ExternalTransactionID) == "" {
+				return fmt.Errorf("confirmed Exchange Income requires external transaction ID")
+			}
+			if entry.ExchangeAmountDecimal == nil {
+				return fmt.Errorf("confirmed Exchange Income requires exchange amount")
+			}
+			return r.validateExactIncomeAmountsEqual(
+				ctx, entry.AppliedAmountDecimal, *entry.ExchangeAmountDecimal, "applied", "exchange",
+			)
+		default:
+			return fmt.Errorf("invalid Exchange Income status %q", entry.Status)
+		}
+	case income.SourceBacktest:
+		if entry.Status != income.EntryCalculated {
+			return fmt.Errorf("invalid Backtest Income status %q", entry.Status)
+		}
+		if entry.ExternalTransactionID != "" {
+			return fmt.Errorf("calculated Backtest Income cannot have external transaction ID")
+		}
+		if entry.ExchangeAmountDecimal != nil {
+			return fmt.Errorf("calculated Backtest Income cannot have exchange amount")
+		}
+		return r.validateExactIncomeAmountsEqual(
+			ctx, entry.AppliedAmountDecimal, entry.CalculatedAmountDecimal, "applied", "calculated",
+		)
+	}
+	return fmt.Errorf("invalid Income source %q", entry.Source)
+}
+
+func (r *TimescaleRepository) validateExactIncomeAmountsEqual(
+	ctx context.Context,
+	left string,
+	right string,
+	leftName string,
+	rightName string,
+) error {
+	var equal bool
+	if err := r.db.QueryRowContext(ctx, `
+		SELECT $1::numeric(38,18) = $2::numeric(38,18)`, left, right).Scan(&equal); err != nil {
+		return fmt.Errorf("validate exact Income %s/%s amounts: %w", leftName, rightName, err)
+	}
+	if !equal {
+		return fmt.Errorf("Income %s amount does not equal %s amount", leftName, rightName)
 	}
 	return nil
 }

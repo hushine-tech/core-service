@@ -67,6 +67,7 @@ type SessionVenue struct {
 	VenueID      int64
 	PortfolioID  int64
 	UserID       int64
+	StrategyID   int64
 	Exchange     int16
 	Market       int16
 	Environment  int16

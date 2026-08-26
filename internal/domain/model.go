@@ -201,6 +201,7 @@ const (
 	SnapshotReasonReconciliationExchange SnapshotReason = 5 // 对账：交易所实际值
 	SnapshotReasonPeriodicSample         SnapshotReason = 6 // 定时采样
 	SnapshotReasonRestartRecovery        SnapshotReason = 7 // 实盘服务重启恢复
+	SnapshotReasonIncomeApplied          SnapshotReason = 8 // 收益入账
 )
 
 // StrategySession represents a single strategy execution run (backtest or live).

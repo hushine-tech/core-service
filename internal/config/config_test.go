@@ -87,8 +87,11 @@ func TestNotificationDefaultsAndEnvOverrides(t *testing.T) {
 
 func TestOrderDatabaseDefault(t *testing.T) {
 	cfg := Default()
-	if cfg.OrderDatabase.Host != "192.168.88.10" {
-		t.Fatalf("default order host = %q, want 192.168.88.10", cfg.OrderDatabase.Host)
+	if cfg.Database.Host != "127.0.0.1" {
+		t.Fatalf("default portfolio host = %q, want loopback", cfg.Database.Host)
+	}
+	if cfg.OrderDatabase.Host != "127.0.0.1" {
+		t.Fatalf("default order host = %q, want loopback", cfg.OrderDatabase.Host)
 	}
 	if cfg.OrderDatabase.Port != 5432 {
 		t.Fatalf("default order port = %d, want 5432", cfg.OrderDatabase.Port)
@@ -104,6 +107,9 @@ func TestOrderDatabaseDefault(t *testing.T) {
 	}
 	if cfg.OrderDatabase.SSLMode != "disable" {
 		t.Fatalf("default order sslmode = %q, want disable", cfg.OrderDatabase.SSLMode)
+	}
+	if got := cfg.Notification.Kafka.Brokers; len(got) != 1 || got[0] != "127.0.0.1:9092" {
+		t.Fatalf("default notification brokers = %#v, want loopback Kafka", got)
 	}
 }
 

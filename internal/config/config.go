@@ -223,7 +223,7 @@ func Default() *Config {
 			GRPCAddr: ":50051",
 		},
 		Database: DatabaseConfig{
-			Host:     "192.168.88.10",
+			Host:     "127.0.0.1",
 			Port:     5432,
 			User:     "postgres",
 			Password: "postgres",
@@ -231,7 +231,7 @@ func Default() *Config {
 			SSLMode:  "disable",
 		},
 		OrderDatabase: DatabaseConfig{
-			Host:     "192.168.88.10",
+			Host:     "127.0.0.1",
 			Port:     5432,
 			User:     "postgres",
 			Password: "postgres",
@@ -249,7 +249,7 @@ func Default() *Config {
 		Notification: NotificationConfig{
 			Enabled: false,
 			Kafka: NotificationKafkaConfig{
-				Brokers: []string{"192.168.88.10:19092"},
+				Brokers: []string{"127.0.0.1:9092"},
 				Topic:   "notification.events",
 				GroupID: "core-service-notification",
 			},

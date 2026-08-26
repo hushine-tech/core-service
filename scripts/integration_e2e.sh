@@ -12,7 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-export DATABASE_HOST="${DATABASE_HOST:-192.168.88.10}"
+export DATABASE_HOST="${DATABASE_HOST:-127.0.0.1}"
 export DATABASE_PORT="${DATABASE_PORT:-5432}"
 export DATABASE_USER="${DATABASE_USER:-postgres}"
 export DATABASE_PASSWORD="${DATABASE_PASSWORD:-postgres}"

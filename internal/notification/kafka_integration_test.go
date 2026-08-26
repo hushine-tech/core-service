@@ -111,7 +111,7 @@ func TestKafkaConsumerGroupDoesNotReplayCommittedNotificationAfterRestart(t *tes
 func kafkaIntegrationBrokers() []string {
 	raw := strings.TrimSpace(os.Getenv("NOTIFICATION_KAFKA_BROKERS"))
 	if raw == "" {
-		raw = "192.168.88.10:19092"
+		raw = "127.0.0.1:9092"
 	}
 	parts := strings.Split(raw, ",")
 	out := make([]string, 0, len(parts))

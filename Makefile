@@ -33,7 +33,7 @@ test:
 mock-binance:
 	go run ./cmd/mock-binance -addr :19000
 
-# Requires TimescaleDB (default DSN host 192.168.88.10 dbname portfolio). Skips if DB unreachable.
+# Requires TimescaleDB (default DSN host 127.0.0.1 dbname portfolio). Skips if DB unreachable.
 test-integration:
 	go test -tags=integration -v ./tests/integration/...
 
@@ -41,7 +41,7 @@ test-integration:
 e2e:
 	bash scripts/integration_e2e.sh
 
-# Create database "portfolio" on PGHOST (default 192.168.88.10) and apply internal/storage/migrations/*.sql
+# Create database "portfolio" on PGHOST (default 127.0.0.1) and apply internal/storage/migrations/*.sql
 ensure-db:
 	go run ./cmd/ensure-portfolio-db
 

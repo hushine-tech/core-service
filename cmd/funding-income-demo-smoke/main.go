@@ -9,6 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -54,6 +56,7 @@ func main() {
 	venueID := flag.Int64("venue-id", 0, "Demo Venue ID")
 	sessionID := flag.String("session-id", "", "Demo Session ID")
 	environment := flag.String("environment", "demo", "must be demo")
+	restBaseURL := flag.String("rest-base-url", "", "optional Binance-compatible Demo REST endpoint")
 	flag.Parse()
 	if strings.TrimSpace(*environment) != "demo" {
 		fmt.Fprintln(os.Stderr, "funding-income-demo-smoke: only Demo environment is allowed")
@@ -83,7 +86,7 @@ func main() {
 	err = runSmoke(ctx, smokeOptions{
 		Environment: domain.EnvironmentDemo,
 		VenueID:     *venueID, SessionID: *sessionID,
-		APIKey: apiKey, APISecret: apiSecret, Now: time.Now,
+		APIKey: apiKey, APISecret: apiSecret, RESTBaseURL: *restBaseURL, Now: time.Now,
 	}, os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "funding-income-demo-smoke:", err)
@@ -100,10 +103,14 @@ func validateCredentialDescriptor(file *os.File) error {
 		return err
 	}
 	mode := info.Mode()
-	if mode&os.ModeNamedPipe == 0 && mode&os.ModeSocket == 0 {
+	switch {
+	case mode&os.ModeNamedPipe != 0:
+		return validateAnonymousPipeDescriptor(int(file.Fd()))
+	case mode&os.ModeSocket != 0:
+		return validateAnonymousSocketDescriptor(int(file.Fd()))
+	default:
 		return errors.New("credential descriptor is not an anonymous pipe or socket")
 	}
-	return nil
 }
 
 func rejectNamedCredentialEnvironment() error {
@@ -144,6 +151,17 @@ func runSmoke(ctx context.Context, options smokeOptions, output io.Writer) error
 	}
 	if options.APIKey == "" || options.APISecret == "" {
 		return errors.New("credential frame is empty")
+	}
+	if strings.TrimSpace(options.RESTBaseURL) != "" {
+		endpoint, err := url.Parse(options.RESTBaseURL)
+		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" {
+			return errors.New("custom Demo REST endpoint is invalid")
+		}
+		host := endpoint.Hostname()
+		address := net.ParseIP(host)
+		if host != "localhost" && (address == nil || !address.IsLoopback()) {
+			return errors.New("custom Demo REST endpoint must be loopback")
+		}
 	}
 	if options.Now == nil {
 		options.Now = time.Now

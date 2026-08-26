@@ -42,6 +42,9 @@ func (p fundingCredentialProvider) FundingCredential(ctx context.Context, candid
 }
 
 func fundingCredentialMetadataError(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
 	var adapterErr exchangeadapter.Error
 	if errors.As(err, &adapterErr) {
 		return err
@@ -52,7 +55,11 @@ func fundingCredentialMetadataError(err error) error {
 	}
 	retryable := false
 	switch status.Code(err) {
-	case codes.Unknown, codes.DeadlineExceeded, codes.ResourceExhausted, codes.Aborted, codes.Internal, codes.Unavailable, codes.DataLoss:
+	case codes.Canceled:
+		return fmt.Errorf("%w: %v", context.Canceled, err)
+	case codes.DeadlineExceeded:
+		return fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
+	case codes.Unknown, codes.ResourceExhausted, codes.Aborted, codes.Internal, codes.Unavailable, codes.DataLoss:
 		retryable = true
 	}
 	return exchangeadapter.Error{

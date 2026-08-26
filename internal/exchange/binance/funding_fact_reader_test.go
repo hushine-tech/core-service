@@ -3,8 +3,12 @@ package binance
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,6 +35,20 @@ func (c productionFundingPollCredentials) FundingCredential(context.Context, inc
 
 type productionFundingFactConfirmer struct {
 	reader adapter.FundingFactReader
+}
+
+type fundingFactRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f fundingFactRoundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+type fundingFactErrorReader struct {
+	err error
+}
+
+func (r fundingFactErrorReader) Read([]byte) (int, error) {
+	return 0, r.err
 }
 
 func (c productionFundingFactConfirmer) ConfirmIncomeForReconciliation(ctx context.Context, route income.ReconciliationRoute, record adapter.IncomeRecord) (income.IncomeConfirmation, error) {
@@ -97,6 +115,42 @@ func TestFundingFactReaderFailsClosedWhenSettlementTimeIsMissing(t *testing.T) {
 	}
 }
 
+func TestFundingFactReaderClassifiesResponseBodyFailuresAsRetryable(t *testing.T) {
+	route := adapter.Route{VenueID: 32, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentLive, Market: domain.MarketPerpetualFutures}
+	tests := []struct {
+		name    string
+		readErr error
+	}{
+		{name: "network error", readErr: &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}},
+		{name: "opaque body read error", readErr: errors.New("response body read failed")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := fundingFactReader{
+				route: route, baseURL: "https://fapi.binance.com",
+				httpClient: &http.Client{Transport: fundingFactRoundTripFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body: io.NopCloser(io.MultiReader(
+							strings.NewReader(`[{"symbol":"BTCUSDT","fundingTime":1710000000000,`),
+							fundingFactErrorReader{err: tt.readErr},
+						)),
+						Header: make(http.Header),
+					}, nil
+				})},
+			}
+
+			_, err := reader.ReadFundingFact(context.Background(), adapter.FundingFactRequest{
+				Route: route, Symbol: "BTCUSDT", FundingTime: time.UnixMilli(1710000000000).UTC(),
+			})
+			var adapterErr adapter.Error
+			if !errors.As(err, &adapterErr) || !adapterErr.Retryable || adapterErr.Code != codeBinanceNetwork {
+				t.Fatalf("response body error = %T %v, want typed retryable Binance transport error", err, err)
+			}
+		})
+	}
+}
+
 func TestFundingPollerClassifiesProductionBinanceFailuresWithoutStringMatching(t *testing.T) {
 	const fundingTimeMillis = int64(1710000000000)
 	now := time.UnixMilli(fundingTimeMillis).Add(time.Hour).UTC()
@@ -105,11 +159,13 @@ func TestFundingPollerClassifiesProductionBinanceFailuresWithoutStringMatching(t
 		fundingStatus     int
 		fundingBody       string
 		dropFunding       bool
+		truncateFunding   bool
 		invalidCredential bool
 		unsupported       bool
 		wantRetry         bool
 	}{
 		{name: "network", dropFunding: true, wantRetry: true},
+		{name: "mid-body unexpected EOF", truncateFunding: true, wantRetry: true},
 		{name: "rate limit", fundingStatus: http.StatusTooManyRequests, wantRetry: true},
 		{name: "server failure", fundingStatus: http.StatusServiceUnavailable, wantRetry: true},
 		{name: "client rejection", fundingStatus: http.StatusBadRequest},
@@ -132,6 +188,18 @@ func TestFundingPollerClassifiesProductionBinanceFailuresWithoutStringMatching(t
 							t.Errorf("hijack Funding response: %v", err)
 							return
 						}
+						_ = connection.Close()
+						return
+					}
+					if tt.truncateFunding {
+						connection, buffered, err := w.(http.Hijacker).Hijack()
+						if err != nil {
+							t.Errorf("hijack truncated Funding response: %v", err)
+							return
+						}
+						_, _ = buffered.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 256\r\nConnection: close\r\n\r\n")
+						_, _ = buffered.WriteString(`[{"symbol":"BTCUSDT","fundingTime":1710000000000,"fundingRate":"0.0001"`)
+						_ = buffered.Flush()
 						_ = connection.Close()
 						return
 					}

@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -19,6 +22,21 @@ import (
 type fundingMetaGetterStub struct {
 	meta orderportfoliometa.Meta
 	err  error
+}
+
+type fundingMetaGetterSequence struct {
+	meta   orderportfoliometa.Meta
+	errors []error
+	calls  int
+}
+
+func (g *fundingMetaGetterSequence) GetForVenue(context.Context, int64, int64, int32, int32, int32) (orderportfoliometa.Meta, error) {
+	index := g.calls
+	g.calls++
+	if index < len(g.errors) && g.errors[index] != nil {
+		return orderportfoliometa.Meta{}, g.errors[index]
+	}
+	return g.meta, nil
 }
 
 func (g fundingMetaGetterStub) GetForVenue(context.Context, int64, int64, int32, int32, int32) (orderportfoliometa.Meta, error) {
@@ -111,6 +129,69 @@ func TestFundingCredentialProviderDrivesRetryOnlyForTypedTransientFailures(t *te
 			}
 			if alerts != 1 {
 				t.Fatalf("terminal credential alerts = %d, want 1", alerts)
+			}
+		})
+	}
+}
+
+func TestFundingCredentialCancellationStopsPollWithoutAlertOrTerminalClose(t *testing.T) {
+	now := time.Unix(2800, 0).UTC()
+	route := exchangeadapter.Route{VenueID: 72, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	candidate := income.ReconciliationCandidate{
+		SessionID: "credential-cancellation", PortfolioID: 11, UserID: 21, Route: route, StartedAt: now.Add(-time.Hour),
+	}
+	validMeta := orderportfoliometa.Meta{
+		PortfolioID: candidate.PortfolioID, VenueID: route.VenueID, UserID: candidate.UserID,
+		Exchange: int32(route.Exchange), Environment: int32(route.Environment), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}
+	tests := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{name: "wrapped context cancellation", err: fmt.Errorf("metadata lookup: %w", context.Canceled), want: context.Canceled},
+		{name: "grpc cancellation", err: status.Error(codes.Canceled, "request canceled"), want: context.Canceled},
+		{name: "wrapped context deadline", err: fmt.Errorf("metadata lookup: %w", context.DeadlineExceeded), want: context.DeadlineExceeded},
+		{name: "grpc deadline", err: status.Error(codes.DeadlineExceeded, "request timed out"), want: context.DeadlineExceeded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			incomeRequests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if request.URL.Path != "/fapi/v1/income" {
+					t.Errorf("path = %s", request.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				incomeRequests++
+				_, _ = w.Write([]byte(`[]`))
+			}))
+			defer server.Close()
+			registry := exchangeadapter.NewRegistry()
+			registry.Register(route.Implementation(), binance.NewFactoryWithEndpoints(route, nil, binance.Endpoints{RESTBaseURL: server.URL}))
+			getter := &fundingMetaGetterSequence{meta: validMeta, errors: []error{tt.err}}
+			provider := fundingCredentialProvider{meta: getter, router: orderexecutor.NewAdapterRouter(registry)}
+			alerts := 0
+			poller := income.NewPoller(
+				registry, fundingPollSourceStub{candidate: candidate}, provider, fundingPollConfirmerStub{}, income.NewWeightedLimiter(30),
+				income.PollerConfig{Now: func() time.Time { return now }, Alert: func(income.ReconciliationCandidate, error) { alerts++ }},
+			)
+
+			if err := poller.Tick(context.Background()); !errors.Is(err, tt.want) {
+				t.Fatalf("cancellation error = %T %v, want identity %v", err, err, tt.want)
+			}
+			if alerts != 0 || incomeRequests != 0 {
+				t.Fatalf("canceled poll alerts=%d income_requests=%d", alerts, incomeRequests)
+			}
+			if err := poller.Tick(context.Background()); err != nil {
+				t.Fatalf("poll did not resume after canceled call: %v", err)
+			}
+			if alerts != 0 || incomeRequests != 1 {
+				t.Fatalf("resumed poll alerts=%d income_requests=%d", alerts, incomeRequests)
+			}
+			if got := poller.NextDue(candidate); !got.Equal(now.Add(15 * time.Minute)) {
+				t.Fatalf("resumed next due = %s, want %s", got, now.Add(15*time.Minute))
 			}
 		})
 	}

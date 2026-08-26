@@ -3,7 +3,9 @@ package binance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -25,6 +27,19 @@ type fundingFactRow struct {
 	FundingTime int64  `json:"fundingTime"`
 	FundingRate string `json:"fundingRate"`
 	MarkPrice   string `json:"markPrice"`
+}
+
+type fundingFactResponseReader struct {
+	reader  io.Reader
+	readErr error
+}
+
+func (r *fundingFactResponseReader) Read(buffer []byte) (int, error) {
+	read, err := r.reader.Read(buffer)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.readErr = err
+	}
+	return read, err
 }
 
 func (r fundingFactReader) ReadFundingFact(ctx context.Context, request adapter.FundingFactRequest) (adapter.FundingFact, error) {
@@ -60,7 +75,17 @@ func (r fundingFactReader) ReadFundingFact(ctx context.Context, request adapter.
 			Retryable: response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= 500,
 		}
 	}
-	if err := json.NewDecoder(response.Body).Decode(&rows); err != nil {
+	body := &fundingFactResponseReader{reader: response.Body}
+	if err := json.NewDecoder(body).Decode(&rows); err != nil {
+		if ctx.Err() != nil {
+			return adapter.FundingFact{}, ctx.Err()
+		}
+		if body.readErr != nil {
+			return adapter.FundingFact{}, binanceTransportError(http.MethodGet, "/fapi/v1/fundingRate", adapter.ParsedCredential{}, body.readErr)
+		}
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return adapter.FundingFact{}, binanceTransportError(http.MethodGet, "/fapi/v1/fundingRate", adapter.ParsedCredential{}, err)
+		}
 		return adapter.FundingFact{}, fmt.Errorf("decode binance Funding fact: %w", err)
 	}
 	if len(rows) == 0 || rows[0].FundingTime != request.FundingTime.UTC().UnixMilli() ||

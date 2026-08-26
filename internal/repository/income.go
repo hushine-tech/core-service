@@ -12,6 +12,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/income"
 )
 
@@ -184,6 +185,87 @@ func (r *TimescaleRepository) FindSessionVenueAt(
 	return findIncomeSessionVenueAt(ctx, r.db, venueID, occurredAt, false)
 }
 
+func (r *TimescaleRepository) FindBacktestSessionVenue(
+	ctx context.Context,
+	userID int64,
+	sessionID string,
+	route adapter.Route,
+	fundingTime time.Time,
+) (income.SessionVenue, error) {
+	return findBacktestSessionVenue(ctx, r.db, userID, sessionID, route, fundingTime, false)
+}
+
+func findBacktestSessionVenue(
+	ctx context.Context,
+	q incomeQueryer,
+	userID int64,
+	sessionID string,
+	route adapter.Route,
+	fundingTime time.Time,
+	lock bool,
+) (income.SessionVenue, error) {
+	if userID <= 0 || strings.TrimSpace(sessionID) == "" || route.VenueID <= 0 || fundingTime.IsZero() ||
+		route.Environment != domain.EnvironmentBacktest || route.Market != domain.MarketPerpetualFutures {
+		return income.SessionVenue{}, fmt.Errorf("%w: Backtest Session/Venue is not eligible", income.ErrIntegrity)
+	}
+	query := `
+		SELECT sv.session_id, sv.venue_id, sv.portfolio_id, sv.user_id, s.strategy_id,
+		       sv.exchange, sv.market, sv.environment, sv.margin_mode, sv.position_mode,
+		       s.started_at, s.completed_at, s.user_id, s.environment, s.status, s.start_time_ms, s.end_time_ms
+		FROM strategy_sessions s
+		JOIN session_venues sv ON sv.session_id = s.session_id
+		WHERE s.session_id = $1
+		  AND sv.venue_id = $2`
+	if lock {
+		query += ` FOR UPDATE OF s, sv`
+	}
+	rows, err := q.QueryContext(ctx, query, strings.TrimSpace(sessionID), route.VenueID)
+	if err != nil {
+		return income.SessionVenue{}, fmt.Errorf("find Backtest Session Venue: %w", err)
+	}
+	defer rows.Close()
+
+	matches := make([]income.SessionVenue, 0, 1)
+	var sessionUserID int64
+	var sessionEnvironment, sessionStatus int16
+	var startTimeMS, endTimeMS sql.NullInt64
+	for rows.Next() {
+		var match income.SessionVenue
+		var strategyID sql.NullInt64
+		var completedAt sql.NullTime
+		if err := rows.Scan(
+			&match.SessionID, &match.VenueID, &match.PortfolioID, &match.UserID, &strategyID,
+			&match.Exchange, &match.Market, &match.Environment, &match.MarginMode, &match.PositionMode,
+			&match.StartedAt, &completedAt, &sessionUserID, &sessionEnvironment, &sessionStatus, &startTimeMS, &endTimeMS,
+		); err != nil {
+			return income.SessionVenue{}, fmt.Errorf("scan Backtest Session Venue: %w", err)
+		}
+		if strategyID.Valid {
+			match.StrategyID = strategyID.Int64
+		}
+		if completedAt.Valid {
+			completed := completedAt.Time
+			match.CompletedAt = &completed
+		}
+		matches = append(matches, match)
+	}
+	if err := rows.Err(); err != nil {
+		return income.SessionVenue{}, fmt.Errorf("iterate Backtest Session Venue: %w", err)
+	}
+	if len(matches) != 1 {
+		return income.SessionVenue{}, fmt.Errorf("%w: Backtest Session/Venue is not eligible", income.ErrIntegrity)
+	}
+	owner := matches[0]
+	fundingTimeMS := fundingTime.UTC().UnixMilli()
+	if owner.UserID != userID || sessionUserID != userID || owner.SessionID != strings.TrimSpace(sessionID) || owner.VenueID != route.VenueID ||
+		owner.Exchange != int16(route.Exchange) || owner.Market != int16(route.Market) || owner.Environment != int16(route.Environment) ||
+		sessionEnvironment != int16(domain.EnvironmentBacktest) || sessionStatus != sessionStatusCode("running") ||
+		!startTimeMS.Valid || !endTimeMS.Valid || fundingTimeMS < startTimeMS.Int64 || fundingTimeMS >= endTimeMS.Int64 {
+		return income.SessionVenue{}, fmt.Errorf("%w: Backtest Session/Venue is not eligible", income.ErrIntegrity)
+	}
+	return owner, nil
+}
+
 func findIncomeSessionVenueAt(
 	ctx context.Context,
 	q incomeQueryer,
@@ -260,7 +342,14 @@ func (r *TimescaleRepository) UpsertAndApply(
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	owner, err := findIncomeSessionVenueAt(ctx, tx, request.Entry.VenueID, request.Entry.OccurredAt, true)
+	var owner income.SessionVenue
+	if request.Entry.Source == income.SourceBacktest {
+		owner, err = findBacktestSessionVenue(
+			ctx, tx, request.UserID, request.Entry.SessionID, request.Route, request.Entry.OccurredAt, true,
+		)
+	} else {
+		owner, err = findIncomeSessionVenueAt(ctx, tx, request.Entry.VenueID, request.Entry.OccurredAt, true)
+	}
 	if err != nil {
 		return income.Entry{}, income.ApplyOutcome{}, err
 	}
@@ -382,6 +471,10 @@ func (r *TimescaleRepository) validateIncomeApplyRequest(ctx context.Context, re
 			return fmt.Errorf("invalid Exchange Income status %q", entry.Status)
 		}
 	case income.SourceBacktest:
+		if request.UserID <= 0 || request.Route.VenueID != entry.VenueID || request.Route.Exchange <= 0 ||
+			request.Route.Environment != domain.EnvironmentBacktest || request.Route.Market != domain.MarketPerpetualFutures {
+			return fmt.Errorf("invalid Backtest Income authorization")
+		}
 		if entry.Status != income.EntryCalculated {
 			return fmt.Errorf("invalid Backtest Income status %q", entry.Status)
 		}

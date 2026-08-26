@@ -12,13 +12,32 @@ import (
 )
 
 type coordinatorRepo struct {
-	owner      SessionVenue
-	entries    map[string]Entry
-	requests   []ApplyRequest
-	applyCount int
+	owner            SessionVenue
+	backtestError    error
+	backtestRequests []BacktestFundingRequest
+	entries          map[string]Entry
+	requests         []ApplyRequest
+	applyCount       int
 }
 
 func (r *coordinatorRepo) FindSessionVenueAt(context.Context, int64, time.Time) (SessionVenue, error) {
+	return r.owner, nil
+}
+
+func (r *coordinatorRepo) FindBacktestSessionVenue(
+	_ context.Context,
+	userID int64,
+	sessionID string,
+	route adapter.Route,
+	fundingTime time.Time,
+) (SessionVenue, error) {
+	r.backtestRequests = append(r.backtestRequests, BacktestFundingRequest{
+		UserID: userID, SessionID: sessionID, Route: route,
+		Fact: adapter.FundingFact{FundingTime: fundingTime},
+	})
+	if r.backtestError != nil {
+		return SessionVenue{}, r.backtestError
+	}
 	return r.owner, nil
 }
 
@@ -268,7 +287,7 @@ func TestFundingCoordinatorSettlesBacktestThroughSameRegistryCalculatorWithoutAc
 	}}
 	coordinator := NewCoordinator(registry, repo, NewPositionProjector(), CoordinatorConfig{})
 	entry, outcome, err := coordinator.SettleBacktestFunding(context.Background(), BacktestFundingRequest{
-		SessionID: "backtest-session", Route: route, PositionMode: "HEDGE",
+		UserID: 42, SessionID: "backtest-session", Route: route, PositionMode: "HEDGE",
 		Fact:         adapter.FundingFact{Symbol: "BTCUSDT", FundingTime: at, FundingRateDecimal: "0.0001", MarkPriceDecimal: "100", SettlementAsset: "USDT"},
 		PositionLegs: []adapter.FundingPositionLeg{{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "cross", SignedQtyDecimal: "2"}},
 	})
@@ -283,5 +302,44 @@ func TestFundingCoordinatorSettlesBacktestThroughSameRegistryCalculatorWithoutAc
 	}
 	if len(repo.requests) != 1 || len(repo.requests[0].WalletLegs) != 1 || repo.requests[0].WalletLegs[0].AmountDecimal != "-0.02" {
 		t.Fatalf("repository requests = %+v", repo.requests)
+	}
+	if len(repo.backtestRequests) != 1 || repo.backtestRequests[0].UserID != 42 || repo.backtestRequests[0].SessionID != "backtest-session" ||
+		repo.backtestRequests[0].Route != route || !repo.backtestRequests[0].Fact.FundingTime.Equal(at) {
+		t.Fatalf("Backtest authorization requests = %+v", repo.backtestRequests)
+	}
+}
+
+func TestFundingCoordinatorRejectsUnauthorizedBacktestBeforeCalculationOrMutation(t *testing.T) {
+	at := time.Unix(900, 0).UTC()
+	route := adapter.Route{VenueID: 25, Exchange: domain.Exchange(81), Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures}
+	calculator := &coordinatorCalculator{result: adapter.FundingSettlementResult{
+		Legs: []adapter.FundingSettlementLeg{{
+			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1",
+			CalculatedAmountDecimal: "-0.01", AppliedAmountDecimal: "-0.01",
+		}},
+		CalculatedAmountDecimal: "-0.01", AppliedAmountDecimal: "-0.01", ReconciliationDeltaDecimal: "0", CalculatorVersion: "fake-v1",
+	}}
+	registry := adapter.NewRegistry()
+	registry.Register(route.Implementation(), coordinatorFactory{calculator: calculator})
+	wantErr := errors.New("Backtest Session is not authorized")
+	repo := &coordinatorRepo{backtestError: wantErr}
+	coordinator := NewCoordinator(registry, repo, NewPositionProjector(), CoordinatorConfig{})
+
+	_, _, err := coordinator.SettleBacktestFunding(context.Background(), BacktestFundingRequest{
+		UserID: 99, SessionID: "other-user-session", Route: route, PositionMode: "ONE_WAY",
+		Fact: adapter.FundingFact{
+			Symbol: "BTCUSDT", FundingTime: at, FundingRateDecimal: "0.0001",
+			MarkPriceDecimal: "100", SettlementAsset: "USDT",
+		},
+		PositionLegs: []adapter.FundingPositionLeg{{
+			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1",
+		}},
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("unauthorized Backtest error = %v", err)
+	}
+	if len(calculator.requests) != 0 || len(repo.requests) != 0 || repo.applyCount != 0 {
+		t.Fatalf("unauthorized Backtest reached calculation/persistence: calculator=%d requests=%d applies=%d",
+			len(calculator.requests), len(repo.requests), repo.applyCount)
 	}
 }

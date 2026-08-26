@@ -29,6 +29,15 @@ type incomeTestFixture struct {
 }
 
 func newIncomeTestFixture(t *testing.T, marginMode domain.MarginMode, withWallet bool) incomeTestFixture {
+	return newIncomeTestFixtureForEnvironment(t, marginMode, withWallet, domain.EnvironmentDemo)
+}
+
+func newIncomeTestFixtureForEnvironment(
+	t *testing.T,
+	marginMode domain.MarginMode,
+	withWallet bool,
+	environment domain.Environment,
+) incomeTestFixture {
 	t.Helper()
 	repo, ctx := notificationTestRepo(t)
 	user := createNotificationTestUser(t, ctx, repo)
@@ -36,25 +45,35 @@ func newIncomeTestFixture(t *testing.T, marginMode domain.MarginMode, withWallet
 		UserID:      user.ID,
 		Name:        fmt.Sprintf("income-%d", time.Now().UnixNano()),
 		Description: "venue income repository integration test",
-		Environment: domain.EnvironmentDemo,
+		Environment: environment,
 		Status:      domain.PortfolioStatusActive,
 		CreatedAt:   time.Now().UTC(),
 	})
 	if err != nil {
 		t.Fatalf("create income test Portfolio: %v", err)
 	}
+	apiKey := "test-api-key"
+	credentialInfo := "test-credential"
+	credentialKeyVersion := "v1"
+	credentialFingerprint := fmt.Sprintf("income-fingerprint-%d", time.Now().UnixNano())
+	if environment == domain.EnvironmentBacktest {
+		apiKey = fmt.Sprintf("sim_btv_%032x", time.Now().UnixNano())
+		credentialInfo = ""
+		credentialKeyVersion = "synthetic"
+		credentialFingerprint = ""
+	}
 	venue, err := repo.CreateVenue(ctx, domain.Venue{
 		UserID:                user.ID,
 		PortfolioID:           &portfolioID,
 		Exchange:              domain.ExchangeBinance,
 		Market:                domain.MarketPerpetualFutures,
-		Environment:           domain.EnvironmentDemo,
+		Environment:           environment,
 		Status:                domain.VenueStatusActive,
 		DisplayName:           fmt.Sprintf("income-venue-%d", time.Now().UnixNano()),
-		APIKey:                "test-api-key",
-		CredentialInfo:        "test-credential",
-		CredentialKeyVersion:  "v1",
-		CredentialFingerprint: fmt.Sprintf("income-fingerprint-%d", time.Now().UnixNano()),
+		APIKey:                apiKey,
+		CredentialInfo:        credentialInfo,
+		CredentialKeyVersion:  credentialKeyVersion,
+		CredentialFingerprint: credentialFingerprint,
 		MarginMode:            marginMode,
 		PositionMode:          domain.PositionModeHedge,
 	})
@@ -65,28 +84,35 @@ func newIncomeTestFixture(t *testing.T, marginMode domain.MarginMode, withWallet
 	startedAt := time.Date(2026, 8, 26, 2, 0, 0, 0, time.UTC)
 	sessionID := fmt.Sprintf("income-session-%d", time.Now().UnixNano())
 	strategyID := int64(77)
-	if err := repo.SaveSession(ctx, domain.StrategySession{
+	session := domain.StrategySession{
 		SessionID:      sessionID,
 		PortfolioID:    portfolioID,
 		UserID:         user.ID,
 		StrategyID:     strategyID,
-		Environment:    domain.EnvironmentDemo,
+		Environment:    environment,
 		Status:         "running",
 		Interval:       "1m",
 		RuntimeID:      fmt.Sprintf("income-runtime-%d", time.Now().UnixNano()),
 		RuntimeSource:  "hosted",
 		RuntimeName:    "income-test-runtime",
-		SessionType:    "demo",
+		SessionType:    environment.String(),
 		RuntimeVersion: "test",
 		StartedAt:      startedAt,
-	}); err != nil {
+	}
+	if environment == domain.EnvironmentBacktest {
+		startTimeMS := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+		endTimeMS := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+		session.StartTimeMs = &startTimeMS
+		session.EndTimeMs = &endTimeMS
+	}
+	if err := repo.SaveSession(ctx, session); err != nil {
 		t.Fatalf("save income test Session: %v", err)
 	}
 
 	wallet := incomeTestWallet(marginMode, 0)
 	if err := repo.UpdatePortfolioState(ctx, domain.OnlinePortfolioInfo{
 		PortfolioID:      portfolioID,
-		Environment:      domain.EnvironmentDemo,
+		Environment:      environment,
 		Futures:          wallet,
 		TotalValue:       100,
 		WalletBalance:    100,
@@ -97,7 +123,7 @@ func newIncomeTestFixture(t *testing.T, marginMode domain.MarginMode, withWallet
 	if withWallet {
 		if err := repo.UpsertVenueWalletState(ctx, venue, domain.OnlinePortfolioInfo{
 			PortfolioID:      portfolioID,
-			Environment:      domain.EnvironmentDemo,
+			Environment:      environment,
 			Futures:          wallet,
 			TotalValue:       100,
 			WalletBalance:    100,
@@ -174,6 +200,126 @@ func (f incomeTestFixture) request(status income.EntryStatus, settlementKey, ext
 			MarginMode:    "cross",
 			AmountDecimal: applied,
 		}},
+	}
+}
+
+func (f incomeTestFixture) backtestRequest(fundingTime time.Time, settlementKey, applied string) income.ApplyRequest {
+	request := f.request(income.EntryCalculated, settlementKey, "", applied)
+	request.Entry.Source = income.SourceBacktest
+	request.Entry.ExternalTransactionID = ""
+	request.Entry.ExchangeAmountDecimal = nil
+	request.Entry.OccurredAt = fundingTime.UTC()
+	request.UserID = f.userID
+	request.Route = adapter.Route{
+		VenueID:     f.venueID,
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentBacktest,
+		Market:      domain.MarketPerpetualFutures,
+	}
+	return request
+}
+
+func TestBacktestIncomeHistoricalMarketTimeAppliesOnceThroughExactSessionVenue(t *testing.T) {
+	f := newIncomeTestFixtureForEnvironment(t, domain.MarginModeCross, true, domain.EnvironmentBacktest)
+	fundingTime := time.Date(2024, 1, 1, 8, 0, 0, 123000000, time.UTC)
+
+	owner, err := f.repo.FindBacktestSessionVenue(f.ctx, f.userID, f.sessionID, adapter.Route{
+		VenueID:     f.venueID,
+		Exchange:    domain.ExchangeBinance,
+		Environment: domain.EnvironmentBacktest,
+		Market:      domain.MarketPerpetualFutures,
+	}, fundingTime)
+	if err != nil {
+		t.Fatalf("find exact historical Backtest owner: %v", err)
+	}
+	if owner.SessionID != f.sessionID || owner.UserID != f.userID || owner.VenueID != f.venueID {
+		t.Fatalf("historical Backtest owner = %+v", owner)
+	}
+
+	request := f.backtestRequest(fundingTime, "historical-backtest", "0.125000000000000001")
+	first, firstOutcome, err := f.repo.UpsertAndApply(f.ctx, request)
+	if err != nil {
+		t.Fatalf("apply historical Backtest Income: %v", err)
+	}
+	second, secondOutcome, err := f.repo.UpsertAndApply(f.ctx, request)
+	if err != nil {
+		t.Fatalf("repeat historical Backtest Income: %v", err)
+	}
+	if first.IncomeEntryID <= 0 || second.IncomeEntryID != first.IncomeEntryID || !firstOutcome.Applied || secondOutcome.Applied {
+		t.Fatalf("Backtest repeat = first:%+v/%+v second:%+v/%+v", first, firstOutcome, second, secondOutcome)
+	}
+	assertIncomeExactBalance(t, f, "100.125000000000000001")
+	assertIncomeRowCount(t, f, 1)
+	assertIncomeHistoricalSnapshotCount(t, f, 1)
+}
+
+func TestBacktestIncomeRejectsInvalidExactOwnershipBeforeWalletMutation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(incomeTestFixture, *income.ApplyRequest)
+	}{
+		{
+			name: "before declared start",
+			mutate: func(_ incomeTestFixture, request *income.ApplyRequest) {
+				request.Entry.OccurredAt = time.Date(2023, 12, 31, 23, 59, 59, 999000000, time.UTC)
+			},
+		},
+		{
+			name: "at declared end",
+			mutate: func(_ incomeTestFixture, request *income.ApplyRequest) {
+				request.Entry.OccurredAt = time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+			},
+		},
+		{
+			name: "non-running Session",
+			mutate: func(f incomeTestFixture, _ *income.ApplyRequest) {
+				if _, err := f.repo.db.ExecContext(f.ctx, `UPDATE strategy_sessions SET status = 6 WHERE session_id = $1`, f.sessionID); err != nil {
+					t.Fatalf("stop Backtest Session: %v", err)
+				}
+			},
+		},
+		{
+			name: "wrong authenticated user",
+			mutate: func(_ incomeTestFixture, request *income.ApplyRequest) {
+				request.UserID++
+			},
+		},
+		{
+			name: "Session owner differs from captured Venue owner",
+			mutate: func(f incomeTestFixture, _ *income.ApplyRequest) {
+				otherUser := createNotificationTestUser(t, f.ctx, f.repo)
+				if _, err := f.repo.db.ExecContext(f.ctx, `UPDATE strategy_sessions SET user_id = $1 WHERE session_id = $2`, otherUser.ID, f.sessionID); err != nil {
+					t.Fatalf("change authoritative Backtest Session owner: %v", err)
+				}
+			},
+		},
+		{
+			name: "wrong exchange route",
+			mutate: func(_ incomeTestFixture, request *income.ApplyRequest) {
+				request.Route.Exchange = domain.ExchangeOKX
+			},
+		},
+		{
+			name: "Spot route",
+			mutate: func(_ incomeTestFixture, request *income.ApplyRequest) {
+				request.Route.Market = domain.MarketSpot
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newIncomeTestFixtureForEnvironment(t, domain.MarginModeCross, true, domain.EnvironmentBacktest)
+			request := f.backtestRequest(time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC), "invalid-backtest-owner", "1")
+			test.mutate(f, &request)
+
+			if _, _, err := f.repo.UpsertAndApply(f.ctx, request); err == nil {
+				t.Fatal("invalid Backtest ownership was accepted")
+			}
+			assertIncomeExactBalance(t, f, "100.000000000000000000")
+			assertIncomeRowCount(t, f, 0)
+			assertIncomeHistoricalSnapshotCount(t, f, 0)
+		})
 	}
 }
 
@@ -576,10 +722,12 @@ func TestIncomeDuplicateExternalTransactionAppliesOnce(t *testing.T) {
 }
 
 func TestIncomeDuplicateSettlementKeyAppliesOnce(t *testing.T) {
-	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
-	req := f.request(income.EntryCalculated, "duplicate-settlement-key", "", "0.333333333333333333")
-	req.Entry.Source = income.SourceBacktest
-	req.Entry.ExchangeAmountDecimal = nil
+	f := newIncomeTestFixtureForEnvironment(t, domain.MarginModeCross, true, domain.EnvironmentBacktest)
+	req := f.backtestRequest(
+		time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC),
+		"duplicate-settlement-key",
+		"0.333333333333333333",
+	)
 	if _, _, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
 		t.Fatalf("insert calculated Income: %v", err)
 	}
@@ -807,9 +955,7 @@ func TestIncomeListAfterReturnsDeliverableEntriesInIDOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("insert confirmed list fixture: %v", err)
 	}
-	secondReq := f.request(income.EntryCalculated, "list-calculated", "", "2")
-	secondReq.Entry.Source = income.SourceBacktest
-	secondReq.Entry.ExchangeAmountDecimal = nil
+	secondReq := f.request(income.EntryConfirmed, "list-confirmed-second", "list-tran-second", "2")
 	second, _, err := f.repo.UpsertAndApply(f.ctx, secondReq)
 	if err != nil {
 		t.Fatalf("insert calculated list fixture: %v", err)
@@ -826,8 +972,8 @@ func TestIncomeListAfterReturnsDeliverableEntriesInIDOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list after first Income: %v", err)
 	}
-	if len(entries) != 1 || entries[0].IncomeEntryID != second.IncomeEntryID || entries[0].Status != income.EntryCalculated {
-		t.Fatalf("second delivery page = %+v, want calculated ID %d", entries, second.IncomeEntryID)
+	if len(entries) != 1 || entries[0].IncomeEntryID != second.IncomeEntryID || entries[0].Status != income.EntryConfirmed {
+		t.Fatalf("second delivery page = %+v, want confirmed ID %d", entries, second.IncomeEntryID)
 	}
 }
 

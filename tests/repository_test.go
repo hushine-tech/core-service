@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/income"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/core-service/internal/repository"
 )
@@ -609,6 +610,10 @@ func (m *mockRepo) ListStrategyIndicatorChunksV2(_ context.Context, _ repository
 
 func (m *mockRepo) ListSessionSnapshots(_ context.Context, _ string, _ int64, _, _ int) ([]domain.SnapshotRow, int64, bool, error) {
 	return []domain.SnapshotRow{}, 0, false, nil
+}
+
+func (m *mockRepo) ListAfter(_ context.Context, _ string, _ int64, _ int) ([]income.Entry, error) {
+	return nil, nil
 }
 
 func (m *mockRepo) ListReconciliationRuns(_ context.Context, _ string, _ int64, _, _ int) ([]domain.ReconciliationRun, int64, bool, error) {

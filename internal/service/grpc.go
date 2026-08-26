@@ -20,6 +20,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/income"
 	"github.com/hushine-tech/core-service/internal/notification"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/core-service/internal/reconciliation"
@@ -64,10 +65,15 @@ type PortfolioGRPCService struct {
 	spotPolicy     *capability.Policy
 	spotRepair     spotRepairCoordinator
 	leverageOutbox *notification.StrategyLeverageOutboxDrainer
+	income         backtestFundingCoordinator
 }
 
 type spotRepairCoordinator interface {
 	Reconcile(ctx context.Context, req reconciliation.SpotRepairRequest) (reconciliation.SpotRepairResult, error)
+}
+
+type backtestFundingCoordinator interface {
+	SettleBacktestFunding(context.Context, income.BacktestFundingRequest) (income.Entry, income.ApplyOutcome, error)
 }
 
 type PortfolioServiceOption func(*PortfolioGRPCService)
@@ -101,6 +107,12 @@ func WithSpotRepairCoordinator(coordinator spotRepairCoordinator) PortfolioServi
 func WithStrategyLeverageOutboxDrainer(drainer *notification.StrategyLeverageOutboxDrainer) PortfolioServiceOption {
 	return func(s *PortfolioGRPCService) {
 		s.leverageOutbox = drainer
+	}
+}
+
+func WithIncomeCoordinator(coordinator backtestFundingCoordinator) PortfolioServiceOption {
+	return func(s *PortfolioGRPCService) {
+		s.income = coordinator
 	}
 }
 
@@ -3990,6 +4002,151 @@ func (s *PortfolioGRPCService) GetSession(ctx context.Context, req *portfoliov1.
 		return nil, status.Errorf(codes.Internal, "get session: %v", err)
 	}
 	return &portfoliov1.GetSessionResponse{Session: toProtoSession(sess)}, nil
+}
+
+func (s *PortfolioGRPCService) ListVenueIncomeEntries(
+	ctx context.Context,
+	req *portfoliov1.ListVenueIncomeEntriesRequest,
+) (*portfoliov1.ListVenueIncomeEntriesResponse, error) {
+	if err := requireUserID(req.GetUserId()); err != nil {
+		return nil, err
+	}
+	sessionID := strings.TrimSpace(req.GetSessionId())
+	if sessionID == "" {
+		return nil, status.Error(codes.InvalidArgument, "session_id is required")
+	}
+	if req.GetAfterIncomeEntryId() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "after_income_entry_id cannot be negative")
+	}
+	if s.repo == nil {
+		return nil, status.Error(codes.Unavailable, "Income repository is unavailable")
+	}
+	if _, err := s.repo.GetSession(ctx, sessionID, req.GetUserId()); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, status.Error(codes.NotFound, "session not found")
+		}
+		return nil, status.Error(codes.Unavailable, "Income repository is unavailable")
+	}
+	limit := int(req.GetLimit())
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	entries, err := s.repo.ListAfter(ctx, sessionID, req.GetAfterIncomeEntryId(), limit)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "Income repository is unavailable")
+	}
+	response := &portfoliov1.ListVenueIncomeEntriesResponse{
+		Entries:                make([]*portfoliov1.VenueIncomeEntry, 0, len(entries)),
+		NextAfterIncomeEntryId: req.GetAfterIncomeEntryId(),
+	}
+	lastID := req.GetAfterIncomeEntryId()
+	for _, entry := range entries {
+		if entry.SessionID != sessionID || entry.IncomeEntryID <= lastID {
+			return nil, status.Error(codes.Internal, "Income repository returned an invalid page")
+		}
+		response.Entries = append(response.Entries, toProtoVenueIncomeEntry(entry))
+		lastID = entry.IncomeEntryID
+	}
+	response.NextAfterIncomeEntryId = lastID
+	return response, nil
+}
+
+func (s *PortfolioGRPCService) SettleBacktestFunding(
+	ctx context.Context,
+	req *portfoliov1.SettleBacktestFundingRequest,
+) (*portfoliov1.SettleBacktestFundingResponse, error) {
+	if err := requireUserID(req.GetUserId()); err != nil {
+		return nil, err
+	}
+	sessionID := strings.TrimSpace(req.GetSessionId())
+	if sessionID == "" {
+		return nil, status.Error(codes.InvalidArgument, "session_id is required")
+	}
+	fact := req.GetFact()
+	if fact == nil || fact.GetVenueId() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "Funding fact and venue_id are required")
+	}
+	exchangeID, err := validateExchange(fact.GetExchange())
+	if err != nil {
+		return nil, err
+	}
+	market, err := validateMarket(fact.GetMarket())
+	if err != nil {
+		return nil, err
+	}
+	if market != domain.MarketPerpetualFutures {
+		return nil, status.Error(codes.FailedPrecondition, "Funding settlement requires a Futures route")
+	}
+	fundingTime := requestTimestampOrZero(fact.GetFundingTime())
+	if fundingTime.IsZero() || strings.TrimSpace(fact.GetSymbol()) == "" ||
+		strings.TrimSpace(fact.GetFundingRateDecimal()) == "" || strings.TrimSpace(fact.GetMarkPriceDecimal()) == "" ||
+		strings.TrimSpace(fact.GetSettlementAsset()) == "" || strings.TrimSpace(req.GetPositionMode()) == "" {
+		return nil, status.Error(codes.InvalidArgument, "complete Funding fact and position_mode are required")
+	}
+	if len(req.GetPositionLegs()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "at least one Funding position leg is required")
+	}
+	legs := make([]adapter.FundingPositionLeg, 0, len(req.GetPositionLegs()))
+	for _, leg := range req.GetPositionLegs() {
+		if leg == nil || strings.TrimSpace(leg.GetSymbol()) == "" || strings.TrimSpace(leg.GetPositionSide()) == "" ||
+			strings.TrimSpace(leg.GetMarginMode()) == "" || strings.TrimSpace(leg.GetSignedQtyDecimal()) == "" {
+			return nil, status.Error(codes.InvalidArgument, "complete Funding position legs are required")
+		}
+		legs = append(legs, adapter.FundingPositionLeg{
+			Symbol: leg.GetSymbol(), PositionSide: leg.GetPositionSide(), MarginMode: leg.GetMarginMode(),
+			SignedQtyDecimal: leg.GetSignedQtyDecimal(),
+		})
+	}
+	if s.income == nil {
+		return nil, status.Error(codes.FailedPrecondition, "Funding settlement is unavailable")
+	}
+	entry, _, err := s.income.SettleBacktestFunding(ctx, income.BacktestFundingRequest{
+		UserID: req.GetUserId(), SessionID: sessionID,
+		Route: adapter.Route{
+			VenueID: fact.GetVenueId(), Exchange: exchangeID,
+			Environment: domain.EnvironmentBacktest, Market: market,
+		},
+		Fact: adapter.FundingFact{
+			Symbol: fact.GetSymbol(), FundingTime: fundingTime,
+			FundingRateDecimal: fact.GetFundingRateDecimal(), MarkPriceDecimal: fact.GetMarkPriceDecimal(),
+			SettlementAsset: fact.GetSettlementAsset(),
+		},
+		PositionMode: req.GetPositionMode(), PositionLegs: legs,
+	})
+	if err != nil {
+		return nil, mapIncomeSettlementError(err)
+	}
+	return &portfoliov1.SettleBacktestFundingResponse{Entry: toProtoVenueIncomeEntry(entry)}, nil
+}
+
+func toProtoVenueIncomeEntry(entry income.Entry) *portfoliov1.VenueIncomeEntry {
+	exchangeAmount := ""
+	if entry.ExchangeAmountDecimal != nil {
+		exchangeAmount = *entry.ExchangeAmountDecimal
+	}
+	return &portfoliov1.VenueIncomeEntry{
+		IncomeEntryId: entry.IncomeEntryID, SessionId: entry.SessionID, VenueId: entry.VenueID,
+		IncomeType: entry.IncomeType, Source: string(entry.Source),
+		ExternalTransactionId: entry.ExternalTransactionID, SettlementKey: entry.SettlementKey,
+		Symbol: entry.Symbol, Asset: entry.Asset, OccurredAt: timestamppb.New(entry.OccurredAt.UTC()),
+		CalculatedAmountDecimal: entry.CalculatedAmountDecimal, ExchangeAmountDecimal: exchangeAmount,
+		AppliedAmountDecimal:       entry.AppliedAmountDecimal,
+		ReconciliationDeltaDecimal: entry.ReconciliationDeltaDecimal,
+		CalculationDetailsJson:     string(entry.CalculationDetails), Status: string(entry.Status),
+	}
+}
+
+func mapIncomeSettlementError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return status.Error(codes.Canceled, "Funding settlement canceled")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return status.Error(codes.DeadlineExceeded, "Funding settlement timed out")
+	}
+	return status.Error(codes.FailedPrecondition, "Funding settlement rejected")
 }
 
 func (s *PortfolioGRPCService) ListSessions(ctx context.Context, req *portfoliov1.ListSessionsRequest) (*portfoliov1.ListSessionsResponse, error) {

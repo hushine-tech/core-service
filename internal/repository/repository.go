@@ -115,6 +115,7 @@ type Repository interface {
 	// COUNT(*) for the session-wide ``total`` (used by the new pager's
 	// First / Last / jump-to-page controls).
 	ListSessionSnapshots(ctx context.Context, sessionID string, userID int64, limit, offset int) (items []domain.SnapshotRow, total int64, hasMore bool, err error)
+	ListAfter(ctx context.Context, sessionID string, afterIncomeEntryID int64, limit int) ([]income.Entry, error)
 
 	// Portfolio strategy mount management
 	MountStrategy(ctx context.Context, portfolioID, strategyID int64) error

@@ -369,7 +369,7 @@ func main() {
 	grpcSrv := grpc.NewServer(
 		grpc.UnaryInterceptor(grpcmw.UnaryServerInterceptor(logger.Instance())),
 	)
-	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry), service.WithProductCapabilityPolicy(productCapabilityPolicy), service.WithSpotRepairCoordinator(spotRepairCoordinator), service.WithStrategyLeverageOutboxDrainer(strategyLeverageOutboxDrainer)))
+	portfoliov1.RegisterPortfolioServiceServer(grpcSrv, service.NewPortfolioGRPCService(repo, router, symbolCatalog, reconciler, notificationSvc, service.WithCredentialManager(credentialManager), service.WithExchangeRegistry(exchangeRegistry), service.WithProductCapabilityPolicy(productCapabilityPolicy), service.WithSpotRepairCoordinator(spotRepairCoordinator), service.WithStrategyLeverageOutboxDrainer(strategyLeverageOutboxDrainer), service.WithIncomeCoordinator(fundingCoordinator)))
 	orderv1.RegisterOrderServiceServer(grpcSrv, orderService)
 
 	lis, err := net.Listen("tcp", grpcAddr)

@@ -121,6 +121,13 @@ service PortfolioService {
   // SessionDetailPage 用它驱动顶部 tile，而不是依赖当前页计数。
   rpc GetSessionReconciliationSummary(GetSessionReconciliationSummaryRequest) returns (GetSessionReconciliationSummaryResponse);
 
+  // List deliverable Venue Income for one exact owning Session in ascending
+  // income_entry_id order.
+  rpc ListVenueIncomeEntries(ListVenueIncomeEntriesRequest) returns (ListVenueIncomeEntriesResponse);
+
+  // Settle one historical Funding fact for an active Backtest Session.
+  rpc SettleBacktestFunding(SettleBacktestFundingRequest) returns (SettleBacktestFundingResponse);
+
   // 保存 typed V2 指标声明和未封块的 revision。
   rpc SaveStrategyIndicatorsV2(SaveStrategyIndicatorsV2Request) returns (SaveStrategyIndicatorsV2Response);
 
@@ -1311,6 +1318,67 @@ message CommitStrategySessionStartResponse {
   // LEVERAGE_ROLLBACK_FAILED whenever rollback_failed is true; otherwise the
   // stable top-level expected-failure code, or empty on success.
   string code = 6;
+}
+
+message FundingPositionLegFact {
+  string symbol = 1;
+  string position_side = 2;
+  string margin_mode = 3;
+  string signed_qty_decimal = 4;
+}
+
+message FundingFact {
+  int64 venue_id = 1;
+  int32 exchange = 2;
+  int32 market = 3;
+  string symbol = 4;
+  google.protobuf.Timestamp funding_time = 5;
+  string funding_rate_decimal = 6;
+  string mark_price_decimal = 7;
+  string settlement_asset = 8;
+}
+
+message VenueIncomeEntry {
+  int64 income_entry_id = 1;
+  string session_id = 2;
+  int64 venue_id = 3;
+  string income_type = 4;
+  string source = 5;
+  string external_transaction_id = 6;
+  string settlement_key = 7;
+  string symbol = 8;
+  string asset = 9;
+  google.protobuf.Timestamp occurred_at = 10;
+  string calculated_amount_decimal = 11;
+  string exchange_amount_decimal = 12;
+  string applied_amount_decimal = 13;
+  string reconciliation_delta_decimal = 14;
+  string calculation_details_json = 15;
+  string status = 16;
+}
+
+message ListVenueIncomeEntriesRequest {
+  string session_id = 1;
+  int64 after_income_entry_id = 2;
+  int32 limit = 3;
+  int64 user_id = 100;
+}
+
+message ListVenueIncomeEntriesResponse {
+  repeated VenueIncomeEntry entries = 1;
+  int64 next_after_income_entry_id = 2;
+}
+
+message SettleBacktestFundingRequest {
+  string session_id = 1;
+  FundingFact fact = 2;
+  string position_mode = 3;
+  repeated FundingPositionLegFact position_legs = 4;
+  int64 user_id = 100;
+}
+
+message SettleBacktestFundingResponse {
+  VenueIncomeEntry entry = 1;
 }
 
 message SpotOpenOrderFact {

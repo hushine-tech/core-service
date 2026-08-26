@@ -57,6 +57,8 @@ const (
 	PortfolioService_ListSessionSnapshots_FullMethodName              = "/portfolio.v1.PortfolioService/ListSessionSnapshots"
 	PortfolioService_ListReconciliationRuns_FullMethodName            = "/portfolio.v1.PortfolioService/ListReconciliationRuns"
 	PortfolioService_GetSessionReconciliationSummary_FullMethodName   = "/portfolio.v1.PortfolioService/GetSessionReconciliationSummary"
+	PortfolioService_ListVenueIncomeEntries_FullMethodName            = "/portfolio.v1.PortfolioService/ListVenueIncomeEntries"
+	PortfolioService_SettleBacktestFunding_FullMethodName             = "/portfolio.v1.PortfolioService/SettleBacktestFunding"
 	PortfolioService_SaveStrategyIndicatorsV2_FullMethodName          = "/portfolio.v1.PortfolioService/SaveStrategyIndicatorsV2"
 	PortfolioService_FinalizeStrategyIndicatorChunksV2_FullMethodName = "/portfolio.v1.PortfolioService/FinalizeStrategyIndicatorChunksV2"
 	PortfolioService_ListStrategyIndicatorsV2_FullMethodName          = "/portfolio.v1.PortfolioService/ListStrategyIndicatorsV2"
@@ -153,6 +155,11 @@ type PortfolioServiceClient interface {
 	// session 维度的 reconciliation 聚合（总数 / hard fail / soft fail）。
 	// SessionDetailPage 用它驱动顶部 tile，而不是依赖当前页计数。
 	GetSessionReconciliationSummary(ctx context.Context, in *GetSessionReconciliationSummaryRequest, opts ...grpc.CallOption) (*GetSessionReconciliationSummaryResponse, error)
+	// List deliverable Venue Income for one exact owning Session in ascending
+	// income_entry_id order.
+	ListVenueIncomeEntries(ctx context.Context, in *ListVenueIncomeEntriesRequest, opts ...grpc.CallOption) (*ListVenueIncomeEntriesResponse, error)
+	// Settle one historical Funding fact for an active Backtest Session.
+	SettleBacktestFunding(ctx context.Context, in *SettleBacktestFundingRequest, opts ...grpc.CallOption) (*SettleBacktestFundingResponse, error)
 	// 保存 typed V2 指标声明和未封块的 revision。
 	SaveStrategyIndicatorsV2(ctx context.Context, in *SaveStrategyIndicatorsV2Request, opts ...grpc.CallOption) (*SaveStrategyIndicatorsV2Response, error)
 	// 使用 expected_revision 显式封块；已封块数据不可再更新。
@@ -563,6 +570,26 @@ func (c *portfolioServiceClient) GetSessionReconciliationSummary(ctx context.Con
 	return out, nil
 }
 
+func (c *portfolioServiceClient) ListVenueIncomeEntries(ctx context.Context, in *ListVenueIncomeEntriesRequest, opts ...grpc.CallOption) (*ListVenueIncomeEntriesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListVenueIncomeEntriesResponse)
+	err := c.cc.Invoke(ctx, PortfolioService_ListVenueIncomeEntries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *portfolioServiceClient) SettleBacktestFunding(ctx context.Context, in *SettleBacktestFundingRequest, opts ...grpc.CallOption) (*SettleBacktestFundingResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SettleBacktestFundingResponse)
+	err := c.cc.Invoke(ctx, PortfolioService_SettleBacktestFunding_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *portfolioServiceClient) SaveStrategyIndicatorsV2(ctx context.Context, in *SaveStrategyIndicatorsV2Request, opts ...grpc.CallOption) (*SaveStrategyIndicatorsV2Response, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SaveStrategyIndicatorsV2Response)
@@ -747,6 +774,11 @@ type PortfolioServiceServer interface {
 	// session 维度的 reconciliation 聚合（总数 / hard fail / soft fail）。
 	// SessionDetailPage 用它驱动顶部 tile，而不是依赖当前页计数。
 	GetSessionReconciliationSummary(context.Context, *GetSessionReconciliationSummaryRequest) (*GetSessionReconciliationSummaryResponse, error)
+	// List deliverable Venue Income for one exact owning Session in ascending
+	// income_entry_id order.
+	ListVenueIncomeEntries(context.Context, *ListVenueIncomeEntriesRequest) (*ListVenueIncomeEntriesResponse, error)
+	// Settle one historical Funding fact for an active Backtest Session.
+	SettleBacktestFunding(context.Context, *SettleBacktestFundingRequest) (*SettleBacktestFundingResponse, error)
 	// 保存 typed V2 指标声明和未封块的 revision。
 	SaveStrategyIndicatorsV2(context.Context, *SaveStrategyIndicatorsV2Request) (*SaveStrategyIndicatorsV2Response, error)
 	// 使用 expected_revision 显式封块；已封块数据不可再更新。
@@ -890,6 +922,12 @@ func (UnimplementedPortfolioServiceServer) ListReconciliationRuns(context.Contex
 }
 func (UnimplementedPortfolioServiceServer) GetSessionReconciliationSummary(context.Context, *GetSessionReconciliationSummaryRequest) (*GetSessionReconciliationSummaryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetSessionReconciliationSummary not implemented")
+}
+func (UnimplementedPortfolioServiceServer) ListVenueIncomeEntries(context.Context, *ListVenueIncomeEntriesRequest) (*ListVenueIncomeEntriesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListVenueIncomeEntries not implemented")
+}
+func (UnimplementedPortfolioServiceServer) SettleBacktestFunding(context.Context, *SettleBacktestFundingRequest) (*SettleBacktestFundingResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SettleBacktestFunding not implemented")
 }
 func (UnimplementedPortfolioServiceServer) SaveStrategyIndicatorsV2(context.Context, *SaveStrategyIndicatorsV2Request) (*SaveStrategyIndicatorsV2Response, error) {
 	return nil, status.Error(codes.Unimplemented, "method SaveStrategyIndicatorsV2 not implemented")
@@ -1626,6 +1664,42 @@ func _PortfolioService_GetSessionReconciliationSummary_Handler(srv interface{}, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PortfolioService_ListVenueIncomeEntries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListVenueIncomeEntriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PortfolioServiceServer).ListVenueIncomeEntries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PortfolioService_ListVenueIncomeEntries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PortfolioServiceServer).ListVenueIncomeEntries(ctx, req.(*ListVenueIncomeEntriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PortfolioService_SettleBacktestFunding_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SettleBacktestFundingRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PortfolioServiceServer).SettleBacktestFunding(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PortfolioService_SettleBacktestFunding_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PortfolioServiceServer).SettleBacktestFunding(ctx, req.(*SettleBacktestFundingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PortfolioService_SaveStrategyIndicatorsV2_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SaveStrategyIndicatorsV2Request)
 	if err := dec(in); err != nil {
@@ -1964,6 +2038,14 @@ var PortfolioService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSessionReconciliationSummary",
 			Handler:    _PortfolioService_GetSessionReconciliationSummary_Handler,
+		},
+		{
+			MethodName: "ListVenueIncomeEntries",
+			Handler:    _PortfolioService_ListVenueIncomeEntries_Handler,
+		},
+		{
+			MethodName: "SettleBacktestFunding",
+			Handler:    _PortfolioService_SettleBacktestFunding_Handler,
 		},
 		{
 			MethodName: "SaveStrategyIndicatorsV2",

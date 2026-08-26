@@ -56,6 +56,8 @@ type WalletApplicationLeg struct {
 type ApplyRequest struct {
 	Entry      Entry
 	WalletLegs []WalletApplicationLeg
+	UserID     int64
+	Route      adapter.Route
 }
 
 type ApplyOutcome struct {

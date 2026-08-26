@@ -19,6 +19,7 @@ type ReconciliationRoute struct {
 }
 
 type BacktestFundingRequest struct {
+	UserID       int64
 	SessionID    string
 	Route        adapter.Route
 	Fact         adapter.FundingFact
@@ -108,12 +109,14 @@ func (c *Coordinator) SettleBacktestFunding(ctx context.Context, request Backtes
 	}
 	fact := request.Fact
 	if request.Route.Environment != domain.EnvironmentBacktest || request.Route.Market != domain.MarketPerpetualFutures ||
-		strings.TrimSpace(request.SessionID) == "" || strings.TrimSpace(request.PositionMode) == "" || len(request.PositionLegs) == 0 ||
+		request.UserID <= 0 || strings.TrimSpace(request.SessionID) == "" || strings.TrimSpace(request.PositionMode) == "" || len(request.PositionLegs) == 0 ||
 		strings.TrimSpace(fact.Symbol) == "" || fact.FundingTime.IsZero() || strings.TrimSpace(fact.FundingRateDecimal) == "" ||
 		strings.TrimSpace(fact.MarkPriceDecimal) == "" || strings.TrimSpace(fact.SettlementAsset) == "" {
 		return Entry{}, ApplyOutcome{}, fmt.Errorf("invalid Backtest Funding settlement request")
 	}
-	owner, err := c.owner(ctx, request.Route, fact.FundingTime)
+	owner, err := c.repo.FindBacktestSessionVenue(
+		ctx, request.UserID, strings.TrimSpace(request.SessionID), request.Route, fact.FundingTime,
+	)
 	if err != nil {
 		return Entry{}, ApplyOutcome{}, err
 	}
@@ -136,7 +139,7 @@ func (c *Coordinator) SettleBacktestFunding(ctx context.Context, request Backtes
 	if err != nil {
 		return Entry{}, ApplyOutcome{}, err
 	}
-	apply := ApplyRequest{Entry: Entry{
+	apply := ApplyRequest{UserID: request.UserID, Route: request.Route, Entry: Entry{
 		SessionID: owner.SessionID, VenueID: owner.VenueID, IncomeType: fundingFeeIncomeType,
 		Source: SourceBacktest, SettlementKey: fundingSettlementKey(request.Route, owner.SessionID, fact),
 		Symbol: fact.Symbol, Asset: fact.SettlementAsset, OccurredAt: fact.FundingTime,

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 )
 
 type EntryStatus string
@@ -75,6 +77,18 @@ type SessionVenue struct {
 	PositionMode int16
 	StartedAt    time.Time
 	CompletedAt  *time.Time
+}
+
+type ReconciliationCandidate struct {
+	SessionID    string
+	PortfolioID  int64
+	UserID       int64
+	Route        adapter.Route
+	MarginMode   int16
+	PositionMode int16
+	StartedAt    time.Time
+	CompletedAt  *time.Time
+	PendingCount int
 }
 
 var ErrOffline = errors.New("Income occurred while Venue was offline")

@@ -399,11 +399,12 @@ type FuturesPosition struct {
 	FeeRate        float64 `json:"fee_rate"`
 	MarkPrice      float64 `json:"mark_price"`
 	// Live fields from exchange
-	Qty           float64 `json:"qty,omitempty"`
-	PositionQty   float64 `json:"position_qty,omitempty"`
-	EntryPrice    float64 `json:"entry_price,omitempty"`
-	UnrealizedPnl float64 `json:"unrealized_pnl,omitempty"`
-	PositionSide  string  `json:"position_side,omitempty"` // LONG / SHORT / BOTH
+	Qty              float64 `json:"qty,omitempty"`
+	PositionQty      float64 `json:"position_qty,omitempty"`
+	SignedQtyDecimal string  `json:"signed_qty_decimal,omitempty"`
+	EntryPrice       float64 `json:"entry_price,omitempty"`
+	UnrealizedPnl    float64 `json:"unrealized_pnl,omitempty"`
+	PositionSide     string  `json:"position_side,omitempty"` // LONG / SHORT / BOTH
 	// Phase A: Binance-standard position fields (additive, optional on non-exchange paths)
 	MarginType             string  `json:"margin_type,omitempty"` // cross / isolated
 	MarginMode             string  `json:"margin_mode,omitempty"` // canonical alias of margin_type

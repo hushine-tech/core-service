@@ -53,6 +53,11 @@ func (f *fundingFactoryCallRecorder) FundingSettlementCalculator() (FundingSettl
 	return f.testFactory.FundingSettlementCalculator()
 }
 
+func (f *fundingFactoryCallRecorder) FundingFactReader() (FundingFactReader, error) {
+	f.calls++
+	return f.testFactory.FundingFactReader()
+}
+
 func TestRegistryFundingCapabilitiesAreBoundByRoute(t *testing.T) {
 	implementation := ImplementationRoute{
 		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
@@ -78,6 +83,18 @@ func TestRegistryFundingCapabilitiesAreBoundByRoute(t *testing.T) {
 			got: func(recorder *fundingCapabilityRecorder) Route { return recorder.incomeRequests[0].Route },
 		},
 		{
+			name: "funding fact reader",
+			run: func(registry *Registry, recorder *fundingCapabilityRecorder) error {
+				reader, err := registry.FundingFactReader(bound)
+				if err != nil {
+					return err
+				}
+				_, err = reader.ReadFundingFact(context.Background(), FundingFactRequest{Route: wrongRoute})
+				return err
+			},
+			got: func(recorder *fundingCapabilityRecorder) Route { return recorder.factRequests[0].Route },
+		},
+		{
 			name: "funding settlement calculator",
 			run: func(registry *Registry, recorder *fundingCapabilityRecorder) error {
 				calculator, err := registry.FundingSettlementCalculator(bound)
@@ -95,7 +112,7 @@ func TestRegistryFundingCapabilitiesAreBoundByRoute(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := &fundingCapabilityRecorder{}
 			registry := NewRegistry()
-			registry.Register(implementation, testFactory{incomeHistoryReader: recorder, fundingCalculator: recorder})
+			registry.Register(implementation, testFactory{incomeHistoryReader: recorder, fundingFactReader: recorder, fundingCalculator: recorder})
 
 			if err := tc.run(registry, recorder); err != nil {
 				t.Fatalf("bound capability call error = %v", err)
@@ -113,6 +130,7 @@ func TestRegistryRejectsFundingCapabilityForSpot(t *testing.T) {
 	}
 	registry := NewRegistry()
 	factory := &fundingFactoryCallRecorder{testFactory: testFactory{incomeHistoryReader: &fundingCapabilityRecorder{}, fundingCalculator: &fundingCapabilityRecorder{}}}
+	factory.testFactory.fundingFactReader = &fundingCapabilityRecorder{}
 	registry.Register(implementation, factory)
 
 	tests := []struct {
@@ -123,6 +141,13 @@ func TestRegistryRejectsFundingCapabilityForSpot(t *testing.T) {
 			name: "income history reader",
 			get: func(registry *Registry, route Route) error {
 				_, err := registry.IncomeHistoryReader(route)
+				return err
+			},
+		},
+		{
+			name: "funding fact reader",
+			get: func(registry *Registry, route Route) error {
+				_, err := registry.FundingFactReader(route)
 				return err
 			},
 		},
@@ -162,6 +187,13 @@ func TestRegistryKeepsOKXFundingFailClosed(t *testing.T) {
 			name: "income history reader",
 			get: func(registry *Registry, route Route) error {
 				_, err := registry.IncomeHistoryReader(route)
+				return err
+			},
+		},
+		{
+			name: "funding fact reader",
+			get: func(registry *Registry, route Route) error {
+				_, err := registry.FundingFactReader(route)
 				return err
 			},
 		},

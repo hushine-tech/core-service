@@ -140,6 +140,7 @@ func positionsFromOnlineInfo(info domain.OnlinePortfolioInfo) []adapter.Position
 		positions = append(positions, adapter.PositionEntry{
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
+			SignedQtyDecimal: position.SignedQtyDecimal,
 			Qty:              position.PositionQty,
 			EntryPrice:       position.EntryPrice,
 			MarkPrice:        position.MarkPrice,

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net/http"
 	"net/url"
 	"sort"
@@ -360,8 +361,13 @@ func (a *BinanceAdapter) fetchFuturesPositionRisk(ctx context.Context, portfolio
 
 	out := make([]domain.FuturesPosition, 0, len(raw))
 	for _, p := range raw {
+		exactQty := strings.TrimSpace(p.PositionAmt)
+		exactQtyValue, ok := new(big.Rat).SetString(exactQty)
+		if !ok || exactQty == "" {
+			return nil, fmt.Errorf("invalid exact Futures position amount for %s", p.Symbol)
+		}
 		qty := parseFloat(p.PositionAmt)
-		if qty == 0 {
+		if exactQtyValue.Sign() == 0 {
 			continue // skip flat positions
 		}
 		marginMode, err := marginmode.NormalizeFutures(p.MarginType)
@@ -373,6 +379,7 @@ func (a *BinanceAdapter) fetchFuturesPositionRisk(ctx context.Context, portfolio
 			PositionSide:           p.PositionSide,
 			Qty:                    qty,
 			PositionQty:            qty,
+			SignedQtyDecimal:       exactQty,
 			EntryPrice:             parseFloat(p.EntryPrice),
 			MarkPrice:              parseFloat(p.MarkPrice),
 			UnrealizedPnl:          parseFloat(p.UnrealizedProfit),

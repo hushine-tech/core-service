@@ -60,6 +60,18 @@ exchange:
       # Advisory (observability only)
       mark_price_drift_tick_warn: 3.0
 
+# Exchange-neutral Funding Income reconciliation scheduling. Exchange URLs,
+# formulas, and endpoint weights remain owned by the registered adapters.
+funding_income:
+  overlap: "24h"
+  healthy_interval: "15m"
+  max_jitter: "1m"
+  hard_grace: "24h"
+  funding_delay: "10s"
+  sweep_interval: "1s"
+  request_weight: 30
+  page_limit: 1000
+
 notification:
   enabled: true
   kafka:

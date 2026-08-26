@@ -63,7 +63,7 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 				{
 					"symbol":"BTCUSDT",
 					"positionSide":"LONG",
-					"positionAmt":"0.5",
+					"positionAmt":"0.500000000000000001",
 					"entryPrice":"30000",
 					"breakEvenPrice":"30010",
 					"markPrice":"30100",
@@ -180,6 +180,9 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 	pos := info.Futures.Positions[0]
 	if pos.Symbol != "BTCUSDT" {
 		t.Fatalf("Position symbol = %q, want BTCUSDT", pos.Symbol)
+	}
+	if pos.SignedQtyDecimal != "0.500000000000000001" {
+		t.Fatalf("Position signed quantity decimal = %q, want exact exchange text", pos.SignedQtyDecimal)
 	}
 	if pos.Leverage != 25 {
 		t.Fatalf("Position leverage = %v, want 25 (filled from metadata)", pos.Leverage)

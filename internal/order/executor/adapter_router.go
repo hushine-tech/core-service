@@ -27,7 +27,7 @@ func (r *AdapterRouter) Execute(ctx context.Context, req OrderRequest, meta port
 	if err != nil {
 		return failedOrderResult(err), nil
 	}
-	credential, err := r.parseCredential(ctx, route, meta)
+	credential, err := r.ParseCredential(ctx, route, meta)
 	if err != nil {
 		return failedOrderResult(err), nil
 	}
@@ -44,7 +44,7 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta p
 	if err != nil {
 		return OrderResult{}, err
 	}
-	credential, err := r.parseCredential(ctx, route, meta)
+	credential, err := r.ParseCredential(ctx, route, meta)
 	if err != nil {
 		return OrderResult{}, err
 	}
@@ -81,7 +81,7 @@ func (r *AdapterRouter) Resolve(ctx context.Context, req RecoveryRequest, meta p
 	return fromAdapterOrderState(state, trades), nil
 }
 
-func (r *AdapterRouter) parseCredential(ctx context.Context, route exchangeadapter.Route, meta portfoliometa.Meta) (exchangeadapter.ParsedCredential, error) {
+func (r *AdapterRouter) ParseCredential(ctx context.Context, route exchangeadapter.Route, meta portfoliometa.Meta) (exchangeadapter.ParsedCredential, error) {
 	if route.Environment == domain.EnvironmentBacktest {
 		return exchangeadapter.ParsedCredential{Exchange: route.Exchange, Environment: route.Environment}, nil
 	}

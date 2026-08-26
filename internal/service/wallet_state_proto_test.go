@@ -127,6 +127,23 @@ func TestFuturesWalletProtoRoundTripsPersistentIncomeCursor(t *testing.T) {
 	}
 }
 
+func TestFuturesPositionProtoRoundTripsExactSignedQuantity(t *testing.T) {
+	info := domain.OnlinePortfolioInfo{Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{{
+		Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "cross",
+		PositionQty: 0.5, SignedQtyDecimal: "0.500000000000000001",
+	}}}}
+	wallet, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wallet.GetFutures().GetPositions()[0].GetSignedQtyDecimal(); got != "0.500000000000000001" {
+		t.Fatalf("proto signed_qty_decimal = %q", got)
+	}
+	if got := fromProtoFuturesWallet(wallet.GetFutures()).Positions[0].SignedQtyDecimal; got != "0.500000000000000001" {
+		t.Fatalf("domain signed quantity after round trip = %q", got)
+	}
+}
+
 func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,

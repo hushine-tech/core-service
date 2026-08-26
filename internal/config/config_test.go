@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSpotUSDTCapabilitiesDefaultFalseAndStrictEnvOverrides(t *testing.T) {
@@ -103,6 +104,18 @@ func TestOrderDatabaseDefault(t *testing.T) {
 	}
 	if cfg.OrderDatabase.SSLMode != "disable" {
 		t.Fatalf("default order sslmode = %q, want disable", cfg.OrderDatabase.SSLMode)
+	}
+}
+
+func TestFundingIncomeDefaultsAreExchangeNeutral(t *testing.T) {
+	cfg := Default().FundingIncome
+	if cfg.OverlapDuration() != 24*time.Hour || cfg.HealthyIntervalDuration() != 15*time.Minute ||
+		cfg.MaxJitterDuration() != time.Minute || cfg.HardGraceDuration() != 24*time.Hour ||
+		cfg.FundingDelayDuration() != 10*time.Second || cfg.SweepIntervalDuration() != time.Second {
+		t.Fatalf("Funding Income durations = %+v", cfg)
+	}
+	if cfg.RequestWeight != 30 || cfg.PageLimit != 1000 {
+		t.Fatalf("Funding Income limits = %+v", cfg)
 	}
 }
 

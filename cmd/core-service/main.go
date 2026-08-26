@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/exchange"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/httpserver"
+	"github.com/hushine-tech/core-service/internal/income"
 	"github.com/hushine-tech/core-service/internal/logger"
 	"github.com/hushine-tech/core-service/internal/notification"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
@@ -241,8 +243,46 @@ func main() {
 	}))
 	orderRecoveryClient := orderexecutor.NewAdapterRecoveryClient(exchangeRegistry, orderMetaGetter)
 	spotReconnectRepairer := &spotReconnectCoordinatorAdapter{}
+	fundingProjector := income.NewPositionProjector()
+	fundingProjectionRecovery := income.NewPositionProjectionRecovery(fundingProjector, repo, orderRepository)
+	var fundingPoller *income.Poller
+	fundingCoordinator := income.NewCoordinator(exchangeRegistry, repo, fundingProjector, income.CoordinatorConfig{
+		Trigger: func(route exchangeadapter.Route) {
+			if fundingPoller != nil {
+				fundingPoller.Trigger(route)
+			}
+		},
+	})
+	fundingPoller = income.NewPoller(
+		exchangeRegistry,
+		repo,
+		fundingCredentialProvider{meta: orderMetaGetter, router: orderRouter},
+		fundingCoordinator,
+		income.NewWeightedLimiter(cfg.FundingIncome.RequestWeight),
+		income.PollerConfig{
+			Overlap: cfg.FundingIncome.OverlapDuration(), HealthyInterval: cfg.FundingIncome.HealthyIntervalDuration(),
+			MaxJitter: cfg.FundingIncome.MaxJitterDuration(), HardGrace: cfg.FundingIncome.HardGraceDuration(),
+			FundingDelay: cfg.FundingIncome.FundingDelayDuration(), SweepInterval: cfg.FundingIncome.SweepIntervalDuration(),
+			RequestWeight: cfg.FundingIncome.RequestWeight, PageLimit: cfg.FundingIncome.PageLimit,
+			Jitter: func(maximum time.Duration) time.Duration {
+				if maximum <= 0 {
+					return 0
+				}
+				return time.Duration(rand.Int64N(int64(maximum) + 1))
+			},
+			Alert: func(candidate income.ReconciliationCandidate, err error) {
+				logger.Error(context.Background(), "system", fmt.Sprintf(
+					"Funding Income reconciliation alert: session_id=%s venue_id=%d err=%v",
+					candidate.SessionID, candidate.Route.VenueID, err,
+				))
+			},
+		},
+	)
 	orderUserDataStreamManager := orderexecutor.NewUserDataStreamManager(exchangeRegistry, orderMetaGetter, orderRepository, orderexecutor.UserDataStreamManagerConfig{
 		BatchSize: 50, SpotReconnectRepairer: spotReconnectRepairer, SpotOrderEventRepairer: spotReconnectRepairer,
+		FundingCandidates: repo, FundingAccount: fundingCoordinator, FundingPositions: fundingProjector,
+		FundingRecovery: fundingProjectionRecovery, FundingReconnect: fundingPoller.Trigger,
+		FundingHardGrace: cfg.FundingIncome.HardGraceDuration(),
 	})
 	spotRepairCoordinator := reconciliation.NewSpotCoordinator(
 		spotLifecycleRepairAdapter{manager: orderUserDataStreamManager},
@@ -261,6 +301,14 @@ func main() {
 	); err != nil {
 		log.Fatalf("init Spot close planner: %v", err)
 	}
+	backgroundWG.Add(1)
+	go func() {
+		defer backgroundWG.Done()
+		if err := fundingPoller.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error(context.Background(), "system", fmt.Sprintf("Funding Income poller stopped: %v", err))
+		}
+	}()
+	logger.Info(ctx, "system", "Funding Income reconciliation enabled for Futures Demo/Live routes")
 	backgroundWG.Add(1)
 	go func() {
 		defer backgroundWG.Done()

@@ -1,0 +1,221 @@
+package income
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+)
+
+func TestPositionProjectionRecoversOneWayFromExactSnapshotAndOutOfOrderFills(t *testing.T) {
+	t0 := time.Unix(100, 0).UTC()
+	projector := NewPositionProjector()
+	err := projector.Recover(context.Background(), ProjectionSeed{
+		SessionID: "session-1", VenueID: 9, SnapshotAt: t0, PositionMode: "one_way", MarginMode: "cross",
+		Positions: []domain.FuturesPosition{{
+			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross",
+			PositionQty: 1, SignedQtyDecimal: "1.000000000000000001",
+		}},
+		Fills: []lifecycle.Event{
+			projectionFill("trade-2", "BTCUSDT", "SELL", 0, "0.25", t0.Add(2*time.Minute), "fill"),
+			projectionFill("trade-1", "BTCUSDT", "BUY", 0, "0.5", t0.Add(time.Minute), "fill"),
+			projectionFill("trade-1", "BTCUSDT", "BUY", 0, "0.5", t0.Add(time.Minute), "fill"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("Recover: %v", err)
+	}
+	legs, err := projector.LegsAt(context.Background(), "session-1", 9, "BTCUSDT", t0.Add(90*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legs) != 1 || legs[0].PositionSide != "BOTH" || legs[0].SignedQtyDecimal != "1.500000000000000001" {
+		t.Fatalf("midpoint legs = %+v", legs)
+	}
+	legs, err = projector.LegsAt(context.Background(), "session-1", 9, "BTCUSDT", t0.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legs[0].SignedQtyDecimal != "1.250000000000000001" {
+		t.Fatalf("final quantity = %q", legs[0].SignedQtyDecimal)
+	}
+}
+
+func TestPositionProjectionKeepsHedgeLegsSymbolsAndMarginAttribution(t *testing.T) {
+	t0 := time.Unix(200, 0).UTC()
+	projector := NewPositionProjector()
+	if err := projector.Recover(context.Background(), ProjectionSeed{
+		SessionID: "hedge", VenueID: 10, SnapshotAt: t0, PositionMode: "hedge", MarginMode: "cross",
+		Positions: []domain.FuturesPosition{
+			{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "cross", SignedQtyDecimal: "2"},
+			{Symbol: "BTCUSDT", PositionSide: "SHORT", MarginMode: "cross", SignedQtyDecimal: "-1.5"},
+			{Symbol: "ETHUSDT", PositionSide: "LONG", MarginMode: "isolated", SignedQtyDecimal: "3"},
+		},
+		Fills: []lifecycle.Event{
+			projectionFill("liquidation-1", "BTCUSDT", "SELL", 1, "0.25", t0.Add(time.Minute), "liquidation"),
+			projectionFill("adl-1", "BTCUSDT", "BUY", 2, "0.5", t0.Add(2*time.Minute), "liquidation"),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legs, err := projector.LegsAt(context.Background(), "hedge", 10, "BTCUSDT", t0.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legs) != 2 || legs[0].PositionSide != "LONG" || legs[0].SignedQtyDecimal != "1.75" ||
+		legs[1].PositionSide != "SHORT" || legs[1].SignedQtyDecimal != "-1" || legs[1].MarginMode != "cross" {
+		t.Fatalf("hedge legs = %+v", legs)
+	}
+	eth, err := projector.LegsAt(context.Background(), "hedge", 10, "ETHUSDT", t0.Add(3*time.Minute))
+	if err != nil || len(eth) != 1 || eth[0].MarginMode != "isolated" || eth[0].SignedQtyDecimal != "3" {
+		t.Fatalf("ETH isolated legs=%+v err=%v", eth, err)
+	}
+}
+
+func TestPositionProjectionUsesAccountUpdateAsAuthoritativeCheckpoint(t *testing.T) {
+	t0 := time.Unix(300, 0).UTC()
+	projector := NewPositionProjector()
+	if err := projector.Recover(context.Background(), ProjectionSeed{
+		SessionID: "checkpoint", VenueID: 11, SnapshotAt: t0, PositionMode: "one_way", MarginMode: "cross",
+		Positions: []domain.FuturesPosition{{Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1"}},
+		Fills:     []lifecycle.Event{projectionFill("pre-checkpoint", "BTCUSDT", "BUY", 0, "0.5", t0.Add(time.Minute), "fill")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkpointAt := t0.Add(2 * time.Minute)
+	if err := projector.ApplyAccountEvent(context.Background(), "checkpoint", 11, adapter.UserDataEvent{
+		Kind: adapter.UserDataEventAccountUpdate, TransactionTime: checkpointAt,
+		Account: &adapter.UserDataAccountEvent{Reason: "order", Positions: []adapter.AccountPositionChange{{
+			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1.75",
+		}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := projector.ApplyFill(context.Background(), "checkpoint", 11,
+		projectionFill("post-checkpoint", "BTCUSDT", "SELL", 0, "0.25", checkpointAt.Add(time.Minute), "fill")); err != nil {
+		t.Fatal(err)
+	}
+	legs, err := projector.LegsAt(context.Background(), "checkpoint", 11, "BTCUSDT", checkpointAt.Add(2*time.Minute))
+	if err != nil || len(legs) != 1 || legs[0].SignedQtyDecimal != "1.5" {
+		t.Fatalf("checkpoint legs=%+v err=%v", legs, err)
+	}
+}
+
+func TestPositionProjectionFailsClosedOnInexactOrAmbiguousFacts(t *testing.T) {
+	t0 := time.Unix(400, 0).UTC()
+	tests := []struct {
+		name string
+		seed ProjectionSeed
+	}{
+		{
+			name: "float-only starting position",
+			seed: ProjectionSeed{SessionID: "s", VenueID: 1, SnapshotAt: t0, PositionMode: "one_way", MarginMode: "cross",
+				Positions: []domain.FuturesPosition{{Symbol: "BTCUSDT", PositionSide: "BOTH", PositionQty: 0.1, MarginMode: "cross"}}},
+		},
+		{
+			name: "duplicate position key",
+			seed: ProjectionSeed{SessionID: "s", VenueID: 1, SnapshotAt: t0, PositionMode: "one_way", MarginMode: "cross",
+				Positions: []domain.FuturesPosition{
+					{Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1"},
+					{Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "2"},
+				}},
+		},
+		{
+			name: "Hedge leg sign mismatch",
+			seed: ProjectionSeed{SessionID: "s", VenueID: 1, SnapshotAt: t0, PositionMode: "hedge", MarginMode: "cross",
+				Positions: []domain.FuturesPosition{{Symbol: "BTCUSDT", PositionSide: "SHORT", MarginMode: "cross", SignedQtyDecimal: "1"}}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := NewPositionProjector().Recover(context.Background(), tc.seed); err == nil {
+				t.Fatal("invalid projection seed was accepted")
+			}
+		})
+	}
+}
+
+type projectionRecoverySnapshotReader struct {
+	snapshot domain.OnlinePortfolioInfo
+}
+
+func (r projectionRecoverySnapshotReader) FundingProjectionSnapshot(context.Context, ReconciliationCandidate) (domain.OnlinePortfolioInfo, error) {
+	return r.snapshot, nil
+}
+
+type projectionRecoveryFillReader struct {
+	events []lifecycle.Event
+}
+
+func (r projectionRecoveryFillReader) ListLifecycleEvents(_ context.Context, _ string, afterEventID int64, limit int) ([]lifecycle.Event, error) {
+	out := make([]lifecycle.Event, 0, limit)
+	for _, event := range r.events {
+		if event.EventID > afterEventID && len(out) < limit {
+			out = append(out, event)
+		}
+	}
+	return out, nil
+}
+
+func TestPositionProjectionRecoveryUsesCanonicalSessionStartingSnapshotAndExactLaterFills(t *testing.T) {
+	t0 := time.Unix(500, 0).UTC()
+	projector := NewPositionProjector()
+	recovery := NewPositionProjectionRecovery(projector, projectionRecoverySnapshotReader{snapshot: domain.OnlinePortfolioInfo{
+		UpdatedAt: t0,
+		Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{{
+			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1.000000000000000001",
+		}}},
+	}}, projectionRecoveryFillReader{events: []lifecycle.Event{
+		{EventID: 1, SessionID: "recover", VenueID: 91, OccurredAt: t0.Add(-time.Second), ExchangeTradeID: "old", Side: "BUY", FillDelta: lifecycle.FillDelta{ExchangeTradeID: "old", Symbol: "BTCUSDT", QtyDecimal: "9"}},
+		{EventID: 2, SessionID: "recover", VenueID: 91, OccurredAt: t0.Add(time.Second), ExchangeTradeID: "new", Side: "SELL", FillDelta: lifecycle.FillDelta{ExchangeTradeID: "new", Symbol: "BTCUSDT", QtyDecimal: "0.25"}},
+	}})
+	err := recovery.RecoverFundingProjection(context.Background(), ReconciliationCandidate{
+		SessionID: "recover", UserID: 7, Route: adapter.Route{VenueID: 91},
+		PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legs, err := projector.LegsAt(context.Background(), "recover", 91, "BTCUSDT", t0.Add(2*time.Second))
+	if err != nil || len(legs) != 1 || legs[0].SignedQtyDecimal != "0.750000000000000001" {
+		t.Fatalf("recovered legs=%+v err=%v", legs, err)
+	}
+}
+
+func TestPositionProjectionReadDoesNotBlockFollowingExactFill(t *testing.T) {
+	t0 := time.Unix(600, 0).UTC()
+	projector := NewPositionProjector()
+	if err := projector.Recover(context.Background(), ProjectionSeed{
+		SessionID: "lock", VenueID: 92, SnapshotAt: t0, PositionMode: "one_way", MarginMode: "cross",
+		Positions: []domain.FuturesPosition{{Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projector.LegsAt(context.Background(), "lock", 92, "BTCUSDT", t0); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- projector.ApplyFill(context.Background(), "lock", 92,
+			projectionFill("after-read", "BTCUSDT", "BUY", 0, "0.1", t0.Add(time.Second), "fill"))
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("projection read left the write lock blocked")
+	}
+}
+
+func projectionFill(tradeID, symbol, side string, positionSide int32, qty string, at time.Time, eventType string) lifecycle.Event {
+	return lifecycle.Event{
+		SessionID: "unused", VenueID: 1, EventType: eventType, Side: side, PositionSide: positionSide,
+		ExchangeTradeID: tradeID, OccurredAt: at,
+		FillDelta: lifecycle.FillDelta{ExchangeTradeID: tradeID, Symbol: symbol, QtyDecimal: qty, TradeTime: at},
+	}
+}

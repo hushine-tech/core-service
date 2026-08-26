@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/income"
 	"github.com/hushine-tech/core-service/internal/logger"
 	orderfacts "github.com/hushine-tech/core-service/internal/order"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
@@ -29,6 +30,24 @@ type UserDataStreamManagerConfig struct {
 	BatchSize              int
 	SpotReconnectRepairer  SpotReconnectRepairer
 	SpotOrderEventRepairer SpotOrderEventRepairer
+	FundingCandidates      income.ReconciliationCandidateSource
+	FundingAccount         FundingAccountHandler
+	FundingPositions       FundingPositionHandler
+	FundingRecovery        FundingProjectionRecovery
+	FundingReconnect       func(exchangeadapter.Route)
+	FundingHardGrace       time.Duration
+}
+
+type FundingAccountHandler interface {
+	HandleAccountEvent(context.Context, income.ReconciliationRoute, exchangeadapter.UserDataEvent) error
+}
+
+type FundingPositionHandler interface {
+	ApplyFill(context.Context, string, int64, lifecycle.Event) error
+}
+
+type FundingProjectionRecovery interface {
+	RecoverFundingProjection(context.Context, income.ReconciliationCandidate) error
 }
 
 type SpotReconnectRepairRequest struct {
@@ -72,8 +91,22 @@ type UserDataStreamManager struct {
 	recovery   *AdapterRecoveryClient
 	cfg        UserDataStreamManagerConfig
 
-	mu     sync.Mutex
-	active map[userDataStreamKey]context.CancelFunc
+	mu             sync.Mutex
+	active         map[userDataStreamKey]activeUserDataStream
+	fundingDesired map[userDataStreamKey]bool
+	nextStreamID   uint64
+}
+
+type activeUserDataStream struct {
+	cancel  context.CancelFunc
+	funding bool
+	id      uint64
+}
+
+type desiredUserDataStream struct {
+	order     lifecycle.OpenOrder
+	funding   bool
+	candidate income.ReconciliationCandidate
 }
 
 type userDataStreamKey struct {
@@ -88,15 +121,19 @@ func NewUserDataStreamManager(registry *exchangeadapter.Registry, metaGetter Rec
 	if cfg.BatchSize <= 0 {
 		cfg.BatchSize = 50
 	}
+	if cfg.FundingHardGrace <= 0 {
+		cfg.FundingHardGrace = 24 * time.Hour
+	}
 	return &UserDataStreamManager{
-		registry:   registry,
-		metaGetter: metaGetter,
-		store:      store,
-		ingestor:   lifecycle.NewUserDataIngestor(store),
-		router:     NewAdapterRouter(registry),
-		recovery:   NewAdapterRecoveryClient(registry, metaGetter),
-		cfg:        cfg,
-		active:     make(map[userDataStreamKey]context.CancelFunc),
+		registry:       registry,
+		metaGetter:     metaGetter,
+		store:          store,
+		ingestor:       lifecycle.NewUserDataIngestor(store),
+		router:         NewAdapterRouter(registry),
+		recovery:       NewAdapterRecoveryClient(registry, metaGetter),
+		cfg:            cfg,
+		active:         make(map[userDataStreamKey]activeUserDataStream),
+		fundingDesired: make(map[userDataStreamKey]bool),
 	}
 }
 
@@ -105,14 +142,41 @@ func (m *UserDataStreamManager) SyncOnce(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	started := 0
-	var lastErr error
+	desired := make(map[userDataStreamKey]desiredUserDataStream, len(orders))
 	for _, order := range orders {
 		key := userDataStreamKeyFromOrder(order)
-		if !key.valid() || m.isActive(key) {
+		if key.valid() {
+			desired[key] = desiredUserDataStream{order: order}
+		}
+	}
+	if m.cfg.FundingCandidates != nil {
+		candidates, err := m.cfg.FundingCandidates.ListFundingReconciliationCandidates(ctx, time.Now().UTC(), m.cfg.FundingHardGrace)
+		if err != nil {
+			return 0, err
+		}
+		for _, candidate := range candidates {
+			key := userDataStreamKeyFromCandidate(candidate)
+			if !key.valid() || candidate.Route.Market != domain.MarketPerpetualFutures || candidate.Route.Environment == domain.EnvironmentBacktest {
+				continue
+			}
+			entry := desired[key]
+			if entry.order.PortfolioID == 0 {
+				entry.order = openOrderFromFundingCandidate(candidate)
+			}
+			entry.funding = true
+			entry.candidate = candidate
+			desired[key] = entry
+		}
+	}
+	m.replaceFundingDesired(desired)
+	m.cancelStale(desired)
+	started := 0
+	var lastErr error
+	for key, route := range desired {
+		if m.isActive(key, route.funding) {
 			continue
 		}
-		stream, req, err := m.resolveStream(ctx, order)
+		stream, req, err := m.resolveDesiredStream(ctx, route)
 		if err != nil {
 			if isUserDataStreamUnsupported(err) {
 				continue
@@ -121,17 +185,23 @@ func (m *UserDataStreamManager) SyncOnce(ctx context.Context) (int, error) {
 			continue
 		}
 		streamCtx, cancel := context.WithCancel(ctx)
-		if !m.markActive(key, cancel) {
+		streamID, marked := m.markActive(key, cancel, route.funding)
+		if !marked {
 			cancel()
 			continue
 		}
 		started++
-		go m.runStream(streamCtx, key, stream, req)
+		go m.runStream(streamCtx, key, streamID, stream, req)
 	}
 	return started, lastErr
 }
 
 func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecycle.OpenOrder) (exchangeadapter.UserDataStream, exchangeadapter.UserDataStreamRequest, error) {
+	return m.resolveDesiredStream(ctx, desiredUserDataStream{order: order})
+}
+
+func (m *UserDataStreamManager) resolveDesiredStream(ctx context.Context, desired desiredUserDataStream) (exchangeadapter.UserDataStream, exchangeadapter.UserDataStreamRequest, error) {
+	order := desired.order
 	meta, err := resolveRecoveryMeta(
 		ctx,
 		m.metaGetter,
@@ -148,7 +218,7 @@ func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecyc
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
 	route := routeFromMeta(meta)
-	credential, err := m.router.parseCredential(ctx, route, meta)
+	credential, err := m.router.ParseCredential(ctx, route, meta)
 	if err != nil {
 		return nil, exchangeadapter.UserDataStreamRequest{}, err
 	}
@@ -179,6 +249,18 @@ func (m *UserDataStreamManager) resolveStream(ctx context.Context, order lifecyc
 				_, err := m.recoverSpotRouteRequest(recoveryCtx, req)
 				return err
 			}
+		}
+	} else if desired.funding {
+		req.Recover = func(recoveryCtx context.Context) error {
+			if m.cfg.FundingRecovery != nil {
+				if err := m.cfg.FundingRecovery.RecoverFundingProjection(recoveryCtx, desired.candidate); err != nil {
+					return err
+				}
+			}
+			if m.cfg.FundingReconnect != nil {
+				m.cfg.FundingReconnect(route)
+			}
+			return nil
 		}
 	}
 	return stream, req, nil
@@ -237,8 +319,14 @@ func (m *UserDataStreamManager) recoverOrder(ctx context.Context, order lifecycl
 		if err := lifecycle.ValidateEventRouteFacts(event); err != nil {
 			return nil, err
 		}
-		if _, err := m.store.SaveLifecycleEvent(ctx, event); err != nil {
+		saved, err := m.store.SaveLifecycleEvent(ctx, event)
+		if err != nil {
 			return nil, err
+		}
+		if m.cfg.FundingPositions != nil && m.isFundingDesired(userDataStreamKeyFromOrder(order)) {
+			if err := m.cfg.FundingPositions.ApplyFill(ctx, saved.SessionID, saved.VenueID, saved); err != nil {
+				return nil, err
+			}
 		}
 		identities = append(identities, domain.SpotRepairIdentity{
 			VenueID: order.VenueID, Exchange: domain.Exchange(order.Exchange), Market: domain.Market(order.Market),
@@ -294,9 +382,18 @@ func isTerminalReconnectState(state lifecycle.OrderState) bool {
 	}
 }
 
-func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStreamKey, stream exchangeadapter.UserDataStream, req exchangeadapter.UserDataStreamRequest) {
-	defer m.clearActive(key)
+func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStreamKey, streamID uint64, stream exchangeadapter.UserDataStream, req exchangeadapter.UserDataStreamRequest) {
+	defer m.clearActive(key, streamID)
 	if err := stream.Listen(ctx, req, func(eventCtx context.Context, userDataEvent exchangeadapter.UserDataEvent) error {
+		if userDataEvent.Kind == exchangeadapter.UserDataEventAccountUpdate && userDataEvent.Account != nil {
+			if req.Market != domain.MarketPerpetualFutures || m.cfg.FundingAccount == nil || !m.isFundingDesired(key) {
+				return nil
+			}
+			return m.cfg.FundingAccount.HandleAccountEvent(eventCtx, income.ReconciliationRoute{
+				Route:      exchangeadapter.Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market},
+				Credential: req.Credential,
+			}, userDataEvent)
+		}
 		if userDataEvent.Kind != exchangeadapter.UserDataEventOrderUpdate || userDataEvent.Order == nil {
 			return nil
 		}
@@ -311,6 +408,12 @@ func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStrea
 		}
 		if err != nil {
 			return err
+		}
+		if req.Market == domain.MarketPerpetualFutures && m.cfg.FundingPositions != nil && m.isFundingDesired(key) &&
+			strings.TrimSpace(saved.ExchangeTradeID) != "" && strings.TrimSpace(saved.FillDelta.QtyDecimal) != "" {
+			if err := m.cfg.FundingPositions.ApplyFill(eventCtx, saved.SessionID, saved.VenueID, saved); err != nil {
+				return err
+			}
 		}
 		if req.Market == domain.MarketSpot && m.cfg.SpotOrderEventRepairer != nil && spotLifecycleEventNeedsWalletRepair(saved) {
 			triggeredAt := saved.OccurredAt
@@ -422,27 +525,67 @@ func spotLifecycleEventNeedsWalletRepair(event lifecycle.Event) bool {
 	}
 }
 
-func (m *UserDataStreamManager) isActive(key userDataStreamKey) bool {
+func (m *UserDataStreamManager) isActive(key userDataStreamKey, funding bool) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, ok := m.active[key]
-	return ok
-}
-
-func (m *UserDataStreamManager) markActive(key userDataStreamKey, cancel context.CancelFunc) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, ok := m.active[key]; ok {
+	active, ok := m.active[key]
+	if !ok {
 		return false
 	}
-	m.active[key] = cancel
+	if funding && !active.funding {
+		delete(m.active, key)
+		active.cancel()
+		return false
+	}
 	return true
 }
 
-func (m *UserDataStreamManager) clearActive(key userDataStreamKey) {
+func (m *UserDataStreamManager) markActive(key userDataStreamKey, cancel context.CancelFunc, funding bool) (uint64, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.active, key)
+	if _, ok := m.active[key]; ok {
+		return 0, false
+	}
+	m.nextStreamID++
+	m.active[key] = activeUserDataStream{cancel: cancel, funding: funding, id: m.nextStreamID}
+	return m.nextStreamID, true
+}
+
+func (m *UserDataStreamManager) clearActive(key userDataStreamKey, streamID uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if active, ok := m.active[key]; ok && active.id == streamID {
+		delete(m.active, key)
+	}
+}
+
+func (m *UserDataStreamManager) replaceFundingDesired(desired map[userDataStreamKey]desiredUserDataStream) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.fundingDesired = make(map[userDataStreamKey]bool, len(desired))
+	for key, route := range desired {
+		if route.funding {
+			m.fundingDesired[key] = true
+		}
+	}
+}
+
+func (m *UserDataStreamManager) isFundingDesired(key userDataStreamKey) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fundingDesired[key]
+}
+
+func (m *UserDataStreamManager) cancelStale(desired map[userDataStreamKey]desiredUserDataStream) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, active := range m.active {
+		if _, ok := desired[key]; ok {
+			continue
+		}
+		delete(m.active, key)
+		active.cancel()
+	}
 }
 
 func userDataStreamKeyFromOrder(order lifecycle.OpenOrder) userDataStreamKey {
@@ -452,6 +595,23 @@ func userDataStreamKeyFromOrder(order lifecycle.OpenOrder) userDataStreamKey {
 		exchange:    order.Exchange,
 		environment: order.Environment,
 		market:      order.Market,
+	}
+}
+
+func userDataStreamKeyFromCandidate(candidate income.ReconciliationCandidate) userDataStreamKey {
+	return userDataStreamKey{
+		portfolioID: candidate.PortfolioID,
+		venueID:     candidate.Route.VenueID,
+		exchange:    int32(candidate.Route.Exchange),
+		environment: int32(candidate.Route.Environment),
+		market:      int32(candidate.Route.Market),
+	}
+}
+
+func openOrderFromFundingCandidate(candidate income.ReconciliationCandidate) lifecycle.OpenOrder {
+	return lifecycle.OpenOrder{
+		SessionID: candidate.SessionID, PortfolioID: candidate.PortfolioID, VenueID: candidate.Route.VenueID, UserID: candidate.UserID,
+		Exchange: int32(candidate.Route.Exchange), Environment: int32(candidate.Route.Environment), Market: int32(candidate.Route.Market),
 	}
 }
 

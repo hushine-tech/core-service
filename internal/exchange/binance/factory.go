@@ -233,6 +233,20 @@ func (f *Factory) IncomeHistoryReader() (adapter.IncomeHistoryReader, error) {
 	}
 }
 
+func (f *Factory) FundingFactReader() (adapter.FundingFactReader, error) {
+	if err := f.requirePerpetualFutures("funding_fact_reader"); err != nil {
+		return nil, err
+	}
+	switch f.route.Environment {
+	case domain.EnvironmentDemo, domain.EnvironmentLive:
+		return fundingFactReader{
+			route: f.route, baseURL: f.futuresBaseURL(), httpClient: &http.Client{Timeout: 10 * time.Second},
+		}, nil
+	default:
+		return nil, adapter.CapabilityUnsupported("funding_fact_reader")
+	}
+}
+
 func (f *Factory) FundingSettlementCalculator() (adapter.FundingSettlementCalculator, error) {
 	if err := f.requirePerpetualFutures("funding_settlement_calculator"); err != nil {
 		return nil, err

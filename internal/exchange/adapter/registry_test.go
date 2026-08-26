@@ -17,6 +17,7 @@ type testFactory struct {
 	spotRulesSnapshotReader SpotSymbolRulesSnapshotReader
 	futuresLeverageManager  FuturesLeverageManager
 	incomeHistoryReader     IncomeHistoryReader
+	fundingFactReader       FundingFactReader
 	fundingCalculator       FundingSettlementCalculator
 	orderExecutor           OrderExecutor
 	orderCapabilityProvider OrderCapabilityProvider
@@ -282,6 +283,7 @@ type routeCapabilityRecorder struct {
 
 type fundingCapabilityRecorder struct {
 	incomeRequests    []IncomeHistoryRequest
+	factRequests      []FundingFactRequest
 	settlementRequest []FundingSettlementRequest
 }
 
@@ -293,6 +295,11 @@ func (r *fundingCapabilityRecorder) ListIncome(_ context.Context, req IncomeHist
 func (r *fundingCapabilityRecorder) CalculateFundingSettlement(_ context.Context, req FundingSettlementRequest) (FundingSettlementResult, error) {
 	r.settlementRequest = append(r.settlementRequest, req)
 	return FundingSettlementResult{}, nil
+}
+
+func (r *fundingCapabilityRecorder) ReadFundingFact(_ context.Context, req FundingFactRequest) (FundingFact, error) {
+	r.factRequests = append(r.factRequests, req)
+	return FundingFact{}, nil
 }
 
 type fixedCredentialValidator struct {
@@ -484,6 +491,13 @@ func (f testFactory) IncomeHistoryReader() (IncomeHistoryReader, error) {
 		return nil, CapabilityUnsupported("income_history_reader")
 	}
 	return f.incomeHistoryReader, nil
+}
+
+func (f testFactory) FundingFactReader() (FundingFactReader, error) {
+	if f.fundingFactReader == nil {
+		return nil, CapabilityUnsupported("funding_fact_reader")
+	}
+	return f.fundingFactReader, nil
 }
 
 func (f testFactory) FundingSettlementCalculator() (FundingSettlementCalculator, error) {

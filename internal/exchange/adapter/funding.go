@@ -73,6 +73,21 @@ type IncomeHistoryPage struct {
 	HasMore bool
 }
 
+type FundingFactRequest struct {
+	Route       Route
+	Symbol      string
+	FundingTime time.Time
+}
+
+type FundingFact struct {
+	Symbol             string
+	FundingTime        time.Time
+	FundingRateDecimal string
+	MarkPriceDecimal   string
+	SettlementAsset    string
+	NextFundingTime    *time.Time
+}
+
 type FundingPositionLeg struct {
 	Symbol           string
 	PositionSide     string
@@ -110,6 +125,10 @@ type FundingSettlementResult struct {
 
 type IncomeHistoryReader interface {
 	ListIncome(context.Context, IncomeHistoryRequest) (IncomeHistoryPage, error)
+}
+
+type FundingFactReader interface {
+	ReadFundingFact(context.Context, FundingFactRequest) (FundingFact, error)
 }
 
 type FundingSettlementCalculator interface {

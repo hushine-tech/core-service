@@ -35,7 +35,7 @@ func (c *AdapterRecoveryClient) ReadPortfolioSnapshot(ctx context.Context, portf
 	if route.Exchange != exchange || route.Environment != environment || route.Market != market || route.VenueID != venueID {
 		return exchangeadapter.PortfolioSnapshot{}, fmt.Errorf("authoritative snapshot route does not match requested portfolio route")
 	}
-	credential, err := c.router.parseCredential(ctx, route, meta)
+	credential, err := c.router.ParseCredential(ctx, route, meta)
 	if err != nil {
 		return exchangeadapter.PortfolioSnapshot{}, err
 	}
@@ -141,7 +141,7 @@ func (c *AdapterRecoveryClient) resolve(ctx context.Context, order lifecycle.Ope
 		return portfoliometa.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
 	}
 	route := routeFromMeta(meta)
-	credential, err := c.router.parseCredential(ctx, route, meta)
+	credential, err := c.router.ParseCredential(ctx, route, meta)
 	if err != nil {
 		return portfoliometa.Meta{}, exchangeadapter.Route{}, exchangeadapter.ParsedCredential{}, err
 	}

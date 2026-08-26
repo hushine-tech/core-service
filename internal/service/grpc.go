@@ -2832,6 +2832,7 @@ func portfolioSnapshotFromOnlineInfo(info domain.OnlinePortfolioInfo, portfolio 
 		snapshot.Positions = append(snapshot.Positions, adapter.PositionEntry{
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
+			SignedQtyDecimal: position.SignedQtyDecimal,
 			Qty:              position.PositionQty,
 			EntryPrice:       position.EntryPrice,
 			MarkPrice:        position.MarkPrice,
@@ -2916,6 +2917,7 @@ func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioI
 		snapshot.Positions = append(snapshot.Positions, adapter.PositionEntry{
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
+			SignedQtyDecimal: position.SignedQtyDecimal,
 			Qty:              position.PositionQty,
 			EntryPrice:       position.EntryPrice,
 			MarkPrice:        position.MarkPrice,
@@ -3046,6 +3048,7 @@ func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, portfol
 		futures.Positions = append(futures.Positions, domain.FuturesPosition{
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
+			SignedQtyDecimal: position.SignedQtyDecimal,
 			PositionQty:      position.Qty,
 			Qty:              position.Qty,
 			EntryPrice:       position.EntryPrice,
@@ -3154,6 +3157,7 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) (*portfoliov1.Venu
 		out.Positions = append(out.Positions, &portfoliov1.PositionEntry{
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
+			SignedQtyDecimal: position.SignedQtyDecimal,
 			Qty:              position.Qty,
 			EntryPrice:       position.EntryPrice,
 			MarkPrice:        position.MarkPrice,
@@ -3320,17 +3324,18 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 			marginMode = "cross"
 		}
 		fp := &portfoliov1.FuturesPosition{
-			Symbol:         p.Symbol,
-			Direction:      p.Direction,
-			InitialBalance: p.InitialBalance,
-			Leverage:       p.Leverage,
-			FeeRate:        p.FeeRate,
-			MarkPrice:      p.MarkPrice,
-			Qty:            p.Qty,
-			PositionQty:    positionQty,
-			EntryPrice:     p.EntryPrice,
-			UnrealizedPnl:  p.UnrealizedPnl,
-			PositionSide:   p.PositionSide,
+			Symbol:           p.Symbol,
+			Direction:        p.Direction,
+			InitialBalance:   p.InitialBalance,
+			Leverage:         p.Leverage,
+			FeeRate:          p.FeeRate,
+			MarkPrice:        p.MarkPrice,
+			Qty:              p.Qty,
+			PositionQty:      positionQty,
+			EntryPrice:       p.EntryPrice,
+			UnrealizedPnl:    p.UnrealizedPnl,
+			PositionSide:     p.PositionSide,
+			SignedQtyDecimal: p.SignedQtyDecimal,
 			// Phase A additive fields
 			MarginType:             p.MarginType,
 			MarginMode:             marginMode,
@@ -3454,17 +3459,18 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 			marginMode = "cross"
 		}
 		positions = append(positions, domain.FuturesPosition{
-			Symbol:         p.GetSymbol(),
-			Direction:      p.GetDirection(),
-			InitialBalance: p.GetInitialBalance(),
-			Leverage:       p.GetLeverage(),
-			FeeRate:        p.GetFeeRate(),
-			MarkPrice:      p.GetMarkPrice(),
-			Qty:            p.GetQty(),
-			PositionQty:    positionQty,
-			EntryPrice:     p.GetEntryPrice(),
-			UnrealizedPnl:  p.GetUnrealizedPnl(),
-			PositionSide:   p.GetPositionSide(),
+			Symbol:           p.GetSymbol(),
+			Direction:        p.GetDirection(),
+			InitialBalance:   p.GetInitialBalance(),
+			Leverage:         p.GetLeverage(),
+			FeeRate:          p.GetFeeRate(),
+			MarkPrice:        p.GetMarkPrice(),
+			Qty:              p.GetQty(),
+			PositionQty:      positionQty,
+			EntryPrice:       p.GetEntryPrice(),
+			UnrealizedPnl:    p.GetUnrealizedPnl(),
+			PositionSide:     p.GetPositionSide(),
+			SignedQtyDecimal: p.GetSignedQtyDecimal(),
 			// Phase A additive fields
 			MarginType:             p.GetMarginType(),
 			MarginMode:             marginMode,

@@ -25,6 +25,154 @@ type incomeQueryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+func (r *TimescaleRepository) ListFundingReconciliationCandidates(
+	ctx context.Context,
+	now time.Time,
+	hardGrace time.Duration,
+) ([]income.ReconciliationCandidate, error) {
+	if hardGrace <= 0 {
+		return nil, fmt.Errorf("Funding reconciliation hard grace must be positive")
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT sv.session_id, sv.portfolio_id, sv.user_id, sv.venue_id,
+		       sv.exchange, sv.environment, sv.market, sv.margin_mode, sv.position_mode,
+		       s.started_at, s.completed_at,
+		       (SELECT COUNT(*)
+		          FROM venue_income_entries vie
+		         WHERE vie.session_id = sv.session_id
+		           AND vie.venue_id = sv.venue_id
+		           AND vie.income_type = 'FUNDING_FEE'
+		           AND vie.status = 'pending_actual') AS pending_count
+		FROM session_venues sv
+		JOIN strategy_sessions s ON s.session_id = sv.session_id
+		WHERE sv.market = $1
+		  AND sv.environment IN ($2, $3)
+		  AND s.started_at IS NOT NULL
+		  AND (
+		        s.completed_at IS NULL
+		        OR s.completed_at >= $4
+		        OR EXISTS (
+		            SELECT 1
+		              FROM venue_income_entries pending
+		             WHERE pending.session_id = sv.session_id
+		               AND pending.venue_id = sv.venue_id
+		               AND pending.income_type = 'FUNDING_FEE'
+		               AND pending.status = 'pending_actual'
+		        )
+		      )
+		ORDER BY s.started_at, sv.session_id, sv.venue_id`,
+		int16(domain.MarketPerpetualFutures),
+		int16(domain.EnvironmentDemo),
+		int16(domain.EnvironmentLive),
+		now.UTC().Add(-hardGrace),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list Funding reconciliation candidates: %w", err)
+	}
+	defer rows.Close()
+
+	candidates := make([]income.ReconciliationCandidate, 0)
+	for rows.Next() {
+		var candidate income.ReconciliationCandidate
+		var exchange, environment, market int16
+		var completedAt sql.NullTime
+		if err := rows.Scan(
+			&candidate.SessionID, &candidate.PortfolioID, &candidate.UserID, &candidate.Route.VenueID,
+			&exchange, &environment, &market, &candidate.MarginMode, &candidate.PositionMode,
+			&candidate.StartedAt, &completedAt, &candidate.PendingCount,
+		); err != nil {
+			return nil, fmt.Errorf("scan Funding reconciliation candidate: %w", err)
+		}
+		candidate.Route.Exchange = domain.Exchange(exchange)
+		candidate.Route.Environment = domain.Environment(environment)
+		candidate.Route.Market = domain.Market(market)
+		if completedAt.Valid {
+			completed := completedAt.Time
+			candidate.CompletedAt = &completed
+		}
+		candidates = append(candidates, candidate)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate Funding reconciliation candidates: %w", err)
+	}
+	return candidates, nil
+}
+
+var _ income.ReconciliationCandidateSource = (*TimescaleRepository)(nil)
+
+func (r *TimescaleRepository) FundingProjectionSnapshot(
+	ctx context.Context,
+	candidate income.ReconciliationCandidate,
+) (domain.OnlinePortfolioInfo, error) {
+	route := candidate.Route
+	if strings.TrimSpace(candidate.SessionID) == "" || candidate.PortfolioID <= 0 || candidate.UserID <= 0 ||
+		route.VenueID <= 0 || route.Market != domain.MarketPerpetualFutures {
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("invalid Funding projection snapshot identity")
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT ps.time, ps.portfolio_id, ps.environment, ps.total_value,
+		       ps.wallet_balance, ps.available_balance, ps.snapshot_json
+		FROM portfolio_snapshots ps
+		JOIN session_venues sv
+		  ON sv.session_id = ps.session_id
+		 AND sv.venue_id = $1
+		WHERE ps.session_id = $2
+		  AND ps.portfolio_id = $3
+		  AND ps.user_id = $4
+		  AND ps.snapshot_reason = $5
+		  AND sv.exchange = $6
+		  AND sv.environment = $7
+		  AND sv.market = $8
+		  AND (
+		      SELECT COUNT(*)
+		      FROM session_venues exact_route
+		      WHERE exact_route.session_id = ps.session_id
+		        AND exact_route.market = $8
+		  ) = 1
+		ORDER BY ps.time ASC
+		LIMIT 2`,
+		route.VenueID, candidate.SessionID, candidate.PortfolioID, candidate.UserID,
+		int16(domain.SnapshotReasonStrategyStart), int16(route.Exchange), int16(route.Environment), int16(route.Market),
+	)
+	if err != nil {
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("read Funding Session start snapshot: %w", err)
+	}
+	defer rows.Close()
+	snapshots := make([]domain.OnlinePortfolioInfo, 0, 2)
+	for rows.Next() {
+		var snapshot domain.OnlinePortfolioInfo
+		var environment int16
+		var raw []byte
+		if err := rows.Scan(
+			&snapshot.UpdatedAt, &snapshot.PortfolioID, &environment, &snapshot.TotalValue,
+			&snapshot.WalletBalance, &snapshot.AvailableBalance, &raw,
+		); err != nil {
+			return domain.OnlinePortfolioInfo{}, fmt.Errorf("scan Funding Session start snapshot: %w", err)
+		}
+		decoded, err := unmarshalPortfolioSnapshotJSON(raw, "Funding Session start")
+		if err != nil {
+			return domain.OnlinePortfolioInfo{}, err
+		}
+		snapshot.Environment = domain.Environment(environment)
+		snapshot.Futures = decoded.Futures
+		snapshot.Spot = decoded.Spot
+		snapshots = append(snapshots, snapshot)
+	}
+	if err := rows.Err(); err != nil {
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("iterate Funding Session start snapshots: %w", err)
+	}
+	switch len(snapshots) {
+	case 0:
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("Funding projection requires one exact Session start snapshot: %w", ErrNotFound)
+	case 1:
+		return snapshots[0], nil
+	default:
+		return domain.OnlinePortfolioInfo{}, fmt.Errorf("Funding projection has ambiguous Session start snapshots")
+	}
+}
+
+var _ income.ProjectionSnapshotReader = (*TimescaleRepository)(nil)
+
 func (r *TimescaleRepository) FindSessionVenueAt(
 	ctx context.Context,
 	venueID int64,

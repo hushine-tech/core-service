@@ -18,6 +18,7 @@ type Config struct {
 	Exchange            ExchangeConfig            `yaml:"exchange"`
 	Credential          CredentialConfig          `yaml:"credential"`
 	Notification        NotificationConfig        `yaml:"notification"`
+	FundingIncome       FundingIncomeConfig       `yaml:"funding_income"`
 	ProductCapabilities ProductCapabilitiesConfig `yaml:"product_capabilities"`
 	Log                 elog.Config               `yaml:"log"`
 }
@@ -71,6 +72,48 @@ type NotificationTelegramConfig struct {
 type NotificationDeliveryConfig struct {
 	Enabled            bool `yaml:"enabled"`
 	SendTimeoutSeconds int  `yaml:"send_timeout_seconds"`
+}
+
+type FundingIncomeConfig struct {
+	Overlap         string `yaml:"overlap"`
+	HealthyInterval string `yaml:"healthy_interval"`
+	MaxJitter       string `yaml:"max_jitter"`
+	HardGrace       string `yaml:"hard_grace"`
+	FundingDelay    string `yaml:"funding_delay"`
+	SweepInterval   string `yaml:"sweep_interval"`
+	RequestWeight   int    `yaml:"request_weight"`
+	PageLimit       int    `yaml:"page_limit"`
+}
+
+func (c FundingIncomeConfig) OverlapDuration() time.Duration {
+	return configuredDuration(c.Overlap, 24*time.Hour)
+}
+
+func (c FundingIncomeConfig) HealthyIntervalDuration() time.Duration {
+	return configuredDuration(c.HealthyInterval, 15*time.Minute)
+}
+
+func (c FundingIncomeConfig) MaxJitterDuration() time.Duration {
+	return configuredDuration(c.MaxJitter, time.Minute)
+}
+
+func (c FundingIncomeConfig) HardGraceDuration() time.Duration {
+	return configuredDuration(c.HardGrace, 24*time.Hour)
+}
+
+func (c FundingIncomeConfig) FundingDelayDuration() time.Duration {
+	return configuredDuration(c.FundingDelay, 10*time.Second)
+}
+
+func (c FundingIncomeConfig) SweepIntervalDuration() time.Duration {
+	return configuredDuration(c.SweepInterval, time.Second)
+}
+
+func configuredDuration(raw string, fallback time.Duration) time.Duration {
+	if parsed, err := time.ParseDuration(strings.TrimSpace(raw)); err == nil && parsed > 0 {
+		return parsed
+	}
+	return fallback
 }
 
 type CredentialConfig struct {
@@ -219,6 +262,10 @@ func Default() *Config {
 				Enabled:            true,
 				SendTimeoutSeconds: 5,
 			},
+		},
+		FundingIncome: FundingIncomeConfig{
+			Overlap: "24h", HealthyInterval: "15m", MaxJitter: "1m", HardGrace: "24h",
+			FundingDelay: "10s", SweepInterval: "1s", RequestWeight: 30, PageLimit: 1000,
 		},
 		Log: *logCfg,
 	}

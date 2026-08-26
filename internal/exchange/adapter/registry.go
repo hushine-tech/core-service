@@ -419,6 +419,35 @@ func (r boundIncomeHistoryReader) ListIncome(ctx context.Context, req IncomeHist
 	return r.reader.ListIncome(ctx, req)
 }
 
+func (r *Registry) FundingFactReader(route Route) (FundingFactReader, error) {
+	if route.Market != domain.MarketPerpetualFutures {
+		return nil, CapabilityUnsupported("funding_fact_reader")
+	}
+	factory, err := r.factory(route)
+	if err != nil {
+		return nil, err
+	}
+	readerFactory, ok := factory.(FundingFactReaderFactory)
+	if !ok {
+		return nil, CapabilityUnsupported("funding_fact_reader")
+	}
+	reader, err := readerFactory.FundingFactReader()
+	if err != nil {
+		return nil, err
+	}
+	return boundFundingFactReader{route: route, reader: reader}, nil
+}
+
+type boundFundingFactReader struct {
+	route  Route
+	reader FundingFactReader
+}
+
+func (r boundFundingFactReader) ReadFundingFact(ctx context.Context, req FundingFactRequest) (FundingFact, error) {
+	req.Route = r.route
+	return r.reader.ReadFundingFact(ctx, req)
+}
+
 func (r *Registry) FundingSettlementCalculator(route Route) (FundingSettlementCalculator, error) {
 	if route.Market != domain.MarketPerpetualFutures {
 		return nil, CapabilityUnsupported("funding_settlement_calculator")

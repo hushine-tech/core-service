@@ -134,6 +134,7 @@ type SpotAccountCapability struct {
 type PositionEntry struct {
 	Symbol           string
 	PositionSide     string
+	SignedQtyDecimal string
 	Qty              float64
 	EntryPrice       float64
 	MarkPrice        float64
@@ -477,6 +478,10 @@ type UserDataStreamFactory interface {
 
 type IncomeHistoryReaderFactory interface {
 	IncomeHistoryReader() (IncomeHistoryReader, error)
+}
+
+type FundingFactReaderFactory interface {
+	FundingFactReader() (FundingFactReader, error)
 }
 
 type FundingSettlementCalculatorFactory interface {

@@ -13,6 +13,7 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/income"
 )
 
@@ -173,6 +174,94 @@ func (f incomeTestFixture) request(status income.EntryStatus, settlementKey, ext
 			MarginMode:    "cross",
 			AmountDecimal: applied,
 		}},
+	}
+}
+
+func TestListFundingReconciliationCandidatesIncludesActiveGraceAndExpiredPendingRoutes(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	now := f.startedAt.Add(48 * time.Hour)
+
+	candidates, err := f.repo.ListFundingReconciliationCandidates(f.ctx, now, 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 1 || candidates[0].SessionID != f.sessionID || candidates[0].Route.VenueID != f.venueID || candidates[0].PendingCount != 0 {
+		t.Fatalf("active candidates = %+v", candidates)
+	}
+	if candidates[0].Route.Market != domain.MarketPerpetualFutures || candidates[0].Route.Environment != domain.EnvironmentDemo {
+		t.Fatalf("active candidate route = %+v", candidates[0].Route)
+	}
+
+	completedAt := now.Add(-23 * time.Hour)
+	if _, err := f.repo.db.ExecContext(f.ctx, `UPDATE strategy_sessions SET status = 6, completed_at = $1 WHERE session_id = $2`, completedAt, f.sessionID); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err = f.repo.ListFundingReconciliationCandidates(f.ctx, now, 24*time.Hour)
+	if err != nil || len(candidates) != 1 || candidates[0].CompletedAt == nil {
+		t.Fatalf("grace candidates = %+v, err=%v", candidates, err)
+	}
+
+	completedAt = now.Add(-25 * time.Hour)
+	if _, err := f.repo.db.ExecContext(f.ctx, `UPDATE strategy_sessions SET completed_at = $1 WHERE session_id = $2`, completedAt, f.sessionID); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err = f.repo.ListFundingReconciliationCandidates(f.ctx, now, 24*time.Hour)
+	if err != nil || len(candidates) != 0 {
+		t.Fatalf("expired candidates = %+v, err=%v", candidates, err)
+	}
+
+	pending := f.request(income.EntryPendingActual, "expired-pending", "", "-0.1")
+	pending.Entry.ExchangeAmountDecimal = nil
+	pending.Entry.AppliedAmountDecimal = "0"
+	pending.Entry.ReconciliationDeltaDecimal = "0.1"
+	pending.WalletLegs = nil
+	if _, _, err := f.repo.UpsertAndApply(f.ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err = f.repo.ListFundingReconciliationCandidates(f.ctx, now, 24*time.Hour)
+	if err != nil || len(candidates) != 1 || candidates[0].PendingCount != 1 {
+		t.Fatalf("expired pending candidates = %+v, err=%v", candidates, err)
+	}
+}
+
+func TestFundingProjectionSnapshotReadsExactSessionStartState(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	venue, err := f.repo.GetVenue(f.ctx, f.venueID, f.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wallet := incomeTestWallet(domain.MarginModeCross, 0)
+	wallet.PositionMode = "one_way"
+	wallet.Positions = []domain.FuturesPosition{{
+		Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross",
+		PositionQty: 0.1, SignedQtyDecimal: "0.100000000000000001",
+	}}
+	if err := f.repo.UpsertVenueWalletState(f.ctx, venue, domain.OnlinePortfolioInfo{
+		PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
+		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.repo.UpdatePortfolioState(f.ctx, domain.OnlinePortfolioInfo{
+		PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
+		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshotAt := f.startedAt.Add(time.Second)
+	if err := f.repo.SaveSnapshot(f.ctx, f.portfolioID, domain.SnapshotReasonStrategyStart, f.strategyID, f.sessionID, snapshotAt); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := f.repo.FundingProjectionSnapshot(f.ctx, income.ReconciliationCandidate{
+		SessionID: f.sessionID, PortfolioID: f.portfolioID, UserID: f.userID,
+		Route: adapter.Route{VenueID: f.venueID, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snapshot.UpdatedAt.Equal(snapshotAt) || len(snapshot.Futures.Positions) != 1 ||
+		snapshot.Futures.Positions[0].SignedQtyDecimal != "0.100000000000000001" {
+		t.Fatalf("Funding projection snapshot = %+v", snapshot)
 	}
 }
 

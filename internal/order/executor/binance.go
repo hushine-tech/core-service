@@ -130,7 +130,7 @@ type binanceTradeResponse struct {
 }
 
 func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta portfoliometa.Meta) (OrderResult, error) {
-	side, positionSide, err := normalizeBinanceOrderSide(req.Side, meta.PositionMode)
+	side, positionSide, err := normalizeBinanceOrderSide(req.Side, meta.PositionMode, req.PositionSide, req.ReduceOnly)
 	if err != nil {
 		return failed(req, err.Error()), nil
 	}
@@ -339,8 +339,11 @@ func (e *BinanceExecutor) Resolve(ctx context.Context, req RecoveryRequest, meta
 	}, req.ExchangeOrderID, meta)
 }
 
-func normalizeBinanceOrderSide(side string, positionMode string) (string, string, error) {
+func normalizeBinanceOrderSide(side string, positionMode string, positionSide int32, reduceOnly bool) (string, string, error) {
 	sideUpper := strings.ToUpper(strings.TrimSpace(side))
+	if sideUpper != "BUY" && sideUpper != "SELL" {
+		return "", "", fmt.Errorf("unsupported order side: %q", side)
+	}
 	mode := strings.ToLower(strings.TrimSpace(positionMode))
 	if mode == "" {
 		mode = "one_way"
@@ -348,14 +351,22 @@ func normalizeBinanceOrderSide(side string, positionMode string) (string, string
 
 	switch mode {
 	case "one_way":
-		switch sideUpper {
-		case "BUY", "SELL":
-			return sideUpper, "", nil
-		default:
-			return "", "", fmt.Errorf("unsupported order side for one-way mode: %q", side)
+		if positionSide != 0 {
+			return "", "", fmt.Errorf("one-way position mode requires BOTH position side, got %d", positionSide)
 		}
+		return sideUpper, "", nil
 	case "hedge":
-		return "", "", fmt.Errorf("hedge position mode is not supported by binance executor: order side %q lacks explicit open/close intent", side)
+		if reduceOnly {
+			return "", "", fmt.Errorf("reduceOnly cannot be sent in Binance hedge position mode")
+		}
+		switch positionSide {
+		case 1:
+			return sideUpper, "LONG", nil
+		case 2:
+			return sideUpper, "SHORT", nil
+		default:
+			return "", "", fmt.Errorf("hedge position mode requires explicit LONG or SHORT position side, got %d", positionSide)
+		}
 	default:
 		return "", "", fmt.Errorf("unsupported position mode: %q", positionMode)
 	}

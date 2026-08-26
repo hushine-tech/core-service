@@ -61,8 +61,9 @@ type BinanceAccountPosition struct {
 }
 
 type BinanceAccountUpdateStep struct {
-	Event  BinanceAccountUpdate
-	Replay bool
+	Event             BinanceAccountUpdate
+	Replay            bool
+	BindOrderPosition bool
 }
 
 type accountUpdateFrame struct {

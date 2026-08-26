@@ -711,7 +711,7 @@ func TestBinanceExecutor_ResolveUsesTradeLookupRetry(t *testing.T) {
 	}
 }
 
-func TestBinanceExecutor_HedgeModeRejected(t *testing.T) {
+func TestBinanceExecutor_HedgeModeRequiresExplicitPositionSide(t *testing.T) {
 	t.Parallel()
 
 	hit := false
@@ -730,6 +730,7 @@ func TestBinanceExecutor_HedgeModeRejected(t *testing.T) {
 	res, err := exec.Execute(context.Background(), OrderRequest{
 		Symbol:           "ETHUSDT",
 		Side:             "BUY",
+		PositionSide:     0,
 		QtyDecimal:       "1",
 		MarkPriceDecimal: "2500",
 	}, portfoliometa.Meta{
@@ -744,10 +745,107 @@ func TestBinanceExecutor_HedgeModeRejected(t *testing.T) {
 		t.Fatalf("status = %q, want FAILED", res.Status)
 	}
 	if res.ErrorMessage == "" {
-		t.Fatal("expected error message for hedge-mode rejection")
+		t.Fatal("expected error message for missing hedge position side")
 	}
 	if hit {
 		t.Fatal("unexpected outbound HTTP request for hedge-mode order")
+	}
+}
+
+func TestBinanceExecutor_HedgeModeUsesExplicitPositionSide(t *testing.T) {
+	tests := []struct {
+		name         string
+		marginMode   string
+		side         string
+		positionSide int32
+		wantSide     string
+		wantPosition string
+	}{
+		{name: "cross long buy", marginMode: "cross", side: "BUY", positionSide: 1, wantSide: "BUY", wantPosition: "LONG"},
+		{name: "cross long sell", marginMode: "cross", side: "SELL", positionSide: 1, wantSide: "SELL", wantPosition: "LONG"},
+		{name: "isolated short sell", marginMode: "isolated", side: "SELL", positionSide: 2, wantSide: "SELL", wantPosition: "SHORT"},
+		{name: "isolated short buy", marginMode: "isolated", side: "BUY", positionSide: 2, wantSide: "BUY", wantPosition: "SHORT"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/fapi/v1/userTrades" {
+					_, _ = w.Write([]byte(`[]`))
+					return
+				}
+				if err := r.ParseForm(); err != nil {
+					t.Errorf("ParseForm: %v", err)
+				}
+				got = r.Form
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"orderId":8,"clientOrderId":"hedge-8","symbol":"ETHUSDT","side":"BUY","origQty":"1","avgPrice":"2500","price":"0","executedQty":"1","cumQuote":"2500","status":"FILLED"}`))
+			}))
+			defer srv.Close()
+
+			res, err := testFuturesExecutor(srv).Execute(context.Background(), OrderRequest{
+				Symbol: "ETHUSDT", Side: tc.side, PositionSide: tc.positionSide, QtyDecimal: "1", MarkPriceDecimal: "2500",
+			}, portfoliometa.Meta{
+				APIKey: "key", APISecret: "secret", PositionMode: "hedge", MarginMode: tc.marginMode,
+			})
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if res.Status != "FILLED" {
+				t.Fatalf("result = %+v, want FILLED", res)
+			}
+			if got.Get("side") != tc.wantSide || got.Get("positionSide") != tc.wantPosition {
+				t.Fatalf("outbound side/positionSide = %q/%q, want %q/%q", got.Get("side"), got.Get("positionSide"), tc.wantSide, tc.wantPosition)
+			}
+			if got.Has("reduceOnly") {
+				t.Fatalf("hedge request unexpectedly sent reduceOnly: %v", got)
+			}
+		})
+	}
+}
+
+func TestBinanceExecutor_RejectsReduceOnlyInHedgeMode(t *testing.T) {
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	res, err := testFuturesExecutor(srv).Execute(context.Background(), OrderRequest{
+		Symbol: "ETHUSDT", Side: "SELL", PositionSide: 1, ReduceOnly: true, QtyDecimal: "1", MarkPriceDecimal: "2500",
+	}, portfoliometa.Meta{APIKey: "key", APISecret: "secret", PositionMode: "hedge"})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if res.Status != "FAILED" || res.ErrorMessage == "" {
+		t.Fatalf("result = %+v, want fail-closed hedge reduceOnly rejection", res)
+	}
+	if hit {
+		t.Fatal("unexpected outbound request for hedge reduceOnly order")
+	}
+}
+
+func TestBinanceExecutor_OneWayModeRejectsDirectionalPositionSide(t *testing.T) {
+	hit := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	res, err := testFuturesExecutor(srv).Execute(context.Background(), OrderRequest{
+		Symbol: "ETHUSDT", Side: "BUY", PositionSide: 1, QtyDecimal: "1", MarkPriceDecimal: "2500",
+	}, testFuturesMeta())
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if res.Status != "FAILED" || res.ErrorMessage == "" {
+		t.Fatalf("result = %+v, want fail-closed one-way position-side rejection", res)
+	}
+	if hit {
+		t.Fatal("unexpected outbound request for invalid one-way position side")
 	}
 }
 

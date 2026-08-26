@@ -141,17 +141,6 @@ func (s *Server) EnqueueScenario(scenario BinanceScenario) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.scenarios = append(s.scenarios, scenario)
-	for _, step := range scenario.FundingAccountUpdates {
-		s.accountUpdates = append(s.accountUpdates, accountUpdateFrame{
-			payload: append(json.RawMessage(nil), FuturesAccountUpdate(step.Event)...),
-			replay:  step.Replay,
-		})
-	}
-	for _, page := range scenario.FundingIncomePages {
-		page.Rows = append([]BinanceIncome(nil), page.Rows...)
-		page.RawRows = cloneRawRows(page.RawRows)
-		s.incomePages = append(s.incomePages, page)
-	}
 }
 
 func (s *Server) EnqueueIncomePage(page BinanceIncomePage) {
@@ -281,10 +270,63 @@ func (s *Server) allocateOrder(market domain.Market, params url.Values, scenario
 	}
 	out := cloneOrder(order)
 	s.mu.Unlock()
+	s.activateScenarioFunding(scenario, out)
 	if delayed.orderID != "" {
 		go s.completeOrderAfter(delayed.orderID, delayed.delay)
 	}
 	return out
+}
+
+func (s *Server) activateScenarioFunding(scenario BinanceScenario, order *mockOrder) {
+	type delivery struct {
+		client  *wsClient
+		payload []byte
+	}
+	deliveries := make([]delivery, 0)
+	s.mu.Lock()
+	for _, step := range scenario.FundingAccountUpdates {
+		event := step.Event
+		event.Balances = append([]BinanceAccountBalance(nil), event.Balances...)
+		event.Positions = append([]BinanceAccountPosition(nil), event.Positions...)
+		if step.BindOrderPosition && order != nil {
+			positionAmount := formatFloat(order.ExecutedQty)
+			if strings.EqualFold(order.Side, "SELL") && order.ExecutedQty != 0 {
+				positionAmount = "-" + positionAmount
+			}
+			for index := range event.Positions {
+				if strings.EqualFold(event.Positions[index].Symbol, order.Symbol) {
+					event.Positions[index].PositionAmount = positionAmount
+				}
+			}
+		}
+		frame := accountUpdateFrame{
+			payload: append(json.RawMessage(nil), FuturesAccountUpdate(event)...),
+			replay:  step.Replay,
+		}
+		clientCount := 0
+		for _, clients := range s.listenKeys {
+			for client := range clients {
+				clientCount++
+				deliveries = append(deliveries, delivery{client: client, payload: frame.payload})
+			}
+		}
+		if step.Replay || clientCount == 0 {
+			s.accountUpdates = append(s.accountUpdates, frame)
+		}
+	}
+	for _, page := range scenario.FundingIncomePages {
+		page.Rows = append([]BinanceIncome(nil), page.Rows...)
+		page.RawRows = cloneRawRows(page.RawRows)
+		s.incomePages = append(s.incomePages, page)
+	}
+	s.mu.Unlock()
+
+	for _, item := range deliveries {
+		select {
+		case item.client.send <- append([]byte(nil), item.payload...):
+		default:
+		}
+	}
 }
 
 func (s *Server) applyStepLocked(order *mockOrder, step BinanceOrderEventStep) {

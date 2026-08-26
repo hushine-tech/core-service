@@ -288,7 +288,7 @@ func TestBinanceFactoryMockMapsSpotAndFuturesOrderOutcomes(t *testing.T) {
 				Side:        "BUY",
 				PositionSide: func() string {
 					if tt.market == domain.MarketPerpetualFutures {
-						return "LONG"
+						return "BOTH"
 					}
 					return ""
 				}(),
@@ -459,6 +459,8 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 		Symbol:        "ETHUSDT",
 		Side:          "BUY",
 		PositionSide:  "LONG",
+		MarginMode:    domain.MarginModeCross,
+		PositionMode:  domain.PositionModeHedge,
 		OrderType:     "LIMIT",
 		TimeInForce:   "GTC",
 		QtyDecimal:    "1",

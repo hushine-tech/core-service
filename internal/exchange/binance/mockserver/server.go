@@ -141,6 +141,17 @@ func (s *Server) EnqueueScenario(scenario BinanceScenario) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.scenarios = append(s.scenarios, scenario)
+	for _, step := range scenario.FundingAccountUpdates {
+		s.accountUpdates = append(s.accountUpdates, accountUpdateFrame{
+			payload: append(json.RawMessage(nil), FuturesAccountUpdate(step.Event)...),
+			replay:  step.Replay,
+		})
+	}
+	for _, page := range scenario.FundingIncomePages {
+		page.Rows = append([]BinanceIncome(nil), page.Rows...)
+		page.RawRows = cloneRawRows(page.RawRows)
+		s.incomePages = append(s.incomePages, page)
+	}
 }
 
 func (s *Server) EnqueueIncomePage(page BinanceIncomePage) {

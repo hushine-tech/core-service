@@ -293,6 +293,30 @@ func TestBinanceFuturesPostOnlyMapsToGTX(t *testing.T) {
 	}
 }
 
+func TestBinanceFuturesPostOnlyReturnsExchangeGTX(t *testing.T) {
+	price := "2500"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"orderId":9,"clientOrderId":"post-only-9","symbol":"ETHUSDT","side":"BUY","positionSide":"BOTH","type":"LIMIT","timeInForce":"GTX","origQty":"1","avgPrice":"0","price":"2500","executedQty":"0","cumQuote":"0","status":"NEW"}`))
+	}))
+	defer srv.Close()
+	exec := &BinanceExecutor{
+		baseURL:    srv.URL,
+		httpClient: httpclient.New(&http.Client{}, noopExtAPILogger{}, "binance_test"),
+	}
+	result, err := exec.Execute(context.Background(), OrderRequest{
+		Symbol: "ETHUSDT", Side: "BUY", OrderType: "LIMIT", TimeInForce: "GTC", PostOnly: true,
+		QtyDecimal: "1", PriceDecimal: &price, ClientOrderID: "post-only-9",
+	}, portfoliometa.Meta{APIKey: "key", APISecret: "secret", PositionMode: "one_way"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.OrderType != "LIMIT" || result.TimeInForce != "GTX" {
+		t.Fatalf("exchange order contract = %s/%s, want LIMIT/GTX", result.OrderType, result.TimeInForce)
+	}
+}
+
 func TestBinanceFuturesGTDIncludesGoodTillDate(t *testing.T) {
 	t.Parallel()
 

@@ -42,6 +42,7 @@ PASSWORD="integration-pass-${STAMP}"
 
 BIN="${ROOT}/.build/core-service-e2e"
 go build -o "$BIN" ./cmd/core-service
+go test -tags=integration ./tests/integration -run 'FundingIncome|OrderModes' -count=1
 
 "$BIN" &
 PID=$!

@@ -60,6 +60,11 @@ type BinanceAccountPosition struct {
 	PositionSide           string
 }
 
+type BinanceAccountUpdateStep struct {
+	Event  BinanceAccountUpdate
+	Replay bool
+}
+
 type accountUpdateFrame struct {
 	payload json.RawMessage
 	replay  bool
@@ -194,6 +199,8 @@ type BinanceScenario struct {
 	CumulativeQuoteQtyDecimal string
 	Status                    string
 	Events                    []BinanceOrderEventStep
+	FundingAccountUpdates     []BinanceAccountUpdateStep
+	FundingIncomePages        []BinanceIncomePage
 }
 
 type BinanceOrderEventStep struct {

@@ -229,6 +229,85 @@ func TestMockServerIncomeQueueSupportsDelayedAndMalformedRows(t *testing.T) {
 	}
 }
 
+func TestMockServerScenarioOrchestratesOrderAndFundingIncome(t *testing.T) {
+	fundingTime := time.UnixMilli(1710000000000).UTC()
+	mock := New()
+	mock.EnqueueScenario(BinanceScenario{
+		Market:       domain.MarketPerpetualFutures,
+		Symbol:       "BTCUSDT",
+		Side:         "BUY",
+		PositionSide: "BOTH",
+		OrderType:    "LIMIT",
+		TimeInForce:  "IOC",
+		OrigQty:      1,
+		Price:        50000,
+		Events: []BinanceOrderEventStep{{
+			Kind:  EventRESTTradesComplete,
+			Fills: []BinanceFill{{TradeID: "7001", Qty: 0.25, Price: 50000, Fee: 5, FeeAsset: "USDT"}},
+		}, {Kind: EventOrderExpired}},
+		FundingAccountUpdates: []BinanceAccountUpdateStep{{Event: BinanceAccountUpdate{
+			EventTime: fundingTime, TransactionTime: fundingTime, Reason: "FUNDING_FEE",
+			Balances:  []BinanceAccountBalance{{Asset: "USDT", WalletBalance: "999.9875", CrossWalletBalance: "999.9875", BalanceChange: "-0.0125"}},
+			Positions: []BinanceAccountPosition{{Symbol: "BTCUSDT", PositionAmount: "0.25", EntryPrice: "50000", MarginType: "cross", PositionSide: "BOTH"}},
+		}}},
+		FundingIncomePages: []BinanceIncomePage{{Rows: []BinanceIncome{{
+			Symbol: "BTCUSDT", IncomeType: "FUNDING_FEE", Income: "-0.0125", Asset: "USDT", Time: fundingTime, TranID: "8001",
+		}}}},
+	})
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/ws/scenario-key", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	params := mockOrderParams("LIMIT", "IOC")
+	params.Set("symbol", "BTCUSDT")
+	params.Set("positionSide", "BOTH")
+	params.Set("price", "50000")
+	resp := placeRawMockOrder(t, server.URL, server.Client(), domain.MarketPerpetualFutures, params)
+	defer resp.Body.Close()
+	var order map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&order); err != nil {
+		t.Fatal(err)
+	}
+	if order["status"] != "EXPIRED" || order["executedQty"] != "0.25" {
+		t.Fatalf("order = %#v, want IOC partial fill then exchange expiry", order)
+	}
+
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	_, accountPayload, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(accountPayload), `"m":"FUNDING_FEE"`) || !strings.Contains(string(accountPayload), `"pa":"0.25"`) {
+		t.Fatalf("account update = %s", accountPayload)
+	}
+
+	incomeParams := url.Values{"incomeType": {"FUNDING_FEE"}, "startTime": {"1709999999000"}, "endTime": {"1710000001000"}, "page": {"1"}, "limit": {"1000"}, "timestamp": {"1710000002000"}, "signature": {"sig"}}
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/fapi/v1/income?"+incomeParams.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-MBX-APIKEY", "key")
+	incomeResp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer incomeResp.Body.Close()
+	var rows []map[string]any
+	decoder := json.NewDecoder(incomeResp.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0]["income"] != "-0.0125" || rows[0]["tranId"].(json.Number).String() != "8001" {
+		t.Fatalf("income rows = %#v", rows)
+	}
+}
+
 func TestMockServerAccountUpdateQueueSupportsReconnectReplayAndNoPush(t *testing.T) {
 	mock := New()
 	mock.EnqueueFuturesAccountUpdate(BinanceAccountUpdate{

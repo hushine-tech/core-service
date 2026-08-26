@@ -105,6 +105,8 @@ type binanceOrderResponse struct {
 	ClientOrderID string `json:"clientOrderId"`
 	Symbol        string `json:"symbol"`
 	Side          string `json:"side"`
+	OrderType     string `json:"type"`
+	TimeInForce   string `json:"timeInForce"`
 	OrigQty       string `json:"origQty"`
 	AvgPrice      string `json:"avgPrice"`
 	Price         string `json:"price"`
@@ -180,7 +182,10 @@ func (e *BinanceExecutor) Execute(ctx context.Context, req OrderRequest, meta po
 		return failed(req, fmt.Sprintf("binance error %d: %s", orderResp.Code, orderResp.Msg)), nil
 	}
 
-	result, err := e.orderResultFromResponse(ctx, orderResp, req, "", meta)
+	normalizedRequest := req
+	normalizedRequest.OrderType = contract.OrderType
+	normalizedRequest.TimeInForce = contract.TimeInForce
+	result, err := e.orderResultFromResponse(ctx, orderResp, normalizedRequest, "", meta)
 	if err != nil {
 		return failed(req, err.Error()), nil
 	}
@@ -418,6 +423,14 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	clientOrderID := strings.TrimSpace(orderResp.ClientOrderID)
 	symbol := strings.ToUpper(strings.TrimSpace(orderResp.Symbol))
 	side := strings.ToUpper(strings.TrimSpace(orderResp.Side))
+	orderType := strings.ToUpper(strings.TrimSpace(orderResp.OrderType))
+	if orderType == "" {
+		orderType = strings.ToUpper(strings.TrimSpace(req.OrderType))
+	}
+	timeInForce := strings.ToUpper(strings.TrimSpace(orderResp.TimeInForce))
+	if timeInForce == "" {
+		timeInForce = strings.ToUpper(strings.TrimSpace(req.TimeInForce))
+	}
 
 	var fills []FillResult
 	missingFeeMessage := ""
@@ -469,8 +482,8 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 		ClientOrderID:             clientOrderID,
 		Symbol:                    symbol,
 		Side:                      side,
-		OrderType:                 strings.ToUpper(strings.TrimSpace(req.OrderType)),
-		TimeInForce:               strings.ToUpper(strings.TrimSpace(req.TimeInForce)),
+		OrderType:                 orderType,
+		TimeInForce:               timeInForce,
 		Status:                    status,
 		OrigQtyDecimal:            origQtyDecimal,
 		ExecutedQtyDecimal:        executedQtyDecimal,

@@ -1,13 +1,82 @@
 package binance
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 )
+
+func TestParseFuturesAccountUpdatePreservesExactFundingFacts(t *testing.T) {
+	raw := []byte(`{
+		"e":"ACCOUNT_UPDATE","E":1710000000456,"T":1710000000400,
+		"a":{"m":"FUNDING_FEE","B":[
+			{"a":"USDT","wb":"9007199254740993.00000001","cw":"9007199254740992.99999999","bc":"-0.00000001"}
+		],"P":[
+			{"s":"BTCUSDT","pa":"2.00000000","ep":"100.00000000","bep":"99.99999999","cr":"0.123456789012345678","up":"-0.00000001","mt":"isolated","iw":"50.00000001","ps":"LONG"}
+		]}}
+	`)
+	event, known, err := NewUserDataStreamParser(domain.MarketPerpetualFutures).ParseEvent(raw)
+	if err != nil {
+		t.Fatalf("ParseEvent: %v", err)
+	}
+	if !known || event.Kind != adapter.UserDataEventAccountUpdate || event.Account == nil || event.Order != nil {
+		t.Fatalf("event = %#v, want one canonical account update", event)
+	}
+	if !event.EventTime.Equal(time.UnixMilli(1710000000456).UTC()) || !event.TransactionTime.Equal(time.UnixMilli(1710000000400).UTC()) {
+		t.Fatalf("event times = (%s, %s)", event.EventTime, event.TransactionTime)
+	}
+	account := event.Account
+	if account.Reason != "funding_fee" || len(account.Balances) != 1 || len(account.Positions) != 1 {
+		t.Fatalf("account = %#v", account)
+	}
+	balance := account.Balances[0]
+	if balance.Asset != "USDT" || balance.WalletBalanceDecimal != "9007199254740993.00000001" ||
+		balance.CrossWalletBalanceDecimal != "9007199254740992.99999999" || balance.BalanceChangeDecimal != "-0.00000001" {
+		t.Fatalf("balance = %#v", balance)
+	}
+	position := account.Positions[0]
+	if position.Symbol != "BTCUSDT" || position.PositionSide != "LONG" || position.MarginMode != "isolated" ||
+		position.SignedQtyDecimal != "2.00000000" || position.EntryPriceDecimal != "100.00000000" ||
+		position.BreakEvenPriceDecimal != "99.99999999" || position.AccumulatedRealizedPnlDecimal != "0.123456789012345678" ||
+		position.UnrealizedPnlDecimal != "-0.00000001" || position.IsolatedWalletDecimal != "50.00000001" {
+		t.Fatalf("position = %#v", position)
+	}
+	if !json.Valid(account.RawPayload) || !strings.Contains(string(account.RawPayload), `"bc":"-0.00000001"`) {
+		t.Fatalf("raw payload = %s", account.RawPayload)
+	}
+}
+
+func TestUserDataStreamParserReturnsCanonicalOrderAndIgnoresUnknown(t *testing.T) {
+	orderPayload := []byte(`{"e":"ORDER_TRADE_UPDATE","E":1710000000456,"o":{"s":"ETHUSDT","c":"cid","S":"BUY","ps":"BOTH","o":"MARKET","f":"GTC","x":"TRADE","X":"FILLED","i":3,"t":4,"q":"0.2","p":"0","ap":"3100","l":"0.2","L":"3100","z":"0.2","n":"0.04","N":"USDT"}}`)
+	event, known, err := NewUserDataStreamParser(domain.MarketPerpetualFutures).ParseEvent(orderPayload)
+	if err != nil {
+		t.Fatalf("ParseEvent(order): %v", err)
+	}
+	if !known || event.Kind != adapter.UserDataEventOrderUpdate || event.Order == nil || event.Account != nil || event.Order.ExchangeOrderID != "3" || event.Order.ExchangeTradeID != "4" {
+		t.Fatalf("event = %#v", event)
+	}
+
+	unknown, known, err := NewUserDataStreamParser(domain.MarketPerpetualFutures).ParseEvent([]byte(`{"e":"MARGIN_CALL","E":1710000000457}`))
+	if err != nil || known || unknown.Kind != "" {
+		t.Fatalf("unknown event = %#v known=%t err=%v, want ignored", unknown, known, err)
+	}
+}
+
+func TestUserDataStreamParserKeepsSpotOrdersAndRejectsFundingOnSpot(t *testing.T) {
+	spotPayload := []byte(`{"e":"executionReport","E":1710000000123,"s":"ETHUSDT","c":"spot","S":"BUY","o":"MARKET","f":"GTC","x":"TRADE","X":"FILLED","i":1,"t":2,"q":"0.1","l":"0.1","L":"3000","Y":"300","z":"0.1","Z":"300","n":"0.03","N":"USDT"}`)
+	event, known, err := NewUserDataStreamParser(domain.MarketSpot).ParseEvent(spotPayload)
+	if err != nil || !known || event.Kind != adapter.UserDataEventOrderUpdate || event.Order == nil || event.Order.ExchangeTradeID != "2" {
+		t.Fatalf("spot event = %#v known=%t err=%v", event, known, err)
+	}
+	if _, _, err := NewUserDataStreamParser(domain.MarketSpot).ParseEvent([]byte(`{"e":"ACCOUNT_UPDATE","E":1710000000456,"T":1710000000400,"a":{"m":"FUNDING_FEE","B":[],"P":[]}}`)); err == nil {
+		t.Fatal("Spot parser accepted Futures Funding account event")
+	}
+}
 
 func TestParseSpotUserDataOrderEventTrade(t *testing.T) {
 	event, err := ParseSpotUserDataOrderEvent([]byte(`{
@@ -321,7 +390,7 @@ func TestParseFuturesUserDataOrderEventValidatesOfficialPriceFields(t *testing.T
 }
 
 func TestUserDataStreamParserDispatchesByMarket(t *testing.T) {
-	spot, err := NewUserDataStreamParser(domain.MarketSpot).ParseOrderEvent([]byte(`{
+	spotEvent, known, err := NewUserDataStreamParser(domain.MarketSpot).ParseEvent([]byte(`{
 		"e": "executionReport",
 		"E": 1710000000123,
 		"s": "ETHUSDT",
@@ -339,13 +408,17 @@ func TestUserDataStreamParserDispatchesByMarket(t *testing.T) {
 		"N": "USDT"
 	}`))
 	if err != nil {
-		t.Fatalf("ParseOrderEvent(spot): %v", err)
+		t.Fatalf("ParseEvent(spot): %v", err)
 	}
+	if !known || spotEvent.Order == nil {
+		t.Fatalf("spot event = %#v known=%t", spotEvent, known)
+	}
+	spot := *spotEvent.Order
 	if spot.ExchangeOrderID != "1" || spot.ExchangeTradeID != "2" {
 		t.Fatalf("spot event = %+v", spot)
 	}
 
-	futures, err := NewUserDataStreamParser(domain.MarketPerpetualFutures).ParseOrderEvent([]byte(`{
+	futuresEvent, known, err := NewUserDataStreamParser(domain.MarketPerpetualFutures).ParseEvent([]byte(`{
 		"e": "ORDER_TRADE_UPDATE",
 		"E": 1710000000456,
 		"o": {
@@ -365,8 +438,12 @@ func TestUserDataStreamParserDispatchesByMarket(t *testing.T) {
 		}
 	}`))
 	if err != nil {
-		t.Fatalf("ParseOrderEvent(futures): %v", err)
+		t.Fatalf("ParseEvent(futures): %v", err)
 	}
+	if !known || futuresEvent.Order == nil {
+		t.Fatalf("futures event = %#v known=%t", futuresEvent, known)
+	}
+	futures := *futuresEvent.Order
 	if futures.ExchangeOrderID != "3" || futures.ExchangeTradeID != "4" {
 		t.Fatalf("futures event = %+v", futures)
 	}
@@ -490,11 +567,14 @@ func TestMockBinanceUserDataStreamPartialFillOrderConditionCombinations(t *testi
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			event, err := NewUserDataStreamParser(tc.market).ParseOrderEvent([]byte(tc.payload))
+			event, known, err := NewUserDataStreamParser(tc.market).ParseEvent([]byte(tc.payload))
 			if err != nil {
-				t.Fatalf("ParseOrderEvent: %v", err)
+				t.Fatalf("ParseEvent: %v", err)
 			}
-			assertMockPartialFillEvent(t, event, tc.wantSymbol, tc.wantClientID, tc.wantOrderID, tc.wantTradeID, tc.wantSide, tc.wantPositionSide, tc.wantOrderType, tc.wantTIF, tc.wantLastQty, tc.wantAccumQty, tc.wantFee, tc.wantReduceOnly)
+			if !known || event.Order == nil {
+				t.Fatalf("event = %#v known=%t", event, known)
+			}
+			assertMockPartialFillEvent(t, *event.Order, tc.wantSymbol, tc.wantClientID, tc.wantOrderID, tc.wantTradeID, tc.wantSide, tc.wantPositionSide, tc.wantOrderType, tc.wantTIF, tc.wantLastQty, tc.wantAccumQty, tc.wantFee, tc.wantReduceOnly)
 		})
 	}
 }
@@ -519,7 +599,7 @@ func TestMockBinanceUserDataStreamRejectsFOKPartialFill(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewUserDataStreamParser(tc.market).ParseOrderEvent([]byte(tc.payload))
+			_, _, err := NewUserDataStreamParser(tc.market).ParseEvent([]byte(tc.payload))
 			if err == nil {
 				t.Fatal("expected FOK partial-fill websocket payload to be rejected")
 			}
@@ -588,7 +668,7 @@ func mockFuturesUserDataPayload(clientID, side, positionSide, orderType, tif, st
 
 func assertMockPartialFillEvent(
 	t *testing.T,
-	event UserDataOrderEvent,
+	event adapter.UserDataOrderEvent,
 	wantSymbol, wantClientID, wantOrderID, wantTradeID, wantSide, wantPositionSide, wantOrderType, wantTIF string,
 	wantLastQty, wantAccumQty, wantFee string,
 	wantReduceOnly bool,

@@ -104,15 +104,14 @@ func (c futuresUserDataListenKeyClient) listenOnce(ctx context.Context, req adap
 			if message.err != nil {
 				return fmt.Errorf("read binance Futures user data stream: %w", message.err)
 			}
-			raw, err := parser.ParseOrderEvent(message.payload)
+			event, known, err := parser.ParseEvent(message.payload)
 			if err != nil {
 				return err
 			}
-			order := toAdapterUserDataOrderEvent(raw)
-			event := adapter.UserDataEvent{
-				Kind:      adapter.UserDataEventOrderUpdate,
-				EventTime: order.EventTime,
-				Order:     &order,
+			if !known {
+				eventType, _ := binanceUserDataEventType(message.payload)
+				emitUserDataIgnoredEvent(ctx, eventType)
+				continue
 			}
 			if err := handle(ctx, event); err != nil {
 				return userDataHandlerError{err: err}

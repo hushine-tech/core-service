@@ -13,6 +13,7 @@ import (
 func (s *Server) registerFuturesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/fapi/v1/order", s.handleFuturesOrder)
 	mux.HandleFunc("/fapi/v1/userTrades", s.handleFuturesUserTrades)
+	mux.HandleFunc("/fapi/v1/income", s.handleFuturesIncome)
 	mux.HandleFunc("/fapi/v1/listenKey", s.handleFuturesListenKey)
 	mux.HandleFunc("/fapi/v1/exchangeInfo", s.handleFuturesExchangeInfo)
 	mux.HandleFunc("/fapi/v1/multiAssetsMargin", s.handleFuturesMultiAssetsMargin)

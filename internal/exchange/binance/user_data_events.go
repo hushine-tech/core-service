@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/exchange/binance/marginmode"
 )
 
 const userDataEventSourceWebsocket = "websocket"
@@ -66,6 +69,38 @@ type futuresUserDataOrderEnvelope struct {
 	Order     futuresUserDataOrderPayload `json:"o"`
 }
 
+type futuresUserDataAccountEnvelope struct {
+	EventType       string                        `json:"e"`
+	EventTime       int64                         `json:"E"`
+	TransactionTime int64                         `json:"T"`
+	Account         futuresUserDataAccountPayload `json:"a"`
+}
+
+type futuresUserDataAccountPayload struct {
+	Reason    string                           `json:"m"`
+	Balances  []futuresUserDataAccountBalance  `json:"B"`
+	Positions []futuresUserDataAccountPosition `json:"P"`
+}
+
+type futuresUserDataAccountBalance struct {
+	Asset              string `json:"a"`
+	WalletBalance      string `json:"wb"`
+	CrossWalletBalance string `json:"cw"`
+	BalanceChange      string `json:"bc"`
+}
+
+type futuresUserDataAccountPosition struct {
+	Symbol                 string `json:"s"`
+	PositionAmount         string `json:"pa"`
+	EntryPrice             string `json:"ep"`
+	BreakEvenPrice         string `json:"bep"`
+	AccumulatedRealizedPnl string `json:"cr"`
+	UnrealizedPnl          string `json:"up"`
+	MarginType             string `json:"mt"`
+	IsolatedWallet         string `json:"iw"`
+	PositionSide           string `json:"ps"`
+}
+
 type futuresUserDataOrderPayload struct {
 	Symbol               string `json:"s"`
 	ClientOrderID        string `json:"c"`
@@ -122,6 +157,113 @@ func ParseFuturesUserDataOrderEvent(payload []byte) (UserDataOrderEvent, error) 
 		return UserDataOrderEvent{}, err
 	}
 	return event, nil
+}
+
+func ParseFuturesUserDataAccountEvent(payload []byte) (adapter.UserDataEvent, error) {
+	var raw futuresUserDataAccountEnvelope
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		return adapter.UserDataEvent{}, fmt.Errorf("decode futures user data account event: %w", err)
+	}
+	if strings.TrimSpace(raw.EventType) != "ACCOUNT_UPDATE" {
+		return adapter.UserDataEvent{}, fmt.Errorf("unsupported futures user data event type: %s", raw.EventType)
+	}
+	if raw.EventTime <= 0 || raw.TransactionTime <= 0 {
+		return adapter.UserDataEvent{}, fmt.Errorf("futures account update requires event and transaction times")
+	}
+	account := adapter.UserDataAccountEvent{
+		Reason:     canonicalAccountUpdateReason(raw.Account.Reason),
+		Balances:   make([]adapter.AccountBalanceChange, 0, len(raw.Account.Balances)),
+		Positions:  make([]adapter.AccountPositionChange, 0, len(raw.Account.Positions)),
+		RawPayload: append(json.RawMessage(nil), payload...),
+	}
+	for _, balance := range raw.Account.Balances {
+		asset := normalizeUserDataText(balance.Asset)
+		if asset == "" {
+			return adapter.UserDataEvent{}, fmt.Errorf("account balance asset is required")
+		}
+		wallet, err := validateExactAccountDecimal(balance.WalletBalance, "wallet balance", false)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		crossWallet, err := validateExactAccountDecimal(balance.CrossWalletBalance, "cross wallet balance", false)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		change, err := validateExactAccountDecimal(balance.BalanceChange, "balance change", true)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		account.Balances = append(account.Balances, adapter.AccountBalanceChange{
+			Asset: asset, WalletBalanceDecimal: wallet, CrossWalletBalanceDecimal: crossWallet, BalanceChangeDecimal: change,
+		})
+	}
+	for _, position := range raw.Account.Positions {
+		symbol := normalizeUserDataText(position.Symbol)
+		positionSide := normalizeUserDataText(position.PositionSide)
+		if symbol == "" || positionSide == "" {
+			return adapter.UserDataEvent{}, fmt.Errorf("account position symbol and side are required")
+		}
+		marginMode, err := marginmode.NormalizeFutures(position.MarginType)
+		if err != nil {
+			return adapter.UserDataEvent{}, fmt.Errorf("account position margin mode: %w", err)
+		}
+		quantity, err := validateExactAccountDecimal(position.PositionAmount, "position amount", true)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		entryPrice, err := validateExactAccountDecimal(position.EntryPrice, "entry price", false)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		breakEvenPrice, err := validateExactAccountDecimal(position.BreakEvenPrice, "break-even price", false)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		realized, err := validateExactAccountDecimal(position.AccumulatedRealizedPnl, "accumulated realized PnL", true)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		unrealized, err := validateExactAccountDecimal(position.UnrealizedPnl, "unrealized PnL", true)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		isolatedWallet, err := validateExactAccountDecimal(position.IsolatedWallet, "isolated wallet", false)
+		if err != nil {
+			return adapter.UserDataEvent{}, err
+		}
+		account.Positions = append(account.Positions, adapter.AccountPositionChange{
+			Symbol: symbol, PositionSide: positionSide, MarginMode: marginMode, SignedQtyDecimal: quantity,
+			EntryPriceDecimal: entryPrice, BreakEvenPriceDecimal: breakEvenPrice,
+			AccumulatedRealizedPnlDecimal: realized, UnrealizedPnlDecimal: unrealized, IsolatedWalletDecimal: isolatedWallet,
+		})
+	}
+	return adapter.UserDataEvent{
+		Kind: adapter.UserDataEventAccountUpdate, EventTime: time.UnixMilli(raw.EventTime).UTC(),
+		TransactionTime: time.UnixMilli(raw.TransactionTime).UTC(), Account: &account,
+	}, nil
+}
+
+func canonicalAccountUpdateReason(reason string) string {
+	switch normalizeUserDataText(reason) {
+	case "FUNDING_FEE":
+		return "funding_fee"
+	case "ORDER":
+		return "order"
+	default:
+		return "other"
+	}
+}
+
+func validateExactAccountDecimal(raw, field string, signed bool) (string, error) {
+	text := strings.TrimSpace(raw)
+	value, err := parseSignedExactDecimal(text, field)
+	if err != nil {
+		return "", err
+	}
+	if !signed && value.Sign() < 0 {
+		return "", fmt.Errorf("invalid %s: negative value", field)
+	}
+	return text, nil
 }
 
 func normalizeSpotUserDataOrder(raw spotUserDataOrderPayload) (UserDataOrderEvent, error) {

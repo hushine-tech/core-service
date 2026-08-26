@@ -1,6 +1,7 @@
 package mockserver
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -23,6 +24,19 @@ func (s *Server) EmitFuturesOrderEvent(event BinanceOrderEvent) {
 
 func (s *Server) EmitSpotOrderEvent(event BinanceOrderEvent) {
 	s.broadcastSpot(SpotExecutionReport(event))
+}
+
+func (s *Server) EmitFuturesAccountUpdate(event BinanceAccountUpdate) {
+	s.broadcastFutures(FuturesAccountUpdate(event))
+}
+
+func (s *Server) EnqueueFuturesAccountUpdate(event BinanceAccountUpdate, replay bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.accountUpdates = append(s.accountUpdates, accountUpdateFrame{
+		payload: append(json.RawMessage(nil), FuturesAccountUpdate(event)...),
+		replay:  replay,
+	})
 }
 
 func (s *Server) broadcastFutures(payload []byte) {
@@ -75,11 +89,22 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) addClient(client *wsClient) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.listenKeys[client.listenKey] == nil {
 		s.listenKeys[client.listenKey] = make(map[*wsClient]struct{})
 	}
 	s.listenKeys[client.listenKey][client] = struct{}{}
+	queued := append([]accountUpdateFrame(nil), s.accountUpdates...)
+	remaining := s.accountUpdates[:0]
+	for _, frame := range s.accountUpdates {
+		if frame.replay {
+			remaining = append(remaining, frame)
+		}
+	}
+	s.accountUpdates = remaining
+	s.mu.Unlock()
+	if len(queued) > 0 {
+		go sendQueuedAccountUpdates(client, queued)
+	}
 }
 
 func (s *Server) removeClient(client *wsClient) {
@@ -88,4 +113,33 @@ func (s *Server) removeClient(client *wsClient) {
 	if clients := s.listenKeys[client.listenKey]; clients != nil {
 		delete(clients, client)
 	}
+}
+
+func sendQueuedAccountUpdates(client *wsClient, frames []accountUpdateFrame) {
+	for _, frame := range frames {
+		client.send <- append([]byte(nil), frame.payload...)
+	}
+}
+
+func FuturesAccountUpdate(event BinanceAccountUpdate) []byte {
+	balances := make([]map[string]any, 0, len(event.Balances))
+	for _, balance := range event.Balances {
+		balances = append(balances, map[string]any{
+			"a": balance.Asset, "wb": balance.WalletBalance, "cw": balance.CrossWalletBalance, "bc": balance.BalanceChange,
+		})
+	}
+	positions := make([]map[string]any, 0, len(event.Positions))
+	for _, position := range event.Positions {
+		positions = append(positions, map[string]any{
+			"s": position.Symbol, "pa": position.PositionAmount, "ep": position.EntryPrice,
+			"bep": position.BreakEvenPrice, "cr": position.AccumulatedRealizedPnl, "up": position.UnrealizedPnl,
+			"mt": position.MarginType, "iw": position.IsolatedWallet, "ps": position.PositionSide,
+		})
+	}
+	payload := map[string]any{
+		"e": "ACCOUNT_UPDATE", "E": nowMillis(event.EventTime), "T": nowMillis(event.TransactionTime),
+		"a": map[string]any{"m": event.Reason, "B": balances, "P": positions},
+	}
+	encoded, _ := json.Marshal(payload)
+	return encoded
 }

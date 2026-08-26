@@ -3,9 +3,11 @@ package binance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,5 +77,63 @@ func TestBinanceUserDataStreamClientReceivesFuturesPartialFill(t *testing.T) {
 	if got.OrderStatus != "PARTIALLY_FILLED" || got.ExchangeTradeID != "9001" || got.LastFilledQtyDecimal != "0.2" ||
 		got.LastQuoteQtyDecimal != "" || got.CumulativeQuoteQtyDecimal != "" {
 		t.Fatalf("unexpected event: %+v", got)
+	}
+}
+
+func TestBinanceUserDataStreamClientIgnoresUnknownWithoutReconnectThenDeliversAccountUpdate(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	var listenKeyCreates int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/fapi/v1/listenKey", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			atomic.AddInt32(&listenKeyCreates, 1)
+			_ = json.NewEncoder(w).Encode(map[string]string{"listenKey": "listen-account"})
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	})
+	mux.HandleFunc("/ws/listen-account", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Fatalf("upgrade: %v", err)
+		}
+		defer conn.Close()
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"e":"MARGIN_CALL","E":1700000000000}`))
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"e":"ACCOUNT_UPDATE","E":1700000000100,"T":1700000000050,"a":{"m":"FUNDING_FEE","B":[{"a":"USDT","wb":"100.00000001","cw":"99.99999999","bc":"-0.00000001"}],"P":[]}}`))
+		<-r.Context().Done()
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	var ignored []string
+	restore := SetUserDataIgnoredEventMetricHookForTest(func(eventType string) { ignored = append(ignored, eventType) })
+	defer restore()
+	client := futuresUserDataListenKeyClient{
+		route:      adapter.Route{Market: domain.MarketPerpetualFutures},
+		endpoints:  Endpoints{RESTBaseURL: server.URL, WSBaseURL: "ws" + strings.TrimPrefix(server.URL, "http")},
+		httpClient: server.Client(), dialer: websocket.DefaultDialer, backoff: time.Millisecond,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var got adapter.UserDataEvent
+	err := client.Listen(ctx, adapter.UserDataStreamRequest{Credential: incomeCredentialForTest()}, func(_ context.Context, event adapter.UserDataEvent) error {
+		got = event
+		cancel()
+		return nil
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("Listen: %v", err)
+	}
+	if got.Kind != adapter.UserDataEventAccountUpdate || got.Account == nil || got.Account.Reason != "funding_fee" || got.Account.Balances[0].BalanceChangeDecimal != "-0.00000001" {
+		t.Fatalf("event = %#v", got)
+	}
+	if atomic.LoadInt32(&listenKeyCreates) != 1 {
+		t.Fatalf("listenKey creates = %d, unknown event forced reconnect", listenKeyCreates)
+	}
+	if len(ignored) != 1 || ignored[0] != "MARGIN_CALL" {
+		t.Fatalf("ignored-event metrics = %#v", ignored)
 	}
 }

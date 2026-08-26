@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,123 @@ func TestMockServerResetClearsOrders(t *testing.T) {
 	}
 	if got := mock.OrderCount(); got != 0 {
 		t.Fatalf("OrderCount = %d, want 0", got)
+	}
+}
+
+func TestMockServerIncomeQueueSupportsExactDuplicatesPaginationAndRetryAfter(t *testing.T) {
+	mock := New()
+	mock.EnqueueIncomePage(BinanceIncomePage{Status: http.StatusTooManyRequests, RetryAfter: "9"})
+	mock.EnqueueIncomePage(BinanceIncomePage{Rows: []BinanceIncome{
+		{Symbol: "BTCUSDT", IncomeType: "FUNDING_FEE", Income: "-0.000000000000000123", Asset: "USDT", Time: time.UnixMilli(1710000000000).UTC(), TranID: "900719925474099312345"},
+		{Symbol: "ETHUSDT", IncomeType: "FUNDING_FEE", Income: "0.01", Asset: "USDT", Time: time.UnixMilli(1710000001000).UTC(), TranID: "900719925474099312345"},
+	}})
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	request := func(page string) *http.Response {
+		t.Helper()
+		params := url.Values{"incomeType": {"FUNDING_FEE"}, "startTime": {"1709999999000"}, "endTime": {"1710000002000"}, "page": {page}, "limit": {"1000"}, "timestamp": {"1710000003000"}, "signature": {"sig"}}
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/fapi/v1/income?"+params.Encode(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-MBX-APIKEY", "key")
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	limited := request("1")
+	defer limited.Body.Close()
+	if limited.StatusCode != http.StatusTooManyRequests || limited.Header.Get("Retry-After") != "9" {
+		t.Fatalf("rate-limit response = status %d Retry-After %q", limited.StatusCode, limited.Header.Get("Retry-After"))
+	}
+	page := request("2")
+	defer page.Body.Close()
+	var rows []struct {
+		Income string      `json:"income"`
+		TranID json.Number `json:"tranId"`
+	}
+	decoder := json.NewDecoder(page.Body)
+	decoder.UseNumber()
+	if err := decoder.Decode(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].Income != "-0.000000000000000123" || rows[0].TranID.String() != "900719925474099312345" || rows[1].TranID.String() != rows[0].TranID.String() {
+		t.Fatalf("rows = %#v", rows)
+	}
+	record, ok := mock.LastRequest("/fapi/v1/income")
+	if !ok || record.Params.Get("page") != "2" {
+		t.Fatalf("last Income request = %#v ok=%t", record, ok)
+	}
+}
+
+func TestMockServerIncomeQueueSupportsDelayedAndMalformedRows(t *testing.T) {
+	mock := New()
+	mock.EnqueueIncomePage(BinanceIncomePage{Delay: 20 * time.Millisecond, RawRows: [][]byte{[]byte(`{"income":true}`)}})
+	server := mock.StartHTTP(t)
+	defer server.Close()
+	params := url.Values{"incomeType": {"FUNDING_FEE"}, "startTime": {"1"}, "endTime": {"2"}, "page": {"1"}, "limit": {"1"}, "timestamp": {"3"}, "signature": {"sig"}}
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/fapi/v1/income?"+params.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-MBX-APIKEY", "key")
+	started := time.Now()
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if time.Since(started) < 15*time.Millisecond {
+		t.Fatal("delayed Income page returned before its scenario delay")
+	}
+	var rows []json.RawMessage
+	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || string(rows[0]) != `{"income":true}` {
+		t.Fatalf("malformed row fixture = %s", rows)
+	}
+}
+
+func TestMockServerAccountUpdateQueueSupportsReconnectReplayAndNoPush(t *testing.T) {
+	mock := New()
+	mock.EnqueueFuturesAccountUpdate(BinanceAccountUpdate{
+		EventTime: time.UnixMilli(1710000000456).UTC(), TransactionTime: time.UnixMilli(1710000000400).UTC(), Reason: "FUNDING_FEE",
+		Balances: []BinanceAccountBalance{{Asset: "USDT", WalletBalance: "100.00000001", CrossWalletBalance: "99.99999999", BalanceChange: "-0.00000001"}},
+	}, true)
+	server := mock.StartHTTP(t)
+	defer server.Close()
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/replay-key"
+	for attempt := 0; attempt < 2; attempt++ {
+		conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, payload, err := conn.ReadMessage()
+		_ = conn.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(payload), `"e":"ACCOUNT_UPDATE"`) || !strings.Contains(string(payload), `"bc":"-0.00000001"`) {
+			t.Fatalf("replayed payload = %s", payload)
+		}
+	}
+
+	empty := New()
+	emptyServer := empty.StartHTTP(t)
+	defer emptyServer.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(emptyServer.URL, "http")+"/ws/no-push", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("empty Account Update queue unexpectedly pushed a frame")
 	}
 }
 

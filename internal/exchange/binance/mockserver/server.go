@@ -30,6 +30,8 @@ type Server struct {
 	lastRequests     map[string]RequestRecord
 	requestCounts    map[string]int
 	futuresLeverage  map[string]int
+	incomePages      []BinanceIncomePage
+	accountUpdates   []accountUpdateFrame
 }
 
 type mockOrder struct {
@@ -113,6 +115,8 @@ func (s *Server) Reset(context.Context) error {
 	s.lastRequests = make(map[string]RequestRecord)
 	s.requestCounts = make(map[string]int)
 	s.futuresLeverage = make(map[string]int)
+	s.incomePages = nil
+	s.accountUpdates = nil
 	return nil
 }
 
@@ -137,6 +141,33 @@ func (s *Server) EnqueueScenario(scenario BinanceScenario) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.scenarios = append(s.scenarios, scenario)
+}
+
+func (s *Server) EnqueueIncomePage(page BinanceIncomePage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	page.Rows = append([]BinanceIncome(nil), page.Rows...)
+	page.RawRows = cloneRawRows(page.RawRows)
+	s.incomePages = append(s.incomePages, page)
+}
+
+func (s *Server) nextIncomePage() BinanceIncomePage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.incomePages) == 0 {
+		return BinanceIncomePage{}
+	}
+	page := s.incomePages[0]
+	s.incomePages = s.incomePages[1:]
+	return page
+}
+
+func cloneRawRows(rows [][]byte) [][]byte {
+	out := make([][]byte, len(rows))
+	for index, row := range rows {
+		out[index] = append([]byte(nil), row...)
+	}
+	return out
 }
 
 func (s *Server) LastRequest(path string) (RequestRecord, bool) {

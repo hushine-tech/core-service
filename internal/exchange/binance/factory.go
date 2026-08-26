@@ -1,7 +1,6 @@
 package binance
 
 import (
-	"context"
 	"net/http"
 	"time"
 
@@ -225,7 +224,10 @@ func (f *Factory) IncomeHistoryReader() (adapter.IncomeHistoryReader, error) {
 	}
 	switch f.route.Environment {
 	case domain.EnvironmentDemo, domain.EnvironmentLive:
-		return unavailableIncomeHistoryReader{}, nil
+		return incomeHistoryReader{
+			baseURL:    f.futuresBaseURL(),
+			httpClient: &http.Client{Timeout: 10 * time.Second},
+		}, nil
 	default:
 		return nil, adapter.CapabilityUnsupported("income_history_reader")
 	}
@@ -237,22 +239,10 @@ func (f *Factory) FundingSettlementCalculator() (adapter.FundingSettlementCalcul
 	}
 	switch f.route.Environment {
 	case domain.EnvironmentBacktest, domain.EnvironmentDemo, domain.EnvironmentLive:
-		return unavailableFundingSettlementCalculator{}, nil
+		return fundingSettlementCalculator{}, nil
 	default:
 		return nil, adapter.CapabilityUnsupported("funding_settlement_calculator")
 	}
-}
-
-type unavailableIncomeHistoryReader struct{}
-
-func (unavailableIncomeHistoryReader) ListIncome(context.Context, adapter.IncomeHistoryRequest) (adapter.IncomeHistoryPage, error) {
-	return adapter.IncomeHistoryPage{}, adapter.CapabilityUnsupported("income_history_reader")
-}
-
-type unavailableFundingSettlementCalculator struct{}
-
-func (unavailableFundingSettlementCalculator) CalculateFundingSettlement(context.Context, adapter.FundingSettlementRequest) (adapter.FundingSettlementResult, error) {
-	return adapter.FundingSettlementResult{}, adapter.CapabilityUnsupported("funding_settlement_calculator")
 }
 
 func (f *Factory) requirePerpetualFutures(capability string) error {

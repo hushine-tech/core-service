@@ -1,10 +1,69 @@
 package mockserver
 
 import (
+	"encoding/json"
+	"net/http"
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 )
+
+type BinanceIncome struct {
+	Symbol     string
+	IncomeType string
+	Income     string
+	Asset      string
+	Info       string
+	Time       time.Time
+	TranID     string
+}
+
+type BinanceIncomePage struct {
+	Rows       []BinanceIncome
+	RawRows    [][]byte
+	Status     int
+	RetryAfter string
+	Delay      time.Duration
+}
+
+func (p BinanceIncomePage) normalizedStatus() int {
+	if p.Status == 0 {
+		return http.StatusOK
+	}
+	return p.Status
+}
+
+type BinanceAccountUpdate struct {
+	EventTime       time.Time
+	TransactionTime time.Time
+	Reason          string
+	Balances        []BinanceAccountBalance
+	Positions       []BinanceAccountPosition
+}
+
+type BinanceAccountBalance struct {
+	Asset              string
+	WalletBalance      string
+	CrossWalletBalance string
+	BalanceChange      string
+}
+
+type BinanceAccountPosition struct {
+	Symbol                 string
+	PositionAmount         string
+	EntryPrice             string
+	BreakEvenPrice         string
+	AccumulatedRealizedPnl string
+	UnrealizedPnl          string
+	MarginType             string
+	IsolatedWallet         string
+	PositionSide           string
+}
+
+type accountUpdateFrame struct {
+	payload json.RawMessage
+	replay  bool
+}
 
 type SceneMode int
 

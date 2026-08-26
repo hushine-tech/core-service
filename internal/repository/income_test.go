@@ -545,7 +545,13 @@ func TestIncomePendingToConfirmedAppliesExactlyOnce(t *testing.T) {
 		t.Fatalf("confirmed result = entry:%+v outcome:%+v", entry, outcome)
 	}
 	assertIncomeExactBalance(t, f, "99.876543210987654322")
-	assertIncomeHistoricalSnapshot(t, f, confirmed.Entry.OccurredAt, domain.SnapshotReasonIncomeApplied, "99.876543210987654322")
+	wantCursor := fmt.Sprintf("%d", entry.IncomeEntryID)
+	assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,last_applied_income_entry_id}", wantCursor)
+	assertIncomeSnapshotNumber(t, f, "portfolios", "{futures,last_applied_income_entry_id}", wantCursor)
+	assertIncomeHistoricalSnapshot(
+		t, f, confirmed.Entry.OccurredAt, domain.SnapshotReasonIncomeApplied,
+		"99.876543210987654322", wantCursor,
+	)
 
 	_, outcome, err = f.repo.UpsertAndApply(f.ctx, confirmed)
 	if err != nil {
@@ -555,8 +561,71 @@ func TestIncomePendingToConfirmedAppliesExactlyOnce(t *testing.T) {
 		t.Fatalf("duplicate outcome = %+v, want no wallet effect", outcome)
 	}
 	assertIncomeExactBalance(t, f, "99.876543210987654322")
+	assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,last_applied_income_entry_id}", wantCursor)
+	assertIncomeSnapshotNumber(t, f, "portfolios", "{futures,last_applied_income_entry_id}", wantCursor)
 	assertIncomeRowCount(t, f, 1)
 	assertIncomeHistoricalSnapshotCount(t, f, 1)
+}
+
+func TestIncomeApplyCannotMoveDurableCursorBackward(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	venue, err := f.repo.GetVenue(f.ctx, f.venueID, f.userID)
+	if err != nil {
+		t.Fatalf("get cursor test Venue: %v", err)
+	}
+	const existingCursor = int64(1_000_000_000)
+	wallet := incomeTestWallet(domain.MarginModeCross, existingCursor)
+	if err := f.repo.UpsertVenueWalletState(f.ctx, venue, domain.OnlinePortfolioInfo{
+		PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
+		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+	}); err != nil {
+		t.Fatalf("seed higher Venue cursor: %v", err)
+	}
+	if err := f.repo.UpdatePortfolioState(f.ctx, domain.OnlinePortfolioInfo{
+		PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
+		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+	}); err != nil {
+		t.Fatalf("seed higher Portfolio cursor: %v", err)
+	}
+
+	entry, outcome, err := f.repo.UpsertAndApply(
+		f.ctx,
+		f.request(income.EntryConfirmed, "lower-than-durable-cursor", "lower-than-durable-cursor-tran", "1.25"),
+	)
+	if err != nil {
+		t.Fatalf("apply Income below durable cursor: %v", err)
+	}
+	if !outcome.Applied || entry.IncomeEntryID <= 0 || entry.IncomeEntryID >= existingCursor {
+		t.Fatalf("lower-cursor Income result = entry:%+v outcome:%+v", entry, outcome)
+	}
+	assertIncomeExactBalance(t, f, "101.250000000000000000")
+	assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,last_applied_income_entry_id}", "1000000000")
+	assertIncomeSnapshotNumber(t, f, "portfolios", "{futures,last_applied_income_entry_id}", "1000000000")
+}
+
+func TestUpdateIncomeWalletAggregateRejectsNonpositiveIncomeEntryIDBeforeMutation(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	tx, err := f.repo.db.BeginTx(f.ctx, nil)
+	if err != nil {
+		t.Fatalf("begin invalid cursor transaction: %v", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	err = updateIncomeWalletAggregate(
+		f.ctx, tx, "venue_wallet_states", "venue_id", f.venueID,
+		"1", "1", true, 0,
+	)
+	if err == nil || !strings.Contains(err.Error(), "income_entry_id must be positive") {
+		t.Fatalf("nonpositive cursor error = %v", err)
+	}
+	assertIncomeExactBalance(t, f, "100.000000000000000000")
+	venueState, readErr := f.repo.GetVenueWalletState(f.ctx, f.venueID, f.userID)
+	if readErr != nil {
+		t.Fatalf("read Venue state after rejected cursor: %v", readErr)
+	}
+	if venueState.Futures.LastAppliedIncomeEntryID != 0 {
+		t.Fatalf("Venue cursor after rejected update = %d, want 0", venueState.Futures.LastAppliedIncomeEntryID)
+	}
 }
 
 func TestIncomeHistoricalSnapshotFailureRollsBackEveryAtomicWrite(t *testing.T) {
@@ -744,6 +813,9 @@ func TestIncomeRESTConfirmedBeforeWSPendingIsNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("insert REST confirmed Income: %v", err)
 	}
+	wantCursor := fmt.Sprintf("%d", entry.IncomeEntryID)
+	assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,last_applied_income_entry_id}", wantCursor)
+	assertIncomeSnapshotNumber(t, f, "portfolios", "{futures,last_applied_income_entry_id}", wantCursor)
 
 	pending := f.request(income.EntryPendingActual, confirmed.Entry.SettlementKey, "", "0")
 	pending.Entry.ExchangeAmountDecimal = nil
@@ -756,6 +828,8 @@ func TestIncomeRESTConfirmedBeforeWSPendingIsNoOp(t *testing.T) {
 		t.Fatalf("late pending result = entry:%+v outcome:%+v, want unchanged confirmed row", got, outcome)
 	}
 	assertIncomeExactBalance(t, f, "98.750000000000000000")
+	assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,last_applied_income_entry_id}", wantCursor)
+	assertIncomeSnapshotNumber(t, f, "portfolios", "{futures,last_applied_income_entry_id}", wantCursor)
 	assertIncomeRowCount(t, f, 1)
 }
 
@@ -1242,6 +1316,7 @@ func assertIncomeHistoricalSnapshot(
 	wantTime time.Time,
 	wantReason domain.SnapshotReason,
 	wantBalance string,
+	wantCursor string,
 ) {
 	t.Helper()
 	var gotTime time.Time
@@ -1277,8 +1352,8 @@ func assertIncomeHistoricalSnapshot(
 			t.Errorf("historical Income snapshot %s = %s, want %s", name, got, wantBalance)
 		}
 	}
-	if snapshotCursor != "0" {
-		t.Fatalf("historical Income snapshot cursor = %s, want 0", snapshotCursor)
+	if snapshotCursor != wantCursor {
+		t.Fatalf("historical Income snapshot cursor = %s, want %s", snapshotCursor, wantCursor)
 	}
 }
 

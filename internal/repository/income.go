@@ -763,10 +763,10 @@ func applyIncomeToWallets(
 	}
 
 	hasCrossLeg := len(crossAmounts) > 0
-	if err := updateIncomeWalletAggregate(ctx, tx, "venue_wallet_states", "venue_id", owner.VenueID, entry.AppliedAmountDecimal, crossAmount, hasCrossLeg); err != nil {
+	if err := updateIncomeWalletAggregate(ctx, tx, "venue_wallet_states", "venue_id", owner.VenueID, entry.AppliedAmountDecimal, crossAmount, hasCrossLeg, entry.IncomeEntryID); err != nil {
 		return err
 	}
-	if err := updateIncomeWalletAggregate(ctx, tx, "portfolios", "portfolio_id", owner.PortfolioID, entry.AppliedAmountDecimal, crossAmount, hasCrossLeg); err != nil {
+	if err := updateIncomeWalletAggregate(ctx, tx, "portfolios", "portfolio_id", owner.PortfolioID, entry.AppliedAmountDecimal, crossAmount, hasCrossLeg, entry.IncomeEntryID); err != nil {
 		return err
 	}
 	for _, leg := range legs {
@@ -802,10 +802,14 @@ func updateIncomeWalletAggregate(
 	appliedAmount string,
 	crossAmount string,
 	hasCrossLeg bool,
+	incomeEntryID int64,
 ) error {
 	if (table != "venue_wallet_states" && table != "portfolios") ||
 		(idColumn != "venue_id" && idColumn != "portfolio_id") {
 		return fmt.Errorf("invalid Income wallet aggregate target")
+	}
+	if incomeEntryID <= 0 {
+		return fmt.Errorf("income_entry_id must be positive")
 	}
 	query := fmt.Sprintf(`
 		UPDATE %s
@@ -817,33 +821,41 @@ func updateIncomeWalletAggregate(
 		            jsonb_set(
 		                jsonb_set(
 		                    jsonb_set(
-		                        snapshot_json,
-		                        '{futures,wallet_balance}',
-		                        to_jsonb((COALESCE((snapshot_json #>> '{futures,wallet_balance}')::numeric, wallet_balance) + $1::numeric(38,18))::numeric(38,18)),
+		                        jsonb_set(
+		                            snapshot_json,
+		                            '{futures,wallet_balance}',
+		                            to_jsonb((COALESCE((snapshot_json #>> '{futures,wallet_balance}')::numeric, wallet_balance) + $1::numeric(38,18))::numeric(38,18)),
+		                            true
+		                        ),
+		                        '{futures,available_balance}',
+		                        to_jsonb((COALESCE((snapshot_json #>> '{futures,available_balance}')::numeric, available_balance) + $1::numeric(38,18))::numeric(38,18)),
 		                        true
 		                    ),
-		                    '{futures,available_balance}',
-		                    to_jsonb((COALESCE((snapshot_json #>> '{futures,available_balance}')::numeric, available_balance) + $1::numeric(38,18))::numeric(38,18)),
+		                    '{futures,margin_balance}',
+		                    to_jsonb((COALESCE((snapshot_json #>> '{futures,margin_balance}')::numeric, wallet_balance) + $1::numeric(38,18))::numeric(38,18)),
 		                    true
 		                ),
-		                '{futures,margin_balance}',
-		                to_jsonb((COALESCE((snapshot_json #>> '{futures,margin_balance}')::numeric, wallet_balance) + $1::numeric(38,18))::numeric(38,18)),
+		                '{futures,total_margin_balance}',
+		                to_jsonb((COALESCE((snapshot_json #>> '{futures,total_margin_balance}')::numeric, wallet_balance) + $1::numeric(38,18))::numeric(38,18)),
 		                true
 		            ),
-		            '{futures,total_margin_balance}',
-		            to_jsonb((COALESCE((snapshot_json #>> '{futures,total_margin_balance}')::numeric, wallet_balance) + $1::numeric(38,18))::numeric(38,18)),
+		            '{futures,total_cross_wallet_balance}',
+		            to_jsonb((COALESCE(
+		                (snapshot_json #>> '{futures,total_cross_wallet_balance}')::numeric,
+		                CASE WHEN $4 THEN wallet_balance ELSE 0 END
+		            ) + $2::numeric(38,18))::numeric(38,18)),
 		            true
 		        ),
-		        '{futures,total_cross_wallet_balance}',
-		        to_jsonb((COALESCE(
-		            (snapshot_json #>> '{futures,total_cross_wallet_balance}')::numeric,
-		            CASE WHEN $4 THEN wallet_balance ELSE 0 END
-		        ) + $2::numeric(38,18))::numeric(38,18)),
+		        '{futures,last_applied_income_entry_id}',
+		        to_jsonb(GREATEST(
+		            COALESCE((snapshot_json #>> '{futures,last_applied_income_entry_id}')::bigint, 0),
+		            $5::bigint
+		        )),
 		        true
 		    ),
 		    updated_at = NOW()
 		WHERE %s = $3`, table, idColumn)
-	result, err := tx.ExecContext(ctx, query, appliedAmount, crossAmount, id, hasCrossLeg)
+	result, err := tx.ExecContext(ctx, query, appliedAmount, crossAmount, id, hasCrossLeg, incomeEntryID)
 	if err != nil {
 		return fmt.Errorf("update Income %s aggregate: %w", table, err)
 	}

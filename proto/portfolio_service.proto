@@ -550,6 +550,7 @@ message FuturesWallet {
   double display_wallet_balance_usd = 114;
   double display_margin_balance_usd = 115;
   double display_unrealized_pnl_usd = 116;
+  int64 last_applied_income_entry_id = 117;
 }
 
 message FuturesPosition {

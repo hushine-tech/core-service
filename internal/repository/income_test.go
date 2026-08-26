@@ -1,0 +1,631 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/income"
+)
+
+type incomeTestFixture struct {
+	repo        *TimescaleRepository
+	ctx         context.Context
+	userID      int64
+	portfolioID int64
+	venueID     int64
+	sessionID   string
+	startedAt   time.Time
+}
+
+func newIncomeTestFixture(t *testing.T, marginMode domain.MarginMode, withWallet bool) incomeTestFixture {
+	t.Helper()
+	repo, ctx := notificationTestRepo(t)
+	user := createNotificationTestUser(t, ctx, repo)
+	portfolioID, err := repo.CreatePortfolio(ctx, domain.Portfolio{
+		UserID:      user.ID,
+		Name:        fmt.Sprintf("income-%d", time.Now().UnixNano()),
+		Description: "venue income repository integration test",
+		Environment: domain.EnvironmentDemo,
+		Status:      domain.PortfolioStatusActive,
+		CreatedAt:   time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("create income test Portfolio: %v", err)
+	}
+	venue, err := repo.CreateVenue(ctx, domain.Venue{
+		UserID:                user.ID,
+		PortfolioID:           &portfolioID,
+		Exchange:              domain.ExchangeBinance,
+		Market:                domain.MarketPerpetualFutures,
+		Environment:           domain.EnvironmentDemo,
+		Status:                domain.VenueStatusActive,
+		DisplayName:           fmt.Sprintf("income-venue-%d", time.Now().UnixNano()),
+		APIKey:                "test-api-key",
+		CredentialInfo:        "test-credential",
+		CredentialKeyVersion:  "v1",
+		CredentialFingerprint: fmt.Sprintf("income-fingerprint-%d", time.Now().UnixNano()),
+		MarginMode:            marginMode,
+		PositionMode:          domain.PositionModeHedge,
+	})
+	if err != nil {
+		t.Fatalf("create income test Venue: %v", err)
+	}
+
+	startedAt := time.Date(2026, 8, 26, 2, 0, 0, 0, time.UTC)
+	sessionID := fmt.Sprintf("income-session-%d", time.Now().UnixNano())
+	if err := repo.SaveSession(ctx, domain.StrategySession{
+		SessionID:      sessionID,
+		PortfolioID:    portfolioID,
+		UserID:         user.ID,
+		Environment:    domain.EnvironmentDemo,
+		Status:         "running",
+		Interval:       "1m",
+		RuntimeID:      fmt.Sprintf("income-runtime-%d", time.Now().UnixNano()),
+		RuntimeSource:  "hosted",
+		RuntimeName:    "income-test-runtime",
+		SessionType:    "demo",
+		RuntimeVersion: "test",
+		StartedAt:      startedAt,
+	}); err != nil {
+		t.Fatalf("save income test Session: %v", err)
+	}
+
+	wallet := incomeTestWallet(marginMode, 0)
+	if err := repo.UpdatePortfolioState(ctx, domain.OnlinePortfolioInfo{
+		PortfolioID:      portfolioID,
+		Environment:      domain.EnvironmentDemo,
+		Futures:          wallet,
+		TotalValue:       100,
+		WalletBalance:    100,
+		AvailableBalance: 100,
+	}); err != nil {
+		t.Fatalf("seed Portfolio wallet state: %v", err)
+	}
+	if withWallet {
+		if err := repo.UpsertVenueWalletState(ctx, venue, domain.OnlinePortfolioInfo{
+			PortfolioID:      portfolioID,
+			Environment:      domain.EnvironmentDemo,
+			Futures:          wallet,
+			TotalValue:       100,
+			WalletBalance:    100,
+			AvailableBalance: 100,
+		}); err != nil {
+			t.Fatalf("seed Venue wallet state: %v", err)
+		}
+	}
+
+	t.Cleanup(func() {
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM strategy_sessions WHERE portfolio_id = $1`, portfolioID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM venue_wallet_states WHERE venue_id = $1`, venue.VenueID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM venues WHERE venue_id = $1`, venue.VenueID)
+		_, _ = repo.db.ExecContext(context.Background(), `DELETE FROM portfolios WHERE portfolio_id = $1`, portfolioID)
+	})
+	return incomeTestFixture{
+		repo:        repo,
+		ctx:         ctx,
+		userID:      user.ID,
+		portfolioID: portfolioID,
+		venueID:     venue.VenueID,
+		sessionID:   sessionID,
+		startedAt:   startedAt,
+	}
+}
+
+func incomeTestWallet(marginMode domain.MarginMode, cursor int64) domain.FuturesWallet {
+	mode := "cross"
+	if marginMode == domain.MarginModeIsolated {
+		mode = "isolated"
+	}
+	return domain.FuturesWallet{
+		MarginMode:               mode,
+		PositionMode:             "hedge",
+		WalletBalance:            100,
+		AvailableBalance:         100,
+		MarginBalance:            100,
+		TotalMarginBalance:       100,
+		TotalCrossWalletBalance:  100,
+		LastAppliedIncomeEntryID: cursor,
+		Positions: []domain.FuturesPosition{
+			{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: mode, MarginType: mode, IsolatedWallet: 50},
+			{Symbol: "BTCUSDT", PositionSide: "SHORT", MarginMode: mode, MarginType: mode, IsolatedWallet: 60},
+		},
+	}
+}
+
+func (f incomeTestFixture) request(status income.EntryStatus, settlementKey, externalID, applied string) income.ApplyRequest {
+	exchangeAmount := applied
+	return income.ApplyRequest{
+		Entry: income.Entry{
+			SessionID:                  f.sessionID,
+			VenueID:                    f.venueID,
+			IncomeType:                 "FUNDING_FEE",
+			Source:                     income.SourceExchange,
+			ExternalTransactionID:      externalID,
+			SettlementKey:              settlementKey,
+			Symbol:                     "BTCUSDT",
+			Asset:                      "USDT",
+			OccurredAt:                 f.startedAt.Add(time.Minute),
+			CalculatedAmountDecimal:    applied,
+			ExchangeAmountDecimal:      &exchangeAmount,
+			AppliedAmountDecimal:       applied,
+			ReconciliationDeltaDecimal: "0",
+			CalculationDetails:         []byte(`[{"symbol":"BTCUSDT","position_side":"LONG"}]`),
+			RawPayload:                 []byte(`{"tranId":"test"}`),
+			Status:                     status,
+		},
+		WalletLegs: []income.WalletApplicationLeg{{
+			Symbol:        "BTCUSDT",
+			PositionSide:  "LONG",
+			MarginMode:    "cross",
+			AmountDecimal: applied,
+		}},
+	}
+}
+
+func TestIncomePendingToConfirmedAppliesExactlyOnce(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	pending := f.request(income.EntryPendingActual, "settlement-pending-confirmed", "", "-0.123456789012345678")
+	pending.Entry.ExchangeAmountDecimal = nil
+	pending.Entry.AppliedAmountDecimal = "0"
+	pending.Entry.ReconciliationDeltaDecimal = "0.123456789012345678"
+	pending.WalletLegs = nil
+
+	entry, outcome, err := f.repo.UpsertAndApply(f.ctx, pending)
+	if err != nil {
+		t.Fatalf("insert pending Income: %v", err)
+	}
+	if entry.Status != income.EntryPendingActual || !outcome.Created || outcome.Applied {
+		t.Fatalf("pending result = entry:%+v outcome:%+v", entry, outcome)
+	}
+	assertIncomeExactBalance(t, f, "100.000000000000000000")
+
+	confirmed := f.request(income.EntryConfirmed, pending.Entry.SettlementKey, "tran-pending-confirmed", "-0.123456789012345678")
+	entry, outcome, err = f.repo.UpsertAndApply(f.ctx, confirmed)
+	if err != nil {
+		t.Fatalf("confirm pending Income: %v", err)
+	}
+	if entry.Status != income.EntryConfirmed || entry.ExternalTransactionID != "tran-pending-confirmed" || !outcome.Transitioned || !outcome.Applied {
+		t.Fatalf("confirmed result = entry:%+v outcome:%+v", entry, outcome)
+	}
+	assertIncomeExactBalance(t, f, "99.876543210987654322")
+
+	_, outcome, err = f.repo.UpsertAndApply(f.ctx, confirmed)
+	if err != nil {
+		t.Fatalf("duplicate confirmed Income: %v", err)
+	}
+	if outcome.Applied || outcome.Created || outcome.Transitioned {
+		t.Fatalf("duplicate outcome = %+v, want no wallet effect", outcome)
+	}
+	assertIncomeExactBalance(t, f, "99.876543210987654322")
+	assertIncomeRowCount(t, f, 1)
+}
+
+func TestIncomeRESTConfirmedBeforeWSPendingIsNoOp(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	confirmed := f.request(income.EntryConfirmed, "settlement-rest-first", "tran-rest-first", "-1.25")
+	entry, _, err := f.repo.UpsertAndApply(f.ctx, confirmed)
+	if err != nil {
+		t.Fatalf("insert REST confirmed Income: %v", err)
+	}
+
+	pending := f.request(income.EntryPendingActual, confirmed.Entry.SettlementKey, "", "0")
+	pending.Entry.ExchangeAmountDecimal = nil
+	pending.WalletLegs = nil
+	got, outcome, err := f.repo.UpsertAndApply(f.ctx, pending)
+	if err != nil {
+		t.Fatalf("merge late WS pending Income: %v", err)
+	}
+	if got.IncomeEntryID != entry.IncomeEntryID || got.Status != income.EntryConfirmed || outcome.Applied || outcome.Transitioned {
+		t.Fatalf("late pending result = entry:%+v outcome:%+v, want unchanged confirmed row", got, outcome)
+	}
+	assertIncomeExactBalance(t, f, "98.750000000000000000")
+	assertIncomeRowCount(t, f, 1)
+}
+
+func TestIncomeDuplicateExternalTransactionAppliesOnce(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	req := f.request(income.EntryConfirmed, "settlement-tran-id", "duplicate-tran-id", "2.5")
+	if _, _, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
+		t.Fatalf("insert Income: %v", err)
+	}
+	if _, outcome, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
+		t.Fatalf("duplicate external transaction: %v", err)
+	} else if outcome.Applied {
+		t.Fatal("duplicate external transaction applied twice")
+	}
+	assertIncomeExactBalance(t, f, "102.500000000000000000")
+	assertIncomeRowCount(t, f, 1)
+}
+
+func TestIncomeDuplicateSettlementKeyAppliesOnce(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	req := f.request(income.EntryCalculated, "duplicate-settlement-key", "", "0.333333333333333333")
+	req.Entry.Source = income.SourceBacktest
+	if _, _, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
+		t.Fatalf("insert calculated Income: %v", err)
+	}
+	if _, outcome, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
+		t.Fatalf("duplicate settlement key: %v", err)
+	} else if outcome.Applied {
+		t.Fatal("duplicate settlement key applied twice")
+	}
+	assertIncomeExactBalance(t, f, "100.333333333333333333")
+	assertIncomeRowCount(t, f, 1)
+}
+
+func TestIncomeExternalAndSettlementKeysOnDifferentRowsConflictAndRollback(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	for _, identity := range []struct {
+		settlement string
+		external   string
+	}{{"conflict-settlement-a", "conflict-tran-a"}, {"conflict-settlement-b", "conflict-tran-b"}} {
+		req := f.request(income.EntryPendingActual, identity.settlement, identity.external, "0")
+		req.Entry.ExchangeAmountDecimal = nil
+		req.WalletLegs = nil
+		if _, _, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
+			t.Fatalf("seed pending Income %s: %v", identity.settlement, err)
+		}
+	}
+
+	conflict := f.request(income.EntryConfirmed, "conflict-settlement-b", "conflict-tran-a", "9")
+	_, _, err := f.repo.UpsertAndApply(f.ctx, conflict)
+	var keyConflict *income.KeyConflictError
+	if !errors.As(err, &keyConflict) {
+		t.Fatalf("conflicting independent keys error = %v, want *income.KeyConflictError", err)
+	}
+	assertIncomeExactBalance(t, f, "100.000000000000000000")
+	assertIncomeRowCount(t, f, 2)
+}
+
+func TestIncomeConcurrentConfirmationsHaveOneRowAndWalletEffect(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	req := f.request(income.EntryConfirmed, "concurrent-settlement", "concurrent-tran", "3.000000000000000001")
+
+	start := make(chan struct{})
+	results := make(chan income.ApplyOutcome, 2)
+	errs := make(chan error, 2)
+	var ready sync.WaitGroup
+	ready.Add(2)
+	for range 2 {
+		go func() {
+			ready.Done()
+			<-start
+			_, outcome, err := f.repo.UpsertAndApply(f.ctx, req)
+			results <- outcome
+			errs <- err
+		}()
+	}
+	ready.Wait()
+	close(start)
+
+	applied := 0
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent confirmation: %v", err)
+		}
+		if (<-results).Applied {
+			applied++
+		}
+	}
+	if applied != 1 {
+		t.Fatalf("concurrent applied outcomes = %d, want exactly 1", applied)
+	}
+	assertIncomeExactBalance(t, f, "103.000000000000000001")
+	assertIncomeRowCount(t, f, 1)
+}
+
+func TestSessionAtOccurrenceUsesHalfOpenBoundary(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	completedAt := f.startedAt.Add(5 * time.Minute)
+	if _, err := f.repo.db.ExecContext(f.ctx, `UPDATE strategy_sessions SET status = 6, completed_at = $1 WHERE session_id = $2`, completedAt, f.sessionID); err != nil {
+		t.Fatalf("close Session: %v", err)
+	}
+
+	atStart, err := f.repo.FindSessionVenueAt(f.ctx, f.venueID, f.startedAt)
+	if err != nil {
+		t.Fatalf("find Session at started_at: %v", err)
+	}
+	if atStart.SessionID != f.sessionID {
+		t.Fatalf("Session at started_at = %q, want %q", atStart.SessionID, f.sessionID)
+	}
+	_, err = f.repo.FindSessionVenueAt(f.ctx, f.venueID, completedAt)
+	var offline *income.OfflineError
+	if !errors.As(err, &offline) {
+		t.Fatalf("Session at completed_at error = %v, want *income.OfflineError", err)
+	}
+}
+
+func TestSessionAtOccurrenceSelectsOriginalSequentialVenueSession(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	boundary := f.startedAt.Add(10 * time.Minute)
+	if _, err := f.repo.db.ExecContext(f.ctx, `UPDATE strategy_sessions SET status = 6, completed_at = $1 WHERE session_id = $2`, boundary, f.sessionID); err != nil {
+		t.Fatalf("close original Session: %v", err)
+	}
+	secondSessionID := fmt.Sprintf("income-session-second-%d", time.Now().UnixNano())
+	if err := f.repo.SaveSession(f.ctx, domain.StrategySession{
+		SessionID: secondSessionID, PortfolioID: f.portfolioID, UserID: f.userID,
+		Environment: domain.EnvironmentDemo, Status: "running", Interval: "1m",
+		RuntimeID: fmt.Sprintf("income-runtime-second-%d", time.Now().UnixNano()), RuntimeSource: "hosted",
+		RuntimeName: "income-second-runtime", SessionType: "demo", RuntimeVersion: "test", StartedAt: boundary,
+	}); err != nil {
+		t.Fatalf("save sequential Session: %v", err)
+	}
+
+	got, err := f.repo.FindSessionVenueAt(f.ctx, f.venueID, boundary.Add(-time.Second))
+	if err != nil {
+		t.Fatalf("find original Session for late Income: %v", err)
+	}
+	if got.SessionID != f.sessionID {
+		t.Fatalf("late Income Session = %q, want original %q (new Session %q)", got.SessionID, f.sessionID, secondSessionID)
+	}
+}
+
+func TestSessionAtOccurrenceOverlappingMatchesFailClosed(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	overlappingSessionID := fmt.Sprintf("income-session-overlap-%d", time.Now().UnixNano())
+	completedAt := f.startedAt.Add(20 * time.Minute)
+	if err := f.repo.SaveSession(f.ctx, domain.StrategySession{
+		SessionID: overlappingSessionID, PortfolioID: f.portfolioID, UserID: f.userID,
+		Environment: domain.EnvironmentDemo, Status: "finished", Interval: "1m",
+		RuntimeID: fmt.Sprintf("income-runtime-overlap-%d", time.Now().UnixNano()), RuntimeSource: "hosted",
+		RuntimeName: "income-overlap-runtime", SessionType: "demo", RuntimeVersion: "test",
+		StartedAt: f.startedAt.Add(-time.Minute), CompletedAt: &completedAt,
+	}); err != nil {
+		t.Fatalf("save overlapping Session: %v", err)
+	}
+
+	_, err := f.repo.FindSessionVenueAt(f.ctx, f.venueID, f.startedAt.Add(time.Minute))
+	var integrity *income.IntegrityError
+	if !errors.As(err, &integrity) {
+		t.Fatalf("overlapping Session error = %v, want *income.IntegrityError", err)
+	}
+}
+
+func TestIncomeWithoutMatchingSessionIsOfflineAndWritesNothing(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	completedAt := f.startedAt.Add(30 * time.Second)
+	if _, err := f.repo.db.ExecContext(f.ctx, `UPDATE strategy_sessions SET status = 6, completed_at = $1 WHERE session_id = $2`, completedAt, f.sessionID); err != nil {
+		t.Fatalf("close Session: %v", err)
+	}
+	req := f.request(income.EntryConfirmed, "offline-settlement", "offline-tran", "7")
+	req.Entry.OccurredAt = completedAt
+
+	_, _, err := f.repo.UpsertAndApply(f.ctx, req)
+	var offline *income.OfflineError
+	if !errors.As(err, &offline) {
+		t.Fatalf("offline Income error = %v, want *income.OfflineError", err)
+	}
+	assertIncomeExactBalance(t, f, "100.000000000000000000")
+	assertIncomeRowCount(t, f, 0)
+}
+
+func TestIncomeWalletWriteFailureRollsBackEntryAndPortfolioAggregate(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, false)
+	req := f.request(income.EntryConfirmed, "wallet-failure-settlement", "wallet-failure-tran", "4.25")
+	if _, _, err := f.repo.UpsertAndApply(f.ctx, req); err == nil {
+		t.Fatal("Income apply without Venue wallet succeeded")
+	}
+	assertIncomeExactPortfolioBalance(t, f, "100.000000000000000000")
+	assertIncomeRowCount(t, f, 0)
+}
+
+func TestIncomeCrossAggregateAndIsolatedLegAttribution(t *testing.T) {
+	t.Run("Cross aggregates exact legs into shared Futures wallet", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+		if _, err := f.repo.db.ExecContext(f.ctx, `
+			UPDATE venue_wallet_states
+			SET snapshot_json = snapshot_json #- '{futures,total_cross_wallet_balance}'
+			WHERE venue_id = $1`, f.venueID); err != nil {
+			t.Fatalf("remove optional Venue Cross aggregate: %v", err)
+		}
+		if _, err := f.repo.db.ExecContext(f.ctx, `
+			UPDATE portfolios
+			SET snapshot_json = snapshot_json #- '{futures,total_cross_wallet_balance}'
+			WHERE portfolio_id = $1`, f.portfolioID); err != nil {
+			t.Fatalf("remove optional Portfolio Cross aggregate: %v", err)
+		}
+		req := f.request(income.EntryConfirmed, "cross-attribution", "cross-attribution-tran", "0.300000000000000003")
+		req.WalletLegs = []income.WalletApplicationLeg{
+			{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "cross", AmountDecimal: "0.100000000000000001"},
+			{Symbol: "BTCUSDT", PositionSide: "SHORT", MarginMode: "cross", AmountDecimal: "0.200000000000000002"},
+		}
+		if _, outcome, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
+			t.Fatalf("apply Cross Income: %v", err)
+		} else if !outcome.Applied {
+			t.Fatal("Cross Income was not applied")
+		}
+		assertIncomeExactBalance(t, f, "100.300000000000000003")
+		assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,wallet_balance}", "100.300000000000000003")
+		assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,total_cross_wallet_balance}", "100.300000000000000003")
+	})
+
+	t.Run("Isolated applies to the selected symbol and position side", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeIsolated, true)
+		req := f.request(income.EntryConfirmed, "isolated-attribution", "isolated-attribution-tran", "-0.125000000000000001")
+		req.WalletLegs = []income.WalletApplicationLeg{{
+			Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "isolated", AmountDecimal: "-0.125000000000000001",
+		}}
+		if _, outcome, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
+			t.Fatalf("apply Isolated Income: %v", err)
+		} else if !outcome.Applied {
+			t.Fatal("Isolated Income was not applied")
+		}
+		assertIncomeExactBalance(t, f, "99.874999999999999999")
+		assertIncomePositionWallet(t, f, "LONG", "49.874999999999999999")
+		assertIncomePositionWallet(t, f, "SHORT", "60.000000000000000000")
+	})
+}
+
+func TestIncomeListAfterReturnsDeliverableEntriesInIDOrder(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	pending := f.request(income.EntryPendingActual, "list-pending", "", "0")
+	pending.Entry.ExchangeAmountDecimal = nil
+	pending.WalletLegs = nil
+	if _, _, err := f.repo.UpsertAndApply(f.ctx, pending); err != nil {
+		t.Fatalf("insert pending list fixture: %v", err)
+	}
+	first, _, err := f.repo.UpsertAndApply(f.ctx, f.request(income.EntryConfirmed, "list-confirmed", "list-tran", "1"))
+	if err != nil {
+		t.Fatalf("insert confirmed list fixture: %v", err)
+	}
+	secondReq := f.request(income.EntryCalculated, "list-calculated", "", "2")
+	secondReq.Entry.Source = income.SourceBacktest
+	second, _, err := f.repo.UpsertAndApply(f.ctx, secondReq)
+	if err != nil {
+		t.Fatalf("insert calculated list fixture: %v", err)
+	}
+
+	entries, err := f.repo.ListAfter(f.ctx, f.sessionID, first.IncomeEntryID-1, 1)
+	if err != nil {
+		t.Fatalf("list deliverable Income: %v", err)
+	}
+	if len(entries) != 1 || entries[0].IncomeEntryID != first.IncomeEntryID || entries[0].AppliedAmountDecimal != "1.000000000000000000" {
+		t.Fatalf("first delivery page = %+v", entries)
+	}
+	entries, err = f.repo.ListAfter(f.ctx, f.sessionID, first.IncomeEntryID, 10)
+	if err != nil {
+		t.Fatalf("list after first Income: %v", err)
+	}
+	if len(entries) != 1 || entries[0].IncomeEntryID != second.IncomeEntryID || entries[0].Status != income.EntryCalculated {
+		t.Fatalf("second delivery page = %+v, want calculated ID %d", entries, second.IncomeEntryID)
+	}
+}
+
+func TestIncomeWorkerCursorPersistsAndNeverMovesBackward(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	venue, err := f.repo.GetVenue(f.ctx, f.venueID, f.userID)
+	if err != nil {
+		t.Fatalf("get test Venue: %v", err)
+	}
+
+	for _, cursor := range []int64{8, 6} {
+		wallet := incomeTestWallet(domain.MarginModeCross, cursor)
+		if err := f.repo.UpsertVenueWalletState(f.ctx, venue, domain.OnlinePortfolioInfo{
+			PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
+			TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+		}); err != nil {
+			t.Fatalf("write Venue cursor %d: %v", cursor, err)
+		}
+		if err := f.repo.UpdatePortfolioState(f.ctx, domain.OnlinePortfolioInfo{
+			PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
+			TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+		}); err != nil {
+			t.Fatalf("write Portfolio cursor %d: %v", cursor, err)
+		}
+	}
+
+	venueState, err := f.repo.GetVenueWalletState(f.ctx, f.venueID, f.userID)
+	if err != nil {
+		t.Fatalf("read Venue wallet cursor: %v", err)
+	}
+	portfolioState, err := f.repo.GetPortfolioState(f.ctx, f.portfolioID)
+	if err != nil {
+		t.Fatalf("read Portfolio wallet cursor: %v", err)
+	}
+	if venueState.Futures.LastAppliedIncomeEntryID != 8 || portfolioState.Futures.LastAppliedIncomeEntryID != 8 {
+		t.Fatalf("stored cursors = Venue:%d Portfolio:%d, want monotonic 8/8",
+			venueState.Futures.LastAppliedIncomeEntryID, portfolioState.Futures.LastAppliedIncomeEntryID)
+	}
+	assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,last_applied_income_entry_id}", "8")
+}
+
+func assertIncomeRowCount(t *testing.T, f incomeTestFixture, want int) {
+	t.Helper()
+	var got int
+	if err := f.repo.db.QueryRowContext(f.ctx, `SELECT COUNT(*) FROM venue_income_entries WHERE venue_id = $1`, f.venueID).Scan(&got); err != nil {
+		t.Fatalf("count Income rows: %v", err)
+	}
+	if got != want {
+		t.Fatalf("Income row count = %d, want %d", got, want)
+	}
+}
+
+func assertIncomeExactBalance(t *testing.T, f incomeTestFixture, want string) {
+	t.Helper()
+	for _, query := range []struct {
+		name string
+		sql  string
+	}{
+		{"Venue wallet", `SELECT wallet_balance::numeric(38,18)::text FROM venue_wallet_states WHERE venue_id = $1`},
+		{"Venue total", `SELECT total_value::numeric(38,18)::text FROM venue_wallet_states WHERE venue_id = $1`},
+		{"Portfolio wallet", `SELECT wallet_balance::numeric(38,18)::text FROM portfolios WHERE portfolio_id = $1`},
+		{"Portfolio total", `SELECT total_value::numeric(38,18)::text FROM portfolios WHERE portfolio_id = $1`},
+	} {
+		var got string
+		id := f.venueID
+		if query.name == "Portfolio wallet" || query.name == "Portfolio total" {
+			id = f.portfolioID
+		}
+		if err := f.repo.db.QueryRowContext(f.ctx, query.sql, id).Scan(&got); err != nil {
+			t.Fatalf("read exact %s: %v", query.name, err)
+		}
+		if got != want {
+			t.Errorf("%s = %s, want exact %s", query.name, got, want)
+		}
+	}
+}
+
+func assertIncomeExactPortfolioBalance(t *testing.T, f incomeTestFixture, want string) {
+	t.Helper()
+	for _, query := range []struct {
+		name string
+		sql  string
+	}{
+		{"Portfolio wallet", `SELECT wallet_balance::numeric(38,18)::text FROM portfolios WHERE portfolio_id = $1`},
+		{"Portfolio total", `SELECT total_value::numeric(38,18)::text FROM portfolios WHERE portfolio_id = $1`},
+	} {
+		var got string
+		if err := f.repo.db.QueryRowContext(f.ctx, query.sql, f.portfolioID).Scan(&got); err != nil {
+			t.Fatalf("read exact %s: %v", query.name, err)
+		}
+		if got != want {
+			t.Errorf("%s = %s, want exact %s", query.name, got, want)
+		}
+	}
+}
+
+func assertIncomeSnapshotNumber(t *testing.T, f incomeTestFixture, table, path, want string) {
+	t.Helper()
+	var query string
+	var id int64
+	switch table {
+	case "venue_wallet_states":
+		query = `SELECT (snapshot_json #>> $1)::numeric::text FROM venue_wallet_states WHERE venue_id = $2`
+		id = f.venueID
+	case "portfolios":
+		query = `SELECT (snapshot_json #>> $1)::numeric::text FROM portfolios WHERE portfolio_id = $2`
+		id = f.portfolioID
+	default:
+		t.Fatalf("unsupported snapshot table %q", table)
+	}
+	var got string
+	if err := f.repo.db.QueryRowContext(f.ctx, query, path, id).Scan(&got); err != nil {
+		t.Fatalf("read %s snapshot %s: %v", table, path, err)
+	}
+	if got != want {
+		t.Fatalf("%s snapshot %s = %s, want exact %s", table, path, got, want)
+	}
+}
+
+func assertIncomePositionWallet(t *testing.T, f incomeTestFixture, positionSide, want string) {
+	t.Helper()
+	var got string
+	err := f.repo.db.QueryRowContext(f.ctx, `
+		SELECT (position ->> 'isolated_wallet')::numeric(38,18)::text
+		FROM venue_wallet_states,
+		     jsonb_array_elements(snapshot_json #> '{futures,positions}') AS position
+		WHERE venue_id = $1
+		  AND position ->> 'symbol' = 'BTCUSDT'
+		  AND position ->> 'position_side' = $2`, f.venueID, positionSide).Scan(&got)
+	if err != nil {
+		t.Fatalf("read %s isolated wallet: %v", positionSide, err)
+	}
+	if got != want {
+		t.Fatalf("%s isolated wallet = %s, want exact %s", positionSide, got, want)
+	}
+}

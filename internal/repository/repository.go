@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
+	"github.com/hushine-tech/core-service/internal/income"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
 
@@ -16,6 +17,8 @@ var ErrConflict = errors.New("conflict")
 
 // ErrPermissionDenied 用于用户试图读/写不属于自己的资源 (如 cancel 他人的 request).
 var ErrPermissionDenied = errors.New("permission denied")
+
+var _ income.Repository = (*TimescaleRepository)(nil)
 
 type PageMeta struct {
 	Total   int64

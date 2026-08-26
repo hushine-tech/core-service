@@ -462,6 +462,7 @@ type FuturesWallet struct {
 	DisplayWalletBalanceUsd     float64               `json:"display_wallet_balance_usd,omitempty"`
 	DisplayMarginBalanceUsd     float64               `json:"display_margin_balance_usd,omitempty"`
 	DisplayUnrealizedPnlUsd     float64               `json:"display_unrealized_pnl_usd,omitempty"`
+	LastAppliedIncomeEntryID    int64                 `json:"last_applied_income_entry_id,omitempty"`
 }
 
 type SpotAsset struct {

@@ -3414,6 +3414,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		DisplayWalletBalanceUsd:     fw.DisplayWalletBalanceUsd,
 		DisplayMarginBalanceUsd:     fw.DisplayMarginBalanceUsd,
 		DisplayUnrealizedPnlUsd:     fw.DisplayUnrealizedPnlUsd,
+		LastAppliedIncomeEntryId:    fw.LastAppliedIncomeEntryID,
 	}
 }
 
@@ -3549,6 +3550,7 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 		DisplayWalletBalanceUsd:     f.GetDisplayWalletBalanceUsd(),
 		DisplayMarginBalanceUsd:     f.GetDisplayMarginBalanceUsd(),
 		DisplayUnrealizedPnlUsd:     f.GetDisplayUnrealizedPnlUsd(),
+		LastAppliedIncomeEntryID:    f.GetLastAppliedIncomeEntryId(),
 	}
 }
 

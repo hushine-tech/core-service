@@ -1043,7 +1043,15 @@ func (r *TimescaleRepository) UpdatePortfolioState(ctx context.Context, info dom
 	now := time.Now().UTC()
 	_, err = r.sqlExec.ExecContext(ctx, `
 		UPDATE portfolios
-		SET snapshot_json     = $1,
+		SET snapshot_json     = jsonb_set(
+		        $1::jsonb,
+		        '{futures,last_applied_income_entry_id}',
+		        to_jsonb(GREATEST(
+		            COALESCE((snapshot_json #>> '{futures,last_applied_income_entry_id}')::bigint, 0),
+		            COALESCE(($1::jsonb #>> '{futures,last_applied_income_entry_id}')::bigint, 0)
+		        )),
+		        true
+		    ),
 		    total_value       = $2,
 		    wallet_balance    = $3,
 		    available_balance = $4,
@@ -1127,7 +1135,15 @@ func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue 
 			total_value = EXCLUDED.total_value,
 			wallet_balance = EXCLUDED.wallet_balance,
 			available_balance = EXCLUDED.available_balance,
-			snapshot_json = EXCLUDED.snapshot_json,
+			snapshot_json = jsonb_set(
+				EXCLUDED.snapshot_json,
+				'{futures,last_applied_income_entry_id}',
+				to_jsonb(GREATEST(
+					COALESCE((venue_wallet_states.snapshot_json #>> '{futures,last_applied_income_entry_id}')::bigint, 0),
+					COALESCE((EXCLUDED.snapshot_json #>> '{futures,last_applied_income_entry_id}')::bigint, 0)
+				)),
+				true
+			),
 			updated_at = EXCLUDED.updated_at`,
 		venue.VenueID, portfolioID, venue.UserID, int16(venue.Exchange), int16(venue.Environment), int16(venue.Market),
 		info.TotalValue, info.WalletBalance, info.AvailableBalance, snapshotJSON, updatedAt)

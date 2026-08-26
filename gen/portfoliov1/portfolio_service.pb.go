@@ -3342,11 +3342,12 @@ type FuturesWallet struct {
 	// Display-only exchange totals for multi-assets mode. These preserve Binance's
 	// portfolio-level USD aggregates without changing the canonical main-asset
 	// wallet semantics used by strategy/runtime code.
-	DisplayWalletBalanceUsd float64 `protobuf:"fixed64,114,opt,name=display_wallet_balance_usd,json=displayWalletBalanceUsd,proto3" json:"display_wallet_balance_usd,omitempty"`
-	DisplayMarginBalanceUsd float64 `protobuf:"fixed64,115,opt,name=display_margin_balance_usd,json=displayMarginBalanceUsd,proto3" json:"display_margin_balance_usd,omitempty"`
-	DisplayUnrealizedPnlUsd float64 `protobuf:"fixed64,116,opt,name=display_unrealized_pnl_usd,json=displayUnrealizedPnlUsd,proto3" json:"display_unrealized_pnl_usd,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	DisplayWalletBalanceUsd  float64 `protobuf:"fixed64,114,opt,name=display_wallet_balance_usd,json=displayWalletBalanceUsd,proto3" json:"display_wallet_balance_usd,omitempty"`
+	DisplayMarginBalanceUsd  float64 `protobuf:"fixed64,115,opt,name=display_margin_balance_usd,json=displayMarginBalanceUsd,proto3" json:"display_margin_balance_usd,omitempty"`
+	DisplayUnrealizedPnlUsd  float64 `protobuf:"fixed64,116,opt,name=display_unrealized_pnl_usd,json=displayUnrealizedPnlUsd,proto3" json:"display_unrealized_pnl_usd,omitempty"`
+	LastAppliedIncomeEntryId int64   `protobuf:"varint,117,opt,name=last_applied_income_entry_id,json=lastAppliedIncomeEntryId,proto3" json:"last_applied_income_entry_id,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *FuturesWallet) Reset() {
@@ -3536,6 +3537,13 @@ func (x *FuturesWallet) GetDisplayMarginBalanceUsd() float64 {
 func (x *FuturesWallet) GetDisplayUnrealizedPnlUsd() float64 {
 	if x != nil {
 		return x.DisplayUnrealizedPnlUsd
+	}
+	return 0
+}
+
+func (x *FuturesWallet) GetLastAppliedIncomeEntryId() int64 {
+	if x != nil {
+		return x.LastAppliedIncomeEntryId
 	}
 	return 0
 }
@@ -10785,7 +10793,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x14spot_estimated_value\x18\b \x01(\x01R\x12spotEstimatedValue\x126\n" +
 	"\x17futures_position_equity\x18\t \x01(\x01R\x15futuresPositionEquity\x123\n" +
 	"\x15metrics_authoritative\x18\n" +
-	" \x01(\bR\x14metricsAuthoritative\"\x80\t\n" +
+	" \x01(\bR\x14metricsAuthoritative\"\xc0\t\n" +
 	"\rFuturesWallet\x12\x1f\n" +
 	"\vmargin_mode\x18\x01 \x01(\tR\n" +
 	"marginMode\x12#\n" +
@@ -10811,7 +10819,8 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x10portfolio_margin\x18q \x01(\bR\x0fportfolioMargin\x12;\n" +
 	"\x1adisplay_wallet_balance_usd\x18r \x01(\x01R\x17displayWalletBalanceUsd\x12;\n" +
 	"\x1adisplay_margin_balance_usd\x18s \x01(\x01R\x17displayMarginBalanceUsd\x12;\n" +
-	"\x1adisplay_unrealized_pnl_usd\x18t \x01(\x01R\x17displayUnrealizedPnlUsd\"\xc2\x06\n" +
+	"\x1adisplay_unrealized_pnl_usd\x18t \x01(\x01R\x17displayUnrealizedPnlUsd\x12>\n" +
+	"\x1clast_applied_income_entry_id\x18u \x01(\x03R\x18lastAppliedIncomeEntryId\"\xc2\x06\n" +
 	"\x0fFuturesPosition\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x1c\n" +
 	"\tdirection\x18\x02 \x01(\x05R\tdirection\x12'\n" +

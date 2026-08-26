@@ -111,6 +111,22 @@ func TestToProtoPortfolioWalletState_liveDisplayMetrics(t *testing.T) {
 	}
 }
 
+func TestFuturesWalletProtoRoundTripsPersistentIncomeCursor(t *testing.T) {
+	info := domain.OnlinePortfolioInfo{
+		Futures: domain.FuturesWallet{LastAppliedIncomeEntryID: 117},
+	}
+	wallet, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		t.Fatalf("map persistent Income cursor to proto: %v", err)
+	}
+	if got := wallet.GetFutures().GetLastAppliedIncomeEntryId(); got != 117 {
+		t.Fatalf("proto last_applied_income_entry_id = %d, want 117", got)
+	}
+	if got := fromProtoFuturesWallet(wallet.GetFutures()).LastAppliedIncomeEntryID; got != 117 {
+		t.Fatalf("domain last_applied_income_entry_id after round trip = %d, want 117", got)
+	}
+}
+
 func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,

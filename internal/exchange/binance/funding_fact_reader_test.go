@@ -2,6 +2,7 @@ package binance
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,7 +10,35 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/income"
 )
+
+type productionFundingPollSource struct {
+	candidate income.ReconciliationCandidate
+}
+
+func (s productionFundingPollSource) ListFundingReconciliationCandidates(context.Context, time.Time, time.Duration) ([]income.ReconciliationCandidate, error) {
+	return []income.ReconciliationCandidate{s.candidate}, nil
+}
+
+type productionFundingPollCredentials struct {
+	credential adapter.ParsedCredential
+}
+
+func (c productionFundingPollCredentials) FundingCredential(context.Context, income.ReconciliationCandidate) (adapter.ParsedCredential, error) {
+	return c.credential, nil
+}
+
+type productionFundingFactConfirmer struct {
+	reader adapter.FundingFactReader
+}
+
+func (c productionFundingFactConfirmer) ConfirmIncomeForReconciliation(ctx context.Context, route income.ReconciliationRoute, record adapter.IncomeRecord) (income.IncomeConfirmation, error) {
+	_, err := c.reader.ReadFundingFact(ctx, adapter.FundingFactRequest{
+		Route: route.Route, Symbol: record.Symbol, FundingTime: record.OccurredAt,
+	})
+	return income.IncomeConfirmation{}, err
+}
 
 func TestFundingFactReaderReturnsExactFactAtRealSettlementTime(t *testing.T) {
 	fundingTime := time.UnixMilli(1710000000000).UTC()
@@ -65,5 +94,118 @@ func TestFundingFactReaderFailsClosedWhenSettlementTimeIsMissing(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("missing exact settlement fact was accepted")
+	}
+}
+
+func TestFundingPollerClassifiesProductionBinanceFailuresWithoutStringMatching(t *testing.T) {
+	const fundingTimeMillis = int64(1710000000000)
+	now := time.UnixMilli(fundingTimeMillis).Add(time.Hour).UTC()
+	tests := []struct {
+		name              string
+		fundingStatus     int
+		fundingBody       string
+		dropFunding       bool
+		invalidCredential bool
+		unsupported       bool
+		wantRetry         bool
+	}{
+		{name: "network", dropFunding: true, wantRetry: true},
+		{name: "rate limit", fundingStatus: http.StatusTooManyRequests, wantRetry: true},
+		{name: "server failure", fundingStatus: http.StatusServiceUnavailable, wantRetry: true},
+		{name: "client rejection", fundingStatus: http.StatusBadRequest},
+		{name: "invalid credentials", invalidCredential: true},
+		{name: "malformed fact", fundingStatus: http.StatusOK, fundingBody: `not-json`},
+		{name: "malformed fact decimal", fundingStatus: http.StatusOK, fundingBody: `[{"symbol":"BTCUSDT","fundingTime":1710000000000,"fundingRate":"not-a-decimal","markPrice":"50000"}]`},
+		{name: "missing exact fact", fundingStatus: http.StatusOK, fundingBody: `[]`},
+		{name: "unsupported capability", unsupported: true},
+	}
+	for index, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/fapi/v1/income":
+					_, _ = w.Write([]byte(`[{"symbol":"BTCUSDT","incomeType":"FUNDING_FEE","income":"-0.01","asset":"USDT","time":1710000000000,"tranId":1}]`))
+				case "/fapi/v1/fundingRate":
+					if tt.dropFunding {
+						connection, _, err := w.(http.Hijacker).Hijack()
+						if err != nil {
+							t.Errorf("hijack Funding response: %v", err)
+							return
+						}
+						_ = connection.Close()
+						return
+					}
+					statusCode := tt.fundingStatus
+					if statusCode == 0 {
+						statusCode = http.StatusOK
+					}
+					w.WriteHeader(statusCode)
+					_, _ = w.Write([]byte(tt.fundingBody))
+				default:
+					t.Errorf("unexpected production path %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			route := adapter.Route{VenueID: int64(80 + index), Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+			if tt.unsupported {
+				route.Market = domain.MarketSpot
+			}
+			factory := NewFactoryWithEndpoints(route, nil, Endpoints{RESTBaseURL: server.URL})
+			registry := adapter.NewRegistry()
+			registry.Register(route.Implementation(), factory)
+			factReader, factErr := factory.FundingFactReader()
+			if tt.unsupported {
+				if factErr == nil || !errors.Is(factErr, adapter.ErrCapabilityUnsupported) {
+					t.Fatalf("FundingFactReader error = %v, want typed unsupported", factErr)
+				}
+				factReader = nil
+			} else if factErr != nil {
+				t.Fatal(factErr)
+			}
+			credential := adapter.ParsedCredential{
+				Exchange: route.Exchange, Environment: route.Environment,
+				Metadata: map[string]string{"api_key": "key", "api_secret": "secret"},
+			}
+			if tt.invalidCredential {
+				credential.Metadata = map[string]string{}
+			}
+			candidate := income.ReconciliationCandidate{
+				SessionID: "production-errors", PortfolioID: 10, UserID: 20, Route: route, StartedAt: now.Add(-time.Hour),
+			}
+			alerts := 0
+			poller := income.NewPoller(
+				registry,
+				productionFundingPollSource{candidate: candidate},
+				productionFundingPollCredentials{credential: credential},
+				productionFundingFactConfirmer{reader: factReader},
+				income.NewWeightedLimiter(30),
+				income.PollerConfig{Now: func() time.Time { return now }, Alert: func(income.ReconciliationCandidate, error) { alerts++ }},
+			)
+
+			err := poller.Tick(context.Background())
+			if tt.wantRetry {
+				if err == nil {
+					t.Fatal("retryable production failure was not returned")
+				}
+				if got := poller.NextDue(candidate); !got.Equal(now.Add(10 * time.Second)) {
+					t.Fatalf("retry due = %s, want %s", got, now.Add(10*time.Second))
+				}
+				if alerts != 0 {
+					t.Fatalf("retryable failure alerts = %d", alerts)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("terminal candidate failure escaped Tick: %v", err)
+			}
+			if got := poller.NextDue(candidate); !got.IsZero() {
+				t.Fatalf("terminal failure remained scheduled at %s", got)
+			}
+			if alerts != 1 {
+				t.Fatalf("terminal alerts = %d, want 1", alerts)
+			}
+		})
 	}
 }

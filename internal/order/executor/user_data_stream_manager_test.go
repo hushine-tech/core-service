@@ -289,6 +289,8 @@ func (h *captureFundingAccountHandler) HandleAccountEvent(_ context.Context, rou
 
 type captureFundingPositionHandler struct {
 	called chan lifecycle.Event
+	mu     sync.Mutex
+	errors []error
 }
 
 type captureFundingProjectionRecovery struct {
@@ -303,7 +305,14 @@ func (r *captureFundingProjectionRecovery) RecoverFundingProjection(_ context.Co
 
 func (h *captureFundingPositionHandler) ApplyFill(_ context.Context, _ string, _ int64, event lifecycle.Event) error {
 	h.called <- event
-	return nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.errors) == 0 {
+		return nil
+	}
+	err := h.errors[0]
+	h.errors = h.errors[1:]
+	return err
 }
 
 type reconnectStateReader struct{}
@@ -1149,6 +1158,79 @@ func TestUserDataStreamManagerFundingFailureDoesNotStopSharedOrderStream(t *test
 	}
 }
 
+func TestUserDataStreamManagerFundingPositionFailureDoesNotStopSharedOrderStream(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 204, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	order := lifecycle.OpenOrder{
+		SessionID: "shared-fill-session", PortfolioID: 104, VenueID: route.VenueID, UserID: 304,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "order-fill", ExchangeOrderID: "1004", ClientOrderID: "cid-4", Symbol: "BTCUSDT", OrigQtyDecimal: "1",
+	}
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}, savedCh: make(chan lifecycle.Event, 2)}
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{{
+		SessionID: order.SessionID, PortfolioID: order.PortfolioID, UserID: order.UserID, Route: route, StartedAt: time.Now().Add(-time.Hour),
+	}}}
+	positions := &captureFundingPositionHandler{
+		called: make(chan lifecycle.Event, 2),
+		errors: []error{errors.New("position projector unavailable"), nil},
+	}
+	retries := make(chan exchangeadapter.Route, 1)
+	alerts := make(chan error, 1)
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: order.PortfolioID, VenueID: route.VenueID, UserID: order.UserID,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, store, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingPositions: positions,
+		FundingReconnect: func(got exchangeadapter.Route) { retries <- got },
+		FundingError:     func(_ exchangeadapter.Route, err error) { alerts <- err },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("SyncOnce started=%d err=%v", started, err)
+	}
+	<-stream.started
+	handle := <-stream.eventHandlers
+	fill := func(tradeID, status, lastQty, accumulatedQty string, at time.Time) exchangeadapter.UserDataEvent {
+		return exchangeadapter.UserDataEvent{Kind: exchangeadapter.UserDataEventOrderUpdate, EventTime: at, Order: &exchangeadapter.UserDataOrderEvent{
+			EventSource: "websocket", EventTime: at, Symbol: order.Symbol, ClientOrderID: order.ClientOrderID, ExchangeOrderID: order.ExchangeOrderID,
+			ExchangeTradeID: tradeID, Side: order.Side, OrderStatus: status, ExecutionType: "TRADE",
+			LastFilledQtyDecimal: lastQty, LastFilledPriceDecimal: "100", LastQuoteQtyDecimal: "10",
+			AccumulatedFilledQtyDecimal: accumulatedQty, CumulativeQuoteQtyDecimal: "20", OrigQtyDecimal: "1", RemainingQtyDecimal: "0.8",
+			FeeDecimal: "0", FeeAsset: "USDT",
+		}}
+	}
+	firstAt := time.UnixMilli(1700000000000).UTC()
+	if err := handle(ctx, fill("trade-first", "PARTIALLY_FILLED", "0.1", "0.1", firstAt)); err != nil {
+		t.Fatalf("projector failure escaped shared stream handler: %v", err)
+	}
+	if got := <-retries; got != route {
+		t.Fatalf("retry route = %+v", got)
+	}
+	if err := <-alerts; err == nil || err.Error() != "position projector unavailable" {
+		t.Fatalf("Funding position alert = %v", err)
+	}
+	if err := handle(ctx, fill("trade-second", "PARTIALLY_FILLED", "0.1", "0.2", firstAt.Add(time.Second))); err != nil {
+		t.Fatalf("order event after projector failure: %v", err)
+	}
+	firstSaved := <-store.savedCh
+	secondSaved := <-store.savedCh
+	if firstSaved.ExchangeTradeID != "trade-first" || secondSaved.ExchangeTradeID != "trade-second" {
+		t.Fatalf("durable lifecycle events = %+v, %+v", firstSaved, secondSaved)
+	}
+	firstProjected := <-positions.called
+	secondProjected := <-positions.called
+	if firstProjected.ExchangeTradeID != "trade-first" || secondProjected.ExchangeTradeID != "trade-second" {
+		t.Fatalf("projected events = %+v, %+v", firstProjected, secondProjected)
+	}
+	if got := stream.Calls(); got != 1 {
+		t.Fatalf("shared stream calls = %d, want 1", got)
+	}
+}
+
 func TestUserDataStreamManagerFundingReconnectFailureDoesNotBlockSharedStreamReady(t *testing.T) {
 	stream := newCaptureUserDataStream()
 	registry := exchangeadapter.NewRegistry()
@@ -1265,6 +1347,66 @@ func TestUserDataStreamManagerDesiredRoutesAreUnionAndStopOnlyAfterBothNeedsDisa
 	case <-stream.stopped:
 	case <-time.After(time.Second):
 		t.Fatal("stale route stream was not canceled")
+	}
+}
+
+func TestUserDataStreamManagerReconnectSkipsFundingRecoveryAfterFundingNeedExpires(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 205, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	order := lifecycle.OpenOrder{
+		SessionID: "retained-order-session", PortfolioID: 105, VenueID: route.VenueID, UserID: 305,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "retained-order", Symbol: "BTCUSDT", OrigQtyDecimal: "1",
+	}
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}}
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{{
+		SessionID: "funding-session", PortfolioID: order.PortfolioID, UserID: order.UserID, Route: route, StartedAt: time.Now().Add(-time.Hour),
+	}}}
+	recovery := &captureFundingProjectionRecovery{called: make(chan income.ReconciliationCandidate, 2)}
+	reconnects := make(chan exchangeadapter.Route, 2)
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: order.PortfolioID, VenueID: route.VenueID, UserID: order.UserID,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, store, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingRecovery: recovery,
+		FundingReconnect: func(got exchangeadapter.Route) { reconnects <- got },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("initial sync started=%d err=%v", started, err)
+	}
+	req := <-stream.started
+	if req.Recover == nil {
+		t.Fatal("Funding route has no reconnect recovery hook")
+	}
+	if err := req.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-recovery.called; got.SessionID != "funding-session" {
+		t.Fatalf("initial recovery candidate = %+v", got)
+	}
+	<-reconnects
+
+	source.candidates = nil
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 0 {
+		t.Fatalf("order-retained sync started=%d err=%v", started, err)
+	}
+	if err := req.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-recovery.called:
+		t.Fatalf("stale Funding recovery ran after need expired: %+v", got)
+	case got := <-reconnects:
+		t.Fatalf("stale Funding retry ran after need expired: %+v", got)
+	case <-time.After(25 * time.Millisecond):
+	}
+	if got := stream.Calls(); got != 1 {
+		t.Fatalf("retained route stream calls = %d, want 1", got)
 	}
 }
 

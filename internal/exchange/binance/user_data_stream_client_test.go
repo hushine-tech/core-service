@@ -139,9 +139,10 @@ func TestBinanceUserDataStreamClientIgnoresUnknownWithoutReconnectThenDeliversAc
 	}
 }
 
-func TestBinanceUserDataStreamClientRecoversAfterConnectBeforeDelivery(t *testing.T) {
+func TestBinanceUserDataStreamClientRecoversThenDrainsBufferedEventsBeforeReady(t *testing.T) {
 	upgrader := websocket.Upgrader{}
 	mux := http.NewServeMux()
+	serverSent := make(chan struct{})
 	mux.HandleFunc("/fapi/v1/listenKey", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			_ = json.NewEncoder(w).Encode(map[string]string{"listenKey": "listen-recover"})
@@ -156,6 +157,7 @@ func TestBinanceUserDataStreamClientRecoversAfterConnectBeforeDelivery(t *testin
 		}
 		defer conn.Close()
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"e":"ACCOUNT_UPDATE","E":1700000000100,"T":1700000000050,"a":{"m":"FUNDING_FEE","B":[],"P":[]}}`))
+		close(serverSent)
 		<-r.Context().Done()
 	})
 	server := httptest.NewServer(mux)
@@ -168,8 +170,7 @@ func TestBinanceUserDataStreamClientRecoversAfterConnectBeforeDelivery(t *testin
 	}
 	recoveryStarted := make(chan struct{})
 	releaseRecovery := make(chan struct{})
-	delivered := make(chan struct{}, 1)
-	ready := make(chan struct{}, 1)
+	sequence := make(chan string, 2)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -181,10 +182,12 @@ func TestBinanceUserDataStreamClientRecoversAfterConnectBeforeDelivery(t *testin
 				<-releaseRecovery
 				return nil
 			},
-			Ready: func() { ready <- struct{}{} },
+			Ready: func() {
+				sequence <- "ready"
+				cancel()
+			},
 		}, func(context.Context, adapter.UserDataEvent) error {
-			delivered <- struct{}{}
-			cancel()
+			sequence <- "event"
 			return nil
 		})
 	}()
@@ -195,20 +198,26 @@ func TestBinanceUserDataStreamClientRecoversAfterConnectBeforeDelivery(t *testin
 		t.Fatal("recovery did not start after connection")
 	}
 	select {
-	case <-delivered:
-		t.Fatal("event delivered before recovery completed")
+	case got := <-sequence:
+		t.Fatalf("%s occurred before recovery completed", got)
+	case <-serverSent:
+		// The event is now available to the stream reader but must remain buffered.
+	}
+	select {
+	case got := <-sequence:
+		t.Fatalf("%s occurred before recovery completed", got)
 	case <-time.After(25 * time.Millisecond):
 	}
 	close(releaseRecovery)
-	select {
-	case <-ready:
-	case <-time.After(time.Second):
-		t.Fatal("stream was not marked ready after recovery")
-	}
-	select {
-	case <-delivered:
-	case <-time.After(time.Second):
-		t.Fatal("buffered event was not delivered after recovery")
+	for _, want := range []string{"event", "ready"} {
+		select {
+		case got := <-sequence:
+			if got != want {
+				t.Fatalf("post-recovery order = %q, want %q", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for %s", want)
+		}
 	}
 	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
 		t.Fatalf("Listen: %v", err)

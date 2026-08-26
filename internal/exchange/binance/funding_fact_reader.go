@@ -47,7 +47,10 @@ func (r fundingFactReader) ReadFundingFact(ctx context.Context, request adapter.
 	}
 	response, err := r.httpClient.Do(httpRequest)
 	if err != nil {
-		return adapter.FundingFact{}, fmt.Errorf("read binance Funding fact: %w", err)
+		if ctx.Err() != nil {
+			return adapter.FundingFact{}, ctx.Err()
+		}
+		return adapter.FundingFact{}, binanceTransportError(http.MethodGet, "/fapi/v1/fundingRate", adapter.ParsedCredential{}, err)
 	}
 	defer response.Body.Close()
 	var rows []fundingFactRow

@@ -93,39 +93,69 @@ func (c futuresUserDataListenKeyClient) listenOnce(ctx context.Context, req adap
 	defer close(keepAliveDone)
 
 	messages := readUserDataMessages(conn)
+	parser := NewUserDataStreamParser(c.route.Market)
 	if req.Recover != nil {
 		if err := req.Recover(ctx); err != nil {
 			return fmt.Errorf("recover binance Futures user data stream: %w", err)
 		}
 	}
-	if req.Ready != nil {
-		req.Ready()
-	}
-	parser := NewUserDataStreamParser(c.route.Market)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-keepAliveErrors:
 			return err
-		case message := <-messages:
-			if message.err != nil {
-				return fmt.Errorf("read binance Futures user data stream: %w", message.err)
+		case message, ok := <-messages:
+			if !ok {
+				return fmt.Errorf("read binance Futures user data stream: connection closed")
 			}
-			event, known, err := parser.ParseEvent(message.payload)
-			if err != nil {
+			if err := deliverFuturesUserDataMessage(ctx, &parser, message, handle); err != nil {
 				return err
 			}
-			if !known {
-				eventType, _ := binanceUserDataEventType(message.payload)
-				emitUserDataIgnoredEvent(ctx, eventType)
-				continue
+		default:
+			if req.Ready != nil {
+				req.Ready()
 			}
-			if err := handle(ctx, event); err != nil {
-				return userDataHandlerError{err: err}
+			return c.consumeUserDataMessages(ctx, keepAliveErrors, messages, &parser, handle)
+		}
+	}
+}
+
+func (c futuresUserDataListenKeyClient) consumeUserDataMessages(ctx context.Context, keepAliveErrors <-chan error, messages <-chan userDataStreamMessage, parser *UserDataStreamParser, handle func(context.Context, adapter.UserDataEvent) error) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-keepAliveErrors:
+			return err
+		case message, ok := <-messages:
+			if !ok {
+				return fmt.Errorf("read binance Futures user data stream: connection closed")
+			}
+			if err := deliverFuturesUserDataMessage(ctx, parser, message, handle); err != nil {
+				return err
 			}
 		}
 	}
+}
+
+func deliverFuturesUserDataMessage(ctx context.Context, parser *UserDataStreamParser, message userDataStreamMessage, handle func(context.Context, adapter.UserDataEvent) error) error {
+	if message.err != nil {
+		return fmt.Errorf("read binance Futures user data stream: %w", message.err)
+	}
+	event, known, err := parser.ParseEvent(message.payload)
+	if err != nil {
+		return err
+	}
+	if !known {
+		eventType, _ := binanceUserDataEventType(message.payload)
+		emitUserDataIgnoredEvent(ctx, eventType)
+		return nil
+	}
+	if err := handle(ctx, event); err != nil {
+		return userDataHandlerError{err: err}
+	}
+	return nil
 }
 
 func (c futuresUserDataListenKeyClient) keepAliveLoop(ctx context.Context, done <-chan struct{}, errorsCh chan<- error, listenKey string, credential adapter.ParsedCredential, interval time.Duration) {

@@ -132,6 +132,7 @@ type SpotAccountCapability struct {
 }
 
 type PositionEntry struct {
+	VenueID          int64
 	Symbol           string
 	PositionSide     string
 	SignedQtyDecimal string

@@ -79,6 +79,15 @@ func (r *PositionProjectionRecovery) RecoverFundingProjection(ctx context.Contex
 	if positionMode == "" || marginMode == "" {
 		return fmt.Errorf("invalid Funding projection Venue modes")
 	}
+	positions := make([]domain.FuturesPosition, 0, len(snapshot.Futures.Positions))
+	for _, position := range snapshot.Futures.Positions {
+		if position.VenueID <= 0 {
+			return fmt.Errorf("Funding projection position %s has no canonical Venue attribution", position.Symbol)
+		}
+		if position.VenueID == candidate.Route.VenueID {
+			positions = append(positions, position)
+		}
+	}
 	events := make([]lifecycle.Event, 0)
 	after := int64(0)
 	for {
@@ -102,7 +111,7 @@ func (r *PositionProjectionRecovery) RecoverFundingProjection(ctx context.Contex
 	}
 	return r.projector.Recover(ctx, ProjectionSeed{
 		SessionID: candidate.SessionID, VenueID: candidate.Route.VenueID, SnapshotAt: snapshot.UpdatedAt,
-		PositionMode: positionMode, MarginMode: marginMode, Positions: snapshot.Futures.Positions, Fills: events,
+		PositionMode: positionMode, MarginMode: marginMode, Positions: positions, Fills: events,
 	})
 }
 
@@ -324,14 +333,26 @@ func (s *projectionState) addFill(fill lifecycle.Event) error {
 	if tradeID == "" || fill.OccurredAt.IsZero() || strings.TrimSpace(fill.FillDelta.QtyDecimal) == "" {
 		return fmt.Errorf("exact fill identity, quantity, and occurrence time are required")
 	}
-	if _, duplicate := s.fills[tradeID]; duplicate {
+	identity := projectionFillIdentity(fill)
+	if _, duplicate := s.fills[identity]; duplicate {
 		return nil
 	}
 	if _, err := parseProjectionDecimal(fill.FillDelta.QtyDecimal, false); err != nil {
 		return err
 	}
-	s.fills[tradeID] = fill
+	s.fills[identity] = fill
 	return nil
+}
+
+func projectionFillIdentity(fill lifecycle.Event) string {
+	return fmt.Sprintf("%d:%d:%d:%s:%s:%s",
+		fill.VenueID,
+		fill.Exchange,
+		fill.Market,
+		strings.ToUpper(strings.TrimSpace(fill.FillDelta.Symbol)),
+		strings.TrimSpace(firstProjectionValue(fill.ExchangeOrderID, fill.FillDelta.ExchangeOrderID)),
+		strings.TrimSpace(firstProjectionValue(fill.ExchangeTradeID, fill.FillDelta.ExchangeTradeID)),
+	)
 }
 
 func (s *projectionState) quantitiesAt(at time.Time) (map[projectionLegKey]*big.Rat, error) {
@@ -352,8 +373,7 @@ func (s *projectionState) quantitiesAt(at time.Time) (map[projectionLegKey]*big.
 		if !fills[i].OccurredAt.Equal(fills[j].OccurredAt) {
 			return fills[i].OccurredAt.Before(fills[j].OccurredAt)
 		}
-		return firstProjectionValue(fills[i].ExchangeTradeID, fills[i].FillDelta.ExchangeTradeID) <
-			firstProjectionValue(fills[j].ExchangeTradeID, fills[j].FillDelta.ExchangeTradeID)
+		return projectionFillIdentity(fills[i]) < projectionFillIdentity(fills[j])
 	})
 	for _, fill := range fills {
 		if err := s.applyFill(quantities, fill); err != nil {

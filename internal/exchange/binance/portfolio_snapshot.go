@@ -49,6 +49,7 @@ func (r portfolioSnapshotReader) ReadPortfolioSnapshot(ctx context.Context, req 
 	if err != nil {
 		return adapter.PortfolioSnapshot{}, err
 	}
+	info.Futures.Positions = stampBinancePositionVenue(info.Futures.Positions, req.VenueID)
 	balances, err := balancesFromOnlineInfo(info)
 	if err != nil {
 		return adapter.PortfolioSnapshot{}, err
@@ -138,6 +139,7 @@ func positionsFromOnlineInfo(info domain.OnlinePortfolioInfo) []adapter.Position
 	positions := make([]adapter.PositionEntry, 0, len(info.Futures.Positions))
 	for _, position := range info.Futures.Positions {
 		positions = append(positions, adapter.PositionEntry{
+			VenueID:          position.VenueID,
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
 			SignedQtyDecimal: position.SignedQtyDecimal,
@@ -149,4 +151,12 @@ func positionsFromOnlineInfo(info domain.OnlinePortfolioInfo) []adapter.Position
 		})
 	}
 	return positions
+}
+
+func stampBinancePositionVenue(positions []domain.FuturesPosition, venueID int64) []domain.FuturesPosition {
+	stamped := append([]domain.FuturesPosition(nil), positions...)
+	for index := range stamped {
+		stamped[index].VenueID = venueID
+	}
+	return stamped
 }

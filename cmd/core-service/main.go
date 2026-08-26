@@ -247,9 +247,9 @@ func main() {
 	fundingProjectionRecovery := income.NewPositionProjectionRecovery(fundingProjector, repo, orderRepository)
 	var fundingPoller *income.Poller
 	fundingCoordinator := income.NewCoordinator(exchangeRegistry, repo, fundingProjector, income.CoordinatorConfig{
-		Trigger: func(route exchangeadapter.Route) {
+		Trigger: func(route exchangeadapter.Route, sessionID, settlementKey string) {
 			if fundingPoller != nil {
-				fundingPoller.Trigger(route)
+				fundingPoller.TriggerSettlement(route, sessionID, settlementKey)
 			}
 		},
 	})
@@ -282,6 +282,12 @@ func main() {
 		BatchSize: 50, SpotReconnectRepairer: spotReconnectRepairer, SpotOrderEventRepairer: spotReconnectRepairer,
 		FundingCandidates: repo, FundingAccount: fundingCoordinator, FundingPositions: fundingProjector,
 		FundingRecovery: fundingProjectionRecovery, FundingReconnect: fundingPoller.Trigger,
+		FundingError: func(route exchangeadapter.Route, err error) {
+			logger.Error(context.Background(), "system", fmt.Sprintf(
+				"Funding Account handling alert: venue_id=%d exchange=%d environment=%d market=%d err=%v",
+				route.VenueID, route.Exchange, route.Environment, route.Market, err,
+			))
+		},
 		FundingHardGrace: cfg.FundingIncome.HardGraceDuration(),
 	})
 	spotRepairCoordinator := reconciliation.NewSpotCoordinator(

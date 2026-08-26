@@ -111,9 +111,10 @@ func (f coordinatorFactory) FundingSettlementCalculator() (adapter.FundingSettle
 
 func TestFundingCoordinatorConfirmsIncomeThroughRegistryAndTask5Repository(t *testing.T) {
 	at := time.Unix(500, 0).UTC()
+	nextFunding := at.Add(8 * time.Hour)
 	route := adapter.Route{VenueID: 20, Exchange: domain.Exchange(77), Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 	facts := &coordinatorFactReader{fact: adapter.FundingFact{
-		Symbol: "BTCUSDT", FundingTime: at, FundingRateDecimal: "0.0001", MarkPriceDecimal: "100", SettlementAsset: "USDT",
+		Symbol: "BTCUSDT", FundingTime: at, FundingRateDecimal: "0.0001", MarkPriceDecimal: "100", SettlementAsset: "USDT", NextFundingTime: &nextFunding,
 	}}
 	calculator := &coordinatorCalculator{result: adapter.FundingSettlementResult{
 		Legs:                    []adapter.FundingSettlementLeg{{Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "2", CalculatedAmountDecimal: "-0.02", AppliedAmountDecimal: "-0.02000001"}},
@@ -135,13 +136,14 @@ func TestFundingCoordinatorConfirmsIncomeThroughRegistryAndTask5Repository(t *te
 	}
 	coordinator := NewCoordinator(registry, repo, projector, CoordinatorConfig{})
 	actual := "-0.02000001"
-	entry, outcome, err := coordinator.ConfirmIncome(context.Background(), ReconciliationRoute{Route: route}, adapter.IncomeRecord{
+	confirmation, err := coordinator.ConfirmIncomeForReconciliation(context.Background(), ReconciliationRoute{Route: route}, adapter.IncomeRecord{
 		ExternalTransactionID: "tran-1", IncomeType: "FUNDING_FEE", Symbol: "BTCUSDT", Asset: "USDT",
 		SignedAmountDecimal: actual, OccurredAt: at, RawPayload: json.RawMessage(`{"tranId":"tran-1"}`),
 	})
 	if err != nil {
 		t.Fatalf("ConfirmIncome: %v", err)
 	}
+	entry, outcome := confirmation.Entry, confirmation.Outcome
 	if !outcome.Applied || entry.Status != EntryConfirmed || entry.AppliedAmountDecimal != actual || repo.applyCount != 1 {
 		t.Fatalf("entry=%+v outcome=%+v applies=%d", entry, outcome, repo.applyCount)
 	}
@@ -151,6 +153,9 @@ func TestFundingCoordinatorConfirmsIncomeThroughRegistryAndTask5Repository(t *te
 	}
 	if len(repo.requests[0].WalletLegs) != 1 || repo.requests[0].WalletLegs[0].AmountDecimal != actual {
 		t.Fatalf("wallet legs = %+v", repo.requests[0].WalletLegs)
+	}
+	if confirmation.NextFundingTime == nil || !confirmation.NextFundingTime.Equal(nextFunding) {
+		t.Fatalf("next Funding metadata = %v", confirmation.NextFundingTime)
 	}
 }
 
@@ -173,9 +178,18 @@ func TestFundingAccountEventCreatesPendingAndTriggersImmediateIncomeRepair(t *te
 		t.Fatal(err)
 	}
 	triggered := 0
-	coordinator := NewCoordinator(registry, repo, projector, CoordinatorConfig{Trigger: func(got adapter.Route) {
+	coordinator := NewCoordinator(registry, repo, projector, CoordinatorConfig{Trigger: func(got adapter.Route, sessionID, settlementKey string) {
 		if got != route {
 			t.Errorf("trigger route = %+v", got)
+		}
+		if settlementKey == "" {
+			t.Error("trigger settlement key is empty")
+		}
+		if sessionID != "session-2" {
+			t.Errorf("trigger session_id = %q", sessionID)
+		}
+		if len(repo.requests) != 1 || repo.requests[0].Entry.SettlementKey != settlementKey {
+			t.Errorf("trigger ran before exact pending settlement persisted: requests=%+v key=%q", repo.requests, settlementKey)
 		}
 		triggered++
 	}})

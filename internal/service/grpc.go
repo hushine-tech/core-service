@@ -2095,6 +2095,9 @@ func aggregateVenueWalletSnapshots(portfolio domain.Portfolio, venues []domain.V
 	var merged *domain.OnlinePortfolioInfo
 	for _, venue := range venues {
 		info := venue.Snapshot
+		if venue.Market == domain.MarketPerpetualFutures || venue.Market == domain.MarketDeliveryFutures {
+			info.Futures.Positions = stampPositionVenue(info.Futures.Positions, venue.VenueID)
+		}
 		merged = mergePortfolioOnlineInfo(merged, &info, portfolio)
 	}
 	if merged == nil {
@@ -2272,6 +2275,17 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 		}
 		if venueSnapshot.Market == 0 {
 			venueSnapshot.Market = venue.Market
+		}
+		if venue.Market == domain.MarketPerpetualFutures || venue.Market == domain.MarketDeliveryFutures {
+			venueSnapshot.Positions = append([]adapter.PositionEntry(nil), venueSnapshot.Positions...)
+			for index := range venueSnapshot.Positions {
+				venueSnapshot.Positions[index].VenueID = venue.VenueID
+			}
+			if venueSnapshot.OnlineInfo != nil {
+				info := *venueSnapshot.OnlineInfo
+				info.Futures.Positions = stampPositionVenue(info.Futures.Positions, venue.VenueID)
+				venueSnapshot.OnlineInfo = &info
+			}
 		}
 		out.TotalValue += venueSnapshot.TotalValue
 		out.WalletBalance += venueSnapshot.WalletBalance
@@ -2830,6 +2844,7 @@ func portfolioSnapshotFromOnlineInfo(info domain.OnlinePortfolioInfo, portfolio 
 	}
 	for _, position := range info.Futures.Positions {
 		snapshot.Positions = append(snapshot.Positions, adapter.PositionEntry{
+			VenueID:          position.VenueID,
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
 			SignedQtyDecimal: position.SignedQtyDecimal,
@@ -2864,6 +2879,7 @@ func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioI
 		info.UpdatedAt = time.Now().UTC()
 	}
 	futures := info.Futures
+	futures.Positions = stampPositionVenue(futures.Positions, venue.VenueID)
 	if futures.MarginMode == "" {
 		futures.MarginMode = marginModeText(venue.MarginMode)
 	}
@@ -2915,6 +2931,7 @@ func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioI
 	}
 	for _, position := range futures.Positions {
 		snapshot.Positions = append(snapshot.Positions, adapter.PositionEntry{
+			VenueID:          venue.VenueID,
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
 			SignedQtyDecimal: position.SignedQtyDecimal,
@@ -3030,6 +3047,9 @@ func finiteSpotDecimalText(value *big.Rat) (string, error) {
 func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, portfolio domain.Portfolio) domain.OnlinePortfolioInfo {
 	if snapshot.OnlineInfo != nil {
 		info := *snapshot.OnlineInfo
+		if snapshot.VenueID > 0 && (snapshot.Market == domain.MarketPerpetualFutures || snapshot.Market == domain.MarketDeliveryFutures) {
+			info.Futures.Positions = stampPositionVenue(info.Futures.Positions, snapshot.VenueID)
+		}
 		info.PortfolioID = portfolio.PortfolioID
 		info.Environment = environmentFromPortfolio(portfolio)
 		if info.UpdatedAt.IsZero() {
@@ -3045,7 +3065,12 @@ func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, portfol
 		MarginBalance:    snapshot.WalletBalance,
 	}
 	for _, position := range snapshot.Positions {
+		venueID := position.VenueID
+		if snapshot.VenueID > 0 {
+			venueID = snapshot.VenueID
+		}
 		futures.Positions = append(futures.Positions, domain.FuturesPosition{
+			VenueID:          venueID,
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
 			SignedQtyDecimal: position.SignedQtyDecimal,
@@ -3066,6 +3091,14 @@ func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, portfol
 		AvailableBalance: snapshot.AvailableBalance,
 		UpdatedAt:        snapshot.UpdatedAt,
 	}
+}
+
+func stampPositionVenue(positions []domain.FuturesPosition, venueID int64) []domain.FuturesPosition {
+	stamped := append([]domain.FuturesPosition(nil), positions...)
+	for index := range stamped {
+		stamped[index].VenueID = venueID
+	}
+	return stamped
 }
 
 func mergePortfolioOnlineInfo(current *domain.OnlinePortfolioInfo, next *domain.OnlinePortfolioInfo, portfolio domain.Portfolio) *domain.OnlinePortfolioInfo {
@@ -3155,6 +3188,7 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) (*portfoliov1.Venu
 	}
 	for _, position := range snapshot.Positions {
 		out.Positions = append(out.Positions, &portfoliov1.PositionEntry{
+			VenueId:          position.VenueID,
 			Symbol:           position.Symbol,
 			PositionSide:     position.PositionSide,
 			SignedQtyDecimal: position.SignedQtyDecimal,
@@ -3324,6 +3358,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 			marginMode = "cross"
 		}
 		fp := &portfoliov1.FuturesPosition{
+			VenueId:          p.VenueID,
 			Symbol:           p.Symbol,
 			Direction:        p.Direction,
 			InitialBalance:   p.InitialBalance,
@@ -3459,6 +3494,7 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 			marginMode = "cross"
 		}
 		positions = append(positions, domain.FuturesPosition{
+			VenueID:          p.GetVenueId(),
 			Symbol:           p.GetSymbol(),
 			Direction:        p.GetDirection(),
 			InitialBalance:   p.GetInitialBalance(),

@@ -505,6 +505,7 @@ message PositionEntry {
   double margin_balance = 7;
   double liquidation_price = 8;
   string signed_qty_decimal = 9;
+  int64 venue_id = 10;
 }
 
 // Canonical wallet payload (aligned with strategy_service.wallet_factory / Portfolio).
@@ -581,6 +582,7 @@ message FuturesPosition {
   double position_qty = 109;
   string margin_mode = 110;
   string signed_qty_decimal = 111;
+  int64 venue_id = 112;
 }
 
 message FuturesRiskMetadata {

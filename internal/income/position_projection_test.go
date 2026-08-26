@@ -75,6 +75,38 @@ func TestPositionProjectionKeepsHedgeLegsSymbolsAndMarginAttribution(t *testing.
 	}
 }
 
+func TestPositionProjectionFillDedupeUsesCanonicalCompositeIdentity(t *testing.T) {
+	t0 := time.Unix(250, 0).UTC()
+	btcFirst := projectionFill("shared-trade", "BTCUSDT", "BUY", 0, "1", t0.Add(time.Second), "fill")
+	btcFirst.ExchangeOrderID = "btc-order-1"
+	btcFirst.FillDelta.ExchangeOrderID = "btc-order-1"
+	ethSameTrade := projectionFill("shared-trade", "ETHUSDT", "BUY", 0, "2", t0.Add(2*time.Second), "fill")
+	ethSameTrade.ExchangeOrderID = "eth-order-1"
+	ethSameTrade.FillDelta.ExchangeOrderID = "eth-order-1"
+	btcOtherOrder := projectionFill("shared-trade", "BTCUSDT", "BUY", 0, "3", t0.Add(3*time.Second), "fill")
+	btcOtherOrder.ExchangeOrderID = "btc-order-2"
+	btcOtherOrder.FillDelta.ExchangeOrderID = "btc-order-2"
+	projector := NewPositionProjector()
+	if err := projector.Recover(context.Background(), ProjectionSeed{
+		SessionID: "composite", VenueID: 10, SnapshotAt: t0, PositionMode: "one_way", MarginMode: "cross",
+		Positions: []domain.FuturesPosition{
+			{Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "0"},
+			{Symbol: "ETHUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "0"},
+		},
+		Fills: []lifecycle.Event{btcFirst, ethSameTrade, btcOtherOrder},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	btc, err := projector.LegsAt(context.Background(), "composite", 10, "BTCUSDT", t0.Add(4*time.Second))
+	if err != nil || len(btc) != 1 || btc[0].SignedQtyDecimal != "4" {
+		t.Fatalf("BTC composite fills=%+v err=%v", btc, err)
+	}
+	eth, err := projector.LegsAt(context.Background(), "composite", 10, "ETHUSDT", t0.Add(4*time.Second))
+	if err != nil || len(eth) != 1 || eth[0].SignedQtyDecimal != "2" {
+		t.Fatalf("ETH composite fills=%+v err=%v", eth, err)
+	}
+}
+
 func TestPositionProjectionUsesAccountUpdateAsAuthoritativeCheckpoint(t *testing.T) {
 	t0 := time.Unix(300, 0).UTC()
 	projector := NewPositionProjector()
@@ -166,7 +198,7 @@ func TestPositionProjectionRecoveryUsesCanonicalSessionStartingSnapshotAndExactL
 	recovery := NewPositionProjectionRecovery(projector, projectionRecoverySnapshotReader{snapshot: domain.OnlinePortfolioInfo{
 		UpdatedAt: t0,
 		Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{{
-			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1.000000000000000001",
+			VenueID: 91, Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1.000000000000000001",
 		}}},
 	}}, projectionRecoveryFillReader{events: []lifecycle.Event{
 		{EventID: 1, SessionID: "recover", VenueID: 91, OccurredAt: t0.Add(-time.Second), ExchangeTradeID: "old", Side: "BUY", FillDelta: lifecycle.FillDelta{ExchangeTradeID: "old", Symbol: "BTCUSDT", QtyDecimal: "9"}},
@@ -182,6 +214,75 @@ func TestPositionProjectionRecoveryUsesCanonicalSessionStartingSnapshotAndExactL
 	legs, err := projector.LegsAt(context.Background(), "recover", 91, "BTCUSDT", t0.Add(2*time.Second))
 	if err != nil || len(legs) != 1 || legs[0].SignedQtyDecimal != "0.750000000000000001" {
 		t.Fatalf("recovered legs=%+v err=%v", legs, err)
+	}
+}
+
+func TestPositionProjectionRecoverySelectsExactVenueFromTwoFuturesVenues(t *testing.T) {
+	t0 := time.Unix(550, 0).UTC()
+	snapshot := domain.OnlinePortfolioInfo{UpdatedAt: t0, Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{
+		{VenueID: 91, Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1"},
+		{VenueID: 92, Symbol: "ETHUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "9"},
+	}}}
+	projector := NewPositionProjector()
+	recovery := NewPositionProjectionRecovery(projector, projectionRecoverySnapshotReader{snapshot: snapshot}, projectionRecoveryFillReader{})
+	if err := recovery.RecoverFundingProjection(context.Background(), ReconciliationCandidate{
+		SessionID: "two-venues", Route: adapter.Route{VenueID: 91},
+		PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legs, err := projector.LegsAt(context.Background(), "two-venues", 91, "BTCUSDT", t0)
+	if err != nil || len(legs) != 1 || legs[0].SignedQtyDecimal != "1" {
+		t.Fatalf("venue 91 legs=%+v err=%v", legs, err)
+	}
+	if _, err := projector.LegsAt(context.Background(), "two-venues", 91, "ETHUSDT", t0); err == nil {
+		t.Fatal("venue 91 recovery included venue 92 position")
+	}
+	if err := recovery.RecoverFundingProjection(context.Background(), ReconciliationCandidate{
+		SessionID: "two-venues", Route: adapter.Route{VenueID: 92},
+		PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legs, err = projector.LegsAt(context.Background(), "two-venues", 92, "ETHUSDT", t0)
+	if err != nil || len(legs) != 1 || legs[0].SignedQtyDecimal != "9" {
+		t.Fatalf("venue 92 legs=%+v err=%v", legs, err)
+	}
+	if _, err := projector.LegsAt(context.Background(), "two-venues", 92, "BTCUSDT", t0); err == nil {
+		t.Fatal("venue 92 recovery included venue 91 position")
+	}
+}
+
+func TestPositionProjectionRecoveryFailsClosedOnMissingVenueAttribution(t *testing.T) {
+	t0 := time.Unix(560, 0).UTC()
+	recovery := NewPositionProjectionRecovery(NewPositionProjector(), projectionRecoverySnapshotReader{snapshot: domain.OnlinePortfolioInfo{
+		UpdatedAt: t0,
+		Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{{
+			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1",
+		}}},
+	}}, projectionRecoveryFillReader{})
+	if err := recovery.RecoverFundingProjection(context.Background(), ReconciliationCandidate{
+		SessionID: "missing-venue", Route: adapter.Route{VenueID: 91},
+		PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross),
+	}); err == nil {
+		t.Fatal("recovery accepted a position without Venue attribution")
+	}
+}
+
+func TestPositionProjectionRecoveryFailsClosedOnAmbiguousVenuePosition(t *testing.T) {
+	t0 := time.Unix(570, 0).UTC()
+	recovery := NewPositionProjectionRecovery(NewPositionProjector(), projectionRecoverySnapshotReader{snapshot: domain.OnlinePortfolioInfo{
+		UpdatedAt: t0,
+		Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{
+			{VenueID: 91, Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1"},
+			{VenueID: 91, Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "2"},
+		}},
+	}}, projectionRecoveryFillReader{})
+	if err := recovery.RecoverFundingProjection(context.Background(), ReconciliationCandidate{
+		SessionID: "ambiguous-venue", Route: adapter.Route{VenueID: 91},
+		PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross),
+	}); err == nil {
+		t.Fatal("recovery accepted ambiguous positions for one Venue")
 	}
 }
 

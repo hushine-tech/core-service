@@ -42,7 +42,16 @@ func (r *TimescaleRepository) ListFundingReconciliationCandidates(
 		         WHERE vie.session_id = sv.session_id
 		           AND vie.venue_id = sv.venue_id
 		           AND vie.income_type = 'FUNDING_FEE'
-		           AND vie.status = 'pending_actual') AS pending_count
+		           AND vie.status = 'pending_actual') AS pending_count,
+		       ARRAY(
+		           SELECT vie.settlement_key
+		             FROM venue_income_entries vie
+		            WHERE vie.session_id = sv.session_id
+		              AND vie.venue_id = sv.venue_id
+		              AND vie.income_type = 'FUNDING_FEE'
+		              AND vie.status = 'pending_actual'
+		            ORDER BY vie.settlement_key
+		       ) AS pending_settlement_keys
 		FROM session_venues sv
 		JOIN strategy_sessions s ON s.session_id = sv.session_id
 		WHERE sv.market = $1
@@ -79,7 +88,7 @@ func (r *TimescaleRepository) ListFundingReconciliationCandidates(
 		if err := rows.Scan(
 			&candidate.SessionID, &candidate.PortfolioID, &candidate.UserID, &candidate.Route.VenueID,
 			&exchange, &environment, &market, &candidate.MarginMode, &candidate.PositionMode,
-			&candidate.StartedAt, &completedAt, &candidate.PendingCount,
+			&candidate.StartedAt, &completedAt, &candidate.PendingCount, pq.Array(&candidate.PendingSettlementKeys),
 		); err != nil {
 			return nil, fmt.Errorf("scan Funding reconciliation candidate: %w", err)
 		}
@@ -123,12 +132,6 @@ func (r *TimescaleRepository) FundingProjectionSnapshot(
 		  AND sv.exchange = $6
 		  AND sv.environment = $7
 		  AND sv.market = $8
-		  AND (
-		      SELECT COUNT(*)
-		      FROM session_venues exact_route
-		      WHERE exact_route.session_id = ps.session_id
-		        AND exact_route.market = $8
-		  ) = 1
 		ORDER BY ps.time ASC
 		LIMIT 2`,
 		route.VenueID, candidate.SessionID, candidate.PortfolioID, candidate.UserID,

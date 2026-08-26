@@ -279,11 +279,12 @@ func (s *streamManagerFundingSource) ListFundingReconciliationCandidates(context
 
 type captureFundingAccountHandler struct {
 	called chan income.ReconciliationRoute
+	err    error
 }
 
 func (h *captureFundingAccountHandler) HandleAccountEvent(_ context.Context, route income.ReconciliationRoute, _ exchangeadapter.UserDataEvent) error {
 	h.called <- route
-	return nil
+	return h.err
 }
 
 type captureFundingPositionHandler struct {
@@ -292,11 +293,12 @@ type captureFundingPositionHandler struct {
 
 type captureFundingProjectionRecovery struct {
 	called chan income.ReconciliationCandidate
+	err    error
 }
 
 func (r *captureFundingProjectionRecovery) RecoverFundingProjection(_ context.Context, candidate income.ReconciliationCandidate) error {
 	r.called <- candidate
-	return nil
+	return r.err
 }
 
 func (h *captureFundingPositionHandler) ApplyFill(_ context.Context, _ string, _ int64, event lifecycle.Event) error {
@@ -681,9 +683,13 @@ func TestUserDataStreamManagerPreservesMatchedFuturesLiquidationAndADLEventTypeA
 			reader := authoritativePendingEventRecoveryReader()
 			manager, store, request := directPendingFuturesRecoveryFixture(reader)
 			event := futuresEventWithoutQuoteFacts()
-			event.Liquidation = true
-			event.LiquidationReason = reason
-			event.ExecutionType = "CALCULATED"
+			if reason == "ADL" {
+				event = actualADLFuturesEvent(t)
+			} else {
+				event.Liquidation = true
+				event.LiquidationReason = reason
+				event.ExecutionType = "CALCULATED"
+			}
 
 			manager.recoverPendingFuturesUserDataEvent(context.Background(), request, event)
 
@@ -696,6 +702,19 @@ func TestUserDataStreamManagerPreservesMatchedFuturesLiquidationAndADLEventTypeA
 				t.Fatalf("liquidation facts = %+v, want raw REST recovery facts", store.saved[0])
 			}
 		})
+	}
+}
+
+func actualADLFuturesEvent(t *testing.T) exchangeadapter.UserDataOrderEvent {
+	t.Helper()
+	return exchangeadapter.UserDataOrderEvent{
+		EventSource: "websocket", EventTime: time.UnixMilli(1700000000000).UTC(), Symbol: "ETHUSDT",
+		ClientOrderID: "adl-1700000000", ExchangeOrderID: "1001", ExchangeTradeID: "9001",
+		Side: "BUY", PositionSide: "BOTH", OrderType: "ADL", TimeInForce: "GTC",
+		OrderStatus: "FILLED", ExecutionType: "CALCULATED", LastFilledQtyDecimal: "0.2",
+		LastFilledPriceDecimal: "2000", AccumulatedFilledQtyDecimal: "0.2", OrigQtyDecimal: "1",
+		RemainingQtyDecimal: "0.8", FeeDecimal: "0.08", FeeAsset: "USDT", ReduceOnly: true,
+		Liquidation: true, LiquidationReason: "ADL",
 	}
 }
 
@@ -1058,6 +1077,147 @@ func TestUserDataStreamManagerStartsFundingRouteWithoutOpenOrdersAndRoutesCanoni
 		}
 	case <-time.After(time.Second):
 		t.Fatal("canonical Account event was not routed")
+	}
+}
+
+func TestUserDataStreamManagerFundingFailureDoesNotStopSharedOrderStream(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 201, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	order := lifecycle.OpenOrder{
+		SessionID: "shared-session", PortfolioID: 101, VenueID: route.VenueID, UserID: 301,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "order-1", ExchangeOrderID: "1001", ClientOrderID: "cid-1", Symbol: "BTCUSDT", OrigQtyDecimal: "1",
+	}
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}, savedCh: make(chan lifecycle.Event, 1)}
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{{
+		SessionID: order.SessionID, PortfolioID: order.PortfolioID, UserID: order.UserID, Route: route, StartedAt: time.Now().Add(-time.Hour),
+	}}}
+	handler := &captureFundingAccountHandler{called: make(chan income.ReconciliationRoute, 1), err: errors.New("projection unavailable")}
+	retries := make(chan exchangeadapter.Route, 1)
+	alerts := make(chan error, 1)
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: order.PortfolioID, VenueID: route.VenueID, UserID: order.UserID,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, store, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingAccount: handler,
+		FundingReconnect: func(got exchangeadapter.Route) { retries <- got },
+		FundingError:     func(_ exchangeadapter.Route, err error) { alerts <- err },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("SyncOnce started=%d err=%v", started, err)
+	}
+	<-stream.started
+	handle := <-stream.eventHandlers
+	accountAt := time.UnixMilli(1700000000000).UTC()
+	if err := handle(ctx, exchangeadapter.UserDataEvent{
+		Kind: exchangeadapter.UserDataEventAccountUpdate, EventTime: accountAt, TransactionTime: accountAt,
+		Account: &exchangeadapter.UserDataAccountEvent{Reason: "FUNDING_FEE"},
+	}); err != nil {
+		t.Fatalf("Funding failure escaped shared stream handler: %v", err)
+	}
+	if got := <-retries; got != route {
+		t.Fatalf("retry route = %+v", got)
+	}
+	if err := <-alerts; err == nil || err.Error() != "projection unavailable" {
+		t.Fatalf("Funding alert = %v", err)
+	}
+	orderAt := accountAt.Add(time.Second)
+	if err := handle(ctx, exchangeadapter.UserDataEvent{Kind: exchangeadapter.UserDataEventOrderUpdate, EventTime: orderAt, Order: &exchangeadapter.UserDataOrderEvent{
+		EventSource: "websocket", EventTime: orderAt, Symbol: "BTCUSDT", ClientOrderID: "cid-1", ExchangeOrderID: "1001",
+		ExchangeTradeID: "9001", Side: "BUY", OrderStatus: "PARTIALLY_FILLED", ExecutionType: "TRADE",
+		LastFilledQtyDecimal: "0.1", LastFilledPriceDecimal: "100", LastQuoteQtyDecimal: "10",
+		AccumulatedFilledQtyDecimal: "0.1", CumulativeQuoteQtyDecimal: "10", OrigQtyDecimal: "1", RemainingQtyDecimal: "0.9",
+		FeeDecimal: "0", FeeAsset: "USDT",
+	}}); err != nil {
+		t.Fatalf("order event after Funding failure: %v", err)
+	}
+	select {
+	case saved := <-store.savedCh:
+		if saved.ExchangeTradeID != "9001" {
+			t.Fatalf("saved order event = %+v", saved)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("order event was not processed after Funding failure")
+	}
+	if got := stream.Calls(); got != 1 {
+		t.Fatalf("shared stream calls = %d, want 1", got)
+	}
+}
+
+func TestUserDataStreamManagerFundingReconnectFailureDoesNotBlockSharedStreamReady(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 203, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{{
+		SessionID: "recover-failure", PortfolioID: 103, UserID: 303, Route: route, StartedAt: time.Now().Add(-time.Hour),
+	}}}
+	recovery := &captureFundingProjectionRecovery{called: make(chan income.ReconciliationCandidate, 1), err: errors.New("snapshot unavailable")}
+	retries := make(chan exchangeadapter.Route, 1)
+	alerts := make(chan error, 1)
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 103, VenueID: route.VenueID, UserID: 303, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, &streamManagerStore{}, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingRecovery: recovery,
+		FundingReconnect: func(got exchangeadapter.Route) { retries <- got },
+		FundingError:     func(_ exchangeadapter.Route, err error) { alerts <- err },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("SyncOnce started=%d err=%v", started, err)
+	}
+	req := <-stream.started
+	if err := req.Recover(ctx); err != nil {
+		t.Fatalf("Funding recovery failure blocked shared stream: %v", err)
+	}
+	if got := <-retries; got != route {
+		t.Fatalf("retry route = %+v", got)
+	}
+	if err := <-alerts; err == nil || err.Error() != "snapshot unavailable" {
+		t.Fatalf("Funding recovery alert = %v", err)
+	}
+}
+
+func TestUserDataStreamManagerHardGraceReleasesFundingNeedButPreservesOpenOrderNeed(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 202, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	hardGrace := 24 * time.Hour
+	completed := time.Now().UTC().Add(-hardGrace - time.Minute)
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{{
+		SessionID: "expired", PortfolioID: 102, UserID: 302, Route: route, StartedAt: completed.Add(-time.Hour), CompletedAt: &completed,
+		PendingCount: 1, PendingSettlementKeys: []string{"unresolved"},
+	}}}
+	store := &streamManagerStore{}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 102, VenueID: route.VenueID, UserID: 302, Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, store, UserDataStreamManagerConfig{FundingCandidates: source, FundingHardGrace: hardGrace})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 0 {
+		t.Fatalf("expired Funding-only sync started=%d err=%v", started, err)
+	}
+
+	store.openOrders = []lifecycle.OpenOrder{{
+		SessionID: "order-session", PortfolioID: 102, VenueID: route.VenueID, UserID: 302,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "open", Symbol: "BTCUSDT", OrigQtyDecimal: "1",
+	}}
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("expired Funding with open order started=%d err=%v", started, err)
+	}
+	<-stream.started
+	if manager.isFundingDesired(userDataStreamKeyFromCandidate(source.candidates[0])) {
+		t.Fatal("hard-expired reconciliation kept Funding behavior enabled on order stream")
 	}
 }
 

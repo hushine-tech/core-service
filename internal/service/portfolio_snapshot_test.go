@@ -239,6 +239,10 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 	if venue.GetWallet() == nil || venue.GetWallet().GetFutures().GetPositions()[0].GetLeverage() != 20 {
 		t.Fatalf("venue wallet futures = %+v, want full canonical futures wallet", venue.GetWallet().GetFutures())
 	}
+	if venue.GetPositions()[0].GetVenueId() != venueID || venue.GetWallet().GetFutures().GetPositions()[0].GetVenueId() != venueID {
+		t.Fatalf("venue position attribution = adapter:%d wallet:%d, want %d",
+			venue.GetPositions()[0].GetVenueId(), venue.GetWallet().GetFutures().GetPositions()[0].GetVenueId(), venueID)
+	}
 	if venue.GetWallet().GetFutures().GetRiskMetadata()[0].GetConfiguredLeverage() != 20 {
 		t.Fatalf("venue wallet risk metadata = %+v, want leverage 20", venue.GetWallet().GetFutures().GetRiskMetadata())
 	}

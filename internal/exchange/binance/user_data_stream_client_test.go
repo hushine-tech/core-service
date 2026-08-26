@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -135,5 +136,141 @@ func TestBinanceUserDataStreamClientIgnoresUnknownWithoutReconnectThenDeliversAc
 	}
 	if len(ignored) != 1 || ignored[0] != "MARGIN_CALL" {
 		t.Fatalf("ignored-event metrics = %#v", ignored)
+	}
+}
+
+func TestBinanceUserDataStreamClientRecoversAfterConnectBeforeDelivery(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/fapi/v1/listenKey", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			_ = json.NewEncoder(w).Encode(map[string]string{"listenKey": "listen-recover"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/ws/listen-recover", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Fatalf("upgrade: %v", err)
+		}
+		defer conn.Close()
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"e":"ACCOUNT_UPDATE","E":1700000000100,"T":1700000000050,"a":{"m":"FUNDING_FEE","B":[],"P":[]}}`))
+		<-r.Context().Done()
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client := futuresUserDataListenKeyClient{
+		route:      adapter.Route{Market: domain.MarketPerpetualFutures},
+		endpoints:  Endpoints{RESTBaseURL: server.URL, WSBaseURL: "ws" + strings.TrimPrefix(server.URL, "http")},
+		httpClient: server.Client(), dialer: websocket.DefaultDialer,
+	}
+	recoveryStarted := make(chan struct{})
+	releaseRecovery := make(chan struct{})
+	delivered := make(chan struct{}, 1)
+	ready := make(chan struct{}, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- client.Listen(ctx, adapter.UserDataStreamRequest{
+			Credential: incomeCredentialForTest(),
+			Recover: func(context.Context) error {
+				close(recoveryStarted)
+				<-releaseRecovery
+				return nil
+			},
+			Ready: func() { ready <- struct{}{} },
+		}, func(context.Context, adapter.UserDataEvent) error {
+			delivered <- struct{}{}
+			cancel()
+			return nil
+		})
+	}()
+
+	select {
+	case <-recoveryStarted:
+	case <-time.After(time.Second):
+		t.Fatal("recovery did not start after connection")
+	}
+	select {
+	case <-delivered:
+		t.Fatal("event delivered before recovery completed")
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(releaseRecovery)
+	select {
+	case <-ready:
+	case <-time.After(time.Second):
+		t.Fatal("stream was not marked ready after recovery")
+	}
+	select {
+	case <-delivered:
+	case <-time.After(time.Second):
+		t.Fatal("buffered event was not delivered after recovery")
+	}
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("Listen: %v", err)
+	}
+}
+
+func TestBinanceUserDataStreamClientRecoversOnReconnect(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	var listenKeyCreates atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/fapi/v1/listenKey", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			key := listenKeyCreates.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]string{"listenKey": fmt.Sprintf("listen-%d", key)})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/ws/listen-1", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Fatalf("upgrade first: %v", err)
+		}
+		_ = conn.Close()
+	})
+	mux.HandleFunc("/ws/listen-2", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Fatalf("upgrade second: %v", err)
+		}
+		defer conn.Close()
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(`{"e":"ACCOUNT_UPDATE","E":1700000000100,"T":1700000000050,"a":{"m":"FUNDING_FEE","B":[],"P":[]}}`))
+		<-r.Context().Done()
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client := futuresUserDataListenKeyClient{
+		route:      adapter.Route{Market: domain.MarketPerpetualFutures},
+		endpoints:  Endpoints{RESTBaseURL: server.URL, WSBaseURL: "ws" + strings.TrimPrefix(server.URL, "http")},
+		httpClient: server.Client(), dialer: websocket.DefaultDialer, backoff: time.Millisecond,
+	}
+	var recoveries atomic.Int32
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err := client.Listen(ctx, adapter.UserDataStreamRequest{
+		Credential: incomeCredentialForTest(),
+		Recover: func(context.Context) error {
+			recoveries.Add(1)
+			return nil
+		},
+	}, func(context.Context, adapter.UserDataEvent) error {
+		if recoveries.Load() != 2 {
+			t.Fatalf("event delivered after %d recoveries, want 2", recoveries.Load())
+		}
+		cancel()
+		return nil
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("Listen: %v", err)
+	}
+	if got := recoveries.Load(); got != 2 {
+		t.Fatalf("recoveries = %d, want 2", got)
 	}
 }

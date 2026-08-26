@@ -27,14 +27,14 @@ type BacktestFundingRequest struct {
 }
 
 type CoordinatorConfig struct {
-	Trigger func(adapter.Route)
+	Trigger func(adapter.Route, string, string)
 }
 
 type Coordinator struct {
 	registry  *adapter.Registry
 	repo      Repository
 	projector *PositionProjector
-	trigger   func(adapter.Route)
+	trigger   func(adapter.Route, string, string)
 }
 
 func NewCoordinator(registry *adapter.Registry, repo Repository, projector *PositionProjector, cfg CoordinatorConfig) *Coordinator {
@@ -62,38 +62,44 @@ func (c *Coordinator) HandleAccountEvent(ctx context.Context, route Reconciliati
 	if !strings.EqualFold(strings.TrimSpace(event.Account.Reason), "funding_fee") {
 		return nil
 	}
-	if c.trigger != nil {
-		c.trigger(route.Route)
-	}
 	symbols, err := c.projector.SymbolsAt(ctx, owner.SessionID, owner.VenueID, at)
 	if err != nil {
 		return err
 	}
 	for _, symbol := range symbols {
-		if _, _, err := c.settleExchange(ctx, route, owner, adapter.IncomeRecord{
+		confirmation, err := c.settleExchangeWithMetadata(ctx, route, owner, adapter.IncomeRecord{
 			IncomeType: fundingFeeIncomeType, Symbol: symbol, Asset: "USDT", OccurredAt: at,
 			RawPayload: json.RawMessage(`{}`),
-		}, EntryPendingActual); err != nil {
+		}, EntryPendingActual)
+		if err != nil {
 			return err
+		}
+		if c.trigger != nil {
+			c.trigger(route.Route, owner.SessionID, confirmation.Entry.SettlementKey)
 		}
 	}
 	return nil
 }
 
 func (c *Coordinator) ConfirmIncome(ctx context.Context, route ReconciliationRoute, record adapter.IncomeRecord) (Entry, ApplyOutcome, error) {
+	confirmation, err := c.ConfirmIncomeForReconciliation(ctx, route, record)
+	return confirmation.Entry, confirmation.Outcome, err
+}
+
+func (c *Coordinator) ConfirmIncomeForReconciliation(ctx context.Context, route ReconciliationRoute, record adapter.IncomeRecord) (IncomeConfirmation, error) {
 	if c == nil || c.projector == nil || c.repo == nil || c.registry == nil {
-		return Entry{}, ApplyOutcome{}, fmt.Errorf("Funding Coordinator is not configured")
+		return IncomeConfirmation{}, fmt.Errorf("Funding Coordinator is not configured")
 	}
 	if !strings.EqualFold(strings.TrimSpace(record.IncomeType), fundingFeeIncomeType) ||
 		strings.TrimSpace(record.ExternalTransactionID) == "" || strings.TrimSpace(record.SignedAmountDecimal) == "" ||
 		strings.TrimSpace(record.Symbol) == "" || strings.TrimSpace(record.Asset) == "" || record.OccurredAt.IsZero() {
-		return Entry{}, ApplyOutcome{}, fmt.Errorf("invalid confirmed Funding Income record")
+		return IncomeConfirmation{}, fmt.Errorf("invalid confirmed Funding Income record")
 	}
 	owner, err := c.owner(ctx, route.Route, record.OccurredAt)
 	if err != nil {
-		return Entry{}, ApplyOutcome{}, err
+		return IncomeConfirmation{}, err
 	}
-	return c.settleExchange(ctx, route, owner, record, EntryConfirmed)
+	return c.settleExchangeWithMetadata(ctx, route, owner, record, EntryConfirmed)
 }
 
 func (c *Coordinator) SettleBacktestFunding(ctx context.Context, request BacktestFundingRequest) (Entry, ApplyOutcome, error) {
@@ -147,28 +153,28 @@ func (c *Coordinator) SettleBacktestFunding(ctx context.Context, request Backtes
 	return c.repo.UpsertAndApply(ctx, apply)
 }
 
-func (c *Coordinator) settleExchange(ctx context.Context, route ReconciliationRoute, owner SessionVenue, record adapter.IncomeRecord, status EntryStatus) (Entry, ApplyOutcome, error) {
+func (c *Coordinator) settleExchangeWithMetadata(ctx context.Context, route ReconciliationRoute, owner SessionVenue, record adapter.IncomeRecord, status EntryStatus) (IncomeConfirmation, error) {
 	factReader, err := c.registry.FundingFactReader(route.Route)
 	if err != nil {
-		return Entry{}, ApplyOutcome{}, err
+		return IncomeConfirmation{}, err
 	}
 	fact, err := factReader.ReadFundingFact(ctx, adapter.FundingFactRequest{
 		Route: route.Route, Symbol: record.Symbol, FundingTime: record.OccurredAt,
 	})
 	if err != nil {
-		return Entry{}, ApplyOutcome{}, err
+		return IncomeConfirmation{}, err
 	}
 	if !fact.FundingTime.Equal(record.OccurredAt) || !strings.EqualFold(fact.Symbol, record.Symbol) ||
 		!strings.EqualFold(fact.SettlementAsset, record.Asset) {
-		return Entry{}, ApplyOutcome{}, fmt.Errorf("Funding fact does not match Income occurrence")
+		return IncomeConfirmation{}, fmt.Errorf("Funding fact does not match Income occurrence")
 	}
 	legs, err := c.projector.LegsAt(ctx, owner.SessionID, owner.VenueID, fact.Symbol, fact.FundingTime)
 	if err != nil {
-		return Entry{}, ApplyOutcome{}, err
+		return IncomeConfirmation{}, err
 	}
 	calculator, err := c.registry.FundingSettlementCalculator(route.Route)
 	if err != nil {
-		return Entry{}, ApplyOutcome{}, err
+		return IncomeConfirmation{}, err
 	}
 	var actual *string
 	if status == EntryConfirmed {
@@ -182,11 +188,11 @@ func (c *Coordinator) settleExchange(ctx context.Context, route ReconciliationRo
 		PositionLegs: legs, ActualAmountDecimal: actual,
 	})
 	if err != nil {
-		return Entry{}, ApplyOutcome{}, err
+		return IncomeConfirmation{}, err
 	}
 	details, err := fundingCalculationDetails(fact, result)
 	if err != nil {
-		return Entry{}, ApplyOutcome{}, err
+		return IncomeConfirmation{}, err
 	}
 	exchangeAmount := actual
 	raw := record.RawPayload
@@ -211,7 +217,16 @@ func (c *Coordinator) settleExchange(ctx context.Context, route ReconciliationRo
 			})
 		}
 	}
-	return c.repo.UpsertAndApply(ctx, request)
+	entry, outcome, err := c.repo.UpsertAndApply(ctx, request)
+	if err != nil {
+		return IncomeConfirmation{}, err
+	}
+	var nextFunding *time.Time
+	if fact.NextFundingTime != nil {
+		next := fact.NextFundingTime.UTC()
+		nextFunding = &next
+	}
+	return IncomeConfirmation{Entry: entry, Outcome: outcome, NextFundingTime: nextFunding}, nil
 }
 
 func (c *Coordinator) owner(ctx context.Context, route adapter.Route, at time.Time) (SessionVenue, error) {

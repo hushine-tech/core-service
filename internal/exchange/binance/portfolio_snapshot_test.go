@@ -87,7 +87,8 @@ func TestPortfolioSnapshotReaderPreservesExactSignedPositionQuantity(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Positions) != 1 || snapshot.Positions[0].SignedQtyDecimal != "0.500000000000000001" {
+	if len(snapshot.Positions) != 1 || snapshot.Positions[0].SignedQtyDecimal != "0.500000000000000001" ||
+		snapshot.Positions[0].VenueID != 22 || snapshot.OnlineInfo.Futures.Positions[0].VenueID != 22 {
 		t.Fatalf("snapshot positions = %+v", snapshot.Positions)
 	}
 }

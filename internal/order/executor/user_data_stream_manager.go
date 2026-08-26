@@ -35,6 +35,7 @@ type UserDataStreamManagerConfig struct {
 	FundingPositions       FundingPositionHandler
 	FundingRecovery        FundingProjectionRecovery
 	FundingReconnect       func(exchangeadapter.Route)
+	FundingError           func(exchangeadapter.Route, error)
 	FundingHardGrace       time.Duration
 }
 
@@ -150,11 +151,15 @@ func (m *UserDataStreamManager) SyncOnce(ctx context.Context) (int, error) {
 		}
 	}
 	if m.cfg.FundingCandidates != nil {
-		candidates, err := m.cfg.FundingCandidates.ListFundingReconciliationCandidates(ctx, time.Now().UTC(), m.cfg.FundingHardGrace)
+		now := time.Now().UTC()
+		candidates, err := m.cfg.FundingCandidates.ListFundingReconciliationCandidates(ctx, now, m.cfg.FundingHardGrace)
 		if err != nil {
 			return 0, err
 		}
 		for _, candidate := range candidates {
+			if candidate.CompletedAt != nil && !now.Before(candidate.CompletedAt.Add(m.cfg.FundingHardGrace)) {
+				continue
+			}
 			key := userDataStreamKeyFromCandidate(candidate)
 			if !key.valid() || candidate.Route.Market != domain.MarketPerpetualFutures || candidate.Route.Environment == domain.EnvironmentBacktest {
 				continue
@@ -254,7 +259,8 @@ func (m *UserDataStreamManager) resolveDesiredStream(ctx context.Context, desire
 		req.Recover = func(recoveryCtx context.Context) error {
 			if m.cfg.FundingRecovery != nil {
 				if err := m.cfg.FundingRecovery.RecoverFundingProjection(recoveryCtx, desired.candidate); err != nil {
-					return err
+					m.handleFundingFailure(route, err, order.PortfolioID)
+					return nil
 				}
 			}
 			if m.cfg.FundingReconnect != nil {
@@ -389,10 +395,14 @@ func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStrea
 			if req.Market != domain.MarketPerpetualFutures || m.cfg.FundingAccount == nil || !m.isFundingDesired(key) {
 				return nil
 			}
-			return m.cfg.FundingAccount.HandleAccountEvent(eventCtx, income.ReconciliationRoute{
+			route := income.ReconciliationRoute{
 				Route:      exchangeadapter.Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market},
 				Credential: req.Credential,
-			}, userDataEvent)
+			}
+			if err := m.cfg.FundingAccount.HandleAccountEvent(eventCtx, route, userDataEvent); err != nil {
+				m.handleFundingFailure(route.Route, err, req.PortfolioID)
+			}
+			return nil
 		}
 		if userDataEvent.Kind != exchangeadapter.UserDataEventOrderUpdate || userDataEvent.Order == nil {
 			return nil
@@ -442,6 +452,20 @@ func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStrea
 			key.market,
 			err,
 		))
+	}
+}
+
+func (m *UserDataStreamManager) handleFundingFailure(route exchangeadapter.Route, err error, portfolioID int64) {
+	if m.cfg.FundingError != nil {
+		m.cfg.FundingError(route, err)
+	} else {
+		logger.Error(context.Background(), "system", fmt.Sprintf(
+			"Funding reconciliation failed without stopping user data stream: portfolio_id=%d venue_id=%d err=%v",
+			portfolioID, route.VenueID, err,
+		))
+	}
+	if m.cfg.FundingReconnect != nil {
+		m.cfg.FundingReconnect(route)
 	}
 }
 

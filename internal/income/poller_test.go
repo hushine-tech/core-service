@@ -27,6 +27,7 @@ func (pollerCredentials) FundingCredential(context.Context, ReconciliationCandid
 type pollerIncomeReader struct {
 	mu        sync.Mutex
 	pages     []adapter.IncomeHistoryPage
+	errors    []error
 	requests  []adapter.IncomeHistoryRequest
 	active    int
 	maxActive int
@@ -51,7 +52,13 @@ func (r *pollerIncomeReader) ListIncome(_ context.Context, request adapter.Incom
 	r.active--
 	defer r.mu.Unlock()
 	if index < len(r.pages) {
+		if index < len(r.errors) && r.errors[index] != nil {
+			return adapter.IncomeHistoryPage{}, r.errors[index]
+		}
 		return r.pages[index], nil
+	}
+	if index < len(r.errors) && r.errors[index] != nil {
+		return adapter.IncomeHistoryPage{}, r.errors[index]
 	}
 	return adapter.IncomeHistoryPage{Page: request.Page}, nil
 }
@@ -66,12 +73,21 @@ func (f pollerFactory) IncomeHistoryReader() (adapter.IncomeHistoryReader, error
 }
 
 type pollerConfirmer struct {
-	records []adapter.IncomeRecord
+	records       []adapter.IncomeRecord
+	confirmations []IncomeConfirmation
+	errors        []error
 }
 
-func (c *pollerConfirmer) ConfirmIncome(_ context.Context, _ ReconciliationRoute, record adapter.IncomeRecord) (Entry, ApplyOutcome, error) {
+func (c *pollerConfirmer) ConfirmIncomeForReconciliation(_ context.Context, _ ReconciliationRoute, record adapter.IncomeRecord) (IncomeConfirmation, error) {
 	c.records = append(c.records, record)
-	return Entry{}, ApplyOutcome{Applied: true}, nil
+	index := len(c.records) - 1
+	if index < len(c.errors) && c.errors[index] != nil {
+		return IncomeConfirmation{}, c.errors[index]
+	}
+	if index < len(c.confirmations) {
+		return c.confirmations[index], nil
+	}
+	return IncomeConfirmation{Outcome: ApplyOutcome{Applied: true}}, nil
 }
 
 func TestIncomePollStartupUsesImmediate24HourOverlapAndPagesToEnd(t *testing.T) {
@@ -117,7 +133,7 @@ func TestIncomePollRetryScheduleIsDeterministicAndCapsAtFiveMinutes(t *testing.T
 	registry.Register(route.Route.Implementation(), pollerFactory{income: reader})
 	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{route}}, pollerCredentials{}, &pollerConfirmer{}, NewWeightedLimiter(30), PollerConfig{Now: func() time.Time { return now }})
 
-	poller.Trigger(route.Route)
+	poller.TriggerSettlement(route.Route, route.SessionID, "funding:pending")
 	wants := []time.Duration{10 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 5 * time.Minute}
 	for index, want := range wants {
 		if err := poller.Tick(context.Background()); err != nil {
@@ -130,18 +146,170 @@ func TestIncomePollRetryScheduleIsDeterministicAndCapsAtFiveMinutes(t *testing.T
 	}
 }
 
+func TestIncomePollSettlementTriggerTargetsExactSessionOnSharedRoute(t *testing.T) {
+	now := time.Unix(2050, 0).UTC()
+	first := pollCandidate(319, now)
+	first.SessionID = "first"
+	second := first
+	second.SessionID = "second"
+	reader := &pollerIncomeReader{}
+	registry := adapter.NewRegistry()
+	registry.Register(first.Route.Implementation(), pollerFactory{income: reader})
+	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{first, second}}, pollerCredentials{}, &pollerConfirmer{}, NewWeightedLimiter(30), PollerConfig{Now: func() time.Time { return now }})
+
+	poller.TriggerSettlement(first.Route, first.SessionID, "first-pending")
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := poller.NextDue(first); !got.Equal(now.Add(10 * time.Second)) {
+		t.Fatalf("target Session retry due = %s", got)
+	}
+	if got := poller.NextDue(second); !got.Equal(now.Add(15 * time.Minute)) {
+		t.Fatalf("unrelated Session next due = %s", got)
+	}
+}
+
+func TestIncomePollUnrelatedOverlapDoesNotConfirmSpecificPendingSettlement(t *testing.T) {
+	now := time.Unix(2100, 0).UTC()
+	route := pollCandidate(320, now)
+	route.PendingSettlementKeys = []string{"funding:wanted"}
+	reader := &pollerIncomeReader{pages: []adapter.IncomeHistoryPage{{Records: []adapter.IncomeRecord{{
+		ExternalTransactionID: "other", IncomeType: "FUNDING_FEE", Symbol: "ETHUSDT", Asset: "USDT",
+		SignedAmountDecimal: "-1", OccurredAt: now.Add(-time.Hour),
+	}}}}}
+	confirmer := &pollerConfirmer{confirmations: []IncomeConfirmation{{Entry: Entry{SettlementKey: "funding:other"}}}}
+	registry := adapter.NewRegistry()
+	registry.Register(route.Route.Implementation(), pollerFactory{income: reader})
+	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{route}}, pollerCredentials{}, confirmer, NewWeightedLimiter(30), PollerConfig{Now: func() time.Time { return now }})
+
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := poller.NextDue(route); !got.Equal(now.Add(10 * time.Second)) {
+		t.Fatalf("unmatched pending retry due = %s", got)
+	}
+}
+
+func TestIncomePollMatchedPendingSettlementReturnsToHealthySchedule(t *testing.T) {
+	now := time.Unix(2200, 0).UTC()
+	route := pollCandidate(321, now)
+	route.PendingSettlementKeys = []string{"funding:wanted"}
+	reader := &pollerIncomeReader{pages: []adapter.IncomeHistoryPage{{Records: []adapter.IncomeRecord{{
+		ExternalTransactionID: "wanted", IncomeType: "FUNDING_FEE", Symbol: "BTCUSDT", Asset: "USDT",
+		SignedAmountDecimal: "-1", OccurredAt: now.Add(-time.Hour),
+	}}}}}
+	confirmer := &pollerConfirmer{confirmations: []IncomeConfirmation{{Entry: Entry{SettlementKey: "funding:wanted"}}}}
+	registry := adapter.NewRegistry()
+	registry.Register(route.Route.Implementation(), pollerFactory{income: reader})
+	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{route}}, pollerCredentials{}, confirmer, NewWeightedLimiter(30), PollerConfig{Now: func() time.Time { return now }})
+
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := poller.NextDue(route); !got.Equal(now.Add(15 * time.Minute)) {
+		t.Fatalf("matched pending next due = %s", got)
+	}
+}
+
+func TestIncomePollSeparatesRetryableTerminalAndPendingNotFound(t *testing.T) {
+	now := time.Unix(2300, 0).UTC()
+	retryable := pollCandidate(322, now)
+	retryable.Route.Exchange = domain.Exchange(89)
+	terminal := pollCandidate(323, now)
+	terminal.Route.Exchange = domain.Exchange(90)
+	pending := pollCandidate(324, now)
+	pending.Route.Exchange = domain.Exchange(91)
+	pending.PendingSettlementKeys = []string{"missing"}
+	registry := adapter.NewRegistry()
+	retryErr := adapter.Error{Code: "temporary", Retryable: true}
+	registry.Register(retryable.Route.Implementation(), pollerFactory{income: &pollerIncomeReader{errors: []error{retryErr, retryErr}}})
+	registry.Register(terminal.Route.Implementation(), pollerFactory{income: &pollerIncomeReader{errors: []error{adapter.Error{Code: "invalid_auth", Retryable: false}}}})
+	registry.Register(pending.Route.Implementation(), pollerFactory{income: &pollerIncomeReader{}})
+	alerts := make([]ReconciliationCandidate, 0)
+	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{retryable, terminal, pending}}, pollerCredentials{}, &pollerConfirmer{}, NewWeightedLimiter(30), PollerConfig{
+		Now: func() time.Time { return now }, Alert: func(candidate ReconciliationCandidate, _ error) { alerts = append(alerts, candidate) },
+	})
+
+	if err := poller.Tick(context.Background()); err == nil {
+		t.Fatal("retryable adapter failure was not reported")
+	}
+	if got := poller.NextDue(retryable); !got.Equal(now.Add(10 * time.Second)) {
+		t.Fatalf("retryable next due = %s", got)
+	}
+	if got := poller.NextDue(pending); !got.Equal(now.Add(10 * time.Second)) {
+		t.Fatalf("pending-not-found next due = %s", got)
+	}
+	if got := poller.NextDue(terminal); !got.IsZero() {
+		t.Fatalf("terminal failure remained scheduled at %s", got)
+	}
+	if len(alerts) != 1 || alerts[0].Route != terminal.Route {
+		t.Fatalf("terminal alerts = %+v", alerts)
+	}
+	now = now.Add(10 * time.Second)
+	if err := poller.Tick(context.Background()); err == nil {
+		t.Fatal("retryable failure did not retry")
+	}
+	if len(alerts) != 1 {
+		t.Fatalf("terminal failure alerted repeatedly: %+v", alerts)
+	}
+	if got := poller.NextDue(terminal); !got.IsZero() {
+		t.Fatalf("terminal failure restarted at %s", got)
+	}
+}
+
+func TestIncomePollOfflineRowIsSkippedAndLaterRowIsConfirmed(t *testing.T) {
+	now := time.Unix(2400, 0).UTC()
+	route := pollCandidate(325, now)
+	reader := &pollerIncomeReader{pages: []adapter.IncomeHistoryPage{{Records: []adapter.IncomeRecord{
+		{ExternalTransactionID: "offline", IncomeType: "FUNDING_FEE", Symbol: "BTCUSDT", Asset: "USDT", SignedAmountDecimal: "-1", OccurredAt: now.Add(-2 * time.Hour)},
+		{ExternalTransactionID: "valid", IncomeType: "FUNDING_FEE", Symbol: "ETHUSDT", Asset: "USDT", SignedAmountDecimal: "-2", OccurredAt: now.Add(-time.Hour)},
+	}}}}
+	confirmer := &pollerConfirmer{errors: []error{ErrOffline, nil}}
+	registry := adapter.NewRegistry()
+	registry.Register(route.Route.Implementation(), pollerFactory{income: reader})
+	poller := NewPoller(registry, &pollerSource{}, pollerCredentials{}, confirmer, NewWeightedLimiter(30), PollerConfig{Now: func() time.Time { return now }})
+
+	if err := poller.PollNow(context.Background(), route); err != nil {
+		t.Fatalf("PollNow: %v", err)
+	}
+	if len(confirmer.records) != 2 || confirmer.records[1].ExternalTransactionID != "valid" {
+		t.Fatalf("confirmed records = %+v", confirmer.records)
+	}
+}
+
+func TestIncomePollUsesConfirmationSchedulingMetadataWithoutDuplicateFactLookup(t *testing.T) {
+	now := time.Unix(2500, 0).UTC()
+	route := pollCandidate(326, now)
+	nextFunding := now.Add(5 * time.Minute)
+	facts := &coordinatorFactReader{fact: adapter.FundingFact{NextFundingTime: &nextFunding}}
+	reader := &pollerIncomeReader{pages: []adapter.IncomeHistoryPage{{Records: []adapter.IncomeRecord{{
+		ExternalTransactionID: "one", IncomeType: "FUNDING_FEE", Symbol: "BTCUSDT", Asset: "USDT", SignedAmountDecimal: "-1", OccurredAt: now.Add(-time.Hour),
+	}}}}}
+	confirmer := &pollerConfirmer{confirmations: []IncomeConfirmation{{NextFundingTime: &nextFunding}}}
+	registry := adapter.NewRegistry()
+	registry.Register(route.Route.Implementation(), pollerFactory{coordinatorFactory: coordinatorFactory{facts: facts}, income: reader})
+	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{route}}, pollerCredentials{}, confirmer, NewWeightedLimiter(30), PollerConfig{Now: func() time.Time { return now }})
+
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(facts.requests) != 0 {
+		t.Fatalf("poller performed %d duplicate Funding fact lookups", len(facts.requests))
+	}
+	if got := poller.NextDue(route); !got.Equal(nextFunding.Add(10 * time.Second)) {
+		t.Fatalf("next due = %s", got)
+	}
+}
+
 func TestIncomePollUsesNextFundingTimeAndHealthyPeriodicJitter(t *testing.T) {
 	now := time.Unix(3000, 0).UTC()
 	firstPollAt := now
 	route := pollCandidate(33, now)
 	nextFunding := now.Add(5 * time.Minute)
-	factReader := &coordinatorFactReader{fact: adapter.FundingFact{
-		Symbol: "BTCUSDT", FundingTime: now.Add(-time.Minute), FundingRateDecimal: "0.1", MarkPriceDecimal: "100", SettlementAsset: "USDT", NextFundingTime: &nextFunding,
-	}}
 	reader := &pollerIncomeReader{pages: []adapter.IncomeHistoryPage{{Records: []adapter.IncomeRecord{{ExternalTransactionID: "one", IncomeType: "FUNDING_FEE", Symbol: "BTCUSDT", Asset: "USDT", SignedAmountDecimal: "-1", OccurredAt: now.Add(-time.Minute)}}}}}
 	registry := adapter.NewRegistry()
-	registry.Register(route.Route.Implementation(), pollerFactory{coordinatorFactory: coordinatorFactory{facts: factReader}, income: reader})
-	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{route}}, pollerCredentials{}, &pollerConfirmer{}, NewWeightedLimiter(30), PollerConfig{
+	registry.Register(route.Route.Implementation(), pollerFactory{income: reader})
+	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{route}}, pollerCredentials{}, &pollerConfirmer{confirmations: []IncomeConfirmation{{NextFundingTime: &nextFunding}}}, NewWeightedLimiter(30), PollerConfig{
 		Now: func() time.Time { return now }, Jitter: func(time.Duration) time.Duration { return 45 * time.Second },
 	})
 	if err := poller.Tick(context.Background()); err != nil {
@@ -152,7 +320,6 @@ func TestIncomePollUsesNextFundingTimeAndHealthyPeriodicJitter(t *testing.T) {
 	}
 
 	// With no nearer Funding fact, healthy repair is 15m plus bounded jitter.
-	factReader.fact.NextFundingTime = nil
 	now = nextFunding.Add(10 * time.Second)
 	if err := poller.Tick(context.Background()); err != nil {
 		t.Fatal(err)
@@ -245,16 +412,26 @@ func TestIncomePollRouteFailureDoesNotStarveIndependentReconciliation(t *testing
 	reader := &pollerIncomeReader{}
 	registry := adapter.NewRegistry()
 	registry.Register(healthy.Route.Implementation(), pollerFactory{income: reader})
-	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{failing, healthy}}, pollerCredentials{}, &pollerConfirmer{}, NewWeightedLimiter(30), PollerConfig{Now: func() time.Time { return now }})
+	alerts := 0
+	poller := NewPoller(registry, &pollerSource{routes: []ReconciliationCandidate{failing, healthy}}, pollerCredentials{}, &pollerConfirmer{}, NewWeightedLimiter(30), PollerConfig{
+		Now: func() time.Time { return now }, Alert: func(candidate ReconciliationCandidate, _ error) {
+			if candidate.Route == failing.Route {
+				alerts++
+			}
+		},
+	})
 
-	if err := poller.Tick(context.Background()); err == nil {
-		t.Fatal("unsupported route error was not reported")
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	if len(reader.requests) != 1 || reader.requests[0].Route != healthy.Route {
 		t.Fatalf("healthy route requests = %+v", reader.requests)
 	}
-	if got := poller.NextDue(failing); !got.Equal(now.Add(10 * time.Second)) {
-		t.Fatalf("failing route retry due = %s", got)
+	if got := poller.NextDue(failing); !got.IsZero() {
+		t.Fatalf("terminal unsupported route remained scheduled at %s", got)
+	}
+	if alerts != 1 {
+		t.Fatalf("terminal unsupported route alerts = %d", alerts)
 	}
 }
 

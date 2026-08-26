@@ -93,6 +93,14 @@ func (c futuresUserDataListenKeyClient) listenOnce(ctx context.Context, req adap
 	defer close(keepAliveDone)
 
 	messages := readUserDataMessages(conn)
+	if req.Recover != nil {
+		if err := req.Recover(ctx); err != nil {
+			return fmt.Errorf("recover binance Futures user data stream: %w", err)
+		}
+	}
+	if req.Ready != nil {
+		req.Ready()
+	}
 	parser := NewUserDataStreamParser(c.route.Market)
 	for {
 		select {

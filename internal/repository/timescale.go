@@ -1104,6 +1104,12 @@ func (r *TimescaleRepository) GetPortfolioState(ctx context.Context, portfolioID
 
 // UpsertVenueWalletState writes the current wallet state for a bound venue.
 func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue domain.Venue, info domain.OnlinePortfolioInfo) error {
+	if venue.Market == domain.MarketPerpetualFutures || venue.Market == domain.MarketDeliveryFutures {
+		info.Futures.Positions = append([]domain.FuturesPosition(nil), info.Futures.Positions...)
+		for index := range info.Futures.Positions {
+			info.Futures.Positions[index].VenueID = venue.VenueID
+		}
+	}
 	snapshotJSON, err := marshalPortfolioSnapshotJSON(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
 	if err != nil {
 		return fmt.Errorf("marshal venue wallet state: %w", err)

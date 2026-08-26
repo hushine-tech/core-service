@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,7 +20,7 @@ type FundingCredentialProvider interface {
 }
 
 type IncomeConfirmer interface {
-	ConfirmIncome(context.Context, ReconciliationRoute, adapter.IncomeRecord) (Entry, ApplyOutcome, error)
+	ConfirmIncomeForReconciliation(context.Context, ReconciliationRoute, adapter.IncomeRecord) (IncomeConfirmation, error)
 }
 
 type PollerConfig struct {
@@ -45,12 +46,28 @@ type pollRouteKey struct {
 }
 
 type pollState struct {
-	candidate  ReconciliationCandidate
-	watermark  time.Time
-	nextDue    time.Time
-	retryIndex int
-	awaiting   bool
-	alerted    bool
+	candidate          ReconciliationCandidate
+	watermark          time.Time
+	nextDue            time.Time
+	retryIndex         int
+	refreshPending     bool
+	pendingSettlements map[string]struct{}
+	alerted            bool
+}
+
+type pollTrigger struct {
+	refresh     bool
+	settlements map[string]struct{}
+}
+
+type pollTriggerKey struct {
+	route     adapter.Route
+	sessionID string
+}
+
+type pollResult struct {
+	confirmedSettlementKeys map[string]struct{}
+	nextFundingTime         *time.Time
 }
 
 type Poller struct {
@@ -63,7 +80,7 @@ type Poller struct {
 
 	mu        sync.Mutex
 	states    map[pollRouteKey]*pollState
-	triggered map[adapter.Route]bool
+	triggered map[pollTriggerKey]*pollTrigger
 	closed    map[pollRouteKey]bool
 }
 
@@ -103,17 +120,53 @@ func NewPoller(registry *adapter.Registry, source ReconciliationCandidateSource,
 	}
 	return &Poller{
 		registry: registry, source: source, credentials: credentials, confirmer: confirmer, limiter: limiter, cfg: cfg,
-		states: make(map[pollRouteKey]*pollState), triggered: make(map[adapter.Route]bool), closed: make(map[pollRouteKey]bool),
+		states: make(map[pollRouteKey]*pollState), triggered: make(map[pollTriggerKey]*pollTrigger), closed: make(map[pollRouteKey]bool),
 	}
 }
 
 func (p *Poller) Trigger(route adapter.Route) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.triggered[route] = true
+	key := pollTriggerKey{route: route}
+	trigger := p.triggered[key]
+	if trigger == nil {
+		trigger = &pollTrigger{}
+		p.triggered[key] = trigger
+	}
+	trigger.refresh = true
 	for _, state := range p.states {
 		if state.candidate.Route == route {
-			state.awaiting = true
+			state.refreshPending = true
+			state.nextDue = time.Time{}
+		}
+	}
+}
+
+func (p *Poller) TriggerSettlement(route adapter.Route, sessionID, settlementKey string) {
+	sessionID = strings.TrimSpace(sessionID)
+	settlementKey = strings.TrimSpace(settlementKey)
+	if sessionID == "" || settlementKey == "" {
+		p.Trigger(route)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := pollTriggerKey{route: route, sessionID: sessionID}
+	trigger := p.triggered[key]
+	if trigger == nil {
+		trigger = &pollTrigger{}
+		p.triggered[key] = trigger
+	}
+	if trigger.settlements == nil {
+		trigger.settlements = make(map[string]struct{})
+	}
+	trigger.settlements[settlementKey] = struct{}{}
+	for _, state := range p.states {
+		if state.candidate.Route == route && strings.TrimSpace(state.candidate.SessionID) == sessionID {
+			if state.pendingSettlements == nil {
+				state.pendingSettlements = make(map[string]struct{})
+			}
+			state.pendingSettlements[settlementKey] = struct{}{}
 			state.nextDue = time.Time{}
 		}
 	}
@@ -155,10 +208,12 @@ func (p *Poller) Tick(ctx context.Context) error {
 		return err
 	}
 	desired := make(map[pollRouteKey]struct{}, len(candidates))
+	seenRoutes := make(map[adapter.Route]struct{}, len(candidates))
 	var lastErr error
 	for _, candidate := range candidates {
 		key := pollKey(candidate)
 		desired[key] = struct{}{}
+		seenRoutes[candidate.Route] = struct{}{}
 		p.mu.Lock()
 		if p.closed[key] {
 			p.mu.Unlock()
@@ -166,12 +221,27 @@ func (p *Poller) Tick(ctx context.Context) error {
 		}
 		state := p.states[key]
 		if state == nil {
-			state = &pollState{candidate: candidate, awaiting: p.triggered[candidate.Route]}
+			state = &pollState{candidate: candidate, pendingSettlements: make(map[string]struct{})}
 			p.states[key] = state
 		} else {
 			state.candidate = candidate
 		}
-		delete(p.triggered, candidate.Route)
+		for _, settlementKey := range candidate.PendingSettlementKeys {
+			if settlementKey = strings.TrimSpace(settlementKey); settlementKey != "" {
+				state.pendingSettlements[settlementKey] = struct{}{}
+			}
+		}
+		refreshKey := pollTriggerKey{route: candidate.Route}
+		settlementKey := pollTriggerKey{route: candidate.Route, sessionID: strings.TrimSpace(candidate.SessionID)}
+		if trigger := p.triggered[refreshKey]; trigger != nil {
+			state.refreshPending = state.refreshPending || trigger.refresh
+		}
+		if trigger := p.triggered[settlementKey]; trigger != nil {
+			for settlementKey := range trigger.settlements {
+				state.pendingSettlements[settlementKey] = struct{}{}
+			}
+		}
+		delete(p.triggered, settlementKey)
 		if candidate.CompletedAt != nil && !now.Before(candidate.CompletedAt.Add(p.cfg.HardGrace)) && candidate.PendingCount > 0 {
 			if !state.alerted && p.cfg.Alert != nil {
 				p.cfg.Alert(candidate, fmt.Errorf("Funding reconciliation grace expired with %d unresolved settlements", candidate.PendingCount))
@@ -187,28 +257,50 @@ func (p *Poller) Tick(ctx context.Context) error {
 		if !due {
 			continue
 		}
-		count, nextFunding, pollErr := p.poll(ctx, candidate, state.watermark, now)
+		result, pollErr := p.poll(ctx, candidate, state.watermark, now)
 		p.mu.Lock()
 		state = p.states[key]
 		if state == nil {
 			p.mu.Unlock()
 			continue
 		}
-		if pollErr != nil || state.awaiting && count == 0 {
+		if pollErr != nil {
+			if errors.Is(pollErr, context.Canceled) || errors.Is(pollErr, context.DeadlineExceeded) {
+				p.mu.Unlock()
+				lastErr = pollErr
+				continue
+			}
+			if !isRetryablePollError(pollErr) {
+				if !state.alerted && p.cfg.Alert != nil {
+					p.cfg.Alert(candidate, pollErr)
+				}
+				state.alerted = true
+				p.closed[key] = true
+				delete(p.states, key)
+				p.mu.Unlock()
+				continue
+			}
 			state.nextDue = now.Add(retryDelay(state.retryIndex))
 			state.retryIndex++
 			p.mu.Unlock()
-			if pollErr != nil {
-				lastErr = pollErr
-			}
+			lastErr = pollErr
 			continue
 		}
-		state.awaiting = false
+		state.refreshPending = false
+		for settlementKey := range result.confirmedSettlementKeys {
+			delete(state.pendingSettlements, settlementKey)
+		}
+		if len(state.pendingSettlements) > 0 {
+			state.nextDue = now.Add(retryDelay(state.retryIndex))
+			state.retryIndex++
+			p.mu.Unlock()
+			continue
+		}
 		state.retryIndex = 0
 		state.watermark = now
 		state.nextDue = now.Add(p.cfg.HealthyInterval + boundedPollJitter(p.cfg.Jitter(p.cfg.MaxJitter), p.cfg.MaxJitter))
-		if nextFunding != nil {
-			fundingDue := nextFunding.Add(p.cfg.FundingDelay)
+		if result.nextFundingTime != nil {
+			fundingDue := result.nextFundingTime.Add(p.cfg.FundingDelay)
 			if fundingDue.After(now) && fundingDue.Before(state.nextDue) {
 				state.nextDue = fundingDue
 			}
@@ -220,6 +312,9 @@ func (p *Poller) Tick(ctx context.Context) error {
 		p.mu.Unlock()
 	}
 	p.mu.Lock()
+	for route := range seenRoutes {
+		delete(p.triggered, pollTriggerKey{route: route})
+	}
 	for key := range p.states {
 		if _, ok := desired[key]; !ok {
 			delete(p.states, key)
@@ -230,32 +325,31 @@ func (p *Poller) Tick(ctx context.Context) error {
 }
 
 func (p *Poller) PollNow(ctx context.Context, candidate ReconciliationCandidate) error {
-	_, _, err := p.poll(ctx, candidate, time.Time{}, p.cfg.Now().UTC())
+	_, err := p.poll(ctx, candidate, time.Time{}, p.cfg.Now().UTC())
 	return err
 }
 
-func (p *Poller) poll(ctx context.Context, candidate ReconciliationCandidate, watermark, end time.Time) (int, *time.Time, error) {
+func (p *Poller) poll(ctx context.Context, candidate ReconciliationCandidate, watermark, end time.Time) (pollResult, error) {
+	result := pollResult{confirmedSettlementKeys: make(map[string]struct{})}
 	if p.registry == nil || p.credentials == nil || p.confirmer == nil {
-		return 0, nil, fmt.Errorf("Funding poller dependencies are required")
+		return result, fmt.Errorf("Funding poller dependencies are required")
 	}
 	credential, err := p.credentials.FundingCredential(ctx, candidate)
 	if err != nil {
-		return 0, nil, err
+		return result, err
 	}
 	reader, err := p.registry.IncomeHistoryReader(candidate.Route)
 	if err != nil {
-		return 0, nil, err
+		return result, err
 	}
 	start := watermark
 	if start.IsZero() {
 		start = end
 	}
 	start = start.Add(-p.cfg.Overlap)
-	count := 0
-	var nextFunding *time.Time
 	for pageNumber := 1; ; pageNumber++ {
 		if err := p.limiter.Acquire(ctx, p.cfg.RequestWeight); err != nil {
-			return count, nextFunding, err
+			return result, err
 		}
 		page, callErr := reader.ListIncome(ctx, adapter.IncomeHistoryRequest{
 			Route: candidate.Route, Credential: credential, IncomeType: fundingFeeIncomeType,
@@ -263,26 +357,38 @@ func (p *Poller) poll(ctx context.Context, candidate ReconciliationCandidate, wa
 		})
 		p.limiter.Release(p.cfg.RequestWeight)
 		if callErr != nil {
-			return count, nextFunding, callErr
+			return result, callErr
 		}
 		for _, record := range page.Records {
-			if _, _, err := p.confirmer.ConfirmIncome(ctx, ReconciliationRoute{Route: candidate.Route, Credential: credential}, record); err != nil {
-				return count, nextFunding, err
+			confirmation, err := p.confirmer.ConfirmIncomeForReconciliation(ctx, ReconciliationRoute{Route: candidate.Route, Credential: credential}, record)
+			if errors.Is(err, ErrOffline) {
+				continue
 			}
-			count++
-			if factReader, factErr := p.registry.FundingFactReader(candidate.Route); factErr == nil {
-				fact, factErr := factReader.ReadFundingFact(ctx, adapter.FundingFactRequest{Route: candidate.Route, Symbol: record.Symbol, FundingTime: record.OccurredAt})
-				if factErr == nil && fact.NextFundingTime != nil && (nextFunding == nil || fact.NextFundingTime.Before(*nextFunding)) {
-					next := *fact.NextFundingTime
-					nextFunding = &next
-				}
+			if err != nil {
+				return result, err
+			}
+			if settlementKey := strings.TrimSpace(confirmation.Entry.SettlementKey); settlementKey != "" {
+				result.confirmedSettlementKeys[settlementKey] = struct{}{}
+			}
+			if confirmation.NextFundingTime != nil && (result.nextFundingTime == nil || confirmation.NextFundingTime.Before(*result.nextFundingTime)) {
+				next := confirmation.NextFundingTime.UTC()
+				result.nextFundingTime = &next
 			}
 		}
 		if !page.HasMore {
 			break
 		}
 	}
-	return count, nextFunding, nil
+	return result, nil
+}
+
+func isRetryablePollError(err error) bool {
+	var adapterErr adapter.Error
+	if errors.As(err, &adapterErr) {
+		return adapterErr.Retryable
+	}
+	var adapterErrPointer *adapter.Error
+	return errors.As(err, &adapterErrPointer) && adapterErrPointer.Retryable
 }
 
 func pollKey(candidate ReconciliationCandidate) pollRouteKey {

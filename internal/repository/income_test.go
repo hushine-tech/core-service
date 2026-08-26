@@ -219,7 +219,8 @@ func TestListFundingReconciliationCandidatesIncludesActiveGraceAndExpiredPending
 		t.Fatal(err)
 	}
 	candidates, err = f.repo.ListFundingReconciliationCandidates(f.ctx, now, 24*time.Hour)
-	if err != nil || len(candidates) != 1 || candidates[0].PendingCount != 1 {
+	if err != nil || len(candidates) != 1 || candidates[0].PendingCount != 1 ||
+		len(candidates[0].PendingSettlementKeys) != 1 || candidates[0].PendingSettlementKeys[0] != "expired-pending" {
 		t.Fatalf("expired pending candidates = %+v, err=%v", candidates, err)
 	}
 }
@@ -242,6 +243,11 @@ func TestFundingProjectionSnapshotReadsExactSessionStartState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	venueState, err := f.repo.GetVenueWalletState(f.ctx, f.venueID, f.userID)
+	if err != nil || len(venueState.Futures.Positions) != 1 || venueState.Futures.Positions[0].VenueID != f.venueID {
+		t.Fatalf("stored venue position attribution = %+v, err=%v", venueState.Futures.Positions, err)
+	}
+	wallet.Positions[0].VenueID = f.venueID
 	if err := f.repo.UpdatePortfolioState(f.ctx, domain.OnlinePortfolioInfo{
 		PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
 		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
@@ -260,8 +266,56 @@ func TestFundingProjectionSnapshotReadsExactSessionStartState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !snapshot.UpdatedAt.Equal(snapshotAt) || len(snapshot.Futures.Positions) != 1 ||
-		snapshot.Futures.Positions[0].SignedQtyDecimal != "0.100000000000000001" {
+		snapshot.Futures.Positions[0].SignedQtyDecimal != "0.100000000000000001" || snapshot.Futures.Positions[0].VenueID != f.venueID {
 		t.Fatalf("Funding projection snapshot = %+v", snapshot)
+	}
+}
+
+func TestFundingProjectionSnapshotSupportsTwoAttributedFuturesVenues(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	second, err := f.repo.CreateVenue(f.ctx, domain.Venue{
+		UserID: f.userID, PortfolioID: &f.portfolioID, Exchange: domain.ExchangeOKX,
+		Market: domain.MarketPerpetualFutures, Environment: domain.EnvironmentDemo, Status: domain.VenueStatusActive,
+		DisplayName: fmt.Sprintf("income-second-venue-%d", time.Now().UnixNano()), APIKey: "second-key",
+		CredentialInfo: "second-credential", CredentialKeyVersion: "v1",
+		CredentialFingerprint: fmt.Sprintf("income-second-fingerprint-%d", time.Now().UnixNano()),
+		MarginMode:            domain.MarginModeCross, PositionMode: domain.PositionModeOneWay,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.repo.db.ExecContext(context.Background(), `DELETE FROM venue_wallet_states WHERE venue_id = $1`, second.VenueID)
+		_, _ = f.repo.db.ExecContext(context.Background(), `DELETE FROM venues WHERE venue_id = $1`, second.VenueID)
+	})
+	if err := f.repo.SaveSessionVenues(f.ctx, f.sessionID, []domain.Venue{second}); err != nil {
+		t.Fatal(err)
+	}
+	wallet := incomeTestWallet(domain.MarginModeCross, 0)
+	wallet.PositionMode = "one_way"
+	wallet.Positions = []domain.FuturesPosition{
+		{VenueID: f.venueID, Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1"},
+		{VenueID: second.VenueID, Symbol: "ETHUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "2"},
+	}
+	if err := f.repo.UpdatePortfolioState(f.ctx, domain.OnlinePortfolioInfo{
+		PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
+		TotalValue: 200, WalletBalance: 200, AvailableBalance: 200,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshotAt := f.startedAt.Add(time.Second)
+	if err := f.repo.SaveSnapshot(f.ctx, f.portfolioID, domain.SnapshotReasonStrategyStart, f.strategyID, f.sessionID, snapshotAt); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := f.repo.FundingProjectionSnapshot(f.ctx, income.ReconciliationCandidate{
+		SessionID: f.sessionID, PortfolioID: f.portfolioID, UserID: f.userID,
+		Route: adapter.Route{VenueID: f.venueID, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Futures.Positions) != 2 || snapshot.Futures.Positions[0].VenueID == snapshot.Futures.Positions[1].VenueID {
+		t.Fatalf("multi-Venue projection snapshot = %+v", snapshot.Futures.Positions)
 	}
 }
 

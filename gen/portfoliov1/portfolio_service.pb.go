@@ -3122,6 +3122,7 @@ type PositionEntry struct {
 	MarginBalance    float64                `protobuf:"fixed64,7,opt,name=margin_balance,json=marginBalance,proto3" json:"margin_balance,omitempty"`
 	LiquidationPrice float64                `protobuf:"fixed64,8,opt,name=liquidation_price,json=liquidationPrice,proto3" json:"liquidation_price,omitempty"`
 	SignedQtyDecimal string                 `protobuf:"bytes,9,opt,name=signed_qty_decimal,json=signedQtyDecimal,proto3" json:"signed_qty_decimal,omitempty"`
+	VenueId          int64                  `protobuf:"varint,10,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -3217,6 +3218,13 @@ func (x *PositionEntry) GetSignedQtyDecimal() string {
 		return x.SignedQtyDecimal
 	}
 	return ""
+}
+
+func (x *PositionEntry) GetVenueId() int64 {
+	if x != nil {
+		return x.VenueId
+	}
+	return 0
 }
 
 // Canonical wallet payload (aligned with strategy_service.wallet_factory / Portfolio).
@@ -3584,6 +3592,7 @@ type FuturesPosition struct {
 	PositionQty      float64 `protobuf:"fixed64,109,opt,name=position_qty,json=positionQty,proto3" json:"position_qty,omitempty"`
 	MarginMode       string  `protobuf:"bytes,110,opt,name=margin_mode,json=marginMode,proto3" json:"margin_mode,omitempty"`
 	SignedQtyDecimal string  `protobuf:"bytes,111,opt,name=signed_qty_decimal,json=signedQtyDecimal,proto3" json:"signed_qty_decimal,omitempty"`
+	VenueId          int64   `protobuf:"varint,112,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -3777,6 +3786,13 @@ func (x *FuturesPosition) GetSignedQtyDecimal() string {
 		return x.SignedQtyDecimal
 	}
 	return ""
+}
+
+func (x *FuturesPosition) GetVenueId() int64 {
+	if x != nil {
+		return x.VenueId
+	}
+	return 0
 }
 
 type FuturesRiskMetadata struct {
@@ -10786,7 +10802,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"value_usdt\x18\x05 \x01(\x01R\tvalueUsdt\x12+\n" +
 	"\x11available_decimal\x18\x06 \x01(\tR\x10availableDecimal\x12%\n" +
 	"\x0elocked_decimal\x18\a \x01(\tR\rlockedDecimal\x12%\n" +
-	"\x0ewallet_decimal\x18\b \x01(\tR\rwalletDecimal\"\xc7\x02\n" +
+	"\x0ewallet_decimal\x18\b \x01(\tR\rwalletDecimal\"\xe2\x02\n" +
 	"\rPositionEntry\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12#\n" +
 	"\rposition_side\x18\x02 \x01(\tR\fpositionSide\x12\x10\n" +
@@ -10798,7 +10814,9 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x0eunrealized_pnl\x18\x06 \x01(\x01R\runrealizedPnl\x12%\n" +
 	"\x0emargin_balance\x18\a \x01(\x01R\rmarginBalance\x12+\n" +
 	"\x11liquidation_price\x18\b \x01(\x01R\x10liquidationPrice\x12,\n" +
-	"\x12signed_qty_decimal\x18\t \x01(\tR\x10signedQtyDecimal\"\x98\x03\n" +
+	"\x12signed_qty_decimal\x18\t \x01(\tR\x10signedQtyDecimal\x12\x19\n" +
+	"\bvenue_id\x18\n" +
+	" \x01(\x03R\avenueId\"\x98\x03\n" +
 	"\x14PortfolioWalletState\x125\n" +
 	"\afutures\x18\x01 \x01(\v2\x1b.portfolio.v1.FuturesWalletR\afutures\x12,\n" +
 	"\x04spot\x18\x02 \x01(\v2\x18.portfolio.v1.SpotWalletR\x04spot\x12\x1f\n" +
@@ -10837,7 +10855,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x1adisplay_wallet_balance_usd\x18r \x01(\x01R\x17displayWalletBalanceUsd\x12;\n" +
 	"\x1adisplay_margin_balance_usd\x18s \x01(\x01R\x17displayMarginBalanceUsd\x12;\n" +
 	"\x1adisplay_unrealized_pnl_usd\x18t \x01(\x01R\x17displayUnrealizedPnlUsd\x12>\n" +
-	"\x1clast_applied_income_entry_id\x18u \x01(\x03R\x18lastAppliedIncomeEntryId\"\xf0\x06\n" +
+	"\x1clast_applied_income_entry_id\x18u \x01(\x03R\x18lastAppliedIncomeEntryId\"\x8b\a\n" +
 	"\x0fFuturesPosition\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x1c\n" +
 	"\tdirection\x18\x02 \x01(\x05R\tdirection\x12'\n" +
@@ -10866,7 +10884,8 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\fposition_qty\x18m \x01(\x01R\vpositionQty\x12\x1f\n" +
 	"\vmargin_mode\x18n \x01(\tR\n" +
 	"marginMode\x12,\n" +
-	"\x12signed_qty_decimal\x18o \x01(\tR\x10signedQtyDecimalB\x11\n" +
+	"\x12signed_qty_decimal\x18o \x01(\tR\x10signedQtyDecimal\x12\x19\n" +
+	"\bvenue_id\x18p \x01(\x03R\avenueIdB\x11\n" +
 	"\x0f_display_equity\"\xe4\x02\n" +
 	"\x13FuturesRiskMetadata\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12/\n" +

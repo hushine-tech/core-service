@@ -80,15 +80,22 @@ type SessionVenue struct {
 }
 
 type ReconciliationCandidate struct {
-	SessionID    string
-	PortfolioID  int64
-	UserID       int64
-	Route        adapter.Route
-	MarginMode   int16
-	PositionMode int16
-	StartedAt    time.Time
-	CompletedAt  *time.Time
-	PendingCount int
+	SessionID             string
+	PortfolioID           int64
+	UserID                int64
+	Route                 adapter.Route
+	MarginMode            int16
+	PositionMode          int16
+	StartedAt             time.Time
+	CompletedAt           *time.Time
+	PendingCount          int
+	PendingSettlementKeys []string
+}
+
+type IncomeConfirmation struct {
+	Entry           Entry
+	Outcome         ApplyOutcome
+	NextFundingTime *time.Time
 }
 
 var ErrOffline = errors.New("Income occurred while Venue was offline")

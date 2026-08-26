@@ -205,3 +205,65 @@ func TestCurrentPortfolioBaselineDefinesDeduplicatedLeverageNotificationLifecycl
 		}
 	}
 }
+
+func TestCurrentPortfolioBaselineDefinesCanonicalVenueIncomeStorage(t *testing.T) {
+	sql := readCurrentBaseline(t)
+	incomeTableSQL := currentBaselineTable(t, "venue_income_entries")
+
+	for _, required := range []string{
+		"income_entry_id bigint generated always as identity primary key",
+		"session_id text not null",
+		"venue_id bigint not null",
+		"income_type text not null",
+		"source text not null",
+		"external_transaction_id text",
+		"settlement_key text not null",
+		"symbol text not null",
+		"asset text not null",
+		"occurred_at timestamptz not null",
+		"calculated_amount numeric(38,18) not null",
+		"exchange_amount numeric(38,18)",
+		"applied_amount numeric(38,18) not null",
+		"reconciliation_delta numeric(38,18) not null",
+		"calculation_details jsonb not null default '[]'::jsonb",
+		"raw_payload jsonb not null default '{}'::jsonb",
+		"status text not null",
+		"constraint venue_income_entries_session_venue_fkey",
+		"foreign key (session_id, venue_id)",
+		"references session_venues(session_id, venue_id) on delete cascade",
+		"constraint chk_venue_income_source check (source in ('exchange', 'backtest'))",
+		"constraint chk_venue_income_status check (status in ('pending_actual', 'confirmed', 'calculated'))",
+		"constraint chk_venue_income_details_array check (jsonb_typeof(calculation_details) = 'array')",
+		"constraint chk_venue_income_raw_object check (jsonb_typeof(raw_payload) = 'object')",
+	} {
+		if !strings.Contains(incomeTableSQL, required) {
+			t.Fatalf("venue income table missing contract %q", required)
+		}
+	}
+
+	for _, required := range []string{
+		"create unique index if not exists uq_venue_income_external_transaction",
+		"on venue_income_entries (venue_id, income_type, external_transaction_id)",
+		"where external_transaction_id is not null",
+		"create unique index if not exists uq_venue_income_settlement",
+		"on venue_income_entries (session_id, venue_id, income_type, settlement_key)",
+		"create index if not exists idx_venue_income_session_delivery",
+		"on venue_income_entries (session_id, income_entry_id)",
+		"create index if not exists idx_venue_income_route_time",
+		"on venue_income_entries (venue_id, income_type, occurred_at)",
+	} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("current baseline missing venue income index contract %q", required)
+		}
+	}
+
+	for _, forbidden := range []string{
+		"create table if not exists funding_fee_entries",
+		"create table if not exists wallet_ledger",
+		"create table if not exists income_entries",
+	} {
+		if strings.Contains(sql, forbidden) {
+			t.Fatalf("current baseline must not define a second income or wallet-ledger table %q", forbidden)
+		}
+	}
+}

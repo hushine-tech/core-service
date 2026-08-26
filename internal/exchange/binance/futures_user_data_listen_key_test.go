@@ -81,8 +81,8 @@ func TestFuturesUserDataListenKeyUnchanged(t *testing.T) {
 	go func() {
 		done <- client.Listen(ctx, adapter.UserDataStreamRequest{
 			Credential: adapter.ParsedCredential{Metadata: map[string]string{"api_key": "key", "api_secret": "secret"}},
-		}, func(_ context.Context, event adapter.UserDataOrderEvent) error {
-			if event.ExchangeTradeID != "9001" {
+		}, func(_ context.Context, event adapter.UserDataEvent) error {
+			if event.Kind != adapter.UserDataEventOrderUpdate || event.Order == nil || event.Order.ExchangeTradeID != "9001" {
 				t.Errorf("event = %+v", event)
 			}
 			cancel()

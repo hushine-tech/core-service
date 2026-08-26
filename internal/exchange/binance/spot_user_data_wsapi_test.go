@@ -132,8 +132,11 @@ func TestSpotUserDataWSAPISignsAcknowledgesRecoversThenDrains(t *testing.T) {
 				<-releaseRecovery
 				return nil
 			},
-		}, func(_ context.Context, event adapter.UserDataOrderEvent) error {
-			events <- event
+		}, func(_ context.Context, event adapter.UserDataEvent) error {
+			if event.Order == nil {
+				return nil
+			}
+			events <- *event.Order
 			cancel()
 			return nil
 		})
@@ -272,8 +275,11 @@ func TestSpotUserDataWSAPIReconnectsAfterSubscriptionAndServerTermination(t *tes
 				}
 				done := make(chan error, 1)
 				go func() {
-					done <- client.Listen(ctx, spotUserDataRequest(), func(_ context.Context, event adapter.UserDataOrderEvent) error {
-						events <- event
+					done <- client.Listen(ctx, spotUserDataRequest(), func(_ context.Context, event adapter.UserDataEvent) error {
+						if event.Order == nil {
+							return nil
+						}
+						events <- *event.Order
 						cancel()
 						return nil
 					})
@@ -336,8 +342,11 @@ func TestSpotUserDataWSAPIProactivelyRotatesConnection(t *testing.T) {
 	}
 	events := make(chan adapter.UserDataOrderEvent, 1)
 	go func() {
-		_ = client.Listen(ctx, spotUserDataRequest(), func(_ context.Context, event adapter.UserDataOrderEvent) error {
-			events <- event
+		_ = client.Listen(ctx, spotUserDataRequest(), func(_ context.Context, event adapter.UserDataEvent) error {
+			if event.Order == nil {
+				return nil
+			}
+			events <- *event.Order
 			cancel()
 			return nil
 		})
@@ -383,7 +392,7 @@ func TestSpotUserDataWSAPIBackoffIsContextCancelable(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- client.Listen(ctx, spotUserDataRequest(), func(context.Context, adapter.UserDataOrderEvent) error { return nil })
+		done <- client.Listen(ctx, spotUserDataRequest(), func(context.Context, adapter.UserDataEvent) error { return nil })
 	}()
 	<-requestSeen
 	cancel()
@@ -448,8 +457,11 @@ func TestSpotUserDataWSAPIRetriesTransientRecoveryFailure(t *testing.T) {
 	events := make(chan adapter.UserDataOrderEvent, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- client.Listen(ctx, req, func(_ context.Context, event adapter.UserDataOrderEvent) error {
-			events <- event
+		done <- client.Listen(ctx, req, func(_ context.Context, event adapter.UserDataEvent) error {
+			if event.Order == nil {
+				return nil
+			}
+			events <- *event.Order
 			cancel()
 			return nil
 		})

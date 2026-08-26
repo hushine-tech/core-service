@@ -468,11 +468,19 @@ type OrderCanceller interface {
 }
 
 type UserDataStream interface {
-	Listen(ctx context.Context, req UserDataStreamRequest, handle func(context.Context, UserDataOrderEvent) error) error
+	Listen(ctx context.Context, req UserDataStreamRequest, handle func(context.Context, UserDataEvent) error) error
 }
 
 type UserDataStreamFactory interface {
 	UserDataStream() (UserDataStream, error)
+}
+
+type IncomeHistoryReaderFactory interface {
+	IncomeHistoryReader() (IncomeHistoryReader, error)
+}
+
+type FundingSettlementCalculatorFactory interface {
+	FundingSettlementCalculator() (FundingSettlementCalculator, error)
 }
 
 type FuturesLeverageManagerFactory interface {

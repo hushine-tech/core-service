@@ -66,12 +66,12 @@ type spotUserDataEnvelope struct {
 }
 
 type spotStreamEvent struct {
-	event adapter.UserDataOrderEvent
+	event adapter.UserDataEvent
 	skip  bool
 	err   error
 }
 
-func (c spotUserDataWSAPI) Listen(ctx context.Context, req adapter.UserDataStreamRequest, handle func(context.Context, adapter.UserDataOrderEvent) error) error {
+func (c spotUserDataWSAPI) Listen(ctx context.Context, req adapter.UserDataStreamRequest, handle func(context.Context, adapter.UserDataEvent) error) error {
 	if _, _, err := spotWSAPICredential(req.Credential); err != nil {
 		return err
 	}
@@ -102,7 +102,7 @@ func (c spotUserDataWSAPI) Listen(ctx context.Context, req adapter.UserDataStrea
 	}
 }
 
-func (c spotUserDataWSAPI) listenOnce(ctx context.Context, req adapter.UserDataStreamRequest, handle func(context.Context, adapter.UserDataOrderEvent) error) error {
+func (c spotUserDataWSAPI) listenOnce(ctx context.Context, req adapter.UserDataStreamRequest, handle func(context.Context, adapter.UserDataEvent) error) error {
 	apiKey, apiSecret, err := spotWSAPICredential(req.Credential)
 	if err != nil {
 		return err
@@ -221,7 +221,7 @@ func (c spotUserDataWSAPI) awaitAcknowledgement(conn *websocket.Conn, requestID 
 	}
 }
 
-func (c spotUserDataWSAPI) consumeSpotStream(ctx context.Context, incoming <-chan userDataStreamMessage, subscriptionID string, handle func(context.Context, adapter.UserDataOrderEvent) error) error {
+func (c spotUserDataWSAPI) consumeSpotStream(ctx context.Context, incoming <-chan userDataStreamMessage, subscriptionID string, handle func(context.Context, adapter.UserDataEvent) error) error {
 	lifetime := c.connectionLifetime
 	if lifetime <= 0 {
 		lifetime = defaultSpotConnectionLifetime
@@ -245,7 +245,7 @@ func (c spotUserDataWSAPI) consumeSpotStream(ctx context.Context, incoming <-cha
 	}
 }
 
-func (c spotUserDataWSAPI) deliverEnvelope(ctx context.Context, payload []byte, subscriptionID string, handle func(context.Context, adapter.UserDataOrderEvent) error) error {
+func (c spotUserDataWSAPI) deliverEnvelope(ctx context.Context, payload []byte, subscriptionID string, handle func(context.Context, adapter.UserDataEvent) error) error {
 	decoded := decodeSpotStreamEvent(payload, subscriptionID)
 	if decoded.err != nil {
 		return decoded.err
@@ -293,7 +293,12 @@ func decodeSpotStreamEvent(payload []byte, subscriptionID string) spotStreamEven
 		if err != nil {
 			return spotStreamEvent{err: err}
 		}
-		return spotStreamEvent{event: toAdapterUserDataOrderEvent(event)}
+		order := toAdapterUserDataOrderEvent(event)
+		return spotStreamEvent{event: adapter.UserDataEvent{
+			Kind:      adapter.UserDataEventOrderUpdate,
+			EventTime: order.EventTime,
+			Order:     &order,
+		}}
 	case "serverShutdown", "eventStreamTerminated":
 		return spotStreamEvent{err: fmt.Errorf("binance Spot user data stream terminated: %s", header.EventType)}
 	default:

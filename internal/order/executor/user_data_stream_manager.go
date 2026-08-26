@@ -296,7 +296,11 @@ func isTerminalReconnectState(state lifecycle.OrderState) bool {
 
 func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStreamKey, stream exchangeadapter.UserDataStream, req exchangeadapter.UserDataStreamRequest) {
 	defer m.clearActive(key)
-	if err := stream.Listen(ctx, req, func(eventCtx context.Context, event exchangeadapter.UserDataOrderEvent) error {
+	if err := stream.Listen(ctx, req, func(eventCtx context.Context, userDataEvent exchangeadapter.UserDataEvent) error {
+		if userDataEvent.Kind != exchangeadapter.UserDataEventOrderUpdate || userDataEvent.Order == nil {
+			return nil
+		}
+		event := *userDataEvent.Order
 		if req.Market == domain.MarketPerpetualFutures && futuresUserDataEventNeedsRecovery(event) {
 			m.recoverPendingFuturesUserDataEvent(eventCtx, req, event)
 			return nil

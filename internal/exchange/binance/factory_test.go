@@ -32,6 +32,62 @@ func TestBinanceDemoPerpFactoryProvidesAllPhase2Capabilities(t *testing.T) {
 	assertCapability(t, factory.OrderCapabilityProvider)
 	assertCapability(t, factory.OrderStateReader)
 	assertCapability(t, factory.OrderCanceller)
+	assertCapability(t, factory.IncomeHistoryReader)
+	assertCapability(t, factory.FundingSettlementCalculator)
+}
+
+func TestBinanceFundingCapabilitiesRespectRoute(t *testing.T) {
+	tests := []struct {
+		name                    string
+		route                   adapter.Route
+		wantIncomeHistoryReader bool
+		wantCalculator          bool
+	}{
+		{
+			name:                    "USDⓈ-M demo futures",
+			route:                   adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures},
+			wantIncomeHistoryReader: true,
+			wantCalculator:          true,
+		},
+		{
+			name:                    "USDⓈ-M live futures",
+			route:                   adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentLive, Market: domain.MarketPerpetualFutures},
+			wantIncomeHistoryReader: true,
+			wantCalculator:          true,
+		},
+		{
+			name:           "backtest futures",
+			route:          adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures},
+			wantCalculator: true,
+		},
+		{
+			name:  "spot",
+			route: adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			factory := NewFactory(tc.route, nil)
+			if tc.route.Environment == domain.EnvironmentBacktest {
+				factory = NewBacktestFactory(tc.route)
+			}
+			_, incomeErr := factory.IncomeHistoryReader()
+			if (incomeErr == nil) != tc.wantIncomeHistoryReader {
+				t.Fatalf("IncomeHistoryReader() error = %v, want available=%t", incomeErr, tc.wantIncomeHistoryReader)
+			}
+			_, calculatorErr := factory.FundingSettlementCalculator()
+			if (calculatorErr == nil) != tc.wantCalculator {
+				t.Fatalf("FundingSettlementCalculator() error = %v, want available=%t", calculatorErr, tc.wantCalculator)
+			}
+			if !tc.wantIncomeHistoryReader && !errors.Is(incomeErr, adapter.ErrCapabilityUnsupported) {
+				t.Fatalf("IncomeHistoryReader() error = %v, want typed capability unsupported", incomeErr)
+			}
+			if !tc.wantCalculator && !errors.Is(calculatorErr, adapter.ErrCapabilityUnsupported) {
+				t.Fatalf("FundingSettlementCalculator() error = %v, want typed capability unsupported", calculatorErr)
+			}
+		})
+	}
 }
 
 func TestBinancePortfolioSnapshotReaderUsesConfiguredEndpoints(t *testing.T) {

@@ -180,12 +180,18 @@ func newCaptureUserDataStream() *captureUserDataStream {
 	}
 }
 
-func (s *captureUserDataStream) Listen(ctx context.Context, req exchangeadapter.UserDataStreamRequest, handle func(context.Context, exchangeadapter.UserDataOrderEvent) error) error {
+func (s *captureUserDataStream) Listen(ctx context.Context, req exchangeadapter.UserDataStreamRequest, handle func(context.Context, exchangeadapter.UserDataEvent) error) error {
 	s.mu.Lock()
 	s.calls++
 	s.mu.Unlock()
 	s.started <- req
-	s.handlers <- handle
+	s.handlers <- func(eventCtx context.Context, order exchangeadapter.UserDataOrderEvent) error {
+		return handle(eventCtx, exchangeadapter.UserDataEvent{
+			Kind:      exchangeadapter.UserDataEventOrderUpdate,
+			EventTime: order.EventTime,
+			Order:     &order,
+		})
+	}
 	<-ctx.Done()
 	return ctx.Err()
 }

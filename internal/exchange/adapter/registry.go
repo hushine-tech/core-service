@@ -3,6 +3,8 @@ package adapter
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/hushine-tech/core-service/internal/domain"
 )
 
 type Registry struct {
@@ -377,10 +379,71 @@ type boundUserDataStream struct {
 	stream UserDataStream
 }
 
-func (s boundUserDataStream) Listen(ctx context.Context, req UserDataStreamRequest, handle func(context.Context, UserDataOrderEvent) error) error {
+func (s boundUserDataStream) Listen(ctx context.Context, req UserDataStreamRequest, handle func(context.Context, UserDataEvent) error) error {
 	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
 	if err := validateBoundRoute(s.route, requestRoute, req.Credential); err != nil {
 		return err
 	}
 	return s.stream.Listen(ctx, req, handle)
+}
+
+func (r *Registry) IncomeHistoryReader(route Route) (IncomeHistoryReader, error) {
+	if route.Market != domain.MarketPerpetualFutures {
+		return nil, CapabilityUnsupported("income_history_reader")
+	}
+	factory, err := r.factory(route)
+	if err != nil {
+		return nil, err
+	}
+	readerFactory, ok := factory.(IncomeHistoryReaderFactory)
+	if !ok {
+		return nil, CapabilityUnsupported("income_history_reader")
+	}
+	reader, err := readerFactory.IncomeHistoryReader()
+	if err != nil {
+		return nil, err
+	}
+	return boundIncomeHistoryReader{route: route, reader: reader}, nil
+}
+
+type boundIncomeHistoryReader struct {
+	route  Route
+	reader IncomeHistoryReader
+}
+
+func (r boundIncomeHistoryReader) ListIncome(ctx context.Context, req IncomeHistoryRequest) (IncomeHistoryPage, error) {
+	if err := validateBoundRoute(r.route, r.route, req.Credential); err != nil {
+		return IncomeHistoryPage{}, err
+	}
+	req.Route = r.route
+	return r.reader.ListIncome(ctx, req)
+}
+
+func (r *Registry) FundingSettlementCalculator(route Route) (FundingSettlementCalculator, error) {
+	if route.Market != domain.MarketPerpetualFutures {
+		return nil, CapabilityUnsupported("funding_settlement_calculator")
+	}
+	factory, err := r.factory(route)
+	if err != nil {
+		return nil, err
+	}
+	calculatorFactory, ok := factory.(FundingSettlementCalculatorFactory)
+	if !ok {
+		return nil, CapabilityUnsupported("funding_settlement_calculator")
+	}
+	calculator, err := calculatorFactory.FundingSettlementCalculator()
+	if err != nil {
+		return nil, err
+	}
+	return boundFundingSettlementCalculator{route: route, calculator: calculator}, nil
+}
+
+type boundFundingSettlementCalculator struct {
+	route      Route
+	calculator FundingSettlementCalculator
+}
+
+func (c boundFundingSettlementCalculator) CalculateFundingSettlement(ctx context.Context, req FundingSettlementRequest) (FundingSettlementResult, error) {
+	req.Route = c.route
+	return c.calculator.CalculateFundingSettlement(ctx, req)
 }

@@ -16,6 +16,8 @@ type testFactory struct {
 	symbolRulesReader       SymbolRulesReader
 	spotRulesSnapshotReader SpotSymbolRulesSnapshotReader
 	futuresLeverageManager  FuturesLeverageManager
+	incomeHistoryReader     IncomeHistoryReader
+	fundingCalculator       FundingSettlementCalculator
 	orderExecutor           OrderExecutor
 	orderCapabilityProvider OrderCapabilityProvider
 	orderStateReader        OrderStateReader
@@ -278,6 +280,21 @@ type routeCapabilityRecorder struct {
 	calls int
 }
 
+type fundingCapabilityRecorder struct {
+	incomeRequests    []IncomeHistoryRequest
+	settlementRequest []FundingSettlementRequest
+}
+
+func (r *fundingCapabilityRecorder) ListIncome(_ context.Context, req IncomeHistoryRequest) (IncomeHistoryPage, error) {
+	r.incomeRequests = append(r.incomeRequests, req)
+	return IncomeHistoryPage{}, nil
+}
+
+func (r *fundingCapabilityRecorder) CalculateFundingSettlement(_ context.Context, req FundingSettlementRequest) (FundingSettlementResult, error) {
+	r.settlementRequest = append(r.settlementRequest, req)
+	return FundingSettlementResult{}, nil
+}
+
 type fixedCredentialValidator struct {
 	calls  int
 	parsed ParsedCredential
@@ -308,7 +325,7 @@ func (r *routeCapabilityRecorder) CancelOrder(context.Context, CancelOrderReques
 	return CancelOrderResult{}, nil
 }
 
-func (r *routeCapabilityRecorder) Listen(context.Context, UserDataStreamRequest, func(context.Context, UserDataOrderEvent) error) error {
+func (r *routeCapabilityRecorder) Listen(context.Context, UserDataStreamRequest, func(context.Context, UserDataEvent) error) error {
 	r.calls++
 	return nil
 }
@@ -462,6 +479,20 @@ func (f testFactory) FuturesLeverageManager() (FuturesLeverageManager, error) {
 	return f.futuresLeverageManager, nil
 }
 
+func (f testFactory) IncomeHistoryReader() (IncomeHistoryReader, error) {
+	if f.incomeHistoryReader == nil {
+		return nil, CapabilityUnsupported("income_history_reader")
+	}
+	return f.incomeHistoryReader, nil
+}
+
+func (f testFactory) FundingSettlementCalculator() (FundingSettlementCalculator, error) {
+	if f.fundingCalculator == nil {
+		return nil, CapabilityUnsupported("funding_settlement_calculator")
+	}
+	return f.fundingCalculator, nil
+}
+
 func (f testFactory) UserDataStream() (UserDataStream, error) {
 	if f.userDataStream == nil {
 		return nil, CapabilityUnsupported("user_data_stream")
@@ -483,7 +514,7 @@ func (testOrderCapabilityProvider) OrderCapability(context.Context, ParsedCreden
 
 type testUserDataStream struct{}
 
-func (testUserDataStream) Listen(context.Context, UserDataStreamRequest, func(context.Context, UserDataOrderEvent) error) error {
+func (testUserDataStream) Listen(context.Context, UserDataStreamRequest, func(context.Context, UserDataEvent) error) error {
 	return nil
 }
 

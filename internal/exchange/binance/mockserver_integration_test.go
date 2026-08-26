@@ -492,8 +492,11 @@ func TestBinanceFactoryPlacesOrderAndReceivesMockWSPartialFill(t *testing.T) {
 				"api_key":    "key",
 				"api_secret": "secret",
 			}},
-		}, func(_ context.Context, event adapter.UserDataOrderEvent) error {
-			events <- event
+		}, func(_ context.Context, event adapter.UserDataEvent) error {
+			if event.Order == nil {
+				return nil
+			}
+			events <- *event.Order
 			cancel()
 			return nil
 		})

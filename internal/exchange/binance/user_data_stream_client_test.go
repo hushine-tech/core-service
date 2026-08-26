@@ -61,8 +61,11 @@ func TestBinanceUserDataStreamClientReceivesFuturesPartialFill(t *testing.T) {
 	var got adapter.UserDataOrderEvent
 	err := client.Listen(ctx, adapter.UserDataStreamRequest{
 		Credential: adapter.ParsedCredential{Metadata: map[string]string{"api_key": "key", "api_secret": "secret"}},
-	}, func(_ context.Context, event adapter.UserDataOrderEvent) error {
-		got = event
+	}, func(_ context.Context, event adapter.UserDataEvent) error {
+		if event.Kind != adapter.UserDataEventOrderUpdate || event.Order == nil {
+			t.Fatalf("unexpected user data event: %+v", event)
+		}
+		got = *event.Order
 		cancel()
 		return nil
 	})

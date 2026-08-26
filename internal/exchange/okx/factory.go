@@ -37,3 +37,11 @@ func (f *Factory) OrderStateReader() (adapter.OrderStateReader, error) {
 func (f *Factory) OrderCanceller() (adapter.OrderCanceller, error) {
 	return nil, adapter.CapabilityUnsupported("okx order_canceller")
 }
+
+func (f *Factory) IncomeHistoryReader() (adapter.IncomeHistoryReader, error) {
+	return nil, adapter.CapabilityUnsupported("income_history_reader")
+}
+
+func (f *Factory) FundingSettlementCalculator() (adapter.FundingSettlementCalculator, error) {
+	return nil, adapter.CapabilityUnsupported("funding_settlement_calculator")
+}

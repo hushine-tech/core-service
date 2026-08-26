@@ -45,7 +45,7 @@ type userDataHandlerError struct {
 func (e userDataHandlerError) Error() string { return e.err.Error() }
 func (e userDataHandlerError) Unwrap() error { return e.err }
 
-func (c futuresUserDataListenKeyClient) Listen(ctx context.Context, req adapter.UserDataStreamRequest, handle func(context.Context, adapter.UserDataOrderEvent) error) error {
+func (c futuresUserDataListenKeyClient) Listen(ctx context.Context, req adapter.UserDataStreamRequest, handle func(context.Context, adapter.UserDataEvent) error) error {
 	backoff := c.backoff
 	if backoff <= 0 {
 		backoff = defaultUserDataReconnectBackoff
@@ -65,7 +65,7 @@ func (c futuresUserDataListenKeyClient) Listen(ctx context.Context, req adapter.
 	}
 }
 
-func (c futuresUserDataListenKeyClient) listenOnce(ctx context.Context, req adapter.UserDataStreamRequest, handle func(context.Context, adapter.UserDataOrderEvent) error) error {
+func (c futuresUserDataListenKeyClient) listenOnce(ctx context.Context, req adapter.UserDataStreamRequest, handle func(context.Context, adapter.UserDataEvent) error) error {
 	listenKey, err := c.createListenKey(ctx, req.Credential)
 	if err != nil {
 		return err
@@ -108,7 +108,13 @@ func (c futuresUserDataListenKeyClient) listenOnce(ctx context.Context, req adap
 			if err != nil {
 				return err
 			}
-			if err := handle(ctx, toAdapterUserDataOrderEvent(raw)); err != nil {
+			order := toAdapterUserDataOrderEvent(raw)
+			event := adapter.UserDataEvent{
+				Kind:      adapter.UserDataEventOrderUpdate,
+				EventTime: order.EventTime,
+				Order:     &order,
+			}
+			if err := handle(ctx, event); err != nil {
 				return userDataHandlerError{err: err}
 			}
 		}

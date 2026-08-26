@@ -4047,6 +4047,12 @@ func (s *PortfolioGRPCService) ListVenueIncomeEntries(
 		if entry.SessionID != sessionID || entry.IncomeEntryID <= lastID {
 			return nil, status.Error(codes.Internal, "Income repository returned an invalid page")
 		}
+		if entry.Status == income.EntryPendingActual {
+			break
+		}
+		if entry.Status != income.EntryConfirmed && entry.Status != income.EntryCalculated {
+			return nil, status.Error(codes.Internal, "Income repository returned an invalid page")
+		}
 		response.Entries = append(response.Entries, toProtoVenueIncomeEntry(entry))
 		lastID = entry.IncomeEntryID
 	}

@@ -123,6 +123,10 @@ func (c *Coordinator) SettleBacktestFunding(ctx context.Context, request Backtes
 	if owner.SessionID != strings.TrimSpace(request.SessionID) {
 		return Entry{}, ApplyOutcome{}, fmt.Errorf("%w: Backtest Funding Session does not match occurrence owner", ErrIntegrity)
 	}
+	fact, positionMode, positionLegs, err := bindBacktestFundingFacts(owner, fact, request.PositionMode, request.PositionLegs)
+	if err != nil {
+		return Entry{}, ApplyOutcome{}, err
+	}
 	calculator, err := c.registry.FundingSettlementCalculator(request.Route)
 	if err != nil {
 		return Entry{}, ApplyOutcome{}, err
@@ -130,11 +134,12 @@ func (c *Coordinator) SettleBacktestFunding(ctx context.Context, request Backtes
 	result, err := calculator.CalculateFundingSettlement(ctx, adapter.FundingSettlementRequest{
 		Route: request.Route, FundingTime: fact.FundingTime,
 		FundingRateDecimal: fact.FundingRateDecimal, MarkPriceDecimal: fact.MarkPriceDecimal,
-		SettlementAsset: fact.SettlementAsset, PositionMode: request.PositionMode, PositionLegs: request.PositionLegs,
+		SettlementAsset: fact.SettlementAsset, PositionMode: positionMode, PositionLegs: positionLegs,
 	})
 	if err != nil {
 		return Entry{}, ApplyOutcome{}, err
 	}
+	result = canonicalFundingSettlementIdentifiers(result)
 	details, err := fundingCalculationDetails(fact, result)
 	if err != nil {
 		return Entry{}, ApplyOutcome{}, err
@@ -258,10 +263,80 @@ func incomePositionMode(mode int16) string {
 	}
 }
 
+func bindBacktestFundingFacts(
+	owner SessionVenue,
+	fact adapter.FundingFact,
+	positionMode string,
+	positionLegs []adapter.FundingPositionLeg,
+) (adapter.FundingFact, string, []adapter.FundingPositionLeg, error) {
+	fact.Symbol = canonicalFundingIdentifier(fact.Symbol)
+	fact.SettlementAsset = canonicalFundingIdentifier(fact.SettlementAsset)
+	positionMode = canonicalFundingMode(positionMode)
+	authoritativePositionMode := incomePositionMode(owner.PositionMode)
+	authoritativeMarginMode := incomeMarginMode(owner.MarginMode)
+	if fact.Symbol == "" || fact.SettlementAsset == "" || positionMode == "" ||
+		positionMode != authoritativePositionMode || authoritativeMarginMode == "" {
+		return adapter.FundingFact{}, "", nil, fmt.Errorf("%w: Backtest Funding facts do not match Venue modes", ErrIntegrity)
+	}
+
+	canonicalLegs := make([]adapter.FundingPositionLeg, 0, len(positionLegs))
+	seen := make(map[string]struct{}, len(positionLegs))
+	for _, leg := range positionLegs {
+		leg.Symbol = canonicalFundingIdentifier(leg.Symbol)
+		leg.PositionSide = canonicalFundingIdentifier(leg.PositionSide)
+		leg.MarginMode = strings.ToLower(strings.TrimSpace(leg.MarginMode))
+		if leg.Symbol != fact.Symbol || leg.MarginMode != authoritativeMarginMode {
+			return adapter.FundingFact{}, "", nil, fmt.Errorf("%w: Backtest Funding leg does not match Venue route", ErrIntegrity)
+		}
+		switch positionMode {
+		case "ONE_WAY":
+			if leg.PositionSide != "BOTH" {
+				return adapter.FundingFact{}, "", nil, fmt.Errorf("%w: Backtest Funding position side does not match ONE_WAY mode", ErrIntegrity)
+			}
+		case "HEDGE":
+			if leg.PositionSide != "LONG" && leg.PositionSide != "SHORT" {
+				return adapter.FundingFact{}, "", nil, fmt.Errorf("%w: Backtest Funding position side does not match HEDGE mode", ErrIntegrity)
+			}
+		default:
+			return adapter.FundingFact{}, "", nil, fmt.Errorf("%w: invalid Backtest Funding position mode", ErrIntegrity)
+		}
+		key := leg.Symbol + "\x00" + leg.PositionSide
+		if _, duplicate := seen[key]; duplicate {
+			return adapter.FundingFact{}, "", nil, fmt.Errorf("%w: duplicate Backtest Funding position leg", ErrIntegrity)
+		}
+		seen[key] = struct{}{}
+		canonicalLegs = append(canonicalLegs, leg)
+	}
+	if len(canonicalLegs) == 0 {
+		return adapter.FundingFact{}, "", nil, fmt.Errorf("invalid Backtest Funding position legs")
+	}
+	return fact, positionMode, canonicalLegs, nil
+}
+
+func canonicalFundingIdentifier(value string) string {
+	return strings.ToUpper(strings.TrimSpace(value))
+}
+
+func canonicalFundingMode(value string) string {
+	value = canonicalFundingIdentifier(value)
+	value = strings.ReplaceAll(value, "-", "_")
+	value = strings.ReplaceAll(value, " ", "_")
+	return value
+}
+
+func canonicalFundingSettlementIdentifiers(result adapter.FundingSettlementResult) adapter.FundingSettlementResult {
+	for index := range result.Legs {
+		result.Legs[index].Symbol = canonicalFundingIdentifier(result.Legs[index].Symbol)
+		result.Legs[index].PositionSide = canonicalFundingIdentifier(result.Legs[index].PositionSide)
+		result.Legs[index].MarginMode = strings.ToLower(strings.TrimSpace(result.Legs[index].MarginMode))
+	}
+	return result
+}
+
 func fundingSettlementKey(route adapter.Route, sessionID string, fact adapter.FundingFact) string {
 	return fmt.Sprintf("funding:v1:%s:%d:%d:%d:%d:%s:%s:%d",
 		sessionID, route.VenueID, route.Exchange, route.Environment, route.Market,
-		strings.ToUpper(fact.Symbol), strings.ToUpper(fact.SettlementAsset), fact.FundingTime.UTC().UnixMilli())
+		canonicalFundingIdentifier(fact.Symbol), canonicalFundingIdentifier(fact.SettlementAsset), fact.FundingTime.UTC().UnixMilli())
 }
 
 func fundingCalculationDetails(fact adapter.FundingFact, result adapter.FundingSettlementResult) (json.RawMessage, error) {

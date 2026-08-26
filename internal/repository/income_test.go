@@ -323,6 +323,59 @@ func TestBacktestIncomeRejectsInvalidExactOwnershipBeforeWalletMutation(t *testi
 	}
 }
 
+func TestBacktestIncomeRejectsMutatedWalletLegShapeBeforeMutation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*income.ApplyRequest)
+	}{
+		{
+			name: "leg symbol differs from Income symbol",
+			mutate: func(request *income.ApplyRequest) {
+				request.WalletLegs[0].Symbol = "ETHUSDT"
+			},
+		},
+		{
+			name: "leg position side differs from locked hedge mode",
+			mutate: func(request *income.ApplyRequest) {
+				request.WalletLegs[0].PositionSide = "BOTH"
+			},
+		},
+		{
+			name: "leg margin mode differs from locked Venue",
+			mutate: func(request *income.ApplyRequest) {
+				request.WalletLegs[0].MarginMode = "isolated"
+			},
+		},
+		{
+			name: "duplicate leg",
+			mutate: func(request *income.ApplyRequest) {
+				request.WalletLegs = append(request.WalletLegs, income.WalletApplicationLeg{
+					Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "cross", AmountDecimal: "0",
+				})
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			f := newIncomeTestFixtureForEnvironment(t, domain.MarginModeCross, true, domain.EnvironmentBacktest)
+			request := f.backtestRequest(
+				time.Date(2024, 1, 1, 8, 0, 0, 0, time.UTC),
+				"mutated-wallet-leg-shape",
+				"0.125",
+			)
+			test.mutate(&request)
+
+			if _, _, err := f.repo.UpsertAndApply(f.ctx, request); err == nil {
+				t.Fatal("mutated Backtest wallet-leg shape was accepted")
+			}
+			assertIncomeExactBalance(t, f, "100.000000000000000000")
+			assertIncomeRowCount(t, f, 0)
+			assertIncomeHistoricalSnapshotCount(t, f, 0)
+		})
+	}
+}
+
 func TestListFundingReconciliationCandidatesIncludesActiveGraceAndExpiredPendingRoutes(t *testing.T) {
 	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
 	now := f.startedAt.Add(48 * time.Hour)
@@ -974,6 +1027,63 @@ func TestIncomeListAfterReturnsDeliverableEntriesInIDOrder(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].IncomeEntryID != second.IncomeEntryID || entries[0].Status != income.EntryConfirmed {
 		t.Fatalf("second delivery page = %+v, want confirmed ID %d", entries, second.IncomeEntryID)
+	}
+}
+
+func TestIncomeListAfterStopsBeforeUnresolvedLowerID(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	pendingRequest := f.request(income.EntryPendingActual, "list-blocking-pending", "", "0")
+	pendingRequest.Entry.ExchangeAmountDecimal = nil
+	pendingRequest.WalletLegs = nil
+	pending, _, err := f.repo.UpsertAndApply(f.ctx, pendingRequest)
+	if err != nil {
+		t.Fatalf("insert blocking pending Income: %v", err)
+	}
+	later, _, err := f.repo.UpsertAndApply(
+		f.ctx,
+		f.request(income.EntryConfirmed, "list-later-confirmed", "list-later-tran", "1"),
+	)
+	if err != nil {
+		t.Fatalf("insert later confirmed Income: %v", err)
+	}
+
+	entries, err := f.repo.ListAfter(f.ctx, f.sessionID, pending.IncomeEntryID-1, 10)
+	if err != nil {
+		t.Fatalf("list while lower Income is pending: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("page crossed unresolved Income %d and returned %+v", pending.IncomeEntryID, entries)
+	}
+
+	confirmation := f.request(income.EntryConfirmed, pending.SettlementKey, "list-blocking-tran", "0.5")
+	confirmed, outcome, err := f.repo.UpsertAndApply(f.ctx, confirmation)
+	if err != nil {
+		t.Fatalf("confirm blocking Income: %v", err)
+	}
+	if confirmed.IncomeEntryID != pending.IncomeEntryID || !outcome.Transitioned || !outcome.Applied {
+		t.Fatalf("pending confirmation = entry:%+v outcome:%+v", confirmed, outcome)
+	}
+
+	firstPage, err := f.repo.ListAfter(f.ctx, f.sessionID, pending.IncomeEntryID-1, 1)
+	if err != nil {
+		t.Fatalf("list first page after confirmation: %v", err)
+	}
+	if len(firstPage) != 1 || firstPage[0].IncomeEntryID != pending.IncomeEntryID {
+		t.Fatalf("first page after confirmation = %+v", firstPage)
+	}
+	secondPage, err := f.repo.ListAfter(f.ctx, f.sessionID, pending.IncomeEntryID, 1)
+	if err != nil {
+		t.Fatalf("list second page after confirmation: %v", err)
+	}
+	if len(secondPage) != 1 || secondPage[0].IncomeEntryID != later.IncomeEntryID {
+		t.Fatalf("second page after confirmation = %+v, want ID %d", secondPage, later.IncomeEntryID)
+	}
+	finalPage, err := f.repo.ListAfter(f.ctx, f.sessionID, later.IncomeEntryID, 1)
+	if err != nil {
+		t.Fatalf("list after delivered prefix: %v", err)
+	}
+	if len(finalPage) != 0 {
+		t.Fatalf("entries were delivered more than once: %+v", finalPage)
 	}
 }
 

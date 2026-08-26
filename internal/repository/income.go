@@ -353,6 +353,11 @@ func (r *TimescaleRepository) UpsertAndApply(
 	if err != nil {
 		return income.Entry{}, income.ApplyOutcome{}, err
 	}
+	if request.Entry.Source == income.SourceBacktest {
+		if err := validateLockedBacktestWalletLegs(owner, request.Entry, request.WalletLegs); err != nil {
+			return income.Entry{}, income.ApplyOutcome{}, err
+		}
+	}
 	if request.Entry.SessionID != "" && request.Entry.SessionID != owner.SessionID {
 		return income.Entry{}, income.ApplyOutcome{}, fmt.Errorf(
 			"%w: requested session_id=%s occurrence session_id=%s",
@@ -397,6 +402,59 @@ func (r *TimescaleRepository) UpsertAndApply(
 		return income.Entry{}, income.ApplyOutcome{}, fmt.Errorf("commit Income apply: %w", err)
 	}
 	return entry, outcome, nil
+}
+
+func validateLockedBacktestWalletLegs(
+	owner income.SessionVenue,
+	entry income.Entry,
+	legs []income.WalletApplicationLeg,
+) error {
+	entrySymbol := strings.ToUpper(strings.TrimSpace(entry.Symbol))
+	entryAsset := strings.ToUpper(strings.TrimSpace(entry.Asset))
+	if entry.Symbol != entrySymbol || entry.Asset != entryAsset || len(legs) == 0 {
+		return fmt.Errorf("%w: invalid canonical Backtest Income identity or wallet legs", income.ErrIntegrity)
+	}
+
+	var expectedMarginMode string
+	switch domain.MarginMode(owner.MarginMode) {
+	case domain.MarginModeCross:
+		expectedMarginMode = "cross"
+	case domain.MarginModeIsolated:
+		expectedMarginMode = "isolated"
+	default:
+		return fmt.Errorf("%w: invalid Backtest Venue margin mode", income.ErrIntegrity)
+	}
+	positionMode := domain.PositionMode(owner.PositionMode)
+	if positionMode != domain.PositionModeOneWay && positionMode != domain.PositionModeHedge {
+		return fmt.Errorf("%w: invalid Backtest Venue position mode", income.ErrIntegrity)
+	}
+
+	seen := make(map[string]struct{}, len(legs))
+	for _, leg := range legs {
+		symbol := strings.ToUpper(strings.TrimSpace(leg.Symbol))
+		positionSide := strings.ToUpper(strings.TrimSpace(leg.PositionSide))
+		marginMode := strings.ToLower(strings.TrimSpace(leg.MarginMode))
+		if leg.Symbol != symbol || leg.PositionSide != positionSide || leg.MarginMode != marginMode ||
+			symbol != entrySymbol || marginMode != expectedMarginMode {
+			return fmt.Errorf("%w: Backtest wallet leg does not match locked Venue", income.ErrIntegrity)
+		}
+		switch positionMode {
+		case domain.PositionModeOneWay:
+			if positionSide != "BOTH" {
+				return fmt.Errorf("%w: Backtest wallet leg does not match ONE_WAY mode", income.ErrIntegrity)
+			}
+		case domain.PositionModeHedge:
+			if positionSide != "LONG" && positionSide != "SHORT" {
+				return fmt.Errorf("%w: Backtest wallet leg does not match HEDGE mode", income.ErrIntegrity)
+			}
+		}
+		key := symbol + "\x00" + positionSide
+		if _, duplicate := seen[key]; duplicate {
+			return fmt.Errorf("%w: duplicate Backtest wallet leg", income.ErrIntegrity)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
 }
 
 func insertIncomeHistoricalSnapshot(
@@ -860,16 +918,15 @@ func (r *TimescaleRepository) ListAfter(
 	if limit <= 0 {
 		limit = 100
 	}
-	if limit > 1000 {
-		limit = 1000
+	if limit > 500 {
+		limit = 500
 	}
 	rows, err := r.db.QueryContext(ctx, `SELECT `+incomeEntryColumns+`
 		FROM venue_income_entries
 		WHERE session_id = $1
 		  AND income_entry_id > $2
-		  AND status IN ($3, $4)
 		ORDER BY income_entry_id
-		LIMIT $5`, sessionID, afterIncomeEntryID, string(income.EntryConfirmed), string(income.EntryCalculated), limit)
+		LIMIT $3`, sessionID, afterIncomeEntryID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list Income after cursor: %w", err)
 	}
@@ -879,6 +936,12 @@ func (r *TimescaleRepository) ListAfter(
 		entry, err := scanIncomeEntry(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan Income delivery entry: %w", err)
+		}
+		if entry.Status == income.EntryPendingActual {
+			break
+		}
+		if entry.Status != income.EntryConfirmed && entry.Status != income.EntryCalculated {
+			return nil, fmt.Errorf("invalid Income delivery status %q", entry.Status)
 		}
 		entries = append(entries, entry)
 	}

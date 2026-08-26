@@ -343,3 +343,178 @@ func TestFundingCoordinatorRejectsUnauthorizedBacktestBeforeCalculationOrMutatio
 			len(calculator.requests), len(repo.requests), repo.applyCount)
 	}
 }
+
+func TestFundingCoordinatorBindsBacktestFactsToAuthoritativeVenueBeforeCalculation(t *testing.T) {
+	at := time.Unix(1000, 0).UTC()
+	route := adapter.Route{VenueID: 26, Exchange: domain.Exchange(82), Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures}
+	tests := []struct {
+		name   string
+		owner  SessionVenue
+		mutate func(*BacktestFundingRequest)
+	}{
+		{
+			name:  "leg symbol differs from Funding fact",
+			owner: SessionVenue{PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross)},
+			mutate: func(request *BacktestFundingRequest) {
+				request.PositionLegs[0].Symbol = "ETHUSDT"
+			},
+		},
+		{
+			name:  "request position mode differs from Venue",
+			owner: SessionVenue{PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross)},
+			mutate: func(request *BacktestFundingRequest) {
+				request.PositionMode = "HEDGE"
+				request.PositionLegs[0].PositionSide = "LONG"
+			},
+		},
+		{
+			name:  "leg position side differs from one-way Venue",
+			owner: SessionVenue{PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross)},
+			mutate: func(request *BacktestFundingRequest) {
+				request.PositionLegs[0].PositionSide = "LONG"
+			},
+		},
+		{
+			name:  "leg position side differs from hedge Venue",
+			owner: SessionVenue{PositionMode: int16(domain.PositionModeHedge), MarginMode: int16(domain.MarginModeCross)},
+			mutate: func(request *BacktestFundingRequest) {
+				request.PositionMode = "HEDGE"
+			},
+		},
+		{
+			name:  "leg margin mode differs from Venue",
+			owner: SessionVenue{PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross)},
+			mutate: func(request *BacktestFundingRequest) {
+				request.PositionLegs[0].MarginMode = "isolated"
+			},
+		},
+		{
+			name:  "canonical duplicate position side",
+			owner: SessionVenue{PositionMode: int16(domain.PositionModeOneWay), MarginMode: int16(domain.MarginModeCross)},
+			mutate: func(request *BacktestFundingRequest) {
+				request.PositionLegs = append(request.PositionLegs, adapter.FundingPositionLeg{
+					Symbol: " btcusdt ", PositionSide: " both ", MarginMode: " CROSS ", SignedQtyDecimal: "1",
+				})
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			calculator := &coordinatorCalculator{result: adapter.FundingSettlementResult{
+				Legs: []adapter.FundingSettlementLeg{{
+					Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1",
+					CalculatedAmountDecimal: "-0.01", AppliedAmountDecimal: "-0.01",
+				}},
+				CalculatedAmountDecimal: "-0.01", AppliedAmountDecimal: "-0.01",
+				ReconciliationDeltaDecimal: "0", CalculatorVersion: "fake-v1",
+			}}
+			registry := adapter.NewRegistry()
+			registry.Register(route.Implementation(), coordinatorFactory{calculator: calculator})
+			owner := test.owner
+			owner.SessionID = "bound-backtest"
+			owner.VenueID = route.VenueID
+			owner.Exchange = int16(route.Exchange)
+			owner.Environment = int16(route.Environment)
+			owner.Market = int16(route.Market)
+			repo := &coordinatorRepo{owner: owner}
+			coordinator := NewCoordinator(registry, repo, NewPositionProjector(), CoordinatorConfig{})
+			request := BacktestFundingRequest{
+				UserID: 101, SessionID: owner.SessionID, Route: route, PositionMode: "ONE_WAY",
+				Fact: adapter.FundingFact{
+					Symbol: "BTCUSDT", FundingTime: at, FundingRateDecimal: "0.0001",
+					MarkPriceDecimal: "100", SettlementAsset: "USDT",
+				},
+				PositionLegs: []adapter.FundingPositionLeg{{
+					Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "1",
+				}},
+			}
+			test.mutate(&request)
+
+			if _, _, err := coordinator.SettleBacktestFunding(context.Background(), request); err == nil {
+				t.Fatal("Backtest fact shape not bound to authoritative Venue was accepted")
+			}
+			if len(calculator.requests) != 0 || len(repo.requests) != 0 || repo.applyCount != 0 {
+				t.Fatalf("invalid Backtest fact reached calculation/persistence: calculator=%d requests=%d applies=%d",
+					len(calculator.requests), len(repo.requests), repo.applyCount)
+			}
+		})
+	}
+}
+
+func TestFundingCoordinatorCanonicalizesBacktestIdentifiersBeforeKeyAndPersistence(t *testing.T) {
+	at := time.Unix(1100, 123000000).UTC()
+	route := adapter.Route{VenueID: 27, Exchange: domain.Exchange(83), Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures}
+	calculator := &coordinatorCalculator{result: adapter.FundingSettlementResult{
+		Legs: []adapter.FundingSettlementLeg{{
+			Symbol: " btcusdt ", PositionSide: " both ", MarginMode: " CROSS ", SignedQtyDecimal: "2.000",
+			CalculatedAmountDecimal: "-0.020000", AppliedAmountDecimal: "-0.020000",
+		}},
+		CalculatedAmountDecimal: "-0.020000", AppliedAmountDecimal: "-0.020000",
+		ReconciliationDeltaDecimal: "0", CalculatorVersion: "fake-v1",
+	}}
+	registry := adapter.NewRegistry()
+	registry.Register(route.Implementation(), coordinatorFactory{calculator: calculator})
+	repo := &coordinatorRepo{owner: SessionVenue{
+		SessionID: "canonical-backtest", VenueID: route.VenueID,
+		Exchange: int16(route.Exchange), Environment: int16(route.Environment), Market: int16(route.Market),
+		MarginMode: int16(domain.MarginModeCross), PositionMode: int16(domain.PositionModeOneWay),
+	}}
+	coordinator := NewCoordinator(registry, repo, NewPositionProjector(), CoordinatorConfig{})
+	canonical := BacktestFundingRequest{
+		UserID: 102, SessionID: "canonical-backtest", Route: route, PositionMode: "ONE_WAY",
+		Fact: adapter.FundingFact{
+			Symbol: "BTCUSDT", FundingTime: at, FundingRateDecimal: "0.000100",
+			MarkPriceDecimal: "100.00", SettlementAsset: "USDT",
+		},
+		PositionLegs: []adapter.FundingPositionLeg{{
+			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "2.000",
+		}},
+	}
+	equivalent := canonical
+	equivalent.PositionMode = " one-way "
+	equivalent.Fact.Symbol = " btcusdt "
+	equivalent.Fact.SettlementAsset = " usdt "
+	equivalent.PositionLegs = []adapter.FundingPositionLeg{{
+		Symbol: " btcusdt ", PositionSide: " both ", MarginMode: " CROSS ", SignedQtyDecimal: "2.000",
+	}}
+
+	first, firstOutcome, err := coordinator.SettleBacktestFunding(context.Background(), canonical)
+	if err != nil {
+		t.Fatalf("canonical settlement: %v", err)
+	}
+	second, secondOutcome, err := coordinator.SettleBacktestFunding(context.Background(), equivalent)
+	if err != nil {
+		t.Fatalf("equivalent settlement: %v", err)
+	}
+	if first.IncomeEntryID != second.IncomeEntryID || !firstOutcome.Applied || secondOutcome.Applied || repo.applyCount != 1 {
+		t.Fatalf("equivalent replay = first:%+v/%+v second:%+v/%+v applies:%d",
+			first, firstOutcome, second, secondOutcome, repo.applyCount)
+	}
+	if len(calculator.requests) != 2 || len(repo.requests) != 2 {
+		t.Fatalf("settlement calls = calculator:%d repository:%d", len(calculator.requests), len(repo.requests))
+	}
+	for index := range calculator.requests {
+		request := calculator.requests[index]
+		if request.SettlementAsset != "USDT" || request.PositionMode != "ONE_WAY" ||
+			len(request.PositionLegs) != 1 || request.PositionLegs[0].Symbol != "BTCUSDT" ||
+			request.PositionLegs[0].PositionSide != "BOTH" || request.PositionLegs[0].MarginMode != "cross" {
+			t.Fatalf("calculator request %d identifiers = %+v", index, request)
+		}
+		if request.FundingRateDecimal != "0.000100" || request.MarkPriceDecimal != "100.00" ||
+			request.PositionLegs[0].SignedQtyDecimal != "2.000" {
+			t.Fatalf("calculator request %d altered decimals = %+v", index, request)
+		}
+	}
+	for index := range repo.requests {
+		request := repo.requests[index]
+		if request.Entry.Symbol != "BTCUSDT" || request.Entry.Asset != "USDT" ||
+			len(request.WalletLegs) != 1 || request.WalletLegs[0].Symbol != "BTCUSDT" ||
+			request.WalletLegs[0].PositionSide != "BOTH" || request.WalletLegs[0].MarginMode != "cross" {
+			t.Fatalf("repository request %d identifiers = %+v", index, request)
+		}
+	}
+	if repo.requests[0].Entry.SettlementKey != repo.requests[1].Entry.SettlementKey {
+		t.Fatalf("equivalent settlement keys differ: %q != %q", repo.requests[0].Entry.SettlementKey, repo.requests[1].Entry.SettlementKey)
+	}
+}

@@ -200,11 +200,78 @@ func TestListVenueIncomeEntriesKeepsCursorStableOnEmptyPage(t *testing.T) {
 	}
 }
 
+func TestListVenueIncomeEntriesDoesNotCrossPendingCursorGapAtPageBoundary(t *testing.T) {
+	repo := &incomeServiceRepo{
+		session: domain.StrategySession{SessionID: "session-gap", UserID: 62},
+		listEntries: []incomedomain.Entry{
+			{IncomeEntryID: 10, SessionID: "session-gap", Status: incomedomain.EntryConfirmed},
+			{IncomeEntryID: 11, SessionID: "session-gap", Status: incomedomain.EntryPendingActual},
+			{IncomeEntryID: 12, SessionID: "session-gap", Status: incomedomain.EntryConfirmed},
+		},
+	}
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+
+	first, err := svc.ListVenueIncomeEntries(context.Background(), &portfoliov1.ListVenueIncomeEntriesRequest{
+		UserId: 62, SessionId: "session-gap", AfterIncomeEntryId: 9, Limit: 1,
+	})
+	if err != nil {
+		t.Fatalf("list page before pending boundary: %v", err)
+	}
+	if len(first.GetEntries()) != 1 || first.GetEntries()[0].GetIncomeEntryId() != 10 || first.GetNextAfterIncomeEntryId() != 10 {
+		t.Fatalf("first page = %+v", first)
+	}
+
+	blocked, err := svc.ListVenueIncomeEntries(context.Background(), &portfoliov1.ListVenueIncomeEntriesRequest{
+		UserId: 62, SessionId: "session-gap", AfterIncomeEntryId: 10, Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("list blocked page: %v", err)
+	}
+	if len(blocked.GetEntries()) != 0 || blocked.GetNextAfterIncomeEntryId() != 10 {
+		t.Fatalf("blocked page crossed pending ID 11: %+v", blocked)
+	}
+
+	repo.listEntries[1].Status = incomedomain.EntryConfirmed
+	unblocked, err := svc.ListVenueIncomeEntries(context.Background(), &portfoliov1.ListVenueIncomeEntriesRequest{
+		UserId: 62, SessionId: "session-gap", AfterIncomeEntryId: 10, Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("list unblocked page: %v", err)
+	}
+	if len(unblocked.GetEntries()) != 2 || unblocked.GetEntries()[0].GetIncomeEntryId() != 11 ||
+		unblocked.GetEntries()[1].GetIncomeEntryId() != 12 || unblocked.GetNextAfterIncomeEntryId() != 12 {
+		t.Fatalf("unblocked page = %+v", unblocked)
+	}
+}
+
 type incomeRPCHarness struct {
 	service     *PortfolioGRPCService
 	repo        *incomeServiceRepo
 	route       adapter.Route
 	fundingTime time.Time
+	calculator  *incomeServiceFundingCalculator
+}
+
+type incomeServiceFundingCalculator struct {
+	delegate adapter.FundingSettlementCalculator
+	calls    int
+}
+
+func (c *incomeServiceFundingCalculator) CalculateFundingSettlement(
+	ctx context.Context,
+	request adapter.FundingSettlementRequest,
+) (adapter.FundingSettlementResult, error) {
+	c.calls++
+	return c.delegate.CalculateFundingSettlement(ctx, request)
+}
+
+type incomeServiceFundingFactory struct {
+	adapter.Factory
+	calculator adapter.FundingSettlementCalculator
+}
+
+func (f incomeServiceFundingFactory) FundingSettlementCalculator() (adapter.FundingSettlementCalculator, error) {
+	return f.calculator, nil
 }
 
 func newIncomeRPCHarness(t *testing.T) incomeRPCHarness {
@@ -231,11 +298,20 @@ func newIncomeRPCHarness(t *testing.T) incomeRPCHarness {
 		},
 	}
 	registry := adapter.NewRegistry()
-	registry.Register(route.Implementation(), binance.NewBacktestFactory(route))
+	baseFactory := binance.NewBacktestFactory(route)
+	baseCalculator, err := baseFactory.FundingSettlementCalculator()
+	if err != nil {
+		t.Fatalf("create Binance Backtest Funding calculator: %v", err)
+	}
+	calculator := &incomeServiceFundingCalculator{delegate: baseCalculator}
+	registry.Register(route.Implementation(), incomeServiceFundingFactory{Factory: baseFactory, calculator: calculator})
 	coordinator := incomedomain.NewCoordinator(registry, repo, incomedomain.NewPositionProjector(), incomedomain.CoordinatorConfig{})
 	return incomeRPCHarness{
-		service: NewPortfolioGRPCService(repo, nil, nil, nil, WithIncomeCoordinator(coordinator)),
-		repo:    repo, route: route, fundingTime: fundingTime,
+		service:     NewPortfolioGRPCService(repo, nil, nil, nil, WithIncomeCoordinator(coordinator)),
+		repo:        repo,
+		route:       route,
+		fundingTime: fundingTime,
+		calculator:  calculator,
 	}
 }
 
@@ -260,7 +336,14 @@ func TestSettleBacktestFundingReturnsExactTypedEntryAndIsIdempotent(t *testing.T
 	if err != nil {
 		t.Fatalf("first SettleBacktestFunding: %v", err)
 	}
-	second, err := h.service.SettleBacktestFunding(context.Background(), request)
+	equivalent := h.request()
+	equivalent.PositionMode = " one-way "
+	equivalent.Fact.Symbol = " btcusdt "
+	equivalent.Fact.SettlementAsset = " usdt "
+	equivalent.PositionLegs[0].Symbol = " btcusdt "
+	equivalent.PositionLegs[0].PositionSide = " both "
+	equivalent.PositionLegs[0].MarginMode = " CROSS "
+	second, err := h.service.SettleBacktestFunding(context.Background(), equivalent)
 	if err != nil {
 		t.Fatalf("repeat SettleBacktestFunding: %v", err)
 	}
@@ -296,6 +379,9 @@ func TestSettleBacktestFundingRejectsIneligibleSessionBeforeMutation(t *testing.
 		{name: "wrong user", mutate: func(_ *incomeRPCHarness, request *portfoliov1.SettleBacktestFundingRequest) {
 			request.UserId++
 		}},
+		{name: "wrong member Venue", mutate: func(_ *incomeRPCHarness, request *portfoliov1.SettleBacktestFundingRequest) {
+			request.Fact.VenueId++
+		}},
 		{name: "before Backtest start", mutate: func(h *incomeRPCHarness, request *portfoliov1.SettleBacktestFundingRequest) {
 			request.Fact.FundingTime = timestamppb.New(time.UnixMilli(*h.repo.session.StartTimeMs - 1))
 		}},
@@ -321,6 +407,9 @@ func TestSettleBacktestFundingRejectsIneligibleSessionBeforeMutation(t *testing.
 			}
 			if len(h.repo.applyRequests) != 0 || h.repo.walletEffects != 0 {
 				t.Fatalf("ineligible Backtest mutated repository: requests=%d effects=%d", len(h.repo.applyRequests), h.repo.walletEffects)
+			}
+			if h.calculator.calls != 0 {
+				t.Fatalf("ineligible Backtest reached calculator %d times", h.calculator.calls)
 			}
 		})
 	}

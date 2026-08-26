@@ -532,6 +532,7 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 		FundingIncomePages: []mockserver.BinanceIncomePage{
 			{Rows: []mockserver.BinanceIncome{{Symbol: "BTCUSDT", IncomeType: "FUNDING_FEE", Income: "-1.250000000000000001", Asset: "USDT", Time: at, TranID: "9301"}}},
 			{Rows: []mockserver.BinanceIncome{{Symbol: "BTCUSDT", IncomeType: "FUNDING_FEE", Income: "-1.250000000000000001", Asset: "USDT", Time: at, TranID: "9301"}}},
+			{Rows: []mockserver.BinanceIncome{{Symbol: "BTCUSDT", IncomeType: "FUNDING_FEE", Income: "-1.250000000000000001", Asset: "USDT", Time: at, TranID: "9301"}}},
 		},
 	})
 	// The initial reconnect refresh consumes this empty authoritative page and
@@ -571,6 +572,7 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 	recoveryCalls := make(chan income.ReconciliationCandidate, 4)
 	fundingErrors := make(chan error, 4)
 	parsedAccountEvents := make(chan adapter.UserDataEvent, 4)
+	replayGate := newFundingIntegrationAccountGate()
 	manager := orderexecutor.NewUserDataStreamManager(
 		registry,
 		fundingIntegrationMetaGetter{meta: portfoliometa.Meta{
@@ -580,7 +582,7 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 		}},
 		&fundingIntegrationStreamStore{},
 		orderexecutor.UserDataStreamManagerConfig{
-			FundingCandidates: source, FundingAccount: observingFundingIntegrationHandler{delegate: coordinator, called: parsedAccountEvents},
+			FundingCandidates: source, FundingAccount: &observingFundingIntegrationHandler{delegate: coordinator, called: parsedAccountEvents, beforeDelegate: replayGate},
 			FundingRecovery:  fundingIntegrationProjectionRecovery{projector: projector, seed: seed, called: recoveryCalls},
 			FundingReconnect: poller.Trigger,
 			FundingError: func(_ adapter.Route, err error) {
@@ -690,6 +692,7 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 		mock.EmitFuturesAccountUpdate(mockserver.BinanceAccountUpdate{EventTime: at, TransactionTime: at, Reason: "ORDER"})
 		return false
 	})
+	replayGate.Arm()
 	source.Set([]income.ReconciliationCandidate{candidate})
 	started, err = manager.SyncOnce(ctx)
 	if err != nil || started != 1 {
@@ -702,21 +705,52 @@ func TestFundingIncomeActualUserStreamTriggersScheduledPollAndReconnectReplay(t 
 		t.Fatal("reconnected stream did not rerun projection recovery")
 	}
 	select {
-	case <-settlementTriggers:
+	case event := <-replayGate.entered:
+		if event.Account == nil || !strings.EqualFold(event.Account.Reason, "funding_fee") {
+			t.Fatalf("gated replay Account Update = %+v", event)
+		}
 	case <-time.After(time.Second):
-		t.Fatal("replayed raw Binance Account Update did not retrigger Coordinator scheduling")
+		t.Fatal("replayed raw Binance Account Update did not reach the pre-Coordinator gate")
+	}
+	select {
+	case settlementKey := <-settlementTriggers:
+		t.Fatalf("replayed Account Update delegated before release: settlement_key=%q", settlementKey)
+	default:
 	}
 	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 2 {
-		t.Fatalf("reconnect/replay trigger performed an eager Income GET: got=%d, want 2 before Tick", got)
+		t.Fatalf("reconnect trigger performed an eager Income GET: got=%d, want 2 before Tick", got)
 	}
 	if err := poller.Tick(context.Background()); err != nil {
-		t.Fatalf("reconnect scheduled Funding Tick: %v", err)
+		t.Fatalf("FundingReconnect-only scheduled Tick: %v", err)
 	}
 	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 3 {
-		t.Fatalf("reconnect/replay-triggered Tick Income GETs = %d, want exact increment 2->3", got)
+		t.Fatalf("FundingReconnect-only Tick Income GETs = %d, want exact increment 2->3", got)
 	}
 	if repo.applyCount != 1 || len(repo.entries) != 1 {
-		t.Fatalf("reconnect replay changed wallet: applies=%d entries=%d", repo.applyCount, len(repo.entries))
+		t.Fatalf("FundingReconnect duplicate REST changed wallet: applies=%d entries=%d", repo.applyCount, len(repo.entries))
+	}
+	replayGate.Release()
+	select {
+	case settlementKey := <-settlementTriggers:
+		if settlementKey == "" {
+			t.Fatal("released replay Account Update emitted empty settlement key")
+		}
+	case fundingErr := <-fundingErrors:
+		t.Fatalf("released replay Account Update failed in Coordinator: %v", fundingErr)
+	case <-time.After(time.Second):
+		t.Fatal("released replay Account Update did not trigger Coordinator scheduling")
+	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 3 {
+		t.Fatalf("released TriggerSettlement performed an eager Income GET: got=%d, want 3 before Tick", got)
+	}
+	if err := poller.Tick(context.Background()); err != nil {
+		t.Fatalf("released TriggerSettlement-only Tick: %v", err)
+	}
+	if got := mock.Count(http.MethodGet, "/fapi/v1/income"); got != 4 {
+		t.Fatalf("TriggerSettlement-only Tick Income GETs = %d, want exact increment 3->4", got)
+	}
+	if repo.applyCount != 1 || len(repo.entries) != 1 {
+		t.Fatalf("released replay changed wallet: applies=%d entries=%d", repo.applyCount, len(repo.entries))
 	}
 }
 
@@ -780,15 +814,67 @@ type observingFundingIntegrationHandler struct {
 	delegate interface {
 		HandleAccountEvent(context.Context, income.ReconciliationRoute, adapter.UserDataEvent) error
 	}
-	called chan adapter.UserDataEvent
+	called         chan adapter.UserDataEvent
+	beforeDelegate *fundingIntegrationAccountGate
 }
 
-func (h observingFundingIntegrationHandler) HandleAccountEvent(ctx context.Context, route income.ReconciliationRoute, event adapter.UserDataEvent) error {
+func (h *observingFundingIntegrationHandler) HandleAccountEvent(ctx context.Context, route income.ReconciliationRoute, event adapter.UserDataEvent) error {
 	select {
 	case h.called <- event:
 	default:
 	}
+	if h.beforeDelegate != nil {
+		if err := h.beforeDelegate.BeforeDelegate(ctx, event); err != nil {
+			return err
+		}
+	}
 	return h.delegate.HandleAccountEvent(ctx, route, event)
+}
+
+type fundingIntegrationAccountGate struct {
+	mu      sync.Mutex
+	release chan struct{}
+	entered chan adapter.UserDataEvent
+}
+
+func newFundingIntegrationAccountGate() *fundingIntegrationAccountGate {
+	return &fundingIntegrationAccountGate{entered: make(chan adapter.UserDataEvent, 1)}
+}
+
+func (g *fundingIntegrationAccountGate) Arm() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.release = make(chan struct{})
+}
+
+func (g *fundingIntegrationAccountGate) BeforeDelegate(ctx context.Context, event adapter.UserDataEvent) error {
+	g.mu.Lock()
+	release := g.release
+	g.mu.Unlock()
+	if release == nil {
+		return nil
+	}
+	select {
+	case g.entered <- event:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (g *fundingIntegrationAccountGate) Release() {
+	g.mu.Lock()
+	release := g.release
+	g.release = nil
+	g.mu.Unlock()
+	if release != nil {
+		close(release)
+	}
 }
 
 func (r fundingIntegrationProjectionRecovery) RecoverFundingProjection(ctx context.Context, candidate income.ReconciliationCandidate) error {

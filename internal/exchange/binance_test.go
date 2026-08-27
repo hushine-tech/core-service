@@ -69,7 +69,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 					"markPrice":"30100",
 					"unRealizedProfit":"50",
 					"liquidationPrice":"25000",
-					"marginType":"CROSSED",
 					"isolatedMargin":"0",
 					"isolatedWallet":"200",
 					"notional":"15050",
@@ -219,6 +218,52 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 	if hits.count("/api/v3/portfolio") != 0 || hits.count("/api/v3/account") != 0 {
 		t.Fatalf("legacy futures snapshot called Spot account endpoints: portfolio=%d account=%d",
 			hits.count("/api/v3/portfolio"), hits.count("/api/v3/account"))
+	}
+}
+
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_RequiresMarginModeForOpenPosition(t *testing.T) {
+	routes := openPositionSnapshotRoutes(
+		`[{"symbol":"BTCUSDT","positionSide":"BOTH","positionAmt":"0.1"}]`,
+		`[]`,
+	)
+	server, _ := newBinanceTestServer(t, routes)
+	defer server.Close()
+
+	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
+	_, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
+	if err == nil || !strings.Contains(err.Error(), "missing margin mode for open position BTCUSDT") {
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v, want missing BTCUSDT margin mode", err)
+	}
+}
+
+func TestBinanceAdapter_FetchOnlinePortfolioInfo_KeepsMarginModeWhenAncillaryMetadataFails(t *testing.T) {
+	routes := openPositionSnapshotRoutes(
+		`[{"symbol":"BTCUSDT","positionSide":"BOTH","positionAmt":"0.1"}]`,
+		`[{"symbol":"BTCUSDT","leverage":10,"marginType":"cross"}]`,
+	)
+	routes["/fapi/v1/leverageBracket"] = routeResponse{
+		status: http.StatusInternalServerError,
+		body:   `{"code":-1000,"msg":"brackets unavailable"}`,
+		signed: true,
+	}
+	routes["/fapi/v1/exchangeInfo"] = routeResponse{
+		status: http.StatusInternalServerError,
+		body:   `{"code":-1000,"msg":"exchange info unavailable"}`,
+	}
+	server, hits := newBinanceTestServer(t, routes)
+	defer server.Close()
+
+	adapter := NewBinanceAdapter(EnvDemo, server.URL, server.URL, logger.Instance(), "binance_test")
+	info, err := adapter.FetchOnlinePortfolioInfo(context.Background(), testExchangePortfolio())
+	if err != nil {
+		t.Fatalf("FetchOnlinePortfolioInfo() error = %v", err)
+	}
+	if len(info.Futures.Positions) != 1 || info.Futures.Positions[0].MarginMode != "cross" {
+		t.Fatalf("positions = %+v, want authoritative cross margin mode", info.Futures.Positions)
+	}
+	if hits.count("/fapi/v1/leverageBracket") != 1 || hits.count("/fapi/v1/exchangeInfo") != 1 {
+		t.Fatalf("ancillary endpoints must be independent, bracket=%d exchangeInfo=%d",
+			hits.count("/fapi/v1/leverageBracket"), hits.count("/fapi/v1/exchangeInfo"))
 	}
 }
 
@@ -1068,6 +1113,33 @@ func testExchangePortfolio() domain.Portfolio {
 		Environment: domain.EnvironmentDemo,
 		APIKey:      "acct-key",
 		APISecret:   "acct-secret",
+	}
+}
+
+func openPositionSnapshotRoutes(positionRisk, symbolConfig string) map[string]routeResponse {
+	return map[string]routeResponse{
+		"/fapi/v3/portfolio": {
+			status: http.StatusOK, signed: true,
+			body: `{"totalWalletBalance":"1000","totalMarginBalance":"1000","availableBalance":"1000"}`,
+		},
+		"/fapi/v1/multiAssetsMargin": {
+			status: http.StatusOK, signed: true, body: `{"multiAssetsMargin":false}`,
+		},
+		"/fapi/v3/balance": {
+			status: http.StatusOK, signed: true, body: `[]`,
+		},
+		"/fapi/v3/positionRisk": {
+			status: http.StatusOK, signed: true, body: positionRisk,
+		},
+		"/fapi/v1/symbolConfig": {
+			status: http.StatusOK, signed: true, body: symbolConfig,
+		},
+		"/fapi/v1/leverageBracket": {
+			status: http.StatusOK, signed: true, body: `[]`,
+		},
+		"/fapi/v1/exchangeInfo": {
+			status: http.StatusOK, body: `{"symbols":[]}`,
+		},
 	}
 }
 

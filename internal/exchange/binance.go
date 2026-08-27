@@ -112,14 +112,21 @@ func (a *BinanceAdapter) FetchOnlinePortfolioInfoForSymbols(ctx context.Context,
 	}
 
 	metadataSymbols := mergeMetadataSymbols(symbolsFromPositions(positions), requiredSymbols)
+	marginMetadataRequired := positionsMissingMarginMode(positions)
 	meta, err := a.fetchPhaseAMetadata(ctx, portfolio, metadataSymbols)
 	if err != nil {
+		if marginMetadataRequired {
+			return domain.OnlinePortfolioInfo{}, fmt.Errorf("futures symbolConfig: %w", err)
+		}
 		logger.Warn(ctx, "system", fmt.Sprintf(
 			"binance phase-a metadata fetch skipped for portfolio=%d env=%s: %v",
 			portfolio.PortfolioID, a.env, err,
 		))
 	} else {
 		applyPositionMetadata(positions, meta)
+		if err := requirePositionMarginModes(positions); err != nil {
+			return domain.OnlinePortfolioInfo{}, fmt.Errorf("futures symbolConfig: %w", err)
+		}
 		futures.RiskMetadata = metadataToDomainRiskMetadata(meta)
 	}
 	futures.Positions = positions
@@ -370,9 +377,13 @@ func (a *BinanceAdapter) fetchFuturesPositionRisk(ctx context.Context, portfolio
 		if exactQtyValue.Sign() == 0 {
 			continue // skip flat positions
 		}
-		marginMode, err := marginmode.NormalizeFutures(p.MarginType)
-		if err != nil {
-			return nil, err
+		marginMode := ""
+		if strings.TrimSpace(p.MarginType) != "" {
+			var err error
+			marginMode, err = marginmode.NormalizeFutures(p.MarginType)
+			if err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, domain.FuturesPosition{
 			Symbol:                 p.Symbol,
@@ -467,15 +478,6 @@ func (a *BinanceAdapter) fetchPhaseAMetadata(ctx context.Context, portfolio doma
 	if err != nil {
 		return nil, err
 	}
-	leverageBrackets, err := a.fetchLeverageBrackets(ctx, portfolio, symbols)
-	if err != nil {
-		return nil, err
-	}
-	exchangeInfo, err := a.fetchExchangeInfo(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	out := make(map[string]phaseASymbolMetadata)
 	for _, item := range symbolConfig {
 		meta := out[item.Symbol]
@@ -484,39 +486,53 @@ func (a *BinanceAdapter) fetchPhaseAMetadata(ctx context.Context, portfolio doma
 		meta.InitialLeverage = item.Leverage
 		out[item.Symbol] = meta
 	}
-	for _, item := range leverageBrackets {
-		meta := out[item.Symbol]
-		meta.Symbol = item.Symbol
-		meta.Brackets = make([]phaseABracketMetadata, 0, len(item.Brackets))
-		for _, b := range item.Brackets {
-			meta.Brackets = append(meta.Brackets, phaseABracketMetadata{
-				Bracket:          b.Bracket,
-				InitialLeverage:  float64(b.InitialLeverage),
-				NotionalCap:      b.NotionalCap,
-				NotionalFloor:    b.NotionalFloor,
-				MaintMarginRatio: b.MaintMarginRatio,
-				Cumulative:       b.Cum,
-			})
-		}
-		out[item.Symbol] = meta
-	}
-	for _, item := range exchangeInfo.Symbols {
-		if !symbolAllowed(item.Symbol, symbols) {
-			continue
-		}
-		meta := out[item.Symbol]
-		meta.Symbol = item.Symbol
-		meta.PricePrecision = item.PricePrecision
-		meta.QuantityPrecision = item.QuantityPrecision
-		for _, filter := range item.Filters {
-			switch filter.FilterType {
-			case "PRICE_FILTER":
-				meta.TickSize = parseFloat(filter.TickSize)
-			case "LOT_SIZE":
-				meta.StepSize = parseFloat(filter.StepSize)
+	leverageBrackets, err := a.fetchLeverageBrackets(ctx, portfolio, symbols)
+	if err != nil {
+		logger.Warn(ctx, "system", fmt.Sprintf(
+			"binance leverage brackets unavailable for portfolio=%d env=%s: %v",
+			portfolio.PortfolioID, a.env, err,
+		))
+	} else {
+		for _, item := range leverageBrackets {
+			meta := out[item.Symbol]
+			meta.Symbol = item.Symbol
+			meta.Brackets = make([]phaseABracketMetadata, 0, len(item.Brackets))
+			for _, b := range item.Brackets {
+				meta.Brackets = append(meta.Brackets, phaseABracketMetadata{
+					Bracket:          b.Bracket,
+					InitialLeverage:  float64(b.InitialLeverage),
+					NotionalCap:      b.NotionalCap,
+					NotionalFloor:    b.NotionalFloor,
+					MaintMarginRatio: b.MaintMarginRatio,
+					Cumulative:       b.Cum,
+				})
 			}
+			out[item.Symbol] = meta
 		}
-		out[item.Symbol] = meta
+	}
+
+	exchangeInfo, err := a.fetchExchangeInfo(ctx)
+	if err != nil {
+		logger.Warn(ctx, "system", fmt.Sprintf("binance exchange info unavailable: %v", err))
+	} else {
+		for _, item := range exchangeInfo.Symbols {
+			if !symbolAllowed(item.Symbol, symbols) {
+				continue
+			}
+			meta := out[item.Symbol]
+			meta.Symbol = item.Symbol
+			meta.PricePrecision = item.PricePrecision
+			meta.QuantityPrecision = item.QuantityPrecision
+			for _, filter := range item.Filters {
+				switch filter.FilterType {
+				case "PRICE_FILTER":
+					meta.TickSize = parseFloat(filter.TickSize)
+				case "LOT_SIZE":
+					meta.StepSize = parseFloat(filter.StepSize)
+				}
+			}
+			out[item.Symbol] = meta
+		}
 	}
 	return out, nil
 }
@@ -632,6 +648,24 @@ func applyPositionMetadata(positions []domain.FuturesPosition, metadata map[stri
 			positions[i].Leverage = meta.InitialLeverage
 		}
 	}
+}
+
+func positionsMissingMarginMode(positions []domain.FuturesPosition) bool {
+	for _, position := range positions {
+		if strings.TrimSpace(position.MarginMode) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+func requirePositionMarginModes(positions []domain.FuturesPosition) error {
+	for _, position := range positions {
+		if strings.TrimSpace(position.MarginMode) == "" {
+			return fmt.Errorf("missing margin mode for open position %s", position.Symbol)
+		}
+	}
+	return nil
 }
 
 func symbolsFromPositions(positions []domain.FuturesPosition) []string {

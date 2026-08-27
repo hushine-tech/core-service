@@ -397,9 +397,14 @@ func failed(req OrderRequest, msg string) OrderResult {
 }
 
 func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp binanceOrderResponse, req OrderRequest, expectedExchangeOrderID string, meta portfoliometa.Meta) (OrderResult, error) {
-	avgPrice, err := executorCanonicalDecimal(orderResp.AvgPrice, "average price")
-	if err != nil {
-		return OrderResult{}, err
+	avgPrice := ""
+	avgPriceMissing := strings.TrimSpace(orderResp.AvgPrice) == ""
+	if !avgPriceMissing {
+		var err error
+		avgPrice, err = executorCanonicalDecimal(orderResp.AvgPrice, "average price")
+		if err != nil {
+			return OrderResult{}, err
+		}
 	}
 	executedQty, err := executorDecimalRat(orderResp.ExecutedQty, "executed quantity")
 	if err != nil {
@@ -446,6 +451,10 @@ func (e *BinanceExecutor) orderResultFromResponse(ctx context.Context, orderResp
 	var fills []FillResult
 	missingFeeMessage := ""
 	fillPending := false
+	if avgPriceMissing {
+		missingFeeMessage = "binance raw average price data unavailable"
+		fillPending = true
+	}
 	if exchangeOrderID == "" || clientOrderID == "" || symbol == "" || side == "" || status == "" {
 		missingFeeMessage = "binance raw order identity/status is incomplete"
 		fillPending = true

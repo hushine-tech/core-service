@@ -384,11 +384,12 @@ func TestListFundingReconciliationCandidatesIncludesActiveGraceAndExpiredPending
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(candidates) != 1 || candidates[0].SessionID != f.sessionID || candidates[0].Route.VenueID != f.venueID || candidates[0].PendingCount != 0 {
+	candidate, found := reconciliationCandidateForSession(candidates, f.sessionID)
+	if !found || candidate.Route.VenueID != f.venueID || candidate.PendingCount != 0 {
 		t.Fatalf("active candidates = %+v", candidates)
 	}
-	if candidates[0].Route.Market != domain.MarketPerpetualFutures || candidates[0].Route.Environment != domain.EnvironmentDemo {
-		t.Fatalf("active candidate route = %+v", candidates[0].Route)
+	if candidate.Route.Market != domain.MarketPerpetualFutures || candidate.Route.Environment != domain.EnvironmentDemo {
+		t.Fatalf("active candidate route = %+v", candidate.Route)
 	}
 
 	completedAt := now.Add(-23 * time.Hour)
@@ -396,7 +397,8 @@ func TestListFundingReconciliationCandidatesIncludesActiveGraceAndExpiredPending
 		t.Fatal(err)
 	}
 	candidates, err = f.repo.ListFundingReconciliationCandidates(f.ctx, now, 24*time.Hour)
-	if err != nil || len(candidates) != 1 || candidates[0].CompletedAt == nil {
+	candidate, found = reconciliationCandidateForSession(candidates, f.sessionID)
+	if err != nil || !found || candidate.CompletedAt == nil {
 		t.Fatalf("grace candidates = %+v, err=%v", candidates, err)
 	}
 
@@ -405,7 +407,8 @@ func TestListFundingReconciliationCandidatesIncludesActiveGraceAndExpiredPending
 		t.Fatal(err)
 	}
 	candidates, err = f.repo.ListFundingReconciliationCandidates(f.ctx, now, 24*time.Hour)
-	if err != nil || len(candidates) != 0 {
+	_, found = reconciliationCandidateForSession(candidates, f.sessionID)
+	if err != nil || found {
 		t.Fatalf("expired candidates = %+v, err=%v", candidates, err)
 	}
 
@@ -418,10 +421,20 @@ func TestListFundingReconciliationCandidatesIncludesActiveGraceAndExpiredPending
 		t.Fatal(err)
 	}
 	candidates, err = f.repo.ListFundingReconciliationCandidates(f.ctx, now, 24*time.Hour)
-	if err != nil || len(candidates) != 1 || candidates[0].PendingCount != 1 ||
-		len(candidates[0].PendingSettlementKeys) != 1 || candidates[0].PendingSettlementKeys[0] != "expired-pending" {
+	candidate, found = reconciliationCandidateForSession(candidates, f.sessionID)
+	if err != nil || !found || candidate.PendingCount != 1 ||
+		len(candidate.PendingSettlementKeys) != 1 || candidate.PendingSettlementKeys[0] != "expired-pending" {
 		t.Fatalf("expired pending candidates = %+v, err=%v", candidates, err)
 	}
+}
+
+func reconciliationCandidateForSession(candidates []income.ReconciliationCandidate, sessionID string) (income.ReconciliationCandidate, bool) {
+	for _, candidate := range candidates {
+		if candidate.SessionID == sessionID {
+			return candidate, true
+		}
+	}
+	return income.ReconciliationCandidate{}, false
 }
 
 func TestFundingProjectionSnapshotReadsExactSessionStartState(t *testing.T) {

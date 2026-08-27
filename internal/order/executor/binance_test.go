@@ -880,6 +880,55 @@ func TestBinanceExecutor_NewOrderWithoutCumQuoteStaysFillPendingWithoutDerivedQu
 	}
 }
 
+func TestBinanceExecutor_NewOrderWithoutAveragePricePreservesAcceptedIdentityForRecovery(t *testing.T) {
+	for _, averagePrice := range []string{"", "   "} {
+		t.Run(fmt.Sprintf("average_price_%q", averagePrice), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/fapi/v1/order" {
+					t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"orderId":16774230252,"clientOrderId":"coid-empty-average","symbol":"ETHUSDT","side":"SELL","positionSide":"BOTH","type":"MARKET","origQty":"0.200","avgPrice":%q,"price":"0","executedQty":"0.200","cumQuote":"497.95640","status":"FILLED"}`, averagePrice)
+			}))
+			defer srv.Close()
+
+			res, err := testFuturesExecutor(srv).Execute(context.Background(), OrderRequest{
+				Symbol: "ETHUSDT", Side: "SELL", QtyDecimal: "0.200", MarkPriceDecimal: "2488.8", ClientOrderID: "coid-empty-average",
+			}, testFuturesMeta())
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if res.Status != "FILLED" || res.ExchangeOrderID != "16774230252" || res.ClientOrderID != "coid-empty-average" {
+				t.Fatalf("accepted identity/status lost: %+v", res)
+			}
+			if !res.FillPending || res.ErrorMessage == "" {
+				t.Fatalf("result = %+v, want authoritative recovery pending", res)
+			}
+			if res.AvgPriceDecimal != "" || res.CumulativeQuoteQtyDecimal != "497.95640" || len(res.Fills) != 0 {
+				t.Fatalf("missing exchange settlement facts were invented: %+v", res)
+			}
+		})
+	}
+}
+
+func TestBinanceExecutor_NewOrderWithMalformedAveragePriceFailsClosed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"orderId":99,"clientOrderId":"coid-bad-average","symbol":"ETHUSDT","side":"SELL","type":"MARKET","origQty":"0.200","avgPrice":"bad","price":"0","executedQty":"0.200","cumQuote":"497.95640","status":"FILLED"}`))
+	}))
+	defer srv.Close()
+
+	res, err := testFuturesExecutor(srv).Execute(context.Background(), OrderRequest{
+		Symbol: "ETHUSDT", Side: "SELL", QtyDecimal: "0.200", MarkPriceDecimal: "2488.8", ClientOrderID: "coid-bad-average",
+	}, testFuturesMeta())
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if res.Status != "FAILED" || !strings.Contains(res.ErrorMessage, "invalid average price") {
+		t.Fatalf("result = %+v, want malformed average price to fail closed", res)
+	}
+}
+
 func TestBinanceExecutor_ResolvePreservesRawFuturesQuoteAndCommissionAsset(t *testing.T) {
 	wantTradeTime := time.UnixMilli(1700000000123).UTC()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

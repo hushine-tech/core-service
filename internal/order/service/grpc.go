@@ -1217,6 +1217,10 @@ func buildPersistedExecution(
 
 	fills := make([]repository.OrderFill, 0, len(result.Fills))
 	for _, fill := range result.Fills {
+		fillTime := fill.TradeTime
+		if attempt.Environment == environmentBacktest {
+			fillTime = now
+		}
 		fills = append(fills, repository.OrderFill{
 			FillID:           uuid.New().String(),
 			ExchangeTradeID:  fill.ExchangeTradeID,
@@ -1224,7 +1228,7 @@ func buildPersistedExecution(
 			ExchangeOrderID:  fill.ExchangeOrderID,
 			AttemptID:        attempt.AttemptID,
 			IntentID:         attempt.IntentID,
-			Time:             fill.TradeTime,
+			Time:             fillTime,
 			PortfolioID:      attempt.PortfolioID,
 			VenueID:          attempt.VenueID,
 			UserID:           attempt.UserID,

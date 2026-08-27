@@ -976,6 +976,7 @@ func TestPlaceOrderMockserverPreservesExactFactsAcrossMarketsAndTimeInForce(t *t
 func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 	meta := testOrderMeta(environmentBacktest)
 	marketTime := time.Date(2026, 6, 1, 0, 43, 0, 0, time.UTC)
+	exchangeWallTime := marketTime.Add(24 * time.Hour)
 	result := executor.OrderResult{
 		ExchangeOrderID: "ex-order-1",
 		ClientOrderID:   exchangeEchoClientOrderID,
@@ -987,7 +988,7 @@ func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 		Fills: []executor.FillResult{{
 			ExchangeTradeID: "trade-1", ExchangeOrderID: "ex-order-1", Symbol: "BTCUSDT", QtyDecimal: "0.1", FillPriceDecimal: "50025", FeeDecimal: "2.001",
 			QuoteQtyDecimal: "5002.5", FeeAsset: "USDT",
-			TradeTime: marketTime,
+			TradeTime: exchangeWallTime,
 		}},
 	}
 	svc, repo := newTestSvc(meta, nil, result, nil)
@@ -1009,6 +1010,10 @@ func TestPlaceOrderBacktestUsesMarketTimeAsExecutionEventTime(t *testing.T) {
 	}
 	if !repo.fills[0].Time.Equal(marketTime) {
 		t.Fatalf("fill time = %s, want %s", repo.fills[0].Time, marketTime)
+	}
+	if !repo.events[0].OccurredAt.Equal(marketTime) || !repo.events[0].FillDelta.TradeTime.Equal(marketTime) {
+		t.Fatalf("lifecycle time = occurred:%s trade:%s, want %s",
+			repo.events[0].OccurredAt, repo.events[0].FillDelta.TradeTime, marketTime)
 	}
 }
 

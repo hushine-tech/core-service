@@ -181,6 +181,35 @@ func TestSaveLifecycleEventPersistsFillDelta(t *testing.T) {
 	}
 }
 
+func TestSaveLifecycleEventPersistsEventWhenOrderAndFillAlreadyFinalized(t *testing.T) {
+	repo, ctx := lifecycleTestRepo(t)
+	sessionID := fmt.Sprintf("life-finalized-before-event-%d", time.Now().UnixNano())
+	event := lifecycleTestEvent(sessionID, 1)
+	seedLifecycleLinkedOrder(t, repo, ctx, event)
+	if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
+		t.Fatalf("seed finalized order and fill: %v", err)
+	}
+	if _, err := repo.db.ExecContext(ctx,
+		"DELETE FROM order_lifecycle_events WHERE session_id = $1", sessionID); err != nil {
+		t.Fatalf("remove seeded lifecycle delivery: %v", err)
+	}
+
+	saved, err := repo.SaveLifecycleEvent(ctx, event)
+	if err != nil {
+		t.Fatalf("SaveLifecycleEvent after finalization: %v", err)
+	}
+	if saved.EventID == 0 {
+		t.Fatalf("finalized order fill was not made available to lifecycle consumers: %+v", saved)
+	}
+	events, err := repo.ListLifecycleEvents(ctx, sessionID, 0, 10)
+	if err != nil {
+		t.Fatalf("ListLifecycleEvents: %v", err)
+	}
+	if len(events) != 1 || events[0].ExchangeTradeID != event.ExchangeTradeID {
+		t.Fatalf("events = %+v, want the finalized fill lifecycle event", events)
+	}
+}
+
 func TestSaveLifecycleEventPersistsLiquidationAsOneCanonicalFill(t *testing.T) {
 	repo, ctx := lifecycleTestRepo(t)
 	sessionID := fmt.Sprintf("life-liquidation-%d", time.Now().UnixNano())

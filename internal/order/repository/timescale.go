@@ -1394,19 +1394,19 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		} else if found {
 			event.EventID = existing.EventID
 			event.CreatedAt = existing.CreatedAt
-		}
-		if hasSignal && event.EventID != 0 {
-			if err := promoteLifecycleEventTypeTx(ctx, tx, event.EventID); err != nil {
-				return lifecycle.Event{}, err
+			if hasSignal {
+				if err := promoteLifecycleEventTypeTx(ctx, tx, event.EventID); err != nil {
+					return lifecycle.Event{}, err
+				}
+				if err := deleteRecoverySignalTx(ctx, tx, signal.OrderID, signal.ExchangeTradeID); err != nil {
+					return lifecycle.Event{}, err
+				}
 			}
-			if err := deleteRecoverySignalTx(ctx, tx, signal.OrderID, signal.ExchangeTradeID); err != nil {
-				return lifecycle.Event{}, err
+			if err := tx.Commit(); err != nil {
+				return lifecycle.Event{}, fmt.Errorf("commit duplicate lifecycle event: %w", err)
 			}
+			return event, nil
 		}
-		if err := tx.Commit(); err != nil {
-			return lifecycle.Event{}, fmt.Errorf("commit duplicate lifecycle event: %w", err)
-		}
-		return event, nil
 	}
 
 	err = tx.QueryRowContext(ctx, `

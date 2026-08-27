@@ -924,7 +924,7 @@ func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 			MarginBalance:    1000,
 			Positions: []*portfoliov1.FuturesPosition{{
 				Symbol:       "ZECUSDT",
-				PositionSide: "BOTH",
+				PositionSide: portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH,
 				PositionQty:  0.1,
 				Qty:          0.1,
 				EntryPrice:   358,
@@ -1077,7 +1077,7 @@ func TestUpdatePortfolioWalletStatePersistsBacktestVenueAndSnapshot(t *testing.T
 			MarginBalance:    1234.5,
 			Positions: []*portfoliov1.FuturesPosition{{
 				Symbol:       "ZECUSDT",
-				PositionSide: "BOTH",
+				PositionSide: portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH,
 				PositionQty:  0.1,
 				Qty:          0.1,
 				EntryPrice:   582.85,

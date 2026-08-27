@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 )
 
@@ -21,7 +22,7 @@ type OrderIntent struct {
 	Environment           int32
 	Exchange              int32
 	Market                int32
-	PositionSide          int32
+	PositionSide          portfoliov1.FuturesPositionSide
 	OrderType             int32
 	Symbol                string
 	Side                  string
@@ -47,7 +48,7 @@ type OrderAttempt struct {
 	Environment           int32
 	Exchange              int32
 	Market                int32
-	PositionSide          int32
+	PositionSide          portfoliov1.FuturesPositionSide
 	OrderType             int32
 	Symbol                string
 	Side                  string
@@ -86,7 +87,7 @@ type Order struct {
 	Environment               int32
 	Exchange                  int32
 	Market                    int32
-	PositionSide              int32
+	PositionSide              portfoliov1.FuturesPositionSide
 	Symbol                    string
 	Side                      string
 	OrigQtyDecimal            string
@@ -131,7 +132,7 @@ type OrderFill struct {
 	Environment      int32
 	Exchange         int32
 	Market           int32
-	PositionSide     int32
+	PositionSide     portfoliov1.FuturesPositionSide
 	SessionID        string
 }
 

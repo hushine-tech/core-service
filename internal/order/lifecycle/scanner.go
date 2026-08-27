@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	orderfacts "github.com/hushine-tech/core-service/internal/order"
 )
 
@@ -20,7 +21,7 @@ type OpenOrder struct {
 	Environment        int32
 	Exchange           int32
 	Market             int32
-	PositionSide       int32
+	PositionSide       portfoliov1.FuturesPositionSide
 	Side               string
 	IntentID           string
 	AttemptID          string

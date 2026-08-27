@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
@@ -42,7 +43,11 @@ func (e orderExecutor) PlaceOrder(ctx context.Context, req adapter.OrderRequest)
 	if e.exec == nil {
 		return failedAdapterOrder(req, "binance futures order executor is not configured"), nil
 	}
-	result, err := e.exec.Execute(ctx, toOrderExecutorRequest(req), toPortfolioMeta(req))
+	coreRequest, err := toOrderExecutorRequest(req)
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
+	result, err := e.exec.Execute(ctx, coreRequest, toPortfolioMeta(req))
 	if err != nil {
 		return adapter.OrderResult{}, binanceTransportError(http.MethodPost, "/fapi/v1/order", req.Credential, err)
 	}
@@ -182,6 +187,10 @@ func placeSimulatedLimitOrder(req adapter.OrderRequest, orderType string) (adapt
 		return adapter.OrderResult{}, err
 	}
 
+	positionSide, err := positionSideCode(req.PositionSide)
+	if err != nil {
+		return adapter.OrderResult{}, err
+	}
 	exchangeOrderID := fmt.Sprintf("sim-%d", time.Now().UnixNano())
 	timeInForce := firstNonEmpty(req.TimeInForce, "GTC")
 	now := time.Now().UTC()
@@ -191,7 +200,7 @@ func placeSimulatedLimitOrder(req adapter.OrderRequest, orderType string) (adapt
 		Environment:     int32(req.Environment),
 		Exchange:        int32(req.Exchange),
 		Market:          int32(req.Market),
-		PositionSide:    positionSideCode(req.PositionSide),
+		PositionSide:    positionSide,
 		ExchangeOrderID: exchangeOrderID,
 		ClientOrderID:   strings.TrimSpace(req.ClientOrderID),
 		Symbol:          strings.ToUpper(strings.TrimSpace(req.Symbol)),
@@ -626,14 +635,18 @@ func normalizeOrderSide(side string) (string, error) {
 	}
 }
 
-func toOrderExecutorRequest(req adapter.OrderRequest) orderexecutor.OrderRequest {
+func toOrderExecutorRequest(req adapter.OrderRequest) (orderexecutor.OrderRequest, error) {
+	positionSide, err := positionSideCode(req.PositionSide)
+	if err != nil {
+		return orderexecutor.OrderRequest{}, err
+	}
 	return orderexecutor.OrderRequest{
 		PortfolioID:      req.PortfolioID,
 		Exchange:         int32(req.Exchange),
 		Market:           int32(req.Market),
 		Symbol:           req.Symbol,
 		Side:             req.Side,
-		PositionSide:     positionSideCode(req.PositionSide),
+		PositionSide:     positionSide,
 		OrderType:        req.OrderType,
 		TimeInForce:      req.TimeInForce,
 		PostOnly:         req.PostOnly,
@@ -643,7 +656,7 @@ func toOrderExecutorRequest(req adapter.OrderRequest) orderexecutor.OrderRequest
 		PriceDecimal:     req.PriceDecimal,
 		MarkPriceDecimal: req.MarkPriceDecimal,
 		ClientOrderID:    req.ClientOrderID,
-	}
+	}, nil
 }
 
 func toPortfolioMeta(req adapter.OrderRequest) portfoliometa.Meta {
@@ -698,15 +711,8 @@ func fromOrderExecutorResult(result orderexecutor.OrderResult) adapter.OrderResu
 	}
 }
 
-func positionSideCode(positionSide string) int32 {
-	switch strings.ToUpper(strings.TrimSpace(positionSide)) {
-	case "LONG":
-		return 1
-	case "SHORT":
-		return 2
-	default:
-		return 0
-	}
+func positionSideCode(positionSide string) (portfoliov1.FuturesPositionSide, error) {
+	return domain.FuturesPositionSideFromLabel(strings.ToUpper(strings.TrimSpace(positionSide)))
 }
 
 func marginModeText(mode domain.MarginMode) string {

@@ -1987,7 +1987,11 @@ func onlineInfoFromWalletStateRequest(req *portfoliov1.UpdatePortfolioWalletStat
 		UpdatedAt:        updatedAt,
 	}
 	if hasFutures {
-		info.Futures = fromProtoFuturesWallet(req.GetFutures())
+		futures, err := fromProtoFuturesWallet(req.GetFutures())
+		if err != nil {
+			return domain.OnlinePortfolioInfo{}, err
+		}
+		info.Futures = futures
 	}
 	if hasSpot {
 		spot, err := fromProtoSpotWallet(req.GetSpot())
@@ -2500,7 +2504,11 @@ func backtestVenueOnlineInfoFromCreateRequest(req *portfoliov1.CreateVenueReques
 	switch venue.Market {
 	case domain.MarketPerpetualFutures, domain.MarketDeliveryFutures:
 		if f := req.GetFutures(); f != nil {
-			info.Futures = fromProtoFuturesWallet(f)
+			futures, err := fromProtoFuturesWallet(f)
+			if err != nil {
+				return domain.OnlinePortfolioInfo{}, err
+			}
+			info.Futures = futures
 		}
 	case domain.MarketSpot:
 		if sp := req.GetSpot(); sp != nil {
@@ -3199,10 +3207,14 @@ func toProtoVenueSnapshot(snapshot adapter.PortfolioSnapshot) (*portfoliov1.Venu
 		})
 	}
 	for _, position := range snapshot.Positions {
+		positionSide, err := domain.FuturesPositionSideFromLabel(position.PositionSide)
+		if err != nil {
+			return nil, fmt.Errorf("venue position %s: %w", position.Symbol, err)
+		}
 		out.Positions = append(out.Positions, &portfoliov1.PositionEntry{
 			VenueId:          position.VenueID,
 			Symbol:           position.Symbol,
-			PositionSide:     position.PositionSide,
+			PositionSide:     positionSide,
 			SignedQtyDecimal: position.SignedQtyDecimal,
 			Qty:              position.Qty,
 			EntryPrice:       position.EntryPrice,
@@ -3340,8 +3352,12 @@ func toProtoPortfolioWalletState(info domain.OnlinePortfolioInfo) (*portfoliov1.
 	if err != nil {
 		return nil, err
 	}
+	futures, err := toProtoFuturesWalletWithDisplay(info.Futures, disp.PositionDisplay)
+	if err != nil {
+		return nil, err
+	}
 	return &portfoliov1.PortfolioWalletState{
-		Futures:               toProtoFuturesWalletWithDisplay(info.Futures, disp.PositionDisplay),
+		Futures:               futures,
 		Spot:                  toProtoSpotWallet(info.Spot),
 		TotalValue:            info.TotalValue,
 		Environment:           int32(info.Environment),
@@ -3352,7 +3368,7 @@ func toProtoPortfolioWalletState(info domain.OnlinePortfolioInfo) (*portfoliov1.
 	}, nil
 }
 
-func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64) *portfoliov1.FuturesWallet {
+func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64) (*portfoliov1.FuturesWallet, error) {
 	positions := make([]*portfoliov1.FuturesPosition, 0, len(fw.Positions))
 	for i, p := range fw.Positions {
 		positionQty := p.PositionQty
@@ -3369,10 +3385,13 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		if marginMode == "" {
 			marginMode = "cross"
 		}
+		positionSide, err := domain.FuturesPositionSideFromLabel(p.PositionSide)
+		if err != nil {
+			return nil, fmt.Errorf("futures position %s: %w", p.Symbol, err)
+		}
 		fp := &portfoliov1.FuturesPosition{
 			VenueId:          p.VenueID,
 			Symbol:           p.Symbol,
-			Direction:        p.Direction,
 			InitialBalance:   p.InitialBalance,
 			Leverage:         p.Leverage,
 			FeeRate:          p.FeeRate,
@@ -3381,7 +3400,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 			PositionQty:      positionQty,
 			EntryPrice:       p.EntryPrice,
 			UnrealizedPnl:    p.UnrealizedPnl,
-			PositionSide:     p.PositionSide,
+			PositionSide:     positionSide,
 			SignedQtyDecimal: p.SignedQtyDecimal,
 			// Phase A additive fields
 			MarginType:             p.MarginType,
@@ -3467,7 +3486,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		DisplayMarginBalanceUsd:     fw.DisplayMarginBalanceUsd,
 		DisplayUnrealizedPnlUsd:     fw.DisplayUnrealizedPnlUsd,
 		LastAppliedIncomeEntryId:    fw.LastAppliedIncomeEntryID,
-	}
+	}, nil
 }
 
 func toProtoSpotWallet(sw domain.SpotWallet) *portfoliov1.SpotWallet {
@@ -3488,7 +3507,7 @@ func toProtoSpotWallet(sw domain.SpotWallet) *portfoliov1.SpotWallet {
 	return &portfoliov1.SpotWallet{Assets: assets}
 }
 
-func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
+func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) (domain.FuturesWallet, error) {
 	positions := make([]domain.FuturesPosition, 0, len(f.GetPositions()))
 	for _, p := range f.GetPositions() {
 		positionQty := p.GetPositionQty()
@@ -3505,10 +3524,13 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 		if marginMode == "" {
 			marginMode = "cross"
 		}
+		positionSide, err := domain.FuturesPositionSideLabel(p.GetPositionSide())
+		if err != nil {
+			return domain.FuturesWallet{}, fmt.Errorf("futures position %s: %w", p.GetSymbol(), err)
+		}
 		positions = append(positions, domain.FuturesPosition{
 			VenueID:          p.GetVenueId(),
 			Symbol:           p.GetSymbol(),
-			Direction:        p.GetDirection(),
 			InitialBalance:   p.GetInitialBalance(),
 			Leverage:         p.GetLeverage(),
 			FeeRate:          p.GetFeeRate(),
@@ -3517,7 +3539,7 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 			PositionQty:      positionQty,
 			EntryPrice:       p.GetEntryPrice(),
 			UnrealizedPnl:    p.GetUnrealizedPnl(),
-			PositionSide:     p.GetPositionSide(),
+			PositionSide:     positionSide,
 			SignedQtyDecimal: p.GetSignedQtyDecimal(),
 			// Phase A additive fields
 			MarginType:             p.GetMarginType(),
@@ -3605,7 +3627,7 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) domain.FuturesWallet {
 		DisplayMarginBalanceUsd:     f.GetDisplayMarginBalanceUsd(),
 		DisplayUnrealizedPnlUsd:     f.GetDisplayUnrealizedPnlUsd(),
 		LastAppliedIncomeEntryID:    f.GetLastAppliedIncomeEntryId(),
-	}
+	}, nil
 }
 
 func fromProtoSpotWallet(s *portfoliov1.SpotWallet) (domain.SpotWallet, error) {
@@ -4097,12 +4119,16 @@ func (s *PortfolioGRPCService) SettleBacktestFunding(
 	}
 	legs := make([]adapter.FundingPositionLeg, 0, len(req.GetPositionLegs()))
 	for _, leg := range req.GetPositionLegs() {
-		if leg == nil || strings.TrimSpace(leg.GetSymbol()) == "" || strings.TrimSpace(leg.GetPositionSide()) == "" ||
+		if leg == nil || strings.TrimSpace(leg.GetSymbol()) == "" ||
 			strings.TrimSpace(leg.GetMarginMode()) == "" || strings.TrimSpace(leg.GetSignedQtyDecimal()) == "" {
 			return nil, status.Error(codes.InvalidArgument, "complete Funding position legs are required")
 		}
+		positionSide, err := domain.FuturesPositionSideLabel(leg.GetPositionSide())
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "Funding position side: %v", err)
+		}
 		legs = append(legs, adapter.FundingPositionLeg{
-			Symbol: leg.GetSymbol(), PositionSide: leg.GetPositionSide(), MarginMode: leg.GetMarginMode(),
+			Symbol: leg.GetSymbol(), PositionSide: positionSide, MarginMode: leg.GetMarginMode(),
 			SignedQtyDecimal: leg.GetSignedQtyDecimal(),
 		})
 	}

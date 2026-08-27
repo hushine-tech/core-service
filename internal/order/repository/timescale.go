@@ -14,6 +14,7 @@ import (
 
 	_ "github.com/lib/pq"
 
+	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	"github.com/hushine-tech/golang-lib/middleware/sqlmiddleware"
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
@@ -191,6 +192,10 @@ func (r *TimescaleRepository) UpsertOrderIntent(ctx context.Context, intent Orde
 	if err != nil {
 		return err
 	}
+	positionSide, err := domain.FuturesPositionSideToSmallInt(intent.PositionSide)
+	if err != nil {
+		return err
+	}
 	orderType := int16(intent.OrderType)
 	if orderType == 0 {
 		orderType = orderTypeMarket
@@ -231,7 +236,7 @@ func (r *TimescaleRepository) UpsertOrderIntent(ctx context.Context, intent Orde
 			reject_message = EXCLUDED.reject_message`,
 		intent.IntentID, intent.Time, intent.Time, intent.PortfolioID, intent.VenueID, intent.UserID, nullableInt64(intent.StrategyID),
 		nullableString(intent.SessionID), int16(intent.Environment), int16(intent.Exchange), int16(intent.Market),
-		intent.Symbol, sideCode, int16(intent.PositionSide), orderType,
+		intent.Symbol, sideCode, positionSide, orderType,
 		decimalBinds[0], decimalBinds[1], intent.PostOnly, nullableTimePtr(intent.GoodTillDate), intent.ReduceOnly, statusCode,
 		intent.RejectCode, intent.RejectMessage,
 	)
@@ -520,7 +525,10 @@ func (r *TimescaleRepository) FindOrderAttempt(ctx context.Context, userID, port
 	item.Environment = int32(env)
 	item.Exchange = int32(exchange)
 	item.Market = int32(market)
-	item.PositionSide = int32(positionSide)
+	item.PositionSide, err = domain.FuturesPositionSideFromSmallInt(positionSide)
+	if err != nil {
+		return OrderAttempt{}, err
+	}
 	item.OrderType = int32(orderType)
 	item.GoodTillDate = timePtrFromNull(goodTillDate)
 	item.RecoveryStartedAt = timePtrFromNull(recoveryStartedAt)
@@ -585,7 +593,10 @@ func (r *TimescaleRepository) ListDueRecoveringAttempts(ctx context.Context, now
 		item.Environment = int32(env)
 		item.Exchange = int32(exchange)
 		item.Market = int32(market)
-		item.PositionSide = int32(positionSide)
+		item.PositionSide, err = domain.FuturesPositionSideFromSmallInt(positionSide)
+		if err != nil {
+			return nil, err
+		}
 		item.OrderType = int32(orderType)
 		item.GoodTillDate = timePtrFromNull(goodTillDate)
 		item.RecoveryStartedAt = timePtrFromNull(recoveryStartedAt)
@@ -636,7 +647,10 @@ func (r *TimescaleRepository) FindOrderByAttempt(ctx context.Context, attemptID 
 	item.Environment = int32(env)
 	item.Exchange = int32(exchange)
 	item.Market = int32(market)
-	item.PositionSide = int32(positionSide)
+	item.PositionSide, err = domain.FuturesPositionSideFromSmallInt(positionSide)
+	if err != nil {
+		return Order{}, err
+	}
 	item.GoodTillDate = timePtrFromNull(goodTillDate)
 	item.RecoveryStartedAt = timePtrFromNull(recoveryStartedAt)
 	item.NextCheckAt = timePtrFromNull(nextCheckAt)
@@ -682,7 +696,10 @@ func (r *TimescaleRepository) ListOrderFillsByAttempt(ctx context.Context, attem
 		item.Environment = int32(env)
 		item.Exchange = int32(exchange)
 		item.Market = int32(market)
-		item.PositionSide = int32(positionSide)
+		item.PositionSide, err = domain.FuturesPositionSideFromSmallInt(positionSide)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, item)
 	}
 	return out, rows.Err()
@@ -793,7 +810,10 @@ func (r *TimescaleRepository) QueryOrderIntentsPaginated(ctx context.Context, us
 		item.Exchange = int32(exchange)
 		item.Market = int32(market)
 		item.Side = orderSideText(sideCode)
-		item.PositionSide = int32(positionSide)
+		item.PositionSide, err = domain.FuturesPositionSideFromSmallInt(positionSide)
+		if err != nil {
+			return nil, 0, err
+		}
 		item.OrderType = int32(orderType)
 		item.GoodTillDate = timePtrFromNull(goodTillDate)
 		item.Status = intentStatusText(statusCode)
@@ -857,7 +877,10 @@ func (r *TimescaleRepository) QueryOrderAttemptsPaginated(ctx context.Context, u
 		item.Environment = int32(env)
 		item.Exchange = int32(exchange)
 		item.Market = int32(market)
-		item.PositionSide = int32(positionSide)
+		item.PositionSide, err = domain.FuturesPositionSideFromSmallInt(positionSide)
+		if err != nil {
+			return nil, 0, err
+		}
 		item.OrderType = int32(orderType)
 		item.GoodTillDate = timePtrFromNull(goodTillDate)
 		item.RecoveryStartedAt = timePtrFromNull(recoveryStartedAt)
@@ -923,7 +946,10 @@ func (r *TimescaleRepository) QueryOrdersPaginated(ctx context.Context, userID, 
 		item.Environment = int32(env)
 		item.Exchange = int32(exchange)
 		item.Market = int32(market)
-		item.PositionSide = int32(positionSide)
+		item.PositionSide, err = domain.FuturesPositionSideFromSmallInt(positionSide)
+		if err != nil {
+			return nil, 0, err
+		}
 		item.GoodTillDate = timePtrFromNull(goodTillDate)
 		item.RecoveryStartedAt = timePtrFromNull(recoveryStartedAt)
 		item.NextCheckAt = timePtrFromNull(nextCheckAt)
@@ -985,7 +1011,10 @@ func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, user
 		item.Environment = int32(env)
 		item.Exchange = int32(exchange)
 		item.Market = int32(market)
-		item.PositionSide = int32(positionSide)
+		item.PositionSide, err = domain.FuturesPositionSideFromSmallInt(positionSide)
+		if err != nil {
+			return nil, 0, err
+		}
 		out = append(out, item)
 	}
 	return out, total, rows.Err()
@@ -1170,7 +1199,7 @@ type openOrderScanner interface {
 
 func scanOpenOrder(scanner openOrderScanner) (lifecycle.OpenOrder, error) {
 	var item lifecycle.OpenOrder
-	var sideCode int16
+	var sideCode, positionSide int16
 	var recoveryStartedAt, nextCheckAt, recoveryDeadlineAt sql.NullTime
 	if err := scanner.Scan(
 		&item.SessionID,
@@ -1181,7 +1210,7 @@ func scanOpenOrder(scanner openOrderScanner) (lifecycle.OpenOrder, error) {
 		&item.Environment,
 		&item.Exchange,
 		&item.Market,
-		&item.PositionSide,
+		&positionSide,
 		&item.AttemptID,
 		&item.OrderID,
 		&item.ExchangeOrderID,
@@ -1197,6 +1226,11 @@ func scanOpenOrder(scanner openOrderScanner) (lifecycle.OpenOrder, error) {
 	); err != nil {
 		return lifecycle.OpenOrder{}, err
 	}
+	positionSideEnum, err := domain.FuturesPositionSideFromSmallInt(positionSide)
+	if err != nil {
+		return lifecycle.OpenOrder{}, err
+	}
+	item.PositionSide = positionSideEnum
 	item.Side = orderSideText(sideCode)
 	if recoveryStartedAt.Valid {
 		item.RecoveryStartedAt = recoveryStartedAt.Time
@@ -1348,6 +1382,10 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 	if err := lifecycle.ValidateEventRouteFacts(event); err != nil {
 		return lifecycle.Event{}, fmt.Errorf("invalid lifecycle event route facts: %w", err)
 	}
+	positionSide, err := domain.FuturesPositionSideToSmallInt(event.PositionSide)
+	if err != nil {
+		return lifecycle.Event{}, err
+	}
 	if event.OccurredAt.IsZero() {
 		event.OccurredAt = time.Now().UTC()
 	}
@@ -1424,7 +1462,7 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		event.Environment,
 		event.Exchange,
 		event.Market,
-		event.PositionSide,
+		positionSide,
 		event.Side,
 		nullableString(event.IntentID),
 		nullableString(event.AttemptID),
@@ -1935,6 +1973,7 @@ func (r *TimescaleRepository) ListLifecycleEvents(ctx context.Context, sessionID
 	out := []lifecycle.Event{}
 	for rows.Next() {
 		var event lifecycle.Event
+		var positionSide int16
 		var fillJSON, stateJSON []byte
 		if err := rows.Scan(
 			&event.EventID,
@@ -1944,7 +1983,7 @@ func (r *TimescaleRepository) ListLifecycleEvents(ctx context.Context, sessionID
 			&event.Environment,
 			&event.Exchange,
 			&event.Market,
-			&event.PositionSide,
+			&positionSide,
 			&event.Side,
 			&event.IntentID,
 			&event.AttemptID,
@@ -1960,6 +1999,11 @@ func (r *TimescaleRepository) ListLifecycleEvents(ctx context.Context, sessionID
 			&event.CreatedAt,
 		); err != nil {
 			return nil, err
+		}
+		var sideErr error
+		event.PositionSide, sideErr = domain.FuturesPositionSideFromSmallInt(positionSide)
+		if sideErr != nil {
+			return nil, sideErr
 		}
 		if len(fillJSON) > 0 {
 			if err := json.Unmarshal(fillJSON, &event.FillDelta); err != nil {

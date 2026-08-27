@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	"github.com/hushine-tech/golang-lib/middleware/httpclient"
 	elog "github.com/hushine-tech/golang-lib/pkg/log"
@@ -757,7 +758,7 @@ func TestBinanceExecutor_HedgeModeUsesExplicitPositionSide(t *testing.T) {
 		name         string
 		marginMode   string
 		side         string
-		positionSide int32
+		positionSide portfoliov1.FuturesPositionSide
 		wantSide     string
 		wantPosition string
 	}{

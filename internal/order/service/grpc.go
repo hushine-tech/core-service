@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
@@ -89,9 +90,9 @@ const (
 	marketPerpetualFutures = int32(2)
 	marketDeliveryFutures  = int32(3)
 
-	positionSideBoth  = int32(0)
-	positionSideLong  = int32(1)
-	positionSideShort = int32(2)
+	positionSideBoth  = portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH
+	positionSideLong  = portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_LONG
+	positionSideShort = portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_SHORT
 
 	orderTypeMarket = int32(1)
 	orderTypeLimit  = int32(2)
@@ -1911,7 +1912,7 @@ func logSaveFailure(ctx context.Context, msg string, err error) {
 	logger.Error(ctx, "system", fmt.Sprintf("%s: %v", msg, err))
 }
 
-func validateRouteRequest(exchange, market, positionSide int32) error {
+func validateRouteRequest(exchange, market int32, positionSide portfoliov1.FuturesPositionSide) error {
 	switch exchange {
 	case exchangeBinance, exchangeOKX:
 	default:
@@ -2013,7 +2014,7 @@ func orderTypeCodeForRejectedContract(req *orderv1.PlaceOrderRequest) int32 {
 	}
 }
 
-func validatePositionSide(meta portfoliometa.Meta, positionSide int32) error {
+func validatePositionSide(meta portfoliometa.Meta, positionSide portfoliov1.FuturesPositionSide) error {
 	if meta.Market == marketSpot {
 		if positionSide != positionSideBoth {
 			return status.Error(codes.InvalidArgument, "spot orders must not set position_side")

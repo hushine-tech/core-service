@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 )
 
@@ -42,7 +43,7 @@ type PendingRouteKey struct {
 	Environment  int32
 	Exchange     int32
 	Market       int32
-	PositionSide int32
+	PositionSide portfoliov1.FuturesPositionSide
 	Symbol       string
 }
 
@@ -69,7 +70,7 @@ type ReviewRequest struct {
 	Environment        int32
 	Exchange           int32
 	Market             int32
-	PositionSide       int32
+	PositionSide       portfoliov1.FuturesPositionSide
 	Symbol             string
 	Side               string
 	QtyDecimal         string

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
@@ -502,17 +503,17 @@ func normalizeProjectionMarginMode(raw string) (string, error) {
 	return mode, nil
 }
 
-func projectionPositionSideFromCode(code int32, mode string) (string, error) {
+func projectionPositionSideFromCode(code portfoliov1.FuturesPositionSide, mode string) (string, error) {
 	switch code {
-	case 0:
+	case portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH:
 		if mode == "ONE_WAY" {
 			return "BOTH", nil
 		}
-	case 1:
+	case portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_LONG:
 		if mode == "HEDGE" {
 			return "LONG", nil
 		}
-	case 2:
+	case portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_SHORT:
 		if mode == "HEDGE" {
 			return "SHORT", nil
 		}

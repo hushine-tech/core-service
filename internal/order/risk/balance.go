@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
+	"github.com/hushine-tech/core-service/internal/domain"
 )
 
 func validateFuturesBalance(req ReviewRequest, snapshot Snapshot) Violation {
@@ -73,9 +76,12 @@ func futuresMetadata(snapshot Snapshot, symbol string) (FuturesRiskMetadata, boo
 	return FuturesRiskMetadata{}, false
 }
 
-func futuresPosition(snapshot Snapshot, symbol string, positionSide int32) (Position, bool) {
+func futuresPosition(snapshot Snapshot, symbol string, positionSide portfoliov1.FuturesPositionSide) (Position, bool) {
 	symbol = strings.ToUpper(strings.TrimSpace(symbol))
-	wantSide := positionSideText(positionSide)
+	wantSide, err := domain.FuturesPositionSideLabel(positionSide)
+	if err != nil {
+		return Position{}, false
+	}
 	for _, item := range snapshot.Positions {
 		if strings.ToUpper(strings.TrimSpace(item.Symbol)) != symbol {
 			continue
@@ -89,15 +95,4 @@ func futuresPosition(snapshot Snapshot, symbol string, positionSide int32) (Posi
 		}
 	}
 	return Position{}, false
-}
-
-func positionSideText(positionSide int32) string {
-	switch positionSide {
-	case 1:
-		return "LONG"
-	case 2:
-		return "SHORT"
-	default:
-		return "BOTH"
-	}
 }

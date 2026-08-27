@@ -394,7 +394,6 @@ type Portfolio struct {
 type FuturesPosition struct {
 	VenueID        int64   `json:"venue_id"`
 	Symbol         string  `json:"symbol"`
-	Direction      int32   `json:"direction"`
 	InitialBalance float64 `json:"initial_balance"`
 	Leverage       float64 `json:"leverage"`
 	FeeRate        float64 `json:"fee_rate"`

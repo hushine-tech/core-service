@@ -235,6 +235,7 @@ func TestBacktestLimitFillCarriesAuthoritativeDecimalFields(t *testing.T) {
 		PortfolioID: 8, VenueID: 10, Exchange: domain.ExchangeBinance,
 		Environment: domain.EnvironmentBacktest, Market: domain.MarketSpot,
 		Symbol: "BTCUSDT", Side: "BUY", OrderType: "LIMIT", TimeInForce: "GTC",
+		PositionSide:     "BOTH",
 		QtyDecimal:       "9007199254740993.00000000",
 		PriceDecimal:     &priceExact,
 		MarkPriceDecimal: priceExact,

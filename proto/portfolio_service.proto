@@ -3,6 +3,12 @@ syntax = "proto3";
 package portfolio.v1;
 option go_package = "github.com/hushine-tech/core-service/gen/portfoliov1;portfoliov1";
 
+enum FuturesPositionSide {
+  FUTURES_POSITION_SIDE_BOTH = 0;
+  FUTURES_POSITION_SIDE_LONG = 1;
+  FUTURES_POSITION_SIDE_SHORT = 2;
+}
+
 import "google/protobuf/timestamp.proto";
 
 // Portfolio registry RPCs for BFFs (e.g. quant-handler); wallet RPCs for strategy-service.
@@ -504,7 +510,7 @@ message BalanceEntry {
 
 message PositionEntry {
   string symbol = 1;
-  string position_side = 2;
+  FuturesPositionSide position_side = 2;
   double qty = 3;
   double entry_price = 4;
   double mark_price = 5;
@@ -564,7 +570,8 @@ message FuturesWallet {
 
 message FuturesPosition {
   string symbol = 1;
-  int32 direction = 2;
+  reserved 2;
+  reserved "direction";
   double initial_balance = 3;
   double leverage = 4;
   double fee_rate = 5;
@@ -572,7 +579,7 @@ message FuturesPosition {
   double qty = 7;
   double entry_price = 8;
   double unrealized_pnl = 9;
-  string position_side = 10;
+  FuturesPositionSide position_side = 10;
   // Isolated-mode row estimate (IM + wallet shell + unrealized); unset for cross or when not computable.
   optional double display_equity = 11;
   // Phase A: Binance-standard position fields (additive, field #100+).
@@ -1322,7 +1329,7 @@ message CommitStrategySessionStartResponse {
 
 message FundingPositionLegFact {
   string symbol = 1;
-  string position_side = 2;
+  FuturesPositionSide position_side = 2;
   string margin_mode = 3;
   string signed_qty_decimal = 4;
 }

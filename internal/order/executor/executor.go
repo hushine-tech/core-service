@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
@@ -15,7 +16,7 @@ type OrderRequest struct {
 	Market           int32
 	Symbol           string
 	Side             string // "BUY" / "SELL"
-	PositionSide     int32  // 0=BOTH/none, 1=LONG, 2=SHORT
+	PositionSide     portfoliov1.FuturesPositionSide
 	OrderType        string // "MARKET" / "LIMIT"
 	TimeInForce      string // LIMIT default is GTC
 	PostOnly         bool

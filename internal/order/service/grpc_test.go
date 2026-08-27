@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/gen/orderv1"
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/capability"
 	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/domain"
@@ -24,8 +25,26 @@ import (
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+func TestOrderPositionSideFieldsUsePortfolioFuturesPositionSide(t *testing.T) {
+	wantEnum := protoreflect.FullName("portfolio.v1.FuturesPositionSide")
+	for _, message := range []protoreflect.MessageDescriptor{
+		(&orderv1.PlaceOrderRequest{}).ProtoReflect().Descriptor(),
+		(&orderv1.OrderIntentEntry{}).ProtoReflect().Descriptor(),
+		(&orderv1.OrderAttemptEntry{}).ProtoReflect().Descriptor(),
+		(&orderv1.ExchangeOrderEntry{}).ProtoReflect().Descriptor(),
+		(&orderv1.OrderFillEntry{}).ProtoReflect().Descriptor(),
+		(&orderv1.OrderLifecycleEventEntry{}).ProtoReflect().Descriptor(),
+	} {
+		field := message.Fields().ByName("position_side")
+		if field == nil || field.Kind() != protoreflect.EnumKind || field.Enum().FullName() != wantEnum {
+			t.Errorf("%s.position_side = %v, want enum %s", message.FullName(), field, wantEnum)
+		}
+	}
+}
 
 type stubMetaGetter struct {
 	meta              portfoliometa.Meta
@@ -731,7 +750,7 @@ func TestPlaceOrderRejectsTerminalSessionBeforePersistingOrExecuting(t *testing.
 func TestPlaceOrderHedgePersistsAndExecutesExplicitPositionSides(t *testing.T) {
 	for _, tc := range []struct {
 		name, marginMode, side, positionSideText string
-		positionSide                             int32
+		positionSide                             portfoliov1.FuturesPositionSide
 	}{
 		{name: "Cross LONG BUY", marginMode: "cross", side: "BUY", positionSide: positionSideLong, positionSideText: "LONG"},
 		{name: "Cross SHORT SELL", marginMode: "cross", side: "SELL", positionSide: positionSideShort, positionSideText: "SHORT"},
@@ -778,7 +797,7 @@ func TestPlaceOrderHedgePersistsAndExecutesExplicitPositionSides(t *testing.T) {
 func TestPlaceOrderPositionModeRejectsAmbiguousPositionSideBeforePersistence(t *testing.T) {
 	for _, tc := range []struct {
 		name, positionMode string
-		positionSide       int32
+		positionSide       portfoliov1.FuturesPositionSide
 	}{
 		{name: "HEDGE missing or BOTH", positionMode: "hedge", positionSide: positionSideBoth},
 		{name: "HEDGE invalid", positionMode: "hedge", positionSide: 3},

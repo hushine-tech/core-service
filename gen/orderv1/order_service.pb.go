@@ -360,26 +360,26 @@ func (x *CloseSpotTargetsResponse) GetOperationId() string {
 }
 
 type PlaceOrderRequest struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	PortfolioId        int64                  `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
-	Symbol             string                 `protobuf:"bytes,2,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	Side               string                 `protobuf:"bytes,3,opt,name=side,proto3" json:"side,omitempty"`                                        // "BUY" / "SELL"; direction belongs in position_side
-	StrategyId         int64                  `protobuf:"varint,7,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`         // 0 = no strategy (manual order)
-	Market             int32                  `protobuf:"varint,8,opt,name=market,proto3" json:"market,omitempty"`                                   // 1=spot, 2=perpetual_futures, 3=delivery_futures
-	SessionId          string                 `protobuf:"bytes,9,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`             // 关联 session（空 = 非 session 触发）
-	IntentId           string                 `protobuf:"bytes,10,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`               // 可选；空时由服务端生成
-	Exchange           int32                  `protobuf:"varint,11,opt,name=exchange,proto3" json:"exchange,omitempty"`                              // 1=binance, 2=okx
-	PositionSide       int32                  `protobuf:"varint,12,opt,name=position_side,json=positionSide,proto3" json:"position_side,omitempty"`  // 0=none/BOTH, 1=long, 2=short
-	OrderType          string                 `protobuf:"bytes,13,opt,name=order_type,json=orderType,proto3" json:"order_type,omitempty"`            // MARKET / LIMIT; empty infers MARKET unless price is set
-	TimeInForce        string                 `protobuf:"bytes,14,opt,name=time_in_force,json=timeInForce,proto3" json:"time_in_force,omitempty"`    // LIMIT default: GTC
-	MarketTime         *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=market_time,json=marketTime,proto3" json:"market_time,omitempty"`         // 回测/行情事件时间；为空时使用服务端处理时间
-	PostOnly           bool                   `protobuf:"varint,16,opt,name=post_only,json=postOnly,proto3" json:"post_only,omitempty"`              // platform semantic; adapter maps to LIMIT_MAKER or GTX
-	GoodTillDate       *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=good_till_date,json=goodTillDate,proto3" json:"good_till_date,omitempty"` // required for GTD
-	ReduceOnly         bool                   `protobuf:"varint,18,opt,name=reduce_only,json=reduceOnly,proto3" json:"reduce_only,omitempty"`        // platform semantic; spot enforced by RiskGate, futures mapped to exchange
-	QtyDecimal         string                 `protobuf:"bytes,19,opt,name=qty_decimal,json=qtyDecimal,proto3" json:"qty_decimal,omitempty"`
-	PriceDecimal       *string                `protobuf:"bytes,20,opt,name=price_decimal,json=priceDecimal,proto3,oneof" json:"price_decimal,omitempty"`
-	MarkPriceDecimal   string                 `protobuf:"bytes,21,opt,name=mark_price_decimal,json=markPriceDecimal,proto3" json:"mark_price_decimal,omitempty"`
-	SpotRiskSnapshotId string                 `protobuf:"bytes,22,opt,name=spot_risk_snapshot_id,json=spotRiskSnapshotId,proto3" json:"spot_risk_snapshot_id,omitempty"`
+	state              protoimpl.MessageState          `protogen:"open.v1"`
+	PortfolioId        int64                           `protobuf:"varint,1,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
+	Symbol             string                          `protobuf:"bytes,2,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	Side               string                          `protobuf:"bytes,3,opt,name=side,proto3" json:"side,omitempty"`                                // "BUY" / "SELL"; position leg belongs in position_side
+	StrategyId         int64                           `protobuf:"varint,7,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"` // 0 = no strategy (manual order)
+	Market             int32                           `protobuf:"varint,8,opt,name=market,proto3" json:"market,omitempty"`                           // 1=spot, 2=perpetual_futures, 3=delivery_futures
+	SessionId          string                          `protobuf:"bytes,9,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`     // 关联 session（空 = 非 session 触发）
+	IntentId           string                          `protobuf:"bytes,10,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`       // 可选；空时由服务端生成
+	Exchange           int32                           `protobuf:"varint,11,opt,name=exchange,proto3" json:"exchange,omitempty"`                      // 1=binance, 2=okx
+	PositionSide       portfoliov1.FuturesPositionSide `protobuf:"varint,12,opt,name=position_side,json=positionSide,proto3,enum=portfolio.v1.FuturesPositionSide" json:"position_side,omitempty"`
+	OrderType          string                          `protobuf:"bytes,13,opt,name=order_type,json=orderType,proto3" json:"order_type,omitempty"`            // MARKET / LIMIT; empty infers MARKET unless price is set
+	TimeInForce        string                          `protobuf:"bytes,14,opt,name=time_in_force,json=timeInForce,proto3" json:"time_in_force,omitempty"`    // LIMIT default: GTC
+	MarketTime         *timestamppb.Timestamp          `protobuf:"bytes,15,opt,name=market_time,json=marketTime,proto3" json:"market_time,omitempty"`         // 回测/行情事件时间；为空时使用服务端处理时间
+	PostOnly           bool                            `protobuf:"varint,16,opt,name=post_only,json=postOnly,proto3" json:"post_only,omitempty"`              // platform semantic; adapter maps to LIMIT_MAKER or GTX
+	GoodTillDate       *timestamppb.Timestamp          `protobuf:"bytes,17,opt,name=good_till_date,json=goodTillDate,proto3" json:"good_till_date,omitempty"` // required for GTD
+	ReduceOnly         bool                            `protobuf:"varint,18,opt,name=reduce_only,json=reduceOnly,proto3" json:"reduce_only,omitempty"`        // platform semantic; spot enforced by RiskGate, futures mapped to exchange
+	QtyDecimal         string                          `protobuf:"bytes,19,opt,name=qty_decimal,json=qtyDecimal,proto3" json:"qty_decimal,omitempty"`
+	PriceDecimal       *string                         `protobuf:"bytes,20,opt,name=price_decimal,json=priceDecimal,proto3,oneof" json:"price_decimal,omitempty"`
+	MarkPriceDecimal   string                          `protobuf:"bytes,21,opt,name=mark_price_decimal,json=markPriceDecimal,proto3" json:"mark_price_decimal,omitempty"`
+	SpotRiskSnapshotId string                          `protobuf:"bytes,22,opt,name=spot_risk_snapshot_id,json=spotRiskSnapshotId,proto3" json:"spot_risk_snapshot_id,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -470,11 +470,11 @@ func (x *PlaceOrderRequest) GetExchange() int32 {
 	return 0
 }
 
-func (x *PlaceOrderRequest) GetPositionSide() int32 {
+func (x *PlaceOrderRequest) GetPositionSide() portfoliov1.FuturesPositionSide {
 	if x != nil {
 		return x.PositionSide
 	}
-	return 0
+	return portfoliov1.FuturesPositionSide(0)
 }
 
 func (x *PlaceOrderRequest) GetOrderType() string {
@@ -1068,27 +1068,27 @@ func (x *QueryOrderIntentsResponse) GetTotal() int64 {
 }
 
 type OrderIntentEntry struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Time                  *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	IntentId              string                 `protobuf:"bytes,2,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
-	PortfolioId           int64                  `protobuf:"varint,3,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
-	Symbol                string                 `protobuf:"bytes,4,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	Side                  string                 `protobuf:"bytes,5,opt,name=side,proto3" json:"side,omitempty"`
-	StrategyId            int64                  `protobuf:"varint,8,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
-	Market                int32                  `protobuf:"varint,9,opt,name=market,proto3" json:"market,omitempty"`
-	SessionId             string                 `protobuf:"bytes,10,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	VenueId               int64                  `protobuf:"varint,11,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
-	Environment           int32                  `protobuf:"varint,12,opt,name=environment,proto3" json:"environment,omitempty"`
-	Exchange              int32                  `protobuf:"varint,13,opt,name=exchange,proto3" json:"exchange,omitempty"`
-	PositionSide          int32                  `protobuf:"varint,14,opt,name=position_side,json=positionSide,proto3" json:"position_side,omitempty"`
-	Status                string                 `protobuf:"bytes,15,opt,name=status,proto3" json:"status,omitempty"`
-	RejectCode            string                 `protobuf:"bytes,16,opt,name=reject_code,json=rejectCode,proto3" json:"reject_code,omitempty"`
-	RejectMessage         string                 `protobuf:"bytes,17,opt,name=reject_message,json=rejectMessage,proto3" json:"reject_message,omitempty"`
-	PostOnly              bool                   `protobuf:"varint,18,opt,name=post_only,json=postOnly,proto3" json:"post_only,omitempty"`
-	GoodTillDate          *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=good_till_date,json=goodTillDate,proto3" json:"good_till_date,omitempty"`
-	ReduceOnly            bool                   `protobuf:"varint,20,opt,name=reduce_only,json=reduceOnly,proto3" json:"reduce_only,omitempty"`
-	RequestedQtyDecimal   string                 `protobuf:"bytes,21,opt,name=requested_qty_decimal,json=requestedQtyDecimal,proto3" json:"requested_qty_decimal,omitempty"`
-	RequestedPriceDecimal *string                `protobuf:"bytes,22,opt,name=requested_price_decimal,json=requestedPriceDecimal,proto3,oneof" json:"requested_price_decimal,omitempty"`
+	state                 protoimpl.MessageState          `protogen:"open.v1"`
+	Time                  *timestamppb.Timestamp          `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
+	IntentId              string                          `protobuf:"bytes,2,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
+	PortfolioId           int64                           `protobuf:"varint,3,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
+	Symbol                string                          `protobuf:"bytes,4,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	Side                  string                          `protobuf:"bytes,5,opt,name=side,proto3" json:"side,omitempty"`
+	StrategyId            int64                           `protobuf:"varint,8,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
+	Market                int32                           `protobuf:"varint,9,opt,name=market,proto3" json:"market,omitempty"`
+	SessionId             string                          `protobuf:"bytes,10,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	VenueId               int64                           `protobuf:"varint,11,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	Environment           int32                           `protobuf:"varint,12,opt,name=environment,proto3" json:"environment,omitempty"`
+	Exchange              int32                           `protobuf:"varint,13,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	PositionSide          portfoliov1.FuturesPositionSide `protobuf:"varint,14,opt,name=position_side,json=positionSide,proto3,enum=portfolio.v1.FuturesPositionSide" json:"position_side,omitempty"`
+	Status                string                          `protobuf:"bytes,15,opt,name=status,proto3" json:"status,omitempty"`
+	RejectCode            string                          `protobuf:"bytes,16,opt,name=reject_code,json=rejectCode,proto3" json:"reject_code,omitempty"`
+	RejectMessage         string                          `protobuf:"bytes,17,opt,name=reject_message,json=rejectMessage,proto3" json:"reject_message,omitempty"`
+	PostOnly              bool                            `protobuf:"varint,18,opt,name=post_only,json=postOnly,proto3" json:"post_only,omitempty"`
+	GoodTillDate          *timestamppb.Timestamp          `protobuf:"bytes,19,opt,name=good_till_date,json=goodTillDate,proto3" json:"good_till_date,omitempty"`
+	ReduceOnly            bool                            `protobuf:"varint,20,opt,name=reduce_only,json=reduceOnly,proto3" json:"reduce_only,omitempty"`
+	RequestedQtyDecimal   string                          `protobuf:"bytes,21,opt,name=requested_qty_decimal,json=requestedQtyDecimal,proto3" json:"requested_qty_decimal,omitempty"`
+	RequestedPriceDecimal *string                         `protobuf:"bytes,22,opt,name=requested_price_decimal,json=requestedPriceDecimal,proto3,oneof" json:"requested_price_decimal,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -1200,11 +1200,11 @@ func (x *OrderIntentEntry) GetExchange() int32 {
 	return 0
 }
 
-func (x *OrderIntentEntry) GetPositionSide() int32 {
+func (x *OrderIntentEntry) GetPositionSide() portfoliov1.FuturesPositionSide {
 	if x != nil {
 		return x.PositionSide
 	}
-	return 0
+	return portfoliov1.FuturesPositionSide(0)
 }
 
 func (x *OrderIntentEntry) GetStatus() string {
@@ -1720,34 +1720,34 @@ func (x *QueryOrderFillsResponse) GetTotal() int64 {
 }
 
 type OrderAttemptEntry struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Time                  *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	AttemptId             string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	IntentId              string                 `protobuf:"bytes,3,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
-	OrderId               string                 `protobuf:"bytes,4,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
-	ExchangeOrderId       string                 `protobuf:"bytes,5,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
-	PortfolioId           int64                  `protobuf:"varint,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
-	Symbol                string                 `protobuf:"bytes,7,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	Side                  string                 `protobuf:"bytes,8,opt,name=side,proto3" json:"side,omitempty"`
-	Status                string                 `protobuf:"bytes,12,opt,name=status,proto3" json:"status,omitempty"`
-	Environment           int32                  `protobuf:"varint,13,opt,name=environment,proto3" json:"environment,omitempty"`
-	ErrorMessage          string                 `protobuf:"bytes,14,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	StrategyId            int64                  `protobuf:"varint,15,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
-	Market                int32                  `protobuf:"varint,16,opt,name=market,proto3" json:"market,omitempty"`
-	SessionId             string                 `protobuf:"bytes,17,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	ClientOrderId         string                 `protobuf:"bytes,18,opt,name=client_order_id,json=clientOrderId,proto3" json:"client_order_id,omitempty"`
-	RecoveryError         string                 `protobuf:"bytes,19,opt,name=recovery_error,json=recoveryError,proto3" json:"recovery_error,omitempty"`
-	VenueId               int64                  `protobuf:"varint,20,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
-	Exchange              int32                  `protobuf:"varint,21,opt,name=exchange,proto3" json:"exchange,omitempty"`
-	PositionSide          int32                  `protobuf:"varint,22,opt,name=position_side,json=positionSide,proto3" json:"position_side,omitempty"`
-	RiskStatus            string                 `protobuf:"bytes,23,opt,name=risk_status,json=riskStatus,proto3" json:"risk_status,omitempty"`
-	RiskReasonsJson       string                 `protobuf:"bytes,24,opt,name=risk_reasons_json,json=riskReasonsJson,proto3" json:"risk_reasons_json,omitempty"`
-	PostOnly              bool                   `protobuf:"varint,25,opt,name=post_only,json=postOnly,proto3" json:"post_only,omitempty"`
-	GoodTillDate          *timestamppb.Timestamp `protobuf:"bytes,26,opt,name=good_till_date,json=goodTillDate,proto3" json:"good_till_date,omitempty"`
-	ReduceOnly            bool                   `protobuf:"varint,27,opt,name=reduce_only,json=reduceOnly,proto3" json:"reduce_only,omitempty"`
-	RequestedQtyDecimal   string                 `protobuf:"bytes,28,opt,name=requested_qty_decimal,json=requestedQtyDecimal,proto3" json:"requested_qty_decimal,omitempty"`
-	RequestedPriceDecimal *string                `protobuf:"bytes,29,opt,name=requested_price_decimal,json=requestedPriceDecimal,proto3,oneof" json:"requested_price_decimal,omitempty"`
-	MarkPriceDecimal      string                 `protobuf:"bytes,30,opt,name=mark_price_decimal,json=markPriceDecimal,proto3" json:"mark_price_decimal,omitempty"`
+	state                 protoimpl.MessageState          `protogen:"open.v1"`
+	Time                  *timestamppb.Timestamp          `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
+	AttemptId             string                          `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	IntentId              string                          `protobuf:"bytes,3,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
+	OrderId               string                          `protobuf:"bytes,4,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	ExchangeOrderId       string                          `protobuf:"bytes,5,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
+	PortfolioId           int64                           `protobuf:"varint,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
+	Symbol                string                          `protobuf:"bytes,7,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	Side                  string                          `protobuf:"bytes,8,opt,name=side,proto3" json:"side,omitempty"`
+	Status                string                          `protobuf:"bytes,12,opt,name=status,proto3" json:"status,omitempty"`
+	Environment           int32                           `protobuf:"varint,13,opt,name=environment,proto3" json:"environment,omitempty"`
+	ErrorMessage          string                          `protobuf:"bytes,14,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	StrategyId            int64                           `protobuf:"varint,15,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
+	Market                int32                           `protobuf:"varint,16,opt,name=market,proto3" json:"market,omitempty"`
+	SessionId             string                          `protobuf:"bytes,17,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ClientOrderId         string                          `protobuf:"bytes,18,opt,name=client_order_id,json=clientOrderId,proto3" json:"client_order_id,omitempty"`
+	RecoveryError         string                          `protobuf:"bytes,19,opt,name=recovery_error,json=recoveryError,proto3" json:"recovery_error,omitempty"`
+	VenueId               int64                           `protobuf:"varint,20,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	Exchange              int32                           `protobuf:"varint,21,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	PositionSide          portfoliov1.FuturesPositionSide `protobuf:"varint,22,opt,name=position_side,json=positionSide,proto3,enum=portfolio.v1.FuturesPositionSide" json:"position_side,omitempty"`
+	RiskStatus            string                          `protobuf:"bytes,23,opt,name=risk_status,json=riskStatus,proto3" json:"risk_status,omitempty"`
+	RiskReasonsJson       string                          `protobuf:"bytes,24,opt,name=risk_reasons_json,json=riskReasonsJson,proto3" json:"risk_reasons_json,omitempty"`
+	PostOnly              bool                            `protobuf:"varint,25,opt,name=post_only,json=postOnly,proto3" json:"post_only,omitempty"`
+	GoodTillDate          *timestamppb.Timestamp          `protobuf:"bytes,26,opt,name=good_till_date,json=goodTillDate,proto3" json:"good_till_date,omitempty"`
+	ReduceOnly            bool                            `protobuf:"varint,27,opt,name=reduce_only,json=reduceOnly,proto3" json:"reduce_only,omitempty"`
+	RequestedQtyDecimal   string                          `protobuf:"bytes,28,opt,name=requested_qty_decimal,json=requestedQtyDecimal,proto3" json:"requested_qty_decimal,omitempty"`
+	RequestedPriceDecimal *string                         `protobuf:"bytes,29,opt,name=requested_price_decimal,json=requestedPriceDecimal,proto3,oneof" json:"requested_price_decimal,omitempty"`
+	MarkPriceDecimal      string                          `protobuf:"bytes,30,opt,name=mark_price_decimal,json=markPriceDecimal,proto3" json:"mark_price_decimal,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -1908,11 +1908,11 @@ func (x *OrderAttemptEntry) GetExchange() int32 {
 	return 0
 }
 
-func (x *OrderAttemptEntry) GetPositionSide() int32 {
+func (x *OrderAttemptEntry) GetPositionSide() portfoliov1.FuturesPositionSide {
 	if x != nil {
 		return x.PositionSide
 	}
-	return 0
+	return portfoliov1.FuturesPositionSide(0)
 }
 
 func (x *OrderAttemptEntry) GetRiskStatus() string {
@@ -1972,39 +1972,39 @@ func (x *OrderAttemptEntry) GetMarkPriceDecimal() string {
 }
 
 type ExchangeOrderEntry struct {
-	state                     protoimpl.MessageState `protogen:"open.v1"`
-	Time                      *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	OrderId                   string                 `protobuf:"bytes,2,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
-	ExchangeOrderId           string                 `protobuf:"bytes,3,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
-	ClientOrderId             string                 `protobuf:"bytes,20,opt,name=client_order_id,json=clientOrderId,proto3" json:"client_order_id,omitempty"`
-	AttemptId                 string                 `protobuf:"bytes,4,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	IntentId                  string                 `protobuf:"bytes,5,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
-	PortfolioId               int64                  `protobuf:"varint,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
-	Symbol                    string                 `protobuf:"bytes,7,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	Side                      string                 `protobuf:"bytes,8,opt,name=side,proto3" json:"side,omitempty"`
-	Status                    string                 `protobuf:"bytes,13,opt,name=status,proto3" json:"status,omitempty"`
-	Environment               int32                  `protobuf:"varint,14,opt,name=environment,proto3" json:"environment,omitempty"`
-	ErrorMessage              string                 `protobuf:"bytes,15,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	StrategyId                int64                  `protobuf:"varint,16,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
-	Market                    int32                  `protobuf:"varint,17,opt,name=market,proto3" json:"market,omitempty"`
-	SessionId                 string                 `protobuf:"bytes,18,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	VenueId                   int64                  `protobuf:"varint,21,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
-	Exchange                  int32                  `protobuf:"varint,22,opt,name=exchange,proto3" json:"exchange,omitempty"`
-	PositionSide              int32                  `protobuf:"varint,23,opt,name=position_side,json=positionSide,proto3" json:"position_side,omitempty"`
-	PostOnly                  bool                   `protobuf:"varint,24,opt,name=post_only,json=postOnly,proto3" json:"post_only,omitempty"`
-	GoodTillDate              *timestamppb.Timestamp `protobuf:"bytes,25,opt,name=good_till_date,json=goodTillDate,proto3" json:"good_till_date,omitempty"`
-	ReduceOnly                bool                   `protobuf:"varint,26,opt,name=reduce_only,json=reduceOnly,proto3" json:"reduce_only,omitempty"`
-	RecoveryStatus            string                 `protobuf:"bytes,27,opt,name=recovery_status,json=recoveryStatus,proto3" json:"recovery_status,omitempty"`
-	NextCheckAt               *timestamppb.Timestamp `protobuf:"bytes,28,opt,name=next_check_at,json=nextCheckAt,proto3" json:"next_check_at,omitempty"`
-	RecoveryDeadlineAt        *timestamppb.Timestamp `protobuf:"bytes,29,opt,name=recovery_deadline_at,json=recoveryDeadlineAt,proto3" json:"recovery_deadline_at,omitempty"`
-	LastRecoveryError         string                 `protobuf:"bytes,30,opt,name=last_recovery_error,json=lastRecoveryError,proto3" json:"last_recovery_error,omitempty"`
-	ForceClosedAt             *timestamppb.Timestamp `protobuf:"bytes,31,opt,name=force_closed_at,json=forceClosedAt,proto3" json:"force_closed_at,omitempty"`
-	OrigQtyDecimal            string                 `protobuf:"bytes,32,opt,name=orig_qty_decimal,json=origQtyDecimal,proto3" json:"orig_qty_decimal,omitempty"`
-	ExecutedQtyDecimal        string                 `protobuf:"bytes,33,opt,name=executed_qty_decimal,json=executedQtyDecimal,proto3" json:"executed_qty_decimal,omitempty"`
-	RemainingQtyDecimal       string                 `protobuf:"bytes,34,opt,name=remaining_qty_decimal,json=remainingQtyDecimal,proto3" json:"remaining_qty_decimal,omitempty"`
-	AvgPriceDecimal           string                 `protobuf:"bytes,35,opt,name=avg_price_decimal,json=avgPriceDecimal,proto3" json:"avg_price_decimal,omitempty"`
-	PriceDecimal              *string                `protobuf:"bytes,36,opt,name=price_decimal,json=priceDecimal,proto3,oneof" json:"price_decimal,omitempty"`
-	CumulativeQuoteQtyDecimal string                 `protobuf:"bytes,37,opt,name=cumulative_quote_qty_decimal,json=cumulativeQuoteQtyDecimal,proto3" json:"cumulative_quote_qty_decimal,omitempty"`
+	state                     protoimpl.MessageState          `protogen:"open.v1"`
+	Time                      *timestamppb.Timestamp          `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
+	OrderId                   string                          `protobuf:"bytes,2,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	ExchangeOrderId           string                          `protobuf:"bytes,3,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
+	ClientOrderId             string                          `protobuf:"bytes,20,opt,name=client_order_id,json=clientOrderId,proto3" json:"client_order_id,omitempty"`
+	AttemptId                 string                          `protobuf:"bytes,4,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	IntentId                  string                          `protobuf:"bytes,5,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
+	PortfolioId               int64                           `protobuf:"varint,6,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
+	Symbol                    string                          `protobuf:"bytes,7,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	Side                      string                          `protobuf:"bytes,8,opt,name=side,proto3" json:"side,omitempty"`
+	Status                    string                          `protobuf:"bytes,13,opt,name=status,proto3" json:"status,omitempty"`
+	Environment               int32                           `protobuf:"varint,14,opt,name=environment,proto3" json:"environment,omitempty"`
+	ErrorMessage              string                          `protobuf:"bytes,15,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	StrategyId                int64                           `protobuf:"varint,16,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
+	Market                    int32                           `protobuf:"varint,17,opt,name=market,proto3" json:"market,omitempty"`
+	SessionId                 string                          `protobuf:"bytes,18,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	VenueId                   int64                           `protobuf:"varint,21,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	Exchange                  int32                           `protobuf:"varint,22,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	PositionSide              portfoliov1.FuturesPositionSide `protobuf:"varint,23,opt,name=position_side,json=positionSide,proto3,enum=portfolio.v1.FuturesPositionSide" json:"position_side,omitempty"`
+	PostOnly                  bool                            `protobuf:"varint,24,opt,name=post_only,json=postOnly,proto3" json:"post_only,omitempty"`
+	GoodTillDate              *timestamppb.Timestamp          `protobuf:"bytes,25,opt,name=good_till_date,json=goodTillDate,proto3" json:"good_till_date,omitempty"`
+	ReduceOnly                bool                            `protobuf:"varint,26,opt,name=reduce_only,json=reduceOnly,proto3" json:"reduce_only,omitempty"`
+	RecoveryStatus            string                          `protobuf:"bytes,27,opt,name=recovery_status,json=recoveryStatus,proto3" json:"recovery_status,omitempty"`
+	NextCheckAt               *timestamppb.Timestamp          `protobuf:"bytes,28,opt,name=next_check_at,json=nextCheckAt,proto3" json:"next_check_at,omitempty"`
+	RecoveryDeadlineAt        *timestamppb.Timestamp          `protobuf:"bytes,29,opt,name=recovery_deadline_at,json=recoveryDeadlineAt,proto3" json:"recovery_deadline_at,omitempty"`
+	LastRecoveryError         string                          `protobuf:"bytes,30,opt,name=last_recovery_error,json=lastRecoveryError,proto3" json:"last_recovery_error,omitempty"`
+	ForceClosedAt             *timestamppb.Timestamp          `protobuf:"bytes,31,opt,name=force_closed_at,json=forceClosedAt,proto3" json:"force_closed_at,omitempty"`
+	OrigQtyDecimal            string                          `protobuf:"bytes,32,opt,name=orig_qty_decimal,json=origQtyDecimal,proto3" json:"orig_qty_decimal,omitempty"`
+	ExecutedQtyDecimal        string                          `protobuf:"bytes,33,opt,name=executed_qty_decimal,json=executedQtyDecimal,proto3" json:"executed_qty_decimal,omitempty"`
+	RemainingQtyDecimal       string                          `protobuf:"bytes,34,opt,name=remaining_qty_decimal,json=remainingQtyDecimal,proto3" json:"remaining_qty_decimal,omitempty"`
+	AvgPriceDecimal           string                          `protobuf:"bytes,35,opt,name=avg_price_decimal,json=avgPriceDecimal,proto3" json:"avg_price_decimal,omitempty"`
+	PriceDecimal              *string                         `protobuf:"bytes,36,opt,name=price_decimal,json=priceDecimal,proto3,oneof" json:"price_decimal,omitempty"`
+	CumulativeQuoteQtyDecimal string                          `protobuf:"bytes,37,opt,name=cumulative_quote_qty_decimal,json=cumulativeQuoteQtyDecimal,proto3" json:"cumulative_quote_qty_decimal,omitempty"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
 }
@@ -2158,11 +2158,11 @@ func (x *ExchangeOrderEntry) GetExchange() int32 {
 	return 0
 }
 
-func (x *ExchangeOrderEntry) GetPositionSide() int32 {
+func (x *ExchangeOrderEntry) GetPositionSide() portfoliov1.FuturesPositionSide {
 	if x != nil {
 		return x.PositionSide
 	}
-	return 0
+	return portfoliov1.FuturesPositionSide(0)
 }
 
 func (x *ExchangeOrderEntry) GetPostOnly() bool {
@@ -2264,30 +2264,30 @@ func (x *ExchangeOrderEntry) GetCumulativeQuoteQtyDecimal() string {
 }
 
 type OrderFillEntry struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Time             *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	FillId           string                 `protobuf:"bytes,2,opt,name=fill_id,json=fillId,proto3" json:"fill_id,omitempty"`
-	ExchangeTradeId  string                 `protobuf:"bytes,3,opt,name=exchange_trade_id,json=exchangeTradeId,proto3" json:"exchange_trade_id,omitempty"`
-	OrderId          string                 `protobuf:"bytes,4,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
-	ExchangeOrderId  string                 `protobuf:"bytes,5,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
-	AttemptId        string                 `protobuf:"bytes,6,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	IntentId         string                 `protobuf:"bytes,7,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
-	PortfolioId      int64                  `protobuf:"varint,8,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
-	Symbol           string                 `protobuf:"bytes,9,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	Side             string                 `protobuf:"bytes,10,opt,name=side,proto3" json:"side,omitempty"`
-	Status           string                 `protobuf:"bytes,14,opt,name=status,proto3" json:"status,omitempty"`
-	Environment      int32                  `protobuf:"varint,15,opt,name=environment,proto3" json:"environment,omitempty"`
-	StrategyId       int64                  `protobuf:"varint,16,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
-	Market           int32                  `protobuf:"varint,17,opt,name=market,proto3" json:"market,omitempty"`
-	SessionId        string                 `protobuf:"bytes,18,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	VenueId          int64                  `protobuf:"varint,19,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
-	Exchange         int32                  `protobuf:"varint,20,opt,name=exchange,proto3" json:"exchange,omitempty"`
-	PositionSide     int32                  `protobuf:"varint,21,opt,name=position_side,json=positionSide,proto3" json:"position_side,omitempty"`
-	FeeAsset         string                 `protobuf:"bytes,22,opt,name=fee_asset,json=feeAsset,proto3" json:"fee_asset,omitempty"`
-	QtyDecimal       string                 `protobuf:"bytes,23,opt,name=qty_decimal,json=qtyDecimal,proto3" json:"qty_decimal,omitempty"`
-	FillPriceDecimal string                 `protobuf:"bytes,24,opt,name=fill_price_decimal,json=fillPriceDecimal,proto3" json:"fill_price_decimal,omitempty"`
-	FeeDecimal       string                 `protobuf:"bytes,25,opt,name=fee_decimal,json=feeDecimal,proto3" json:"fee_decimal,omitempty"`
-	QuoteQtyDecimal  string                 `protobuf:"bytes,26,opt,name=quote_qty_decimal,json=quoteQtyDecimal,proto3" json:"quote_qty_decimal,omitempty"`
+	state            protoimpl.MessageState          `protogen:"open.v1"`
+	Time             *timestamppb.Timestamp          `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
+	FillId           string                          `protobuf:"bytes,2,opt,name=fill_id,json=fillId,proto3" json:"fill_id,omitempty"`
+	ExchangeTradeId  string                          `protobuf:"bytes,3,opt,name=exchange_trade_id,json=exchangeTradeId,proto3" json:"exchange_trade_id,omitempty"`
+	OrderId          string                          `protobuf:"bytes,4,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	ExchangeOrderId  string                          `protobuf:"bytes,5,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
+	AttemptId        string                          `protobuf:"bytes,6,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	IntentId         string                          `protobuf:"bytes,7,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
+	PortfolioId      int64                           `protobuf:"varint,8,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
+	Symbol           string                          `protobuf:"bytes,9,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	Side             string                          `protobuf:"bytes,10,opt,name=side,proto3" json:"side,omitempty"`
+	Status           string                          `protobuf:"bytes,14,opt,name=status,proto3" json:"status,omitempty"`
+	Environment      int32                           `protobuf:"varint,15,opt,name=environment,proto3" json:"environment,omitempty"`
+	StrategyId       int64                           `protobuf:"varint,16,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
+	Market           int32                           `protobuf:"varint,17,opt,name=market,proto3" json:"market,omitempty"`
+	SessionId        string                          `protobuf:"bytes,18,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	VenueId          int64                           `protobuf:"varint,19,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	Exchange         int32                           `protobuf:"varint,20,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	PositionSide     portfoliov1.FuturesPositionSide `protobuf:"varint,21,opt,name=position_side,json=positionSide,proto3,enum=portfolio.v1.FuturesPositionSide" json:"position_side,omitempty"`
+	FeeAsset         string                          `protobuf:"bytes,22,opt,name=fee_asset,json=feeAsset,proto3" json:"fee_asset,omitempty"`
+	QtyDecimal       string                          `protobuf:"bytes,23,opt,name=qty_decimal,json=qtyDecimal,proto3" json:"qty_decimal,omitempty"`
+	FillPriceDecimal string                          `protobuf:"bytes,24,opt,name=fill_price_decimal,json=fillPriceDecimal,proto3" json:"fill_price_decimal,omitempty"`
+	FeeDecimal       string                          `protobuf:"bytes,25,opt,name=fee_decimal,json=feeDecimal,proto3" json:"fee_decimal,omitempty"`
+	QuoteQtyDecimal  string                          `protobuf:"bytes,26,opt,name=quote_qty_decimal,json=quoteQtyDecimal,proto3" json:"quote_qty_decimal,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -2441,11 +2441,11 @@ func (x *OrderFillEntry) GetExchange() int32 {
 	return 0
 }
 
-func (x *OrderFillEntry) GetPositionSide() int32 {
+func (x *OrderFillEntry) GetPositionSide() portfoliov1.FuturesPositionSide {
 	if x != nil {
 		return x.PositionSide
 	}
-	return 0
+	return portfoliov1.FuturesPositionSide(0)
 }
 
 func (x *OrderFillEntry) GetFeeAsset() string {
@@ -2588,28 +2588,28 @@ func (x *ListOrderLifecycleEventsResponse) GetEvents() []*OrderLifecycleEventEnt
 }
 
 type OrderLifecycleEventEntry struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	EventId         int64                  `protobuf:"varint,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	SessionId       string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	PortfolioId     int64                  `protobuf:"varint,3,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
-	VenueId         int64                  `protobuf:"varint,4,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
-	IntentId        string                 `protobuf:"bytes,5,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
-	AttemptId       string                 `protobuf:"bytes,6,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	OrderId         string                 `protobuf:"bytes,7,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
-	ExchangeOrderId string                 `protobuf:"bytes,8,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
-	ExchangeTradeId string                 `protobuf:"bytes,9,opt,name=exchange_trade_id,json=exchangeTradeId,proto3" json:"exchange_trade_id,omitempty"`
-	EventType       string                 `protobuf:"bytes,10,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
-	OrderStatus     string                 `protobuf:"bytes,11,opt,name=order_status,json=orderStatus,proto3" json:"order_status,omitempty"`
-	FillDelta       *FillDeltaEntry        `protobuf:"bytes,12,opt,name=fill_delta,json=fillDelta,proto3" json:"fill_delta,omitempty"`
-	OrderState      *OrderStateEntry       `protobuf:"bytes,13,opt,name=order_state,json=orderState,proto3" json:"order_state,omitempty"`
-	OccurredAt      *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
-	CreatedAt       *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	Environment     int32                  `protobuf:"varint,16,opt,name=environment,proto3" json:"environment,omitempty"`
-	Exchange        int32                  `protobuf:"varint,17,opt,name=exchange,proto3" json:"exchange,omitempty"`
-	Market          int32                  `protobuf:"varint,18,opt,name=market,proto3" json:"market,omitempty"`
-	PositionSide    int32                  `protobuf:"varint,19,opt,name=position_side,json=positionSide,proto3" json:"position_side,omitempty"`
-	Side            string                 `protobuf:"bytes,20,opt,name=side,proto3" json:"side,omitempty"`
-	EventSource     string                 `protobuf:"bytes,21,opt,name=event_source,json=eventSource,proto3" json:"event_source,omitempty"`
+	state           protoimpl.MessageState          `protogen:"open.v1"`
+	EventId         int64                           `protobuf:"varint,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	SessionId       string                          `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	PortfolioId     int64                           `protobuf:"varint,3,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
+	VenueId         int64                           `protobuf:"varint,4,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	IntentId        string                          `protobuf:"bytes,5,opt,name=intent_id,json=intentId,proto3" json:"intent_id,omitempty"`
+	AttemptId       string                          `protobuf:"bytes,6,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	OrderId         string                          `protobuf:"bytes,7,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	ExchangeOrderId string                          `protobuf:"bytes,8,opt,name=exchange_order_id,json=exchangeOrderId,proto3" json:"exchange_order_id,omitempty"`
+	ExchangeTradeId string                          `protobuf:"bytes,9,opt,name=exchange_trade_id,json=exchangeTradeId,proto3" json:"exchange_trade_id,omitempty"`
+	EventType       string                          `protobuf:"bytes,10,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	OrderStatus     string                          `protobuf:"bytes,11,opt,name=order_status,json=orderStatus,proto3" json:"order_status,omitempty"`
+	FillDelta       *FillDeltaEntry                 `protobuf:"bytes,12,opt,name=fill_delta,json=fillDelta,proto3" json:"fill_delta,omitempty"`
+	OrderState      *OrderStateEntry                `protobuf:"bytes,13,opt,name=order_state,json=orderState,proto3" json:"order_state,omitempty"`
+	OccurredAt      *timestamppb.Timestamp          `protobuf:"bytes,14,opt,name=occurred_at,json=occurredAt,proto3" json:"occurred_at,omitempty"`
+	CreatedAt       *timestamppb.Timestamp          `protobuf:"bytes,15,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Environment     int32                           `protobuf:"varint,16,opt,name=environment,proto3" json:"environment,omitempty"`
+	Exchange        int32                           `protobuf:"varint,17,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	Market          int32                           `protobuf:"varint,18,opt,name=market,proto3" json:"market,omitempty"`
+	PositionSide    portfoliov1.FuturesPositionSide `protobuf:"varint,19,opt,name=position_side,json=positionSide,proto3,enum=portfolio.v1.FuturesPositionSide" json:"position_side,omitempty"`
+	Side            string                          `protobuf:"bytes,20,opt,name=side,proto3" json:"side,omitempty"`
+	EventSource     string                          `protobuf:"bytes,21,opt,name=event_source,json=eventSource,proto3" json:"event_source,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2770,11 +2770,11 @@ func (x *OrderLifecycleEventEntry) GetMarket() int32 {
 	return 0
 }
 
-func (x *OrderLifecycleEventEntry) GetPositionSide() int32 {
+func (x *OrderLifecycleEventEntry) GetPositionSide() portfoliov1.FuturesPositionSide {
 	if x != nil {
 		return x.PositionSide
 	}
-	return 0
+	return portfoliov1.FuturesPositionSide(0)
 }
 
 func (x *OrderLifecycleEventEntry) GetSide() string {
@@ -3066,7 +3066,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\x0ffinal_snapshots\x18\x04 \x03(\v2\x1b.portfolio.v1.VenueSnapshotR\x0efinalSnapshots\x122\n" +
 	"\x15reconciliation_run_id\x18\x05 \x01(\tR\x13reconciliationRunId\x127\n" +
 	"\x17reconciliation_required\x18\x06 \x01(\bR\x16reconciliationRequired\x12!\n" +
-	"\foperation_id\x18\a \x01(\tR\voperationId\"\xd6\x05\n" +
+	"\foperation_id\x18\a \x01(\tR\voperationId\"\xf9\x05\n" +
 	"\x11PlaceOrderRequest\x12!\n" +
 	"\fportfolio_id\x18\x01 \x01(\x03R\vportfolioId\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x12\n" +
@@ -3078,8 +3078,8 @@ const file_order_service_proto_rawDesc = "" +
 	"session_id\x18\t \x01(\tR\tsessionId\x12\x1b\n" +
 	"\tintent_id\x18\n" +
 	" \x01(\tR\bintentId\x12\x1a\n" +
-	"\bexchange\x18\v \x01(\x05R\bexchange\x12#\n" +
-	"\rposition_side\x18\f \x01(\x05R\fpositionSide\x12\x1d\n" +
+	"\bexchange\x18\v \x01(\x05R\bexchange\x12F\n" +
+	"\rposition_side\x18\f \x01(\x0e2!.portfolio.v1.FuturesPositionSideR\fpositionSide\x12\x1d\n" +
 	"\n" +
 	"order_type\x18\r \x01(\tR\torderType\x12\"\n" +
 	"\rtime_in_force\x18\x0e \x01(\tR\vtimeInForce\x12;\n" +
@@ -3147,7 +3147,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"g\n" +
 	"\x19QueryOrderIntentsResponse\x124\n" +
 	"\aintents\x18\x01 \x03(\v2\x1a.order.v1.OrderIntentEntryR\aintents\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\xf1\x05\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\x94\x06\n" +
 	"\x10OrderIntentEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x1b\n" +
 	"\tintent_id\x18\x02 \x01(\tR\bintentId\x12!\n" +
@@ -3162,8 +3162,8 @@ const file_order_service_proto_rawDesc = "" +
 	" \x01(\tR\tsessionId\x12\x19\n" +
 	"\bvenue_id\x18\v \x01(\x03R\avenueId\x12 \n" +
 	"\venvironment\x18\f \x01(\x05R\venvironment\x12\x1a\n" +
-	"\bexchange\x18\r \x01(\x05R\bexchange\x12#\n" +
-	"\rposition_side\x18\x0e \x01(\x05R\fpositionSide\x12\x16\n" +
+	"\bexchange\x18\r \x01(\x05R\bexchange\x12F\n" +
+	"\rposition_side\x18\x0e \x01(\x0e2!.portfolio.v1.FuturesPositionSideR\fpositionSide\x12\x16\n" +
 	"\x06status\x18\x0f \x01(\tR\x06status\x12\x1f\n" +
 	"\vreject_code\x18\x10 \x01(\tR\n" +
 	"rejectCode\x12%\n" +
@@ -3218,7 +3218,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"_\n" +
 	"\x17QueryOrderFillsResponse\x12.\n" +
 	"\x05fills\x18\x01 \x03(\v2\x18.order.v1.OrderFillEntryR\x05fills\x12\x14\n" +
-	"\x05total\x18\x02 \x01(\x03R\x05total\"\xff\a\n" +
+	"\x05total\x18\x02 \x01(\x03R\x05total\"\xa2\b\n" +
 	"\x11OrderAttemptEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x1d\n" +
 	"\n" +
@@ -3240,8 +3240,8 @@ const file_order_service_proto_rawDesc = "" +
 	"\x0fclient_order_id\x18\x12 \x01(\tR\rclientOrderId\x12%\n" +
 	"\x0erecovery_error\x18\x13 \x01(\tR\rrecoveryError\x12\x19\n" +
 	"\bvenue_id\x18\x14 \x01(\x03R\avenueId\x12\x1a\n" +
-	"\bexchange\x18\x15 \x01(\x05R\bexchange\x12#\n" +
-	"\rposition_side\x18\x16 \x01(\x05R\fpositionSide\x12\x1f\n" +
+	"\bexchange\x18\x15 \x01(\x05R\bexchange\x12F\n" +
+	"\rposition_side\x18\x16 \x01(\x0e2!.portfolio.v1.FuturesPositionSideR\fpositionSide\x12\x1f\n" +
 	"\vrisk_status\x18\x17 \x01(\tR\n" +
 	"riskStatus\x12*\n" +
 	"\x11risk_reasons_json\x18\x18 \x01(\tR\x0friskReasonsJson\x12\x1b\n" +
@@ -3252,7 +3252,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\x15requested_qty_decimal\x18\x1c \x01(\tR\x13requestedQtyDecimal\x12;\n" +
 	"\x17requested_price_decimal\x18\x1d \x01(\tH\x00R\x15requestedPriceDecimal\x88\x01\x01\x12,\n" +
 	"\x12mark_price_decimal\x18\x1e \x01(\tR\x10markPriceDecimalB\x1a\n" +
-	"\x18_requested_price_decimal\"\xb5\n" +
+	"\x18_requested_price_decimal\"\xd8\n" +
 	"\n" +
 	"\x12ExchangeOrderEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x19\n" +
@@ -3274,8 +3274,8 @@ const file_order_service_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x12 \x01(\tR\tsessionId\x12\x19\n" +
 	"\bvenue_id\x18\x15 \x01(\x03R\avenueId\x12\x1a\n" +
-	"\bexchange\x18\x16 \x01(\x05R\bexchange\x12#\n" +
-	"\rposition_side\x18\x17 \x01(\x05R\fpositionSide\x12\x1b\n" +
+	"\bexchange\x18\x16 \x01(\x05R\bexchange\x12F\n" +
+	"\rposition_side\x18\x17 \x01(\x0e2!.portfolio.v1.FuturesPositionSideR\fpositionSide\x12\x1b\n" +
 	"\tpost_only\x18\x18 \x01(\bR\bpostOnly\x12@\n" +
 	"\x0egood_till_date\x18\x19 \x01(\v2\x1a.google.protobuf.TimestampR\fgoodTillDate\x12\x1f\n" +
 	"\vreduce_only\x18\x1a \x01(\bR\n" +
@@ -3291,7 +3291,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\x11avg_price_decimal\x18# \x01(\tR\x0favgPriceDecimal\x12(\n" +
 	"\rprice_decimal\x18$ \x01(\tH\x00R\fpriceDecimal\x88\x01\x01\x12?\n" +
 	"\x1ccumulative_quote_qty_decimal\x18% \x01(\tR\x19cumulativeQuoteQtyDecimalB\x10\n" +
-	"\x0e_price_decimal\"\xfe\x05\n" +
+	"\x0e_price_decimal\"\xa1\x06\n" +
 	"\x0eOrderFillEntry\x12.\n" +
 	"\x04time\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x17\n" +
 	"\afill_id\x18\x02 \x01(\tR\x06fillId\x12*\n" +
@@ -3313,8 +3313,8 @@ const file_order_service_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x12 \x01(\tR\tsessionId\x12\x19\n" +
 	"\bvenue_id\x18\x13 \x01(\x03R\avenueId\x12\x1a\n" +
-	"\bexchange\x18\x14 \x01(\x05R\bexchange\x12#\n" +
-	"\rposition_side\x18\x15 \x01(\x05R\fpositionSide\x12\x1b\n" +
+	"\bexchange\x18\x14 \x01(\x05R\bexchange\x12F\n" +
+	"\rposition_side\x18\x15 \x01(\x0e2!.portfolio.v1.FuturesPositionSideR\fpositionSide\x12\x1b\n" +
 	"\tfee_asset\x18\x16 \x01(\tR\bfeeAsset\x12\x1f\n" +
 	"\vqty_decimal\x18\x17 \x01(\tR\n" +
 	"qtyDecimal\x12,\n" +
@@ -3328,7 +3328,7 @@ const file_order_service_proto_rawDesc = "" +
 	"\x0eafter_event_id\x18\x02 \x01(\x03R\fafterEventId\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\"^\n" +
 	" ListOrderLifecycleEventsResponse\x12:\n" +
-	"\x06events\x18\x01 \x03(\v2\".order.v1.OrderLifecycleEventEntryR\x06events\"\xa2\x06\n" +
+	"\x06events\x18\x01 \x03(\v2\".order.v1.OrderLifecycleEventEntryR\x06events\"\xc5\x06\n" +
 	"\x18OrderLifecycleEventEntry\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\x03R\aeventId\x12\x1d\n" +
 	"\n" +
@@ -3355,8 +3355,8 @@ const file_order_service_proto_rawDesc = "" +
 	"created_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12 \n" +
 	"\venvironment\x18\x10 \x01(\x05R\venvironment\x12\x1a\n" +
 	"\bexchange\x18\x11 \x01(\x05R\bexchange\x12\x16\n" +
-	"\x06market\x18\x12 \x01(\x05R\x06market\x12#\n" +
-	"\rposition_side\x18\x13 \x01(\x05R\fpositionSide\x12\x12\n" +
+	"\x06market\x18\x12 \x01(\x05R\x06market\x12F\n" +
+	"\rposition_side\x18\x13 \x01(\x0e2!.portfolio.v1.FuturesPositionSideR\fpositionSide\x12\x12\n" +
 	"\x04side\x18\x14 \x01(\tR\x04side\x12!\n" +
 	"\fevent_source\x18\x15 \x01(\tR\veventSource\"\x95\x03\n" +
 	"\x0eFillDeltaEntry\x12*\n" +
@@ -3442,63 +3442,70 @@ var file_order_service_proto_goTypes = []any{
 	(*FillDeltaEntry)(nil),                   // 24: order.v1.FillDeltaEntry
 	(*OrderStateEntry)(nil),                  // 25: order.v1.OrderStateEntry
 	(*portfoliov1.VenueSnapshot)(nil),        // 26: portfolio.v1.VenueSnapshot
-	(*timestamppb.Timestamp)(nil),            // 27: google.protobuf.Timestamp
+	(portfoliov1.FuturesPositionSide)(0),     // 27: portfolio.v1.FuturesPositionSide
+	(*timestamppb.Timestamp)(nil),            // 28: google.protobuf.Timestamp
 }
 var file_order_service_proto_depIdxs = []int32{
 	0,  // 0: order.v1.CloseSpotTargetsRequest.targets:type_name -> order.v1.SpotCloseTarget
 	0,  // 1: order.v1.SpotCloseTargetResult.target:type_name -> order.v1.SpotCloseTarget
 	2,  // 2: order.v1.CloseSpotTargetsResponse.results:type_name -> order.v1.SpotCloseTargetResult
 	26, // 3: order.v1.CloseSpotTargetsResponse.final_snapshots:type_name -> portfolio.v1.VenueSnapshot
-	27, // 4: order.v1.PlaceOrderRequest.market_time:type_name -> google.protobuf.Timestamp
-	27, // 5: order.v1.PlaceOrderRequest.good_till_date:type_name -> google.protobuf.Timestamp
-	19, // 6: order.v1.PlaceOrderResponse.order:type_name -> order.v1.ExchangeOrderEntry
-	20, // 7: order.v1.PlaceOrderResponse.fill_deltas:type_name -> order.v1.OrderFillEntry
-	8,  // 8: order.v1.PlaceOrderResponse.error:type_name -> order.v1.OrderErrorDetail
-	19, // 9: order.v1.ResolveOrderAttemptResponse.order:type_name -> order.v1.ExchangeOrderEntry
-	20, // 10: order.v1.ResolveOrderAttemptResponse.fill_deltas:type_name -> order.v1.OrderFillEntry
-	8,  // 11: order.v1.ResolveOrderAttemptResponse.error:type_name -> order.v1.OrderErrorDetail
-	11, // 12: order.v1.QueryOrderIntentsResponse.intents:type_name -> order.v1.OrderIntentEntry
-	27, // 13: order.v1.OrderIntentEntry.time:type_name -> google.protobuf.Timestamp
-	27, // 14: order.v1.OrderIntentEntry.good_till_date:type_name -> google.protobuf.Timestamp
-	18, // 15: order.v1.QueryOrderAttemptsResponse.attempts:type_name -> order.v1.OrderAttemptEntry
-	19, // 16: order.v1.QueryOrdersResponse.orders:type_name -> order.v1.ExchangeOrderEntry
-	20, // 17: order.v1.QueryOrderFillsResponse.fills:type_name -> order.v1.OrderFillEntry
-	27, // 18: order.v1.OrderAttemptEntry.time:type_name -> google.protobuf.Timestamp
-	27, // 19: order.v1.OrderAttemptEntry.good_till_date:type_name -> google.protobuf.Timestamp
-	27, // 20: order.v1.ExchangeOrderEntry.time:type_name -> google.protobuf.Timestamp
-	27, // 21: order.v1.ExchangeOrderEntry.good_till_date:type_name -> google.protobuf.Timestamp
-	27, // 22: order.v1.ExchangeOrderEntry.next_check_at:type_name -> google.protobuf.Timestamp
-	27, // 23: order.v1.ExchangeOrderEntry.recovery_deadline_at:type_name -> google.protobuf.Timestamp
-	27, // 24: order.v1.ExchangeOrderEntry.force_closed_at:type_name -> google.protobuf.Timestamp
-	27, // 25: order.v1.OrderFillEntry.time:type_name -> google.protobuf.Timestamp
-	23, // 26: order.v1.ListOrderLifecycleEventsResponse.events:type_name -> order.v1.OrderLifecycleEventEntry
-	24, // 27: order.v1.OrderLifecycleEventEntry.fill_delta:type_name -> order.v1.FillDeltaEntry
-	25, // 28: order.v1.OrderLifecycleEventEntry.order_state:type_name -> order.v1.OrderStateEntry
-	27, // 29: order.v1.OrderLifecycleEventEntry.occurred_at:type_name -> google.protobuf.Timestamp
-	27, // 30: order.v1.OrderLifecycleEventEntry.created_at:type_name -> google.protobuf.Timestamp
-	27, // 31: order.v1.FillDeltaEntry.trade_time:type_name -> google.protobuf.Timestamp
-	27, // 32: order.v1.OrderStateEntry.updated_at:type_name -> google.protobuf.Timestamp
-	4,  // 33: order.v1.OrderService.PlaceOrder:input_type -> order.v1.PlaceOrderRequest
-	9,  // 34: order.v1.OrderService.QueryOrderIntents:input_type -> order.v1.QueryOrderIntentsRequest
-	12, // 35: order.v1.OrderService.QueryOrderAttempts:input_type -> order.v1.QueryOrderAttemptsRequest
-	14, // 36: order.v1.OrderService.QueryOrders:input_type -> order.v1.QueryOrdersRequest
-	16, // 37: order.v1.OrderService.QueryOrderFills:input_type -> order.v1.QueryOrderFillsRequest
-	6,  // 38: order.v1.OrderService.ResolveOrderAttempt:input_type -> order.v1.ResolveOrderAttemptRequest
-	21, // 39: order.v1.OrderService.ListOrderLifecycleEvents:input_type -> order.v1.ListOrderLifecycleEventsRequest
-	1,  // 40: order.v1.OrderService.CloseSpotTargets:input_type -> order.v1.CloseSpotTargetsRequest
-	5,  // 41: order.v1.OrderService.PlaceOrder:output_type -> order.v1.PlaceOrderResponse
-	10, // 42: order.v1.OrderService.QueryOrderIntents:output_type -> order.v1.QueryOrderIntentsResponse
-	13, // 43: order.v1.OrderService.QueryOrderAttempts:output_type -> order.v1.QueryOrderAttemptsResponse
-	15, // 44: order.v1.OrderService.QueryOrders:output_type -> order.v1.QueryOrdersResponse
-	17, // 45: order.v1.OrderService.QueryOrderFills:output_type -> order.v1.QueryOrderFillsResponse
-	7,  // 46: order.v1.OrderService.ResolveOrderAttempt:output_type -> order.v1.ResolveOrderAttemptResponse
-	22, // 47: order.v1.OrderService.ListOrderLifecycleEvents:output_type -> order.v1.ListOrderLifecycleEventsResponse
-	3,  // 48: order.v1.OrderService.CloseSpotTargets:output_type -> order.v1.CloseSpotTargetsResponse
-	41, // [41:49] is the sub-list for method output_type
-	33, // [33:41] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	27, // 4: order.v1.PlaceOrderRequest.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	28, // 5: order.v1.PlaceOrderRequest.market_time:type_name -> google.protobuf.Timestamp
+	28, // 6: order.v1.PlaceOrderRequest.good_till_date:type_name -> google.protobuf.Timestamp
+	19, // 7: order.v1.PlaceOrderResponse.order:type_name -> order.v1.ExchangeOrderEntry
+	20, // 8: order.v1.PlaceOrderResponse.fill_deltas:type_name -> order.v1.OrderFillEntry
+	8,  // 9: order.v1.PlaceOrderResponse.error:type_name -> order.v1.OrderErrorDetail
+	19, // 10: order.v1.ResolveOrderAttemptResponse.order:type_name -> order.v1.ExchangeOrderEntry
+	20, // 11: order.v1.ResolveOrderAttemptResponse.fill_deltas:type_name -> order.v1.OrderFillEntry
+	8,  // 12: order.v1.ResolveOrderAttemptResponse.error:type_name -> order.v1.OrderErrorDetail
+	11, // 13: order.v1.QueryOrderIntentsResponse.intents:type_name -> order.v1.OrderIntentEntry
+	28, // 14: order.v1.OrderIntentEntry.time:type_name -> google.protobuf.Timestamp
+	27, // 15: order.v1.OrderIntentEntry.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	28, // 16: order.v1.OrderIntentEntry.good_till_date:type_name -> google.protobuf.Timestamp
+	18, // 17: order.v1.QueryOrderAttemptsResponse.attempts:type_name -> order.v1.OrderAttemptEntry
+	19, // 18: order.v1.QueryOrdersResponse.orders:type_name -> order.v1.ExchangeOrderEntry
+	20, // 19: order.v1.QueryOrderFillsResponse.fills:type_name -> order.v1.OrderFillEntry
+	28, // 20: order.v1.OrderAttemptEntry.time:type_name -> google.protobuf.Timestamp
+	27, // 21: order.v1.OrderAttemptEntry.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	28, // 22: order.v1.OrderAttemptEntry.good_till_date:type_name -> google.protobuf.Timestamp
+	28, // 23: order.v1.ExchangeOrderEntry.time:type_name -> google.protobuf.Timestamp
+	27, // 24: order.v1.ExchangeOrderEntry.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	28, // 25: order.v1.ExchangeOrderEntry.good_till_date:type_name -> google.protobuf.Timestamp
+	28, // 26: order.v1.ExchangeOrderEntry.next_check_at:type_name -> google.protobuf.Timestamp
+	28, // 27: order.v1.ExchangeOrderEntry.recovery_deadline_at:type_name -> google.protobuf.Timestamp
+	28, // 28: order.v1.ExchangeOrderEntry.force_closed_at:type_name -> google.protobuf.Timestamp
+	28, // 29: order.v1.OrderFillEntry.time:type_name -> google.protobuf.Timestamp
+	27, // 30: order.v1.OrderFillEntry.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	23, // 31: order.v1.ListOrderLifecycleEventsResponse.events:type_name -> order.v1.OrderLifecycleEventEntry
+	24, // 32: order.v1.OrderLifecycleEventEntry.fill_delta:type_name -> order.v1.FillDeltaEntry
+	25, // 33: order.v1.OrderLifecycleEventEntry.order_state:type_name -> order.v1.OrderStateEntry
+	28, // 34: order.v1.OrderLifecycleEventEntry.occurred_at:type_name -> google.protobuf.Timestamp
+	28, // 35: order.v1.OrderLifecycleEventEntry.created_at:type_name -> google.protobuf.Timestamp
+	27, // 36: order.v1.OrderLifecycleEventEntry.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	28, // 37: order.v1.FillDeltaEntry.trade_time:type_name -> google.protobuf.Timestamp
+	28, // 38: order.v1.OrderStateEntry.updated_at:type_name -> google.protobuf.Timestamp
+	4,  // 39: order.v1.OrderService.PlaceOrder:input_type -> order.v1.PlaceOrderRequest
+	9,  // 40: order.v1.OrderService.QueryOrderIntents:input_type -> order.v1.QueryOrderIntentsRequest
+	12, // 41: order.v1.OrderService.QueryOrderAttempts:input_type -> order.v1.QueryOrderAttemptsRequest
+	14, // 42: order.v1.OrderService.QueryOrders:input_type -> order.v1.QueryOrdersRequest
+	16, // 43: order.v1.OrderService.QueryOrderFills:input_type -> order.v1.QueryOrderFillsRequest
+	6,  // 44: order.v1.OrderService.ResolveOrderAttempt:input_type -> order.v1.ResolveOrderAttemptRequest
+	21, // 45: order.v1.OrderService.ListOrderLifecycleEvents:input_type -> order.v1.ListOrderLifecycleEventsRequest
+	1,  // 46: order.v1.OrderService.CloseSpotTargets:input_type -> order.v1.CloseSpotTargetsRequest
+	5,  // 47: order.v1.OrderService.PlaceOrder:output_type -> order.v1.PlaceOrderResponse
+	10, // 48: order.v1.OrderService.QueryOrderIntents:output_type -> order.v1.QueryOrderIntentsResponse
+	13, // 49: order.v1.OrderService.QueryOrderAttempts:output_type -> order.v1.QueryOrderAttemptsResponse
+	15, // 50: order.v1.OrderService.QueryOrders:output_type -> order.v1.QueryOrdersResponse
+	17, // 51: order.v1.OrderService.QueryOrderFills:output_type -> order.v1.QueryOrderFillsResponse
+	7,  // 52: order.v1.OrderService.ResolveOrderAttempt:output_type -> order.v1.ResolveOrderAttemptResponse
+	22, // 53: order.v1.OrderService.ListOrderLifecycleEvents:output_type -> order.v1.ListOrderLifecycleEventsResponse
+	3,  // 54: order.v1.OrderService.CloseSpotTargets:output_type -> order.v1.CloseSpotTargetsResponse
+	47, // [47:55] is the sub-list for method output_type
+	39, // [39:47] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_order_service_proto_init() }

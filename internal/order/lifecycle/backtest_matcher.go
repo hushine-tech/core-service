@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 )
 
 type BacktestBar struct {
@@ -23,7 +25,7 @@ type BacktestLimitOrder struct {
 	Environment     int32
 	Exchange        int32
 	Market          int32
-	PositionSide    int32
+	PositionSide    portfoliov1.FuturesPositionSide
 	IntentID        string
 	AttemptID       string
 	OrderID         string

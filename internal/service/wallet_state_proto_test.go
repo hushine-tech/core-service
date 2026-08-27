@@ -42,6 +42,31 @@ func TestSpotWalletProtoUsesCanonicalExactFieldsOnly(t *testing.T) {
 	}
 }
 
+func TestFuturesPositionSideProtoContract(t *testing.T) {
+	wantEnum := protoreflect.FullName("portfolio.v1.FuturesPositionSide")
+	for _, message := range []protoreflect.MessageDescriptor{
+		(&portfoliov1.PositionEntry{}).ProtoReflect().Descriptor(),
+		(&portfoliov1.FuturesPosition{}).ProtoReflect().Descriptor(),
+		(&portfoliov1.FundingPositionLegFact{}).ProtoReflect().Descriptor(),
+	} {
+		field := message.Fields().ByName("position_side")
+		if field == nil || field.Kind() != protoreflect.EnumKind || field.Enum().FullName() != wantEnum {
+			t.Errorf("%s.position_side = %v, want enum %s", message.FullName(), field, wantEnum)
+		}
+	}
+
+	position := (&portfoliov1.FuturesPosition{}).ProtoReflect().Descriptor()
+	if field := position.Fields().ByName("direction"); field != nil {
+		t.Errorf("FuturesPosition.direction must not exist, got field %d", field.Number())
+	}
+	if position.ReservedRanges().Has(2) == false {
+		t.Error("FuturesPosition must reserve field number 2")
+	}
+	if !position.ReservedNames().Has("direction") {
+		t.Error("FuturesPosition must reserve field name direction")
+	}
+}
+
 func assertSpotProtoFields(t *testing.T, fields protoreflect.FieldDescriptors, want map[protoreflect.Name]protoreflect.FieldNumber) {
 	t.Helper()
 	if fields.Len() != len(want) {
@@ -122,7 +147,11 @@ func TestFuturesWalletProtoRoundTripsPersistentIncomeCursor(t *testing.T) {
 	if got := wallet.GetFutures().GetLastAppliedIncomeEntryId(); got != 117 {
 		t.Fatalf("proto last_applied_income_entry_id = %d, want 117", got)
 	}
-	if got := fromProtoFuturesWallet(wallet.GetFutures()).LastAppliedIncomeEntryID; got != 117 {
+	decoded, err := fromProtoFuturesWallet(wallet.GetFutures())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.LastAppliedIncomeEntryID; got != 117 {
 		t.Fatalf("domain last_applied_income_entry_id after round trip = %d, want 117", got)
 	}
 }
@@ -139,13 +168,17 @@ func TestFuturesPositionProtoRoundTripsExactSignedQuantity(t *testing.T) {
 	if got := wallet.GetFutures().GetPositions()[0].GetSignedQtyDecimal(); got != "0.500000000000000001" {
 		t.Fatalf("proto signed_qty_decimal = %q", got)
 	}
-	if got := fromProtoFuturesWallet(wallet.GetFutures()).Positions[0].SignedQtyDecimal; got != "0.500000000000000001" {
+	decoded, err := fromProtoFuturesWallet(wallet.GetFutures())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.Positions[0].SignedQtyDecimal; got != "0.500000000000000001" {
 		t.Fatalf("domain signed quantity after round trip = %q", got)
 	}
 	if got := wallet.GetFutures().GetPositions()[0].GetVenueId(); got != 44 {
 		t.Fatalf("proto venue_id = %d", got)
 	}
-	if got := fromProtoFuturesWallet(wallet.GetFutures()).Positions[0].VenueID; got != 44 {
+	if got := decoded.Positions[0].VenueID; got != 44 {
 		t.Fatalf("domain venue_id after round trip = %d", got)
 	}
 }

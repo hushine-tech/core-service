@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 )
 
 var ErrPendingRecoverySignal = errors.New("pending forced-event recovery signal")
@@ -45,7 +47,7 @@ type Event struct {
 	Environment     int32
 	Exchange        int32
 	Market          int32
-	PositionSide    int32
+	PositionSide    portfoliov1.FuturesPositionSide
 	Side            string
 	IntentID        string
 	AttemptID       string
@@ -138,7 +140,9 @@ func ValidateEventRouteFacts(event Event) error {
 		return fmt.Errorf("market is required")
 	}
 	switch event.PositionSide {
-	case 0, 1, 2:
+	case portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH,
+		portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_LONG,
+		portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_SHORT:
 	default:
 		return fmt.Errorf("unsupported position_side: %d", event.PositionSide)
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
@@ -72,6 +73,32 @@ func TestPositionProjectionKeepsHedgeLegsSymbolsAndMarginAttribution(t *testing.
 	eth, err := projector.LegsAt(context.Background(), "hedge", 10, "ETHUSDT", t0.Add(3*time.Minute))
 	if err != nil || len(eth) != 1 || eth[0].MarginMode != "isolated" || eth[0].SignedQtyDecimal != "3" {
 		t.Fatalf("ETH isolated legs=%+v err=%v", eth, err)
+	}
+}
+
+func TestPositionProjectionKeepsHedgeIsolatedLegsSeparate(t *testing.T) {
+	t0 := time.Unix(225, 0).UTC()
+	projector := NewPositionProjector()
+	if err := projector.Recover(context.Background(), ProjectionSeed{
+		SessionID: "hedge-isolated", VenueID: 12, SnapshotAt: t0, PositionMode: "hedge", MarginMode: "isolated",
+		Positions: []domain.FuturesPosition{
+			{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "isolated", SignedQtyDecimal: "2"},
+			{Symbol: "BTCUSDT", PositionSide: "SHORT", MarginMode: "isolated", SignedQtyDecimal: "-1"},
+		},
+		Fills: []lifecycle.Event{
+			projectionFill("isolated-long", "BTCUSDT", "BUY", portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_LONG, "1", t0.Add(time.Minute), "fill"),
+			projectionFill("isolated-short", "BTCUSDT", "SELL", portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_SHORT, "2", t0.Add(2*time.Minute), "fill"),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legs, err := projector.LegsAt(context.Background(), "hedge-isolated", 12, "BTCUSDT", t0.Add(3*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(legs) != 2 || legs[0].PositionSide != "LONG" || legs[0].MarginMode != "isolated" || legs[0].SignedQtyDecimal != "3" ||
+		legs[1].PositionSide != "SHORT" || legs[1].MarginMode != "isolated" || legs[1].SignedQtyDecimal != "-3" {
+		t.Fatalf("isolated hedge legs were netted or misattributed: %+v", legs)
 	}
 }
 
@@ -313,7 +340,7 @@ func TestPositionProjectionReadDoesNotBlockFollowingExactFill(t *testing.T) {
 	}
 }
 
-func projectionFill(tradeID, symbol, side string, positionSide int32, qty string, at time.Time, eventType string) lifecycle.Event {
+func projectionFill(tradeID, symbol, side string, positionSide portfoliov1.FuturesPositionSide, qty string, at time.Time, eventType string) lifecycle.Event {
 	return lifecycle.Event{
 		SessionID: "unused", VenueID: 1, EventType: eventType, Side: side, PositionSide: positionSide,
 		ExchangeTradeID: tradeID, OccurredAt: at,

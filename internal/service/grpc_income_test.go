@@ -324,7 +324,7 @@ func (h incomeRPCHarness) request() *portfoliov1.SettleBacktestFundingRequest {
 			FundingRateDecimal: "0.0001", MarkPriceDecimal: "100", SettlementAsset: "USDT",
 		},
 		PositionLegs: []*portfoliov1.FundingPositionLegFact{{
-			Symbol: "BTCUSDT", PositionSide: "BOTH", MarginMode: "cross", SignedQtyDecimal: "2",
+			Symbol: "BTCUSDT", PositionSide: portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH, MarginMode: "cross", SignedQtyDecimal: "2",
 		}},
 	}
 }
@@ -341,7 +341,6 @@ func TestSettleBacktestFundingReturnsExactTypedEntryAndIsIdempotent(t *testing.T
 	equivalent.Fact.Symbol = " btcusdt "
 	equivalent.Fact.SettlementAsset = " usdt "
 	equivalent.PositionLegs[0].Symbol = " btcusdt "
-	equivalent.PositionLegs[0].PositionSide = " both "
 	equivalent.PositionLegs[0].MarginMode = " CROSS "
 	second, err := h.service.SettleBacktestFunding(context.Background(), equivalent)
 	if err != nil {

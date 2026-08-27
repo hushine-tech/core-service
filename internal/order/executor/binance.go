@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/golang-lib/middleware/httpclient"
@@ -339,7 +340,7 @@ func (e *BinanceExecutor) Resolve(ctx context.Context, req RecoveryRequest, meta
 	}, req.ExchangeOrderID, meta)
 }
 
-func normalizeBinanceOrderSide(side string, positionMode string, positionSide int32, reduceOnly bool) (string, string, error) {
+func normalizeBinanceOrderSide(side string, positionMode string, positionSide portfoliov1.FuturesPositionSide, reduceOnly bool) (string, string, error) {
 	sideUpper := strings.ToUpper(strings.TrimSpace(side))
 	if sideUpper != "BUY" && sideUpper != "SELL" {
 		return "", "", fmt.Errorf("unsupported order side: %q", side)
@@ -351,7 +352,7 @@ func normalizeBinanceOrderSide(side string, positionMode string, positionSide in
 
 	switch mode {
 	case "one_way":
-		if positionSide != 0 {
+		if positionSide != portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH {
 			return "", "", fmt.Errorf("one-way position mode requires BOTH position side, got %d", positionSide)
 		}
 		return sideUpper, "", nil
@@ -360,9 +361,9 @@ func normalizeBinanceOrderSide(side string, positionMode string, positionSide in
 			return "", "", fmt.Errorf("reduceOnly cannot be sent in Binance hedge position mode")
 		}
 		switch positionSide {
-		case 1:
+		case portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_LONG:
 			return sideUpper, "LONG", nil
-		case 2:
+		case portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_SHORT:
 			return sideUpper, "SHORT", nil
 		default:
 			return "", "", fmt.Errorf("hedge position mode requires explicit LONG or SHORT position side, got %d", positionSide)

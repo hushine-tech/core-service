@@ -345,6 +345,7 @@ func TestBinanceBacktestFactoryUsesSimulatedExecutor(t *testing.T) {
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
 		Symbol:           "ETHUSDT",
 		Side:             "BUY",
+		PositionSide:     "BOTH",
 		OrderType:        "MARKET",
 		QtyDecimal:       "0.5",
 		MarkPriceDecimal: "2000",
@@ -375,6 +376,7 @@ func TestBinanceBacktestMarketOrderPreservesFeeAndSlippage(t *testing.T) {
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
 		Symbol:           "ETHUSDT",
 		Side:             "BUY",
+		PositionSide:     "BOTH",
 		OrderType:        "MARKET",
 		QtyDecimal:       "0.5",
 		MarkPriceDecimal: "2000",
@@ -416,6 +418,7 @@ func TestBinanceBacktestLimitOrderRemainsOpenWhenMarkDoesNotTouch(t *testing.T) 
 		Market:           domain.MarketPerpetualFutures,
 		Symbol:           "ETHUSDT",
 		Side:             "BUY",
+		PositionSide:     "BOTH",
 		OrderType:        "LIMIT",
 		TimeInForce:      "GTC",
 		QtyDecimal:       "0.004",
@@ -452,6 +455,7 @@ func TestBinanceBacktestLimitOrderPreservesFeeWhenFilled(t *testing.T) {
 	result, err := exec.PlaceOrder(context.Background(), adapter.OrderRequest{
 		Symbol:           "ETHUSDT",
 		Side:             "BUY",
+		PositionSide:     "BOTH",
 		OrderType:        "LIMIT",
 		TimeInForce:      "GTC",
 		QtyDecimal:       "0.2",

@@ -1041,7 +1041,7 @@ func TestCreateBacktestFuturesVenueUsesOnlyFuturesBootstrapWalletState(t *testin
 			MarginBalance:    1500,
 			Positions: []*portfoliov1.FuturesPosition{{
 				Symbol:         "ETHUSDT",
-				Direction:      1,
+				PositionSide:   portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH,
 				InitialBalance: 500,
 				Leverage:       10,
 				FeeRate:        0.0004,

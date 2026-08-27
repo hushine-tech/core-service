@@ -111,7 +111,7 @@ func TestComputeDisplay_isolatedOpen(t *testing.T) {
 			PositionMode: "one_way",
 			Positions: []domain.FuturesPosition{
 				{
-					Symbol: "BTCUSDT", Direction: 1, InitialBalance: 1000, Leverage: 10, FeeRate: 0.0004,
+					Symbol: "BTCUSDT", InitialBalance: 1000, Leverage: 10, FeeRate: 0.0004,
 					Qty: 0.1, EntryPrice: 50000, MarkPrice: 50000, UnrealizedPnl: 500,
 				},
 			},

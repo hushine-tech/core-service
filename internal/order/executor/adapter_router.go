@@ -31,7 +31,11 @@ func (r *AdapterRouter) Execute(ctx context.Context, req OrderRequest, meta port
 	if err != nil {
 		return failedOrderResult(err), nil
 	}
-	result, err := exec.PlaceOrder(ctx, toAdapterOrderRequest(req, meta, credential))
+	adapterRequest, err := toAdapterOrderRequest(req, meta, credential)
+	if err != nil {
+		return failedOrderResult(err), nil
+	}
+	result, err := exec.PlaceOrder(ctx, adapterRequest)
 	if err != nil {
 		return OrderResult{}, err
 	}
@@ -145,7 +149,11 @@ func routeFromMeta(meta portfoliometa.Meta) exchangeadapter.Route {
 	}
 }
 
-func toAdapterOrderRequest(req OrderRequest, meta portfoliometa.Meta, credential exchangeadapter.ParsedCredential) exchangeadapter.OrderRequest {
+func toAdapterOrderRequest(req OrderRequest, meta portfoliometa.Meta, credential exchangeadapter.ParsedCredential) (exchangeadapter.OrderRequest, error) {
+	positionSide, err := domain.FuturesPositionSideLabel(req.PositionSide)
+	if err != nil {
+		return exchangeadapter.OrderRequest{}, err
+	}
 	return exchangeadapter.OrderRequest{
 		UserID:           meta.UserID,
 		PortfolioID:      req.PortfolioID,
@@ -155,7 +163,7 @@ func toAdapterOrderRequest(req OrderRequest, meta portfoliometa.Meta, credential
 		Market:           domain.Market(meta.Market),
 		Symbol:           req.Symbol,
 		Side:             req.Side,
-		PositionSide:     positionSideText(req.PositionSide),
+		PositionSide:     positionSide,
 		MarginMode:       marginModeDomain(meta.MarginMode),
 		PositionMode:     positionModeDomain(meta.PositionMode),
 		OrderType:        req.OrderType,
@@ -170,7 +178,7 @@ func toAdapterOrderRequest(req OrderRequest, meta portfoliometa.Meta, credential
 		SlippageBps:      meta.SlippageBps,
 		ClientOrderID:    req.ClientOrderID,
 		Credential:       credential,
-	}
+	}, nil
 }
 
 func fromAdapterOrderResult(result exchangeadapter.OrderResult) OrderResult {
@@ -312,17 +320,6 @@ func isFailedOrderStatus(status string) bool {
 
 func failedOrderResult(err error) OrderResult {
 	return OrderResult{Status: "FAILED", ErrorMessage: err.Error()}
-}
-
-func positionSideText(positionSide int32) string {
-	switch positionSide {
-	case 1:
-		return "LONG"
-	case 2:
-		return "SHORT"
-	default:
-		return "BOTH"
-	}
 }
 
 func marginModeDomain(value string) domain.MarginMode {

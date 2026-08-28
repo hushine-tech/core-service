@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
 	"github.com/hushine-tech/core-service/internal/exchange/binance"
@@ -1258,7 +1259,7 @@ func fundingHedgeFills() []lifecycle.Event {
 	}
 }
 
-func fundingFill(symbol, side string, positionSide int32, qty, tradeID string) lifecycle.Event {
+func fundingFill(symbol, side string, positionSide portfoliov1.FuturesPositionSide, qty, tradeID string) lifecycle.Event {
 	at := time.UnixMilli(1709999999000).UTC()
 	return lifecycle.Event{
 		VenueID: 50, Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), PositionSide: positionSide,

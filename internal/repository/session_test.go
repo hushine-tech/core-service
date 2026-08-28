@@ -2,7 +2,9 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -218,8 +220,18 @@ func TestUpdateSessionPersistsLegacyAndTypedErrorAtomically(t *testing.T) {
 	}
 	if got.Status != "failed" || got.BarsProcessed != 17 ||
 		got.Error != errorPayload.Legacy || got.ErrorCode != errorPayload.Code ||
-		got.ErrorMessage != errorPayload.Message || got.ErrorDetailJSON != errorPayload.DetailJSON {
+		got.ErrorMessage != errorPayload.Message {
 		t.Fatalf("stored typed Session error = %+v", got)
+	}
+	var wantDetail, gotDetail any
+	if err := json.Unmarshal([]byte(errorPayload.DetailJSON), &wantDetail); err != nil {
+		t.Fatalf("decode expected typed Session error detail: %v", err)
+	}
+	if err := json.Unmarshal([]byte(got.ErrorDetailJSON), &gotDetail); err != nil {
+		t.Fatalf("decode stored typed Session error detail: %v", err)
+	}
+	if !reflect.DeepEqual(gotDetail, wantDetail) {
+		t.Fatalf("stored typed Session error detail = %s, want semantic JSON %s", got.ErrorDetailJSON, errorPayload.DetailJSON)
 	}
 }
 

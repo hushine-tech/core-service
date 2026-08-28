@@ -14,7 +14,7 @@ import (
 )
 
 type SessionError struct {
-	Legacy     string
+	Text       string
 	Code       string
 	Message    string
 	DetailJSON string

@@ -4056,7 +4056,7 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 		req.GetStatus(),
 		int(req.GetBarsProcessed()),
 		repository.SessionError{
-			Legacy: req.GetError(), Code: req.GetErrorCode(),
+			Text: req.GetError(), Code: req.GetErrorCode(),
 			Message: req.GetErrorMessage(), DetailJSON: errorDetailJSON,
 		},
 		req.GetRuntimeId(),

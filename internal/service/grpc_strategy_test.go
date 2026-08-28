@@ -346,7 +346,7 @@ func (r *sessionStubRepo) UpdateSessionWithIndicatorFinalization(
 		sessionID,
 		status,
 		barsProcessed,
-		sessionError.Legacy,
+		sessionError.Text,
 		runtimeID,
 	); err != nil {
 		return err

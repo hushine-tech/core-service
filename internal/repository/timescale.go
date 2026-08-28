@@ -2601,7 +2601,7 @@ func (r *TimescaleRepository) UpdateSession(ctx context.Context, sessionID strin
 		sessionID,
 		status,
 		barsProcessed,
-		SessionError{Legacy: errMsg, DetailJSON: "{}"},
+		SessionError{Text: errMsg, DetailJSON: "{}"},
 		runtimeID,
 		nil,
 		"",
@@ -2649,7 +2649,7 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 	args := []any{
 		statusCode,
 		barsProcessed,
-		sessionError.Legacy,
+		sessionError.Text,
 		strings.TrimSpace(sessionError.Code),
 		sessionError.Message,
 		errorDetailJSON,

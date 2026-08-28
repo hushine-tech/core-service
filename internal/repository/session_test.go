@@ -202,7 +202,7 @@ func TestUpdateSessionPersistsLegacyAndTypedErrorAtomically(t *testing.T) {
 	sessionID := fmt.Sprintf("typed-session-error-%d", time.Now().UnixNano())
 	savePendingTransitionSession(t, repo, ctx, user, portfolioID, sessionID)
 	errorPayload := SessionError{
-		Legacy:     "legacy display text",
+		Text:       "legacy display text",
 		Code:       "PLATFORM_ROUTE_UNAVAILABLE",
 		Message:    "portfolio route is unavailable",
 		DetailJSON: `{"runtime_id":"rt-pending-transition","retryable":true}`,
@@ -219,7 +219,7 @@ func TestUpdateSessionPersistsLegacyAndTypedErrorAtomically(t *testing.T) {
 		t.Fatalf("get typed Session error: %v", err)
 	}
 	if got.Status != "failed" || got.BarsProcessed != 17 ||
-		got.Error != errorPayload.Legacy || got.ErrorCode != errorPayload.Code ||
+		got.Error != errorPayload.Text || got.ErrorCode != errorPayload.Code ||
 		got.ErrorMessage != errorPayload.Message {
 		t.Fatalf("stored typed Session error = %+v", got)
 	}
@@ -288,7 +288,7 @@ func TestPendingStatusCASPreventsLateStartupFailureFromOverwritingRunning(t *tes
 		t.Fatalf("pending -> running CAS: %v", err)
 	}
 	if err := repo.UpdateSessionWithIndicatorFinalization(
-		ctx, sessionID, "failed", 0, SessionError{Legacy: "startup timed out", DetailJSON: "{}"}, "rt-pending-transition", nil, "pending",
+		ctx, sessionID, "failed", 0, SessionError{Text: "startup timed out", DetailJSON: "{}"}, "rt-pending-transition", nil, "pending",
 	); err != ErrNotFound {
 		t.Fatalf("late pending -> failed CAS error = %v, want ErrNotFound", err)
 	}

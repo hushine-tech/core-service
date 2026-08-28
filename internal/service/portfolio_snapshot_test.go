@@ -249,6 +249,92 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 	}
 }
 
+func TestGetPortfolioSnapshotHydratesPersistedTerminalCheckpointsForLiveVenue(t *testing.T) {
+	portfolioID := int64(15)
+	venueID := int64(88)
+	mgr := testPortfolioCredentialManager(t)
+	encrypted, err := mgr.Encrypt(`{"api_secret":"s1"}`)
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+	reader := &snapshotReader{resp: adapter.PortfolioSnapshot{
+		Exchange:         domain.ExchangeBinance,
+		Environment:      domain.EnvironmentDemo,
+		Market:           domain.MarketPerpetualFutures,
+		TotalValue:       1000,
+		WalletBalance:    999.96,
+		AvailableBalance: 999.96,
+		OnlineInfo: &domain.OnlinePortfolioInfo{
+			Environment:      domain.EnvironmentDemo,
+			TotalValue:       1000,
+			WalletBalance:    999.96,
+			AvailableBalance: 999.96,
+			Futures: domain.FuturesWallet{OrderCheckpoints: []domain.FuturesOrderCheckpoint{
+				{OrderID: "exchange-only", ExecutedQtyDecimal: "0.1", Terminal: true},
+				{OrderID: "overlap", ExecutedQtyDecimal: "0.2", Terminal: false},
+			}},
+		},
+	}}
+	registry := adapter.NewRegistry()
+	registry.Register(adapter.ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+	}, snapshotFactory{reader: reader})
+	repo := &stubRepo{
+		portfolio: domain.Portfolio{PortfolioID: portfolioID, UserID: serviceTestUserID, Environment: domain.EnvironmentDemo},
+		venues: []domain.Venue{{
+			VenueID: venueID, UserID: serviceTestUserID, PortfolioID: &portfolioID,
+			Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo,
+			Market: domain.MarketPerpetualFutures, Status: domain.VenueStatusActive,
+			APIKey: "k1", CredentialInfo: encrypted,
+			MarginMode: domain.MarginModeCross, PositionMode: domain.PositionModeOneWay,
+		}},
+		venueStates: map[int64]domain.OnlinePortfolioInfo{
+			venueID: {
+				PortfolioID: portfolioID, Environment: domain.EnvironmentDemo,
+				Futures: domain.FuturesWallet{OrderCheckpoints: []domain.FuturesOrderCheckpoint{
+					{OrderID: "local-newer", ExecutedQtyDecimal: "1", Terminal: true},
+					{OrderID: "overlap", ExecutedQtyDecimal: "0.4", Terminal: true},
+				}},
+			},
+		},
+	}
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil, WithCredentialManager(mgr), WithExchangeRegistry(registry))
+
+	resp, err := svc.GetPortfolioSnapshot(context.Background(), &portfoliov1.GetPortfolioSnapshotRequest{
+		PortfolioId: portfolioID,
+		UserId:      serviceTestUserID,
+	})
+	if err != nil {
+		t.Fatalf("GetPortfolioSnapshot() error = %v", err)
+	}
+	want := map[string]struct {
+		qty      string
+		terminal bool
+	}{
+		"exchange-only": {qty: "0.1", terminal: true},
+		"local-newer":   {qty: "1", terminal: true},
+		"overlap":       {qty: "0.4", terminal: true},
+	}
+	assertCheckpoints := func(label string, checkpoints []*portfoliov1.FuturesOrderCheckpoint) {
+		t.Helper()
+		if len(checkpoints) != len(want) {
+			t.Fatalf("%s checkpoints = %+v, want %d entries", label, checkpoints, len(want))
+		}
+		for _, checkpoint := range checkpoints {
+			expected, ok := want[checkpoint.GetOrderId()]
+			if !ok || checkpoint.GetExecutedQtyDecimal() != expected.qty || checkpoint.GetTerminal() != expected.terminal {
+				t.Fatalf("%s checkpoint = %+v, want %+v", label, checkpoint, expected)
+			}
+		}
+	}
+	assertCheckpoints("portfolio", resp.GetSnapshot().GetWallet().GetFutures().GetOrderCheckpoints())
+	venues := resp.GetSnapshot().GetVenues()
+	if len(venues) != 1 {
+		t.Fatalf("venues = %d, want 1", len(venues))
+	}
+	assertCheckpoints("venue", venues[0].GetWallet().GetFutures().GetOrderCheckpoints())
+}
+
 func TestVenueSnapshotSpotMetadataAndExactBalancesArePreserved(t *testing.T) {
 	got, err := toProtoVenueSnapshot(adapter.PortfolioSnapshot{
 		VenueID:     88,

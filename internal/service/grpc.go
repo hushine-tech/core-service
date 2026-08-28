@@ -2318,6 +2318,22 @@ func (s *PortfolioGRPCService) readPortfolioSnapshot(ctx context.Context, portfo
 			venueSnapshot.Market = venue.Market
 		}
 		if venue.Market == domain.MarketPerpetualFutures || venue.Market == domain.MarketDeliveryFutures {
+			persisted, err := s.repo.GetVenueWalletState(ctx, venue.VenueID, portfolio.UserID)
+			if err != nil && !errors.Is(err, repository.ErrNotFound) {
+				return adapter.PortfolioSnapshot{}, status.Errorf(codes.Unavailable, "read persisted Futures lifecycle state: %v", err)
+			}
+			if err == nil {
+				info := onlineInfoFromPortfolioSnapshot(venueSnapshot, portfolio)
+				merged, mergeErr := domain.MergeFuturesOrderCheckpoints(
+					info.Futures.OrderCheckpoints,
+					persisted.Futures.OrderCheckpoints,
+				)
+				if mergeErr != nil {
+					return adapter.PortfolioSnapshot{}, status.Errorf(codes.Internal, "merge persisted Futures lifecycle state: %v", mergeErr)
+				}
+				info.Futures.OrderCheckpoints = merged
+				venueSnapshot.OnlineInfo = &info
+			}
 			venueSnapshot.Positions = append([]adapter.PositionEntry(nil), venueSnapshot.Positions...)
 			for index := range venueSnapshot.Positions {
 				venueSnapshot.Positions[index].VenueID = venue.VenueID

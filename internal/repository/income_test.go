@@ -215,6 +215,95 @@ func TestUpsertVenueWalletStateMonotonicallyMergesOrderCheckpoints(t *testing.T)
 	}
 }
 
+func TestUpdatePortfolioStateMonotonicallyMergesOrderCheckpointsAcrossConcurrentStaleWriter(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+
+	blocker, err := f.repo.db.BeginTx(f.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = blocker.Rollback() }()
+	var blockerPID int
+	if err := blocker.QueryRowContext(f.ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID); err != nil {
+		t.Fatal(err)
+	}
+	var lockedPortfolioID int64
+	if err := blocker.QueryRowContext(f.ctx, `
+		SELECT portfolio_id FROM portfolios WHERE portfolio_id=$1 FOR UPDATE`,
+		f.portfolioID,
+	).Scan(&lockedPortfolioID); err != nil {
+		t.Fatal(err)
+	}
+
+	write := func(checkpoints []domain.FuturesOrderCheckpoint) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			wallet := incomeTestWallet(domain.MarginModeCross, 0)
+			wallet.OrderCheckpoints = checkpoints
+			done <- f.repo.UpdatePortfolioState(f.ctx, domain.OnlinePortfolioInfo{
+				PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: wallet,
+				TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+			})
+		}()
+		return done
+	}
+
+	newerDone := write([]domain.FuturesOrderCheckpoint{
+		{OrderID: "local-newer", ExecutedQtyDecimal: "1", Terminal: true},
+		{OrderID: "overlap", ExecutedQtyDecimal: "0.4", Terminal: true},
+	})
+	waitForBlockedPortfolioWriters(t, f.repo.db, blockerPID, 1)
+	staleDone := write([]domain.FuturesOrderCheckpoint{
+		{OrderID: "exchange-only", ExecutedQtyDecimal: "0.3", Terminal: false},
+		{OrderID: "overlap", ExecutedQtyDecimal: "0.2", Terminal: false},
+	})
+	waitForBlockedPortfolioWriters(t, f.repo.db, blockerPID, 2)
+	if err := blocker.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-newerDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-staleDone; err != nil {
+		t.Fatal(err)
+	}
+
+	stored, err := f.repo.GetPortfolioState(f.ctx, f.portfolioID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.FuturesOrderCheckpoint{
+		{OrderID: "local-newer", ExecutedQtyDecimal: "1", Terminal: true},
+		{OrderID: "exchange-only", ExecutedQtyDecimal: "0.3", Terminal: false},
+		{OrderID: "overlap", ExecutedQtyDecimal: "0.4", Terminal: true},
+	}
+	if fmt.Sprint(stored.Futures.OrderCheckpoints) != fmt.Sprint(want) {
+		t.Fatalf("stored aggregate checkpoints = %+v, want %+v", stored.Futures.OrderCheckpoints, want)
+	}
+}
+
+func waitForBlockedPortfolioWriters(t *testing.T, db *sql.DB, blockerPID, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		var blocked int
+		err := db.QueryRow(`
+			SELECT COUNT(*)
+			FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND pid <> $1
+			  AND cardinality(pg_blocking_pids(pid)) > 0`, blockerPID).Scan(&blocked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blocked >= want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %d blocked Portfolio writers", want)
+}
+
 func (f incomeTestFixture) request(status income.EntryStatus, settlementKey, externalID, applied string) income.ApplyRequest {
 	exchangeAmount := applied
 	return income.ApplyRequest{

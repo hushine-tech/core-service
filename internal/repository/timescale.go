@@ -1036,22 +1036,52 @@ func scanVenue(s interface{ Scan(...any) error }) (domain.Venue, error) {
 
 // UpdatePortfolioState writes the current wallet state into the portfolios table (O(1) PK update).
 func (r *TimescaleRepository) UpdatePortfolioState(ctx context.Context, info domain.OnlinePortfolioInfo) error {
+	checkpoints, err := domain.MergeFuturesOrderCheckpoints(nil, info.Futures.OrderCheckpoints)
+	if err != nil {
+		return fmt.Errorf("validate Portfolio order checkpoints: %w", err)
+	}
+	info.Futures.OrderCheckpoints = checkpoints
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin Portfolio state update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, info.PortfolioID); err != nil {
+		return fmt.Errorf("lock Portfolio state: %w", err)
+	}
+	var existingRaw []byte
+	err = tx.QueryRowContext(ctx, `SELECT snapshot_json FROM portfolios WHERE portfolio_id=$1 FOR UPDATE`, info.PortfolioID).Scan(&existingRaw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read existing Portfolio state: %w", err)
+	}
+	if len(existingRaw) > 0 {
+		existing, err := unmarshalPortfolioSnapshotJSON(existingRaw, "existing Portfolio state")
+		if err != nil {
+			return err
+		}
+		merged, err := domain.MergeFuturesOrderCheckpoints(
+			existing.Futures.OrderCheckpoints,
+			info.Futures.OrderCheckpoints,
+		)
+		if err != nil {
+			return fmt.Errorf("merge Portfolio order checkpoints: %w", err)
+		}
+		info.Futures.OrderCheckpoints = merged
+		if existing.Futures.LastAppliedIncomeEntryID > info.Futures.LastAppliedIncomeEntryID {
+			info.Futures.LastAppliedIncomeEntryID = existing.Futures.LastAppliedIncomeEntryID
+		}
+	}
 	snapshotJSON, err := marshalPortfolioSnapshotJSON(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
 	if err != nil {
 		return fmt.Errorf("marshal snapshot: %w", err)
 	}
 	now := time.Now().UTC()
-	_, err = r.sqlExec.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		UPDATE portfolios
-		SET snapshot_json     = jsonb_set(
-		        $1::jsonb,
-		        '{futures,last_applied_income_entry_id}',
-		        to_jsonb(GREATEST(
-		            COALESCE((snapshot_json #>> '{futures,last_applied_income_entry_id}')::bigint, 0),
-		            COALESCE(($1::jsonb #>> '{futures,last_applied_income_entry_id}')::bigint, 0)
-		        )),
-		        true
-		    ),
+		SET snapshot_json     = $1,
 		    total_value       = $2,
 		    wallet_balance    = $3,
 		    available_balance = $4,
@@ -1061,7 +1091,13 @@ func (r *TimescaleRepository) UpdatePortfolioState(ctx context.Context, info dom
 		snapshotJSON,
 		info.TotalValue, info.WalletBalance, info.AvailableBalance,
 		now, info.PortfolioID)
-	return err
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit Portfolio state update: %w", err)
+	}
+	return nil
 }
 
 // GetPortfolioState reads the current wallet state from the portfolios table (O(1) PK lookup).

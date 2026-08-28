@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -860,6 +861,10 @@ func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 				WalletBalance:    1200,
 				AvailableBalance: 1100,
 				MarginBalance:    1300,
+				OrderCheckpoints: []domain.FuturesOrderCheckpoint{
+					{OrderID: "exchange-only", ExecutedQtyDecimal: "0.1", Terminal: true},
+					{OrderID: "overlap", ExecutedQtyDecimal: "0.2", Terminal: false},
+				},
 				Positions: []domain.FuturesPosition{{
 					Symbol:       "ZECUSDT",
 					PositionSide: "BOTH",
@@ -922,6 +927,10 @@ func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 			WalletBalance:    900,
 			AvailableBalance: 800,
 			MarginBalance:    1000,
+			OrderCheckpoints: []*portfoliov1.FuturesOrderCheckpoint{
+				{OrderId: "local-newer", ExecutedQtyDecimal: "1", Terminal: true},
+				{OrderId: "overlap", ExecutedQtyDecimal: "0.4", Terminal: true},
+			},
 			Positions: []*portfoliov1.FuturesPosition{{
 				Symbol:       "ZECUSDT",
 				PositionSide: portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH,
@@ -946,6 +955,17 @@ func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 	venueState := repo.venueStates[venueID]
 	if venueState.WalletBalance != 1200 || venueState.AvailableBalance != 1100 {
 		t.Fatalf("venue wallet state = %+v, want exchange-authoritative wallet 1200/1100", venueState)
+	}
+	wantCheckpoints := []domain.FuturesOrderCheckpoint{
+		{OrderID: "exchange-only", ExecutedQtyDecimal: "0.1", Terminal: true},
+		{OrderID: "local-newer", ExecutedQtyDecimal: "1", Terminal: true},
+		{OrderID: "overlap", ExecutedQtyDecimal: "0.4", Terminal: true},
+	}
+	if fmt.Sprint(venueState.Futures.OrderCheckpoints) != fmt.Sprint(wantCheckpoints) {
+		t.Fatalf("persisted exchange/local checkpoints = %+v, want %+v", venueState.Futures.OrderCheckpoints, wantCheckpoints)
+	}
+	if fmt.Sprint(repo.state.Futures.OrderCheckpoints) != fmt.Sprint(wantCheckpoints) {
+		t.Fatalf("portfolio exchange/local checkpoints = %+v, want %+v", repo.state.Futures.OrderCheckpoints, wantCheckpoints)
 	}
 	if len(repo.snapshotTimes) != 1 {
 		t.Fatalf("snapshots written = %d, want 1", len(repo.snapshotTimes))

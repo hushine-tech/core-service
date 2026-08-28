@@ -173,6 +173,48 @@ func incomeTestWallet(marginMode domain.MarginMode, cursor int64) domain.Futures
 	}
 }
 
+func TestUpsertVenueWalletStateMonotonicallyMergesOrderCheckpoints(t *testing.T) {
+	f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+	venue, err := f.repo.GetVenue(f.ctx, f.venueID, f.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := incomeTestWallet(domain.MarginModeCross, 0)
+	local.OrderCheckpoints = []domain.FuturesOrderCheckpoint{
+		{OrderID: "local-newer", ExecutedQtyDecimal: "1", Terminal: true},
+		{OrderID: "overlap", ExecutedQtyDecimal: "0.4", Terminal: true},
+	}
+	if err := f.repo.UpsertVenueWalletState(f.ctx, venue, domain.OnlinePortfolioInfo{
+		PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: local,
+		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	staleExchange := incomeTestWallet(domain.MarginModeCross, 0)
+	staleExchange.OrderCheckpoints = []domain.FuturesOrderCheckpoint{
+		{OrderID: "exchange-only", ExecutedQtyDecimal: "0.3", Terminal: false},
+		{OrderID: "overlap", ExecutedQtyDecimal: "0.2", Terminal: false},
+	}
+	if err := f.repo.UpsertVenueWalletState(f.ctx, venue, domain.OnlinePortfolioInfo{
+		PortfolioID: f.portfolioID, Environment: domain.EnvironmentDemo, Futures: staleExchange,
+		TotalValue: 100, WalletBalance: 100, AvailableBalance: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := f.repo.GetVenueWalletState(f.ctx, f.venueID, f.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []domain.FuturesOrderCheckpoint{
+		{OrderID: "local-newer", ExecutedQtyDecimal: "1", Terminal: true},
+		{OrderID: "exchange-only", ExecutedQtyDecimal: "0.3", Terminal: false},
+		{OrderID: "overlap", ExecutedQtyDecimal: "0.4", Terminal: true},
+	}
+	if fmt.Sprint(stored.Futures.OrderCheckpoints) != fmt.Sprint(want) {
+		t.Fatalf("stored checkpoints = %+v, want %+v", stored.Futures.OrderCheckpoints, want)
+	}
+}
+
 func (f incomeTestFixture) request(status income.EntryStatus, settlementKey, externalID, applied string) income.ApplyRequest {
 	exchangeAmount := applied
 	return income.ApplyRequest{

@@ -1910,12 +1910,25 @@ func (s *PortfolioGRPCService) UpdatePortfolioWalletState(ctx context.Context, r
 	var exchangeCompareVenues []domain.VenueWalletSnapshot
 	if portfolioEnv != domain.EnvironmentBacktest {
 		exchangeVenues := venueWalletSnapshotsFromPortfolioSnapshot(snapshot, portfolio)
-		exchangeCompareVenues = matchVenueWalletSnapshots(exchangeVenues, localVenues)
+		exchangeCompareVenues, err = matchVenueWalletSnapshots(exchangeVenues, localVenues)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "merge exchange wallet lifecycle facts: %v", err)
+		}
 		if err := s.updateVenueWalletStatesFromSnapshots(ctx, portfolio, exchangeCompareVenues); err != nil {
 			return nil, err
 		}
 	}
 	portfolioInfo := onlineInfoFromPortfolioSnapshot(snapshot, portfolio)
+	if hasFutures {
+		merged, err := domain.MergeFuturesOrderCheckpoints(
+			portfolioInfo.Futures.OrderCheckpoints,
+			localInfo.Futures.OrderCheckpoints,
+		)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "merge portfolio order lifecycle facts: %v", err)
+		}
+		portfolioInfo.Futures.OrderCheckpoints = merged
+	}
 	if err := s.repo.UpdatePortfolioState(ctx, portfolioInfo); err != nil {
 		return nil, status.Errorf(codes.Unavailable, "update portfolio state: %v", err)
 	}
@@ -2093,18 +2106,30 @@ func venueWalletSnapshotsFromPortfolioSnapshot(snapshot adapter.PortfolioSnapsho
 	return out
 }
 
-func matchVenueWalletSnapshots(source []domain.VenueWalletSnapshot, wanted []domain.VenueWalletSnapshot) []domain.VenueWalletSnapshot {
-	wantedIDs := make(map[int64]struct{}, len(wanted))
+func matchVenueWalletSnapshots(source []domain.VenueWalletSnapshot, wanted []domain.VenueWalletSnapshot) ([]domain.VenueWalletSnapshot, error) {
+	wantedByID := make(map[int64]domain.VenueWalletSnapshot, len(wanted))
 	for _, item := range wanted {
-		wantedIDs[item.VenueID] = struct{}{}
+		wantedByID[item.VenueID] = item
 	}
 	out := make([]domain.VenueWalletSnapshot, 0, len(source))
 	for _, item := range source {
-		if _, ok := wantedIDs[item.VenueID]; ok {
-			out = append(out, item)
+		local, ok := wantedByID[item.VenueID]
+		if !ok {
+			continue
 		}
+		if item.Market == domain.MarketPerpetualFutures || item.Market == domain.MarketDeliveryFutures {
+			merged, err := domain.MergeFuturesOrderCheckpoints(
+				item.Snapshot.Futures.OrderCheckpoints,
+				local.Snapshot.Futures.OrderCheckpoints,
+			)
+			if err != nil {
+				return nil, err
+			}
+			item.Snapshot.Futures.OrderCheckpoints = merged
+		}
+		out = append(out, item)
 	}
-	return out
+	return out, nil
 }
 
 func aggregateVenueWalletSnapshots(portfolio domain.Portfolio, venues []domain.VenueWalletSnapshot, updatedAt time.Time) domain.OnlinePortfolioInfo {

@@ -1109,10 +1109,11 @@ func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue 
 		for index := range info.Futures.Positions {
 			info.Futures.Positions[index].VenueID = venue.VenueID
 		}
-	}
-	snapshotJSON, err := marshalPortfolioSnapshotJSON(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
-	if err != nil {
-		return fmt.Errorf("marshal venue wallet state: %w", err)
+		merged, err := domain.MergeFuturesOrderCheckpoints(nil, info.Futures.OrderCheckpoints)
+		if err != nil {
+			return fmt.Errorf("validate venue order checkpoints: %w", err)
+		}
+		info.Futures.OrderCheckpoints = merged
 	}
 	updatedAt := info.UpdatedAt
 	if updatedAt.IsZero() {
@@ -1126,7 +1127,43 @@ func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue 
 		}
 	}
 	info.Environment = venue.Environment
-	_, err = r.sqlExec.ExecContext(ctx, `
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin venue wallet state upsert: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, venue.VenueID); err != nil {
+		return fmt.Errorf("lock venue wallet state: %w", err)
+	}
+	if venue.Market == domain.MarketPerpetualFutures || venue.Market == domain.MarketDeliveryFutures {
+		var existingRaw []byte
+		err := tx.QueryRowContext(ctx, `SELECT snapshot_json FROM venue_wallet_states WHERE venue_id=$1 FOR UPDATE`, venue.VenueID).Scan(&existingRaw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("read existing venue wallet state: %w", err)
+		}
+		if err == nil && len(existingRaw) > 0 {
+			existing, err := unmarshalPortfolioSnapshotJSON(existingRaw, "existing venue wallet state")
+			if err != nil {
+				return err
+			}
+			merged, err := domain.MergeFuturesOrderCheckpoints(
+				existing.Futures.OrderCheckpoints,
+				info.Futures.OrderCheckpoints,
+			)
+			if err != nil {
+				return fmt.Errorf("merge venue order checkpoints: %w", err)
+			}
+			info.Futures.OrderCheckpoints = merged
+			if existing.Futures.LastAppliedIncomeEntryID > info.Futures.LastAppliedIncomeEntryID {
+				info.Futures.LastAppliedIncomeEntryID = existing.Futures.LastAppliedIncomeEntryID
+			}
+		}
+	}
+	snapshotJSON, err := marshalPortfolioSnapshotJSON(portfolioSnapshotJSON{Futures: info.Futures, Spot: info.Spot})
+	if err != nil {
+		return fmt.Errorf("marshal venue wallet state: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO venue_wallet_states (
 			venue_id, portfolio_id, user_id, exchange, environment, market,
 			total_value, wallet_balance, available_balance, snapshot_json, updated_at
@@ -1141,19 +1178,17 @@ func (r *TimescaleRepository) UpsertVenueWalletState(ctx context.Context, venue 
 			total_value = EXCLUDED.total_value,
 			wallet_balance = EXCLUDED.wallet_balance,
 			available_balance = EXCLUDED.available_balance,
-			snapshot_json = jsonb_set(
-				EXCLUDED.snapshot_json,
-				'{futures,last_applied_income_entry_id}',
-				to_jsonb(GREATEST(
-					COALESCE((venue_wallet_states.snapshot_json #>> '{futures,last_applied_income_entry_id}')::bigint, 0),
-					COALESCE((EXCLUDED.snapshot_json #>> '{futures,last_applied_income_entry_id}')::bigint, 0)
-				)),
-				true
-			),
+			snapshot_json = EXCLUDED.snapshot_json,
 			updated_at = EXCLUDED.updated_at`,
 		venue.VenueID, portfolioID, venue.UserID, int16(venue.Exchange), int16(venue.Environment), int16(venue.Market),
 		info.TotalValue, info.WalletBalance, info.AvailableBalance, snapshotJSON, updatedAt)
-	return err
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit venue wallet state upsert: %w", err)
+	}
+	return nil
 }
 
 // GetVenueWalletState reads the current wallet state for one venue.

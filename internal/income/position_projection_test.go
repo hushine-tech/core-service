@@ -102,6 +102,70 @@ func TestPositionProjectionKeepsHedgeIsolatedLegsSeparate(t *testing.T) {
 	}
 }
 
+func TestPositionProjectionTradingModeMatrixKeepsBTCETHAndZECIndependent(t *testing.T) {
+	t0 := time.Unix(240, 0).UTC()
+	for _, tc := range []struct {
+		name         string
+		positionMode string
+		marginMode   string
+	}{
+		{name: "one-way-cross", positionMode: "one_way", marginMode: "cross"},
+		{name: "one-way-isolated", positionMode: "one_way", marginMode: "isolated"},
+		{name: "hedge-cross", positionMode: "hedge", marginMode: "cross"},
+		{name: "hedge-isolated", positionMode: "hedge", marginMode: "isolated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			positions := make([]domain.FuturesPosition, 0, 6)
+			fills := make([]lifecycle.Event, 0, 3)
+			for index, symbol := range []string{"BTCUSDT", "ETHUSDT", "ZECUSDT"} {
+				if tc.positionMode == "one_way" {
+					positions = append(positions, domain.FuturesPosition{
+						Symbol: symbol, PositionSide: "BOTH", MarginMode: tc.marginMode, SignedQtyDecimal: "1",
+					})
+					fills = append(fills, projectionFill(
+						"one-way-"+symbol, symbol, "BUY", 0, "0.25", t0.Add(time.Duration(index+1)*time.Second), "fill",
+					))
+					continue
+				}
+				positions = append(positions,
+					domain.FuturesPosition{Symbol: symbol, PositionSide: "LONG", MarginMode: tc.marginMode, SignedQtyDecimal: "1"},
+					domain.FuturesPosition{Symbol: symbol, PositionSide: "SHORT", MarginMode: tc.marginMode, SignedQtyDecimal: "-0.5"},
+				)
+				fills = append(fills, projectionFill(
+					"hedge-"+symbol, symbol, "SELL", portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_SHORT,
+					"0.25", t0.Add(time.Duration(index+1)*time.Second), "fill",
+				))
+			}
+
+			projector := NewPositionProjector()
+			if err := projector.Recover(context.Background(), ProjectionSeed{
+				SessionID: tc.name, VenueID: 13, SnapshotAt: t0,
+				PositionMode: tc.positionMode, MarginMode: tc.marginMode,
+				Positions: positions, Fills: fills,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, symbol := range []string{"BTCUSDT", "ETHUSDT", "ZECUSDT"} {
+				legs, err := projector.LegsAt(context.Background(), tc.name, 13, symbol, t0.Add(5*time.Second))
+				if err != nil {
+					t.Fatalf("%s: %v", symbol, err)
+				}
+				if tc.positionMode == "one_way" {
+					if len(legs) != 1 || legs[0].PositionSide != "BOTH" || legs[0].MarginMode != tc.marginMode || legs[0].SignedQtyDecimal != "1.25" {
+						t.Fatalf("%s one-way legs = %+v", symbol, legs)
+					}
+					continue
+				}
+				if len(legs) != 2 || legs[0].PositionSide != "LONG" || legs[0].SignedQtyDecimal != "1" ||
+					legs[1].PositionSide != "SHORT" || legs[1].SignedQtyDecimal != "-0.75" ||
+					legs[0].MarginMode != tc.marginMode || legs[1].MarginMode != tc.marginMode {
+					t.Fatalf("%s hedge legs = %+v", symbol, legs)
+				}
+			}
+		})
+	}
+}
+
 func TestPositionProjectionFillDedupeUsesCanonicalCompositeIdentity(t *testing.T) {
 	t0 := time.Unix(250, 0).UTC()
 	btcFirst := projectionFill("shared-trade", "BTCUSDT", "BUY", 0, "1", t0.Add(time.Second), "fill")

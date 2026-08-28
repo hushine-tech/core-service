@@ -215,6 +215,13 @@ func TestBinanceFactoryMockCapturesOrderConditionCombinations(t *testing.T) {
 			if got := record.Params.Get("reduceOnly"); got != tc.wantReduceOnly {
 				t.Fatalf("reduceOnly = %s, want %s; params=%v", got, tc.wantReduceOnly, record.Params)
 			}
+			if tc.market == domain.MarketSpot {
+				for _, futuresOnly := range []string{"positionSide", "reduceOnly", "closePosition", "leverage", "marginType"} {
+					if got := record.Params.Get(futuresOnly); got != "" {
+						t.Fatalf("Spot request leaked Futures field %s=%q; params=%v", futuresOnly, got, record.Params)
+					}
+				}
+			}
 			if tc.wantGTD && record.Params.Get("goodTillDate") == "" {
 				t.Fatalf("goodTillDate missing; params=%v", record.Params)
 			}

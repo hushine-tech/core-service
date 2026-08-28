@@ -156,6 +156,32 @@ func TestFuturesWalletProtoRoundTripsPersistentIncomeCursor(t *testing.T) {
 	}
 }
 
+func TestFuturesWalletProtoRoundTripsOrderLifecycleCheckpoints(t *testing.T) {
+	info := domain.OnlinePortfolioInfo{
+		Futures: domain.FuturesWallet{OrderCheckpoints: []domain.FuturesOrderCheckpoint{
+			{OrderID: "futures-terminal-1", ExecutedQtyDecimal: "1.250000000000000001", Terminal: true},
+			{OrderID: "futures-open-2", ExecutedQtyDecimal: "0.2", Terminal: false},
+		}},
+	}
+	wallet, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		t.Fatalf("map order lifecycle checkpoints to proto: %v", err)
+	}
+	checkpoints := wallet.GetFutures().GetOrderCheckpoints()
+	if len(checkpoints) != 2 || checkpoints[0].GetOrderId() != "futures-terminal-1" ||
+		checkpoints[0].GetExecutedQtyDecimal() != "1.250000000000000001" || !checkpoints[0].GetTerminal() {
+		t.Fatalf("proto order checkpoints = %+v", checkpoints)
+	}
+	decoded, err := fromProtoFuturesWallet(wallet.GetFutures())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.OrderCheckpoints) != 2 || decoded.OrderCheckpoints[1].OrderID != "futures-open-2" ||
+		decoded.OrderCheckpoints[1].ExecutedQtyDecimal != "0.2" || decoded.OrderCheckpoints[1].Terminal {
+		t.Fatalf("domain order checkpoints after round trip = %+v", decoded.OrderCheckpoints)
+	}
+}
+
 func TestFuturesPositionProtoRoundTripsExactSignedQuantity(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{{
 		VenueID: 44, Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "cross",

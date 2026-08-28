@@ -3444,6 +3444,12 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 			Brackets:             brackets,
 		})
 	}
+	orderCheckpoints := make([]*portfoliov1.FuturesOrderCheckpoint, 0, len(fw.OrderCheckpoints))
+	for _, checkpoint := range fw.OrderCheckpoints {
+		orderCheckpoints = append(orderCheckpoints, &portfoliov1.FuturesOrderCheckpoint{
+			OrderId: checkpoint.OrderID, ExecutedQtyDecimal: checkpoint.ExecutedQtyDecimal, Terminal: checkpoint.Terminal,
+		})
+	}
 	marginBalance := fw.MarginBalance
 	if marginBalance == 0 {
 		marginBalance = fw.TotalMarginBalance
@@ -3486,6 +3492,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		DisplayMarginBalanceUsd:     fw.DisplayMarginBalanceUsd,
 		DisplayUnrealizedPnlUsd:     fw.DisplayUnrealizedPnlUsd,
 		LastAppliedIncomeEntryId:    fw.LastAppliedIncomeEntryID,
+		OrderCheckpoints:            orderCheckpoints,
 	}, nil
 }
 
@@ -3578,6 +3585,12 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) (domain.FuturesWallet,
 			Brackets:             brackets,
 		})
 	}
+	orderCheckpoints := make([]domain.FuturesOrderCheckpoint, 0, len(f.GetOrderCheckpoints()))
+	for _, checkpoint := range f.GetOrderCheckpoints() {
+		orderCheckpoints = append(orderCheckpoints, domain.FuturesOrderCheckpoint{
+			OrderID: checkpoint.GetOrderId(), ExecutedQtyDecimal: checkpoint.GetExecutedQtyDecimal(), Terminal: checkpoint.GetTerminal(),
+		})
+	}
 	marginBalance := f.GetMarginBalance()
 	if marginBalance == 0 {
 		marginBalance = f.GetTotalMarginBalance()
@@ -3627,6 +3640,7 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) (domain.FuturesWallet,
 		DisplayMarginBalanceUsd:     f.GetDisplayMarginBalanceUsd(),
 		DisplayUnrealizedPnlUsd:     f.GetDisplayUnrealizedPnlUsd(),
 		LastAppliedIncomeEntryID:    f.GetLastAppliedIncomeEntryId(),
+		OrderCheckpoints:            orderCheckpoints,
 	}, nil
 }
 

@@ -438,6 +438,12 @@ type FuturesRiskMetadata struct {
 	Brackets             []FuturesRiskBracket `json:"brackets,omitempty"`
 }
 
+type FuturesOrderCheckpoint struct {
+	OrderID            string `json:"order_id"`
+	ExecutedQtyDecimal string `json:"executed_qty_decimal"`
+	Terminal           bool   `json:"terminal"`
+}
+
 type FuturesWallet struct {
 	MarginMode     string            `json:"margin_mode"`
 	PositionMode   string            `json:"position_mode"`
@@ -452,19 +458,20 @@ type FuturesWallet struct {
 	UnrealizedPnl      float64 `json:"unrealized_pnl,omitempty"`
 	MarginBalance      float64 `json:"margin_balance,omitempty"`
 	// Phase A: Binance-standard portfolio-level fields (additive)
-	TotalMarginBalance          float64               `json:"total_margin_balance,omitempty"`
-	TotalPositionInitialMargin  float64               `json:"total_position_initial_margin,omitempty"`
-	TotalOpenOrderInitialMargin float64               `json:"total_open_order_initial_margin,omitempty"`
-	TotalMaintMargin            float64               `json:"total_maint_margin,omitempty"`
-	TotalCrossWalletBalance     float64               `json:"total_cross_wallet_balance,omitempty"`
-	TotalCrossUnPnl             float64               `json:"total_cross_un_pnl,omitempty"`
-	RiskMetadata                []FuturesRiskMetadata `json:"risk_metadata,omitempty"`
-	MultiAssetsMode             bool                  `json:"multi_assets_mode,omitempty"`
-	PortfolioMargin             bool                  `json:"portfolio_margin,omitempty"`
-	DisplayWalletBalanceUsd     float64               `json:"display_wallet_balance_usd,omitempty"`
-	DisplayMarginBalanceUsd     float64               `json:"display_margin_balance_usd,omitempty"`
-	DisplayUnrealizedPnlUsd     float64               `json:"display_unrealized_pnl_usd,omitempty"`
-	LastAppliedIncomeEntryID    int64                 `json:"last_applied_income_entry_id,omitempty"`
+	TotalMarginBalance          float64                  `json:"total_margin_balance,omitempty"`
+	TotalPositionInitialMargin  float64                  `json:"total_position_initial_margin,omitempty"`
+	TotalOpenOrderInitialMargin float64                  `json:"total_open_order_initial_margin,omitempty"`
+	TotalMaintMargin            float64                  `json:"total_maint_margin,omitempty"`
+	TotalCrossWalletBalance     float64                  `json:"total_cross_wallet_balance,omitempty"`
+	TotalCrossUnPnl             float64                  `json:"total_cross_un_pnl,omitempty"`
+	RiskMetadata                []FuturesRiskMetadata    `json:"risk_metadata,omitempty"`
+	MultiAssetsMode             bool                     `json:"multi_assets_mode,omitempty"`
+	PortfolioMargin             bool                     `json:"portfolio_margin,omitempty"`
+	DisplayWalletBalanceUsd     float64                  `json:"display_wallet_balance_usd,omitempty"`
+	DisplayMarginBalanceUsd     float64                  `json:"display_margin_balance_usd,omitempty"`
+	DisplayUnrealizedPnlUsd     float64                  `json:"display_unrealized_pnl_usd,omitempty"`
+	LastAppliedIncomeEntryID    int64                    `json:"last_applied_income_entry_id,omitempty"`
+	OrderCheckpoints            []FuturesOrderCheckpoint `json:"order_checkpoints,omitempty"`
 }
 
 type SpotAsset struct {

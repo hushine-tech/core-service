@@ -566,6 +566,13 @@ message FuturesWallet {
   double display_margin_balance_usd = 115;
   double display_unrealized_pnl_usd = 116;
   int64 last_applied_income_entry_id = 117;
+  repeated FuturesOrderCheckpoint order_checkpoints = 118;
+}
+
+message FuturesOrderCheckpoint {
+  string order_id = 1;
+  string executed_qty_decimal = 2;
+  bool terminal = 3;
 }
 
 message FuturesPosition {

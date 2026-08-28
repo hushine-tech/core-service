@@ -342,18 +342,27 @@ func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayl
 	if _, _, err := parseUserDataDecimal(raw.Price, "order price"); err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	if _, _, err := parseUserDataDecimal(raw.AveragePrice, "average price"); err != nil {
-		return UserDataOrderEvent{}, err
-	}
-	lastFilledQtyDecimal, _, err := parseUserDataDecimal(raw.LastFilledQty, "last filled qty")
+	_, averagePriceRat, err := parseUserDataDecimal(raw.AveragePrice, "average price")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
-	lastFilledPriceDecimal, _, err := parseUserDataDecimal(raw.LastFilledPrice, "last filled price")
+	lastFilledQtyDecimal, lastFilledQtyRat, err := parseUserDataDecimal(raw.LastFilledQty, "last filled qty")
+	if err != nil {
+		return UserDataOrderEvent{}, err
+	}
+	lastFilledPriceDecimal, lastFilledPriceRat, err := parseUserDataDecimal(raw.LastFilledPrice, "last filled price")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
 	accumulatedFilledQtyDecimal, accumulatedFilledQtyRat, err := parseUserDataDecimal(raw.AccumulatedFilledQty, "accumulated filled qty")
+	if err != nil {
+		return UserDataOrderEvent{}, err
+	}
+	lastQuoteQtyDecimal, _, err := exactDecimalMultiply(lastFilledQtyRat, lastFilledPriceRat, "last quote qty")
+	if err != nil {
+		return UserDataOrderEvent{}, err
+	}
+	cumulativeQuoteQtyDecimal, _, err := exactDecimalMultiply(accumulatedFilledQtyRat, averagePriceRat, "cumulative quote qty")
 	if err != nil {
 		return UserDataOrderEvent{}, err
 	}
@@ -384,9 +393,9 @@ func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayl
 		ExecutionType:               normalizeUserDataText(raw.ExecutionType),
 		LastFilledQtyDecimal:        lastFilledQtyDecimal,
 		LastFilledPriceDecimal:      lastFilledPriceDecimal,
-		LastQuoteQtyDecimal:         "",
+		LastQuoteQtyDecimal:         lastQuoteQtyDecimal,
 		AccumulatedFilledQtyDecimal: accumulatedFilledQtyDecimal,
-		CumulativeQuoteQtyDecimal:   "",
+		CumulativeQuoteQtyDecimal:   cumulativeQuoteQtyDecimal,
 		OrigQtyDecimal:              origQtyDecimal,
 		RemainingQtyDecimal:         remainingQtyDecimal,
 		FeeDecimal:                  feeDecimal,

@@ -76,7 +76,7 @@ func TestBinanceUserDataStreamClientReceivesFuturesPartialFill(t *testing.T) {
 		t.Fatalf("Listen returned error: %v", err)
 	}
 	if got.OrderStatus != "PARTIALLY_FILLED" || got.ExchangeTradeID != "9001" || got.LastFilledQtyDecimal != "0.2" ||
-		got.LastQuoteQtyDecimal != "" || got.CumulativeQuoteQtyDecimal != "" {
+		got.LastQuoteQtyDecimal != "400" || got.CumulativeQuoteQtyDecimal != "400" {
 		t.Fatalf("unexpected event: %+v", got)
 	}
 }

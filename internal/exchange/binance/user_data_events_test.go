@@ -297,9 +297,9 @@ func TestParseFuturesUserDataOrderEventTrade(t *testing.T) {
 		event.OrderStatus != "FILLED" ||
 		event.LastFilledQtyDecimal != "0.2" ||
 		event.LastFilledPriceDecimal != "3100" ||
-		event.LastQuoteQtyDecimal != "" ||
+		event.LastQuoteQtyDecimal != "620" ||
 		event.AccumulatedFilledQtyDecimal != "0.2" ||
-		event.CumulativeQuoteQtyDecimal != "" ||
+		event.CumulativeQuoteQtyDecimal != "620" ||
 		event.FeeDecimal != "0.04" ||
 		event.FeeAsset != "USDT" ||
 		!event.ReduceOnly {
@@ -362,7 +362,7 @@ func TestParseFuturesUserDataOrderEventADLUsesOfficialShape(t *testing.T) {
 		t.Fatalf("ParseFuturesUserDataOrderEvent: %v", err)
 	}
 	if !event.Liquidation || event.LiquidationReason != "ADL" || event.ExchangeOrderID != "123456790" ||
-		event.OrderStatus != "FILLED" || event.LastQuoteQtyDecimal != "" || event.CumulativeQuoteQtyDecimal != "" {
+		event.OrderStatus != "FILLED" || event.LastQuoteQtyDecimal != "620" || event.CumulativeQuoteQtyDecimal != "619.99" {
 		t.Fatalf("ADL event = %+v", event)
 	}
 }

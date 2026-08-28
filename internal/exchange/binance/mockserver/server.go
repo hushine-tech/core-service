@@ -137,6 +137,21 @@ func (s *Server) SubscriberCount() int {
 	return total
 }
 
+// ApplyOrderEventStep advances one existing mock order after its initial REST
+// placement. Acceptance tests use this to model an exchange whose user-data
+// websocket reports a partial fill before REST recovery observes the complete
+// trade history for that same order.
+func (s *Server) ApplyOrderEventStep(exchangeOrderID string, step BinanceOrderEventStep) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	order, ok := s.orders[strings.TrimSpace(exchangeOrderID)]
+	if !ok {
+		return fmt.Errorf("mock order %q does not exist", exchangeOrderID)
+	}
+	s.applyStepLocked(order, step)
+	return nil
+}
+
 func (s *Server) EnqueueScenario(scenario BinanceScenario) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

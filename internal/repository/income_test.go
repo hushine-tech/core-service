@@ -52,7 +52,7 @@ func newIncomeTestFixtureForEnvironment(
 	if err != nil {
 		t.Fatalf("create income test Portfolio: %v", err)
 	}
-	apiKey := "test-api-key"
+	apiKey := fmt.Sprintf("income-demo-api-key-%d", user.ID)
 	credentialInfo := "test-credential"
 	credentialKeyVersion := "v1"
 	credentialFingerprint := fmt.Sprintf("income-fingerprint-%d", time.Now().UnixNano())
@@ -170,6 +170,22 @@ func incomeTestWallet(marginMode domain.MarginMode, cursor int64) domain.Futures
 			{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: mode, MarginType: mode, IsolatedWallet: 50},
 			{Symbol: "BTCUSDT", PositionSide: "SHORT", MarginMode: mode, MarginType: mode, IsolatedWallet: 60},
 		},
+	}
+}
+
+func TestIncomeFixturesUseUniqueDemoCredentials(t *testing.T) {
+	first := newIncomeTestFixture(t, domain.MarginModeCross, false)
+	second := newIncomeTestFixture(t, domain.MarginModeCross, false)
+	firstVenue, err := first.repo.GetVenue(first.ctx, first.venueID, first.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondVenue, err := second.repo.GetVenue(second.ctx, second.venueID, second.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstVenue.APIKey == secondVenue.APIKey {
+		t.Fatalf("income fixture API keys are shared: %q", firstVenue.APIKey)
 	}
 }
 

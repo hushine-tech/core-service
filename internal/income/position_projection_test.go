@@ -115,25 +115,34 @@ func TestPositionProjectionTradingModeMatrixKeepsBTCETHAndZECIndependent(t *test
 		{name: "hedge-isolated", positionMode: "hedge", marginMode: "isolated"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			symbolCases := []struct {
+				symbol                          string
+				initialLong, initialShort, fill string
+				wantOneWay, wantLong, wantShort string
+			}{
+				{symbol: "BTCUSDT", initialLong: "1", initialShort: "-0.5", fill: "0.25", wantOneWay: "1.25", wantLong: "1", wantShort: "-0.75"},
+				{symbol: "ETHUSDT", initialLong: "2", initialShort: "-1", fill: "0.5", wantOneWay: "2.5", wantLong: "2", wantShort: "-1.5"},
+				{symbol: "ZECUSDT", initialLong: "3", initialShort: "-1.5", fill: "0.75", wantOneWay: "3.75", wantLong: "3", wantShort: "-2.25"},
+			}
 			positions := make([]domain.FuturesPosition, 0, 6)
 			fills := make([]lifecycle.Event, 0, 3)
-			for index, symbol := range []string{"BTCUSDT", "ETHUSDT", "ZECUSDT"} {
+			for index, symbolCase := range symbolCases {
 				if tc.positionMode == "one_way" {
 					positions = append(positions, domain.FuturesPosition{
-						Symbol: symbol, PositionSide: "BOTH", MarginMode: tc.marginMode, SignedQtyDecimal: "1",
+						Symbol: symbolCase.symbol, PositionSide: "BOTH", MarginMode: tc.marginMode, SignedQtyDecimal: symbolCase.initialLong,
 					})
 					fills = append(fills, projectionFill(
-						"one-way-"+symbol, symbol, "BUY", 0, "0.25", t0.Add(time.Duration(index+1)*time.Second), "fill",
+						"one-way-"+symbolCase.symbol, symbolCase.symbol, "BUY", 0, symbolCase.fill, t0.Add(time.Duration(index+1)*time.Second), "fill",
 					))
 					continue
 				}
 				positions = append(positions,
-					domain.FuturesPosition{Symbol: symbol, PositionSide: "LONG", MarginMode: tc.marginMode, SignedQtyDecimal: "1"},
-					domain.FuturesPosition{Symbol: symbol, PositionSide: "SHORT", MarginMode: tc.marginMode, SignedQtyDecimal: "-0.5"},
+					domain.FuturesPosition{Symbol: symbolCase.symbol, PositionSide: "LONG", MarginMode: tc.marginMode, SignedQtyDecimal: symbolCase.initialLong},
+					domain.FuturesPosition{Symbol: symbolCase.symbol, PositionSide: "SHORT", MarginMode: tc.marginMode, SignedQtyDecimal: symbolCase.initialShort},
 				)
 				fills = append(fills, projectionFill(
-					"hedge-"+symbol, symbol, "SELL", portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_SHORT,
-					"0.25", t0.Add(time.Duration(index+1)*time.Second), "fill",
+					"hedge-"+symbolCase.symbol, symbolCase.symbol, "SELL", portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_SHORT,
+					symbolCase.fill, t0.Add(time.Duration(index+1)*time.Second), "fill",
 				))
 			}
 
@@ -145,21 +154,21 @@ func TestPositionProjectionTradingModeMatrixKeepsBTCETHAndZECIndependent(t *test
 			}); err != nil {
 				t.Fatal(err)
 			}
-			for _, symbol := range []string{"BTCUSDT", "ETHUSDT", "ZECUSDT"} {
-				legs, err := projector.LegsAt(context.Background(), tc.name, 13, symbol, t0.Add(5*time.Second))
+			for _, symbolCase := range symbolCases {
+				legs, err := projector.LegsAt(context.Background(), tc.name, 13, symbolCase.symbol, t0.Add(5*time.Second))
 				if err != nil {
-					t.Fatalf("%s: %v", symbol, err)
+					t.Fatalf("%s: %v", symbolCase.symbol, err)
 				}
 				if tc.positionMode == "one_way" {
-					if len(legs) != 1 || legs[0].PositionSide != "BOTH" || legs[0].MarginMode != tc.marginMode || legs[0].SignedQtyDecimal != "1.25" {
-						t.Fatalf("%s one-way legs = %+v", symbol, legs)
+					if len(legs) != 1 || legs[0].PositionSide != "BOTH" || legs[0].MarginMode != tc.marginMode || legs[0].SignedQtyDecimal != symbolCase.wantOneWay {
+						t.Fatalf("%s one-way legs = %+v", symbolCase.symbol, legs)
 					}
 					continue
 				}
-				if len(legs) != 2 || legs[0].PositionSide != "LONG" || legs[0].SignedQtyDecimal != "1" ||
-					legs[1].PositionSide != "SHORT" || legs[1].SignedQtyDecimal != "-0.75" ||
+				if len(legs) != 2 || legs[0].PositionSide != "LONG" || legs[0].SignedQtyDecimal != symbolCase.wantLong ||
+					legs[1].PositionSide != "SHORT" || legs[1].SignedQtyDecimal != symbolCase.wantShort ||
 					legs[0].MarginMode != tc.marginMode || legs[1].MarginMode != tc.marginMode {
-					t.Fatalf("%s hedge legs = %+v", symbol, legs)
+					t.Fatalf("%s hedge legs = %+v", symbolCase.symbol, legs)
 				}
 			}
 		})

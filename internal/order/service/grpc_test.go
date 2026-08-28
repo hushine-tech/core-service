@@ -1422,6 +1422,9 @@ func TestResolveOrderAttempt_notFoundReturnsFailed(t *testing.T) {
 	if resp.GetAttemptStatus() != attemptStatusFailed {
 		t.Fatalf("attempt_status = %q, want %s", resp.GetAttemptStatus(), attemptStatusFailed)
 	}
+	if resp.GetAttemptId() != "" {
+		t.Fatalf("attempt_id = %q, want absent identity when no attempt exists", resp.GetAttemptId())
+	}
 }
 
 func TestResolveOrderAttempt_riskRejectedIsTerminal(t *testing.T) {

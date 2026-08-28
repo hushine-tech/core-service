@@ -1346,29 +1346,40 @@ func TestUpdateSessionPersistsTypedErrorWithoutTextClassification(t *testing.T) 
 }
 
 func TestUpdateSessionRejectsNonObjectErrorDetailWithoutMutation(t *testing.T) {
-	repo := newSessionStubRepo()
-	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
-	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
-		SessionId: "sess-invalid-error-detail", PortfolioId: 42, StrategyId: 7,
-		RuntimeId: "rt-owning", InitialStatus: "running",
-	})
-	if err != nil {
-		t.Fatalf("SaveSession: %v", err)
-	}
+	for _, test := range []struct {
+		name       string
+		detailJSON string
+	}{
+		{name: "array", detailJSON: `["not","an","object"]`},
+		{name: "malformed", detailJSON: `{"unterminated":`},
+		{name: "scalar", detailJSON: `42`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo := newSessionStubRepo()
+			svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+			_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
+				SessionId: "sess-invalid-error-detail", PortfolioId: 42, StrategyId: 7,
+				RuntimeId: "rt-owning", InitialStatus: "running",
+			})
+			if err != nil {
+				t.Fatalf("SaveSession: %v", err)
+			}
 
-	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
-		SessionId:       "sess-invalid-error-detail",
-		Status:          "failed",
-		ErrorCode:       "PLATFORM_ROUTE_UNAVAILABLE",
-		ErrorMessage:    "portfolio route is unavailable",
-		ErrorDetailJson: `["not","an","object"]`,
-		RuntimeId:       "rt-owning",
-	})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("invalid detail code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
-	}
-	if got := repo.sessions["sess-invalid-error-detail"]; got.Status != "running" {
-		t.Fatalf("invalid detail mutated session: %+v", got)
+			_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
+				SessionId:       "sess-invalid-error-detail",
+				Status:          "failed",
+				ErrorCode:       "PLATFORM_ROUTE_UNAVAILABLE",
+				ErrorMessage:    "portfolio route is unavailable",
+				ErrorDetailJson: test.detailJSON,
+				RuntimeId:       "rt-owning",
+			})
+			if status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("invalid detail code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+			}
+			if got := repo.sessions["sess-invalid-error-detail"]; got.Status != "running" {
+				t.Fatalf("invalid detail mutated session: %+v", got)
+			}
+		})
 	}
 }
 

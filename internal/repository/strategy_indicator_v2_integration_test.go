@@ -174,7 +174,7 @@ func TestSessionIndicatorFinalizationRetryPreservesCompletionTime(
 		SessionError{DetailJSON: "{}"},
 		"runtime-indicator-v2",
 		&pending,
-		SessionError{DetailJSON: "{}"},
+		"",
 	); err != nil {
 		t.Fatalf("finish session with pending finalization: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestSessionIndicatorFinalizationRetryPreservesCompletionTime(
 		sessionID,
 		"finished",
 		1025,
-		"",
+		SessionError{DetailJSON: "{}"},
 		"runtime-indicator-v2",
 		&pending,
 		"",

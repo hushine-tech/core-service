@@ -3979,6 +3979,10 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 	if strings.EqualFold(strings.TrimSpace(req.GetStatus()), "pending") {
 		return nil, status.Error(codes.InvalidArgument, "pending is only valid as an initial session status")
 	}
+	errorDetailJSON, err := repository.NormalizeSessionErrorDetailJSON(req.GetErrorDetailJson())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	existing, err := s.repo.GetSession(ctx, req.GetSessionId(), 0)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -3996,7 +4000,10 @@ func (s *PortfolioGRPCService) UpdateSession(ctx context.Context, req *portfolio
 		req.GetSessionId(),
 		req.GetStatus(),
 		int(req.GetBarsProcessed()),
-		req.GetError(),
+		repository.SessionError{
+			Legacy: req.GetError(), Code: req.GetErrorCode(),
+			Message: req.GetErrorMessage(), DetailJSON: errorDetailJSON,
+		},
 		req.GetRuntimeId(),
 		req.IndicatorFinalizationPending,
 		expectedStatus,

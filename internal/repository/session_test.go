@@ -195,6 +195,45 @@ func TestPendingSessionRoundTrip(t *testing.T) {
 	}
 }
 
+func TestUpdateSessionPersistsLegacyAndTypedErrorAtomically(t *testing.T) {
+	repo, ctx, user, portfolioID := createPendingTransitionFixture(t, "typed-session-error")
+	sessionID := fmt.Sprintf("typed-session-error-%d", time.Now().UnixNano())
+	savePendingTransitionSession(t, repo, ctx, user, portfolioID, sessionID)
+	errorPayload := SessionError{
+		Legacy:     "legacy display text",
+		Code:       "PLATFORM_ROUTE_UNAVAILABLE",
+		Message:    "portfolio route is unavailable",
+		DetailJSON: `{"runtime_id":"rt-pending-transition","retryable":true}`,
+	}
+
+	if err := repo.UpdateSessionWithIndicatorFinalization(
+		ctx, sessionID, "failed", 17, errorPayload,
+		"rt-pending-transition", nil, "pending",
+	); err != nil {
+		t.Fatalf("persist typed Session error: %v", err)
+	}
+	got, err := repo.GetSession(ctx, sessionID, user.ID)
+	if err != nil {
+		t.Fatalf("get typed Session error: %v", err)
+	}
+	if got.Status != "failed" || got.BarsProcessed != 17 ||
+		got.Error != errorPayload.Legacy || got.ErrorCode != errorPayload.Code ||
+		got.ErrorMessage != errorPayload.Message || got.ErrorDetailJSON != errorPayload.DetailJSON {
+		t.Fatalf("stored typed Session error = %+v", got)
+	}
+}
+
+func TestUpdateSessionRejectsInvalidDetailBeforeDatabaseCast(t *testing.T) {
+	repo, ctx := notificationTestRepo(t)
+	err := repo.UpdateSessionWithIndicatorFinalization(
+		ctx, "unused", "failed", 0,
+		SessionError{DetailJSON: `null`}, "", nil, "",
+	)
+	if err == nil || !strings.Contains(err.Error(), "JSON object") {
+		t.Fatalf("invalid detail error = %v", err)
+	}
+}
+
 func TestPendingTransitionsOnlyToRunningOrFailed(t *testing.T) {
 	repo, ctx, user, portfolioID := createPendingTransitionFixture(t, "pending-transitions")
 	runningID := fmt.Sprintf("pending-running-%d", time.Now().UnixNano())
@@ -232,12 +271,12 @@ func TestPendingStatusCASPreventsLateStartupFailureFromOverwritingRunning(t *tes
 	savePendingTransitionSession(t, repo, ctx, user, portfolioID, sessionID)
 
 	if err := repo.UpdateSessionWithIndicatorFinalization(
-		ctx, sessionID, "running", 0, "", "rt-pending-transition", nil, "pending",
+		ctx, sessionID, "running", 0, SessionError{DetailJSON: "{}"}, "rt-pending-transition", nil, "pending",
 	); err != nil {
 		t.Fatalf("pending -> running CAS: %v", err)
 	}
 	if err := repo.UpdateSessionWithIndicatorFinalization(
-		ctx, sessionID, "failed", 0, "startup timed out", "rt-pending-transition", nil, "pending",
+		ctx, sessionID, "failed", 0, SessionError{Legacy: "startup timed out", DetailJSON: "{}"}, "rt-pending-transition", nil, "pending",
 	); err != ErrNotFound {
 		t.Fatalf("late pending -> failed CAS error = %v, want ErrNotFound", err)
 	}

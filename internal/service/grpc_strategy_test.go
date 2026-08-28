@@ -330,7 +330,7 @@ func (r *sessionStubRepo) UpdateSessionWithIndicatorFinalization(
 	sessionID string,
 	status string,
 	barsProcessed int,
-	errMsg string,
+	sessionError repository.SessionError,
 	runtimeID string,
 	indicatorFinalizationPending *bool,
 	expectedStatus string,
@@ -346,11 +346,16 @@ func (r *sessionStubRepo) UpdateSessionWithIndicatorFinalization(
 		sessionID,
 		status,
 		barsProcessed,
-		errMsg,
+		sessionError.Legacy,
 		runtimeID,
 	); err != nil {
 		return err
 	}
+	session := r.sessions[sessionID]
+	session.ErrorCode = sessionError.Code
+	session.ErrorMessage = sessionError.Message
+	session.ErrorDetailJSON = sessionError.DetailJSON
+	r.sessions[sessionID] = session
 	if indicatorFinalizationPending != nil {
 		session := r.sessions[sessionID]
 		session.IndicatorFinalizationPending = *indicatorFinalizationPending
@@ -1305,6 +1310,65 @@ func TestUpdateSessionRuntimeGuardAllowsRecoverable(t *testing.T) {
 	got := repo.sessions["sess-recoverable"]
 	if got.Status != "recoverable" || got.Error != "runtime failed" {
 		t.Fatalf("recoverable transition not persisted: %+v", got)
+	}
+}
+
+func TestUpdateSessionPersistsTypedErrorWithoutTextClassification(t *testing.T) {
+	repo := newSessionStubRepo()
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
+		SessionId: "sess-typed-error", PortfolioId: 42, StrategyId: 7,
+		RuntimeId: "rt-owning", InitialStatus: "running",
+	})
+	if err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
+		SessionId:       "sess-typed-error",
+		Status:          "failed",
+		Error:           "legacy display text that does not encode a code",
+		ErrorCode:       "PLATFORM_ROUTE_UNAVAILABLE",
+		ErrorMessage:    "portfolio route is unavailable",
+		ErrorDetailJson: `{"runtime_id":"rt-owning","retryable":true}`,
+		RuntimeId:       "rt-owning",
+	})
+	if err != nil {
+		t.Fatalf("UpdateSession: %v", err)
+	}
+	got := repo.sessions["sess-typed-error"]
+	if got.Error != "legacy display text that does not encode a code" ||
+		got.ErrorCode != "PLATFORM_ROUTE_UNAVAILABLE" ||
+		got.ErrorMessage != "portfolio route is unavailable" ||
+		got.ErrorDetailJSON != `{"runtime_id":"rt-owning","retryable":true}` {
+		t.Fatalf("typed session error = %+v", got)
+	}
+}
+
+func TestUpdateSessionRejectsNonObjectErrorDetailWithoutMutation(t *testing.T) {
+	repo := newSessionStubRepo()
+	svc := NewPortfolioGRPCService(repo, nil, nil, nil)
+	_, err := svc.SaveSession(context.Background(), &portfoliov1.SaveSessionRequest{
+		SessionId: "sess-invalid-error-detail", PortfolioId: 42, StrategyId: 7,
+		RuntimeId: "rt-owning", InitialStatus: "running",
+	})
+	if err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+
+	_, err = svc.UpdateSession(context.Background(), &portfoliov1.UpdateSessionRequest{
+		SessionId:       "sess-invalid-error-detail",
+		Status:          "failed",
+		ErrorCode:       "PLATFORM_ROUTE_UNAVAILABLE",
+		ErrorMessage:    "portfolio route is unavailable",
+		ErrorDetailJson: `["not","an","object"]`,
+		RuntimeId:       "rt-owning",
+	})
+	if status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("invalid detail code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+	}
+	if got := repo.sessions["sess-invalid-error-detail"]; got.Status != "running" {
+		t.Fatalf("invalid detail mutated session: %+v", got)
 	}
 }
 

@@ -2530,7 +2530,7 @@ func (r *TimescaleRepository) UpdateSession(ctx context.Context, sessionID strin
 		sessionID,
 		status,
 		barsProcessed,
-		errMsg,
+		SessionError{Legacy: errMsg, DetailJSON: "{}"},
 		runtimeID,
 		nil,
 		"",
@@ -2542,11 +2542,15 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 	sessionID string,
 	status string,
 	barsProcessed int,
-	errMsg string,
+	sessionError SessionError,
 	runtimeID string,
 	indicatorFinalizationPending *bool,
 	expectedStatus string,
 ) error {
+	errorDetailJSON, err := NormalizeSessionErrorDetailJSON(sessionError.DetailJSON)
+	if err != nil {
+		return err
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -2557,14 +2561,15 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 	query := `
 			UPDATE strategy_sessions
 			SET status = $1::smallint, bars_processed = $2, error = $3,
+			    error_code = $4, error_message = $5, error_detail_json = $6::jsonb,
 			    indicator_finalization_pending =
-			        COALESCE($4::boolean, indicator_finalization_pending),
+			        COALESCE($7::boolean, indicator_finalization_pending),
 			    completed_at = CASE
 			        WHEN $1::smallint NOT IN (1::smallint, 3::smallint, 4::smallint)
 			            THEN COALESCE(completed_at, NOW())
 			        ELSE completed_at
 			    END
-			WHERE session_id = $5
+			WHERE session_id = $8
 			  AND (
 			    (status IN (3::smallint, 4::smallint) AND $1::smallint <> 1::smallint)
 			    OR status = $1::smallint
@@ -2573,13 +2578,16 @@ func (r *TimescaleRepository) UpdateSessionWithIndicatorFinalization(
 	args := []any{
 		statusCode,
 		barsProcessed,
-		errMsg,
+		sessionError.Legacy,
+		strings.TrimSpace(sessionError.Code),
+		sessionError.Message,
+		errorDetailJSON,
 		indicatorFinalizationPending,
 		sessionID,
 	}
 	if runtimeID != "" {
 		args = append(args, runtimeID)
-		query += " AND runtime_id = $6"
+		query += " AND runtime_id = $9"
 	}
 	if expectedStatus != "" {
 		args = append(args, sessionStatusCode(expectedStatus))

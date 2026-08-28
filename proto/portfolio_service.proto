@@ -917,6 +917,10 @@ message UpdateSessionRequest {
   optional bool indicator_finalization_pending = 6;
   // Optional compare-and-set guard. When set, the current status must match.
   string expected_status = 7;
+  string error_code = 8;
+  string error_message = 9;
+  // A JSON object string. Empty input is normalized to the canonical empty object.
+  string error_detail_json = 10;
 }
 
 message UpdateSessionResponse {}

@@ -471,7 +471,7 @@ func (m *mockRepo) UpdateSessionWithIndicatorFinalization(
 	sessionID string,
 	status string,
 	barsProcessed int,
-	errMsg string,
+	sessionError repository.SessionError,
 	runtimeID string,
 	indicatorFinalizationPending *bool,
 	expectedStatus string,
@@ -487,7 +487,7 @@ func (m *mockRepo) UpdateSessionWithIndicatorFinalization(
 		sessionID,
 		status,
 		barsProcessed,
-		errMsg,
+		sessionError.Legacy,
 		runtimeID,
 	); err != nil {
 		return err
@@ -497,6 +497,11 @@ func (m *mockRepo) UpdateSessionWithIndicatorFinalization(
 		session.IndicatorFinalizationPending = *indicatorFinalizationPending
 		m.sessions[sessionID] = session
 	}
+	session := m.sessions[sessionID]
+	session.ErrorCode = sessionError.Code
+	session.ErrorMessage = sessionError.Message
+	session.ErrorDetailJSON = sessionError.DetailJSON
+	m.sessions[sessionID] = session
 	return nil
 }
 

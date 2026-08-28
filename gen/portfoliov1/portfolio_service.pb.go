@@ -6727,8 +6727,12 @@ type UpdateSessionRequest struct {
 	IndicatorFinalizationPending *bool                  `protobuf:"varint,6,opt,name=indicator_finalization_pending,json=indicatorFinalizationPending,proto3,oneof" json:"indicator_finalization_pending,omitempty"`
 	// Optional compare-and-set guard. When set, the current status must match.
 	ExpectedStatus string `protobuf:"bytes,7,opt,name=expected_status,json=expectedStatus,proto3" json:"expected_status,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	ErrorCode      string `protobuf:"bytes,8,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	ErrorMessage   string `protobuf:"bytes,9,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	// A JSON object string. Empty input is normalized to the canonical empty object.
+	ErrorDetailJson string `protobuf:"bytes,10,opt,name=error_detail_json,json=errorDetailJson,proto3" json:"error_detail_json,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateSessionRequest) Reset() {
@@ -6806,6 +6810,27 @@ func (x *UpdateSessionRequest) GetIndicatorFinalizationPending() bool {
 func (x *UpdateSessionRequest) GetExpectedStatus() string {
 	if x != nil {
 		return x.ExpectedStatus
+	}
+	return ""
+}
+
+func (x *UpdateSessionRequest) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return ""
+}
+
+func (x *UpdateSessionRequest) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
+	}
+	return ""
+}
+
+func (x *UpdateSessionRequest) GetErrorDetailJson() string {
+	if x != nil {
+		return x.ErrorDetailJson
 	}
 	return ""
 }
@@ -11767,7 +11792,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\fsession_name\x18\r \x01(\tR\vsessionName\x12%\n" +
 	"\x0einitial_status\x18\x0f \x01(\tR\rinitialStatus\x12\x17\n" +
 	"\auser_id\x18d \x01(\x03R\x06userId\"\x15\n" +
-	"\x13SaveSessionResponse\"\xc0\x02\n" +
+	"\x13SaveSessionResponse\"\xb0\x03\n" +
 	"\x14UpdateSessionRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x16\n" +
@@ -11777,7 +11802,12 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\n" +
 	"runtime_id\x18\x05 \x01(\tR\truntimeId\x12I\n" +
 	"\x1eindicator_finalization_pending\x18\x06 \x01(\bH\x00R\x1cindicatorFinalizationPending\x88\x01\x01\x12'\n" +
-	"\x0fexpected_status\x18\a \x01(\tR\x0eexpectedStatusB!\n" +
+	"\x0fexpected_status\x18\a \x01(\tR\x0eexpectedStatus\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\b \x01(\tR\terrorCode\x12#\n" +
+	"\rerror_message\x18\t \x01(\tR\ferrorMessage\x12*\n" +
+	"\x11error_detail_json\x18\n" +
+	" \x01(\tR\x0ferrorDetailJsonB!\n" +
 	"\x1f_indicator_finalization_pending\"\x17\n" +
 	"\x15UpdateSessionResponse\"K\n" +
 	"\x11GetSessionRequest\x12\x1d\n" +

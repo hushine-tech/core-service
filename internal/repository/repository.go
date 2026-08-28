@@ -2,13 +2,35 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/income"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
+
+type SessionError struct {
+	Legacy     string
+	Code       string
+	Message    string
+	DetailJSON string
+}
+
+func NormalizeSessionErrorDetailJSON(raw string) (string, error) {
+	normalized := strings.TrimSpace(raw)
+	if normalized == "" {
+		return "{}", nil
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(normalized), &object); err != nil || object == nil {
+		return "", fmt.Errorf("error_detail_json must be a JSON object")
+	}
+	return normalized, nil
+}
 
 var ErrNotFound = errors.New("not found")
 
@@ -98,7 +120,7 @@ type Repository interface {
 	ReleaseSessionTargetAdmissions(ctx context.Context, sessionID string) error
 	SaveSession(ctx context.Context, s domain.StrategySession) error
 	UpdateSession(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string) error
-	UpdateSessionWithIndicatorFinalization(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string, indicatorFinalizationPending *bool, expectedStatus string) error
+	UpdateSessionWithIndicatorFinalization(ctx context.Context, sessionID string, status string, barsProcessed int, sessionError SessionError, runtimeID string, indicatorFinalizationPending *bool, expectedStatus string) error
 	GetSession(ctx context.Context, sessionID string, userID int64) (domain.StrategySession, error)
 	ListSessions(ctx context.Context, portfolioID, userID int64, limit, offset int) ([]domain.StrategySession, error)
 	ListSessionsPage(ctx context.Context, filter SessionListFilter) ([]domain.StrategySession, PageMeta, error)

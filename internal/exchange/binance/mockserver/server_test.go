@@ -594,6 +594,50 @@ func TestMockServerFuturesModeEndpointsDefaultAndIndependentConfiguration(t *tes
 	}
 }
 
+func TestMockServerFuturesModeRequestLogDistinguishesReadsFromLeverageMutation(t *testing.T) {
+	mock := New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	for _, rawURL := range []string{
+		server.URL + "/fapi/v1/positionSide/dual?timestamp=1&signature=sig",
+		server.URL + "/fapi/v1/symbolConfig?symbol=BTCUSDT&timestamp=2&signature=sig",
+		server.URL + "/fapi/v1/symbolConfig?symbol=ETHUSDT&timestamp=3&signature=sig",
+	} {
+		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-MBX-APIKEY", "test-key")
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d", req.URL.Path, resp.StatusCode)
+		}
+	}
+
+	got := mock.RequestLog()
+	want := []RequestRecord{
+		{Method: http.MethodGet, Path: "/fapi/v1/positionSide/dual"},
+		{Method: http.MethodGet, Path: "/fapi/v1/symbolConfig"},
+		{Method: http.MethodGet, Path: "/fapi/v1/symbolConfig"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("request log = %#v, want %d reads", got, len(want))
+	}
+	for index := range want {
+		if got[index].Method != want[index].Method || got[index].Path != want[index].Path {
+			t.Fatalf("request log[%d] = %#v, want %#v", index, got[index], want[index])
+		}
+	}
+	if got := mock.Count(http.MethodPost, "/fapi/v1/leverage"); got != 0 {
+		t.Fatalf("leverage POST count = %d, want 0 after mode reads", got)
+	}
+}
+
 func TestMockServerSceneAPISetGetAndReset(t *testing.T) {
 	mock := New()
 	server := mock.StartHTTP(t)

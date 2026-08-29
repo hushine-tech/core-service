@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,8 @@ import (
 	"github.com/hushine-tech/core-service/internal/credential"
 	"github.com/hushine-tech/core-service/internal/domain"
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	"github.com/hushine-tech/core-service/internal/exchange/binance"
+	"github.com/hushine-tech/core-service/internal/exchange/binance/mockserver"
 	"github.com/hushine-tech/core-service/internal/notification"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 	"github.com/hushine-tech/core-service/internal/repository"
@@ -564,6 +567,90 @@ func TestResumeRechecksModes(t *testing.T) {
 	}
 	if _, set := harness.leverage.callCounts(); set != 0 || len(harness.repo.commitsSnapshot()) != 0 {
 		t.Fatalf("Resume mismatch SET=%d commits=%+v", set, harness.repo.commitsSnapshot())
+	}
+}
+
+func TestFuturesStartupModeGateUsesMockBinanceBeforeLeverageMutation(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		requiredMargin   string
+		requiredPosition string
+		actualMargin     string
+		actualPosition   string
+		wantCode         string
+	}{
+		{name: "demo cross one-way match", requiredMargin: "cross", requiredPosition: "one_way", actualMargin: "cross", actualPosition: "one_way"},
+		{name: "demo isolated hedge match", requiredMargin: "isolated", requiredPosition: "hedge", actualMargin: "isolated", actualPosition: "hedge"},
+		{name: "demo position mismatch", requiredMargin: "cross", requiredPosition: "hedge", actualMargin: "cross", actualPosition: "one_way", wantCode: futuresPositionModeMismatch},
+		{name: "demo one symbol margin mismatch", requiredMargin: "isolated", requiredPosition: "hedge", actualMargin: "isolated", actualPosition: "hedge", wantCode: futuresMarginModeMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := mockserver.New()
+			if err := mock.SetFuturesPositionMode(tc.actualPosition); err != nil {
+				t.Fatal(err)
+			}
+			for _, symbol := range []string{"BTCUSDT", "ETHUSDT", "ZECUSDT"} {
+				margin := tc.actualMargin
+				if tc.wantCode == futuresMarginModeMismatch && symbol == "ETHUSDT" {
+					margin = "cross"
+				}
+				if err := mock.SetFuturesSymbolMarginMode(symbol, margin); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := mock.StartHTTP(t)
+			defer server.Close()
+
+			harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "mock-fingerprint"}})
+			route := adapter.Route{VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+			harness.service.registry = adapter.NewRegistry()
+			harness.service.registry.Register(route.Implementation(), binance.NewFactoryWithEndpoints(route, nil, binance.Endpoints{RESTBaseURL: server.URL}))
+
+			req := strategyLeverageStartRequest("launch-mock-mode-"+strings.ReplaceAll(tc.name, " ", "-"), "session-mock-mode", 11,
+				strategyLeverageSymbol("BTCUSDT", 5), strategyLeverageSymbol("ETHUSDT", 5), strategyLeverageSymbol("ZECUSDT", 5),
+			)
+			req.RequiredRoutes[0].RequiredPositionMode = tc.requiredPosition
+			for _, target := range req.RequiredSymbols {
+				target.RequiredMarginMode = tc.requiredMargin
+			}
+			resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+			if err != nil || resp == nil {
+				t.Fatalf("CommitStrategySessionStart = response:%+v err:%v", resp, err)
+			}
+			if tc.wantCode == "" {
+				if !resp.GetOk() {
+					t.Fatalf("matching mode start = %+v", resp)
+				}
+			} else if resp.GetOk() || resp.GetCode() != tc.wantCode {
+				t.Fatalf("mismatched mode start = %+v, want %s", resp, tc.wantCode)
+			}
+
+			requests := mock.RequestLog()
+			if len(requests) == 0 || requests[0].Method != http.MethodGet || requests[0].Path != "/fapi/v1/positionSide/dual" {
+				t.Fatalf("mode request log = %+v, want position-mode read first", requests)
+			}
+			firstLeveragePost := -1
+			for index, request := range requests {
+				if request.Method == http.MethodPost && request.Path == "/fapi/v1/leverage" {
+					firstLeveragePost = index
+					break
+				}
+			}
+			if tc.wantCode != "" {
+				if firstLeveragePost >= 0 || mock.Count(http.MethodPost, "/fapi/v1/leverage") != 0 {
+					t.Fatalf("mismatch request log contains leverage mutation: %+v", requests)
+				}
+				return
+			}
+			if firstLeveragePost < 3 {
+				t.Fatalf("matching request log = %+v, want all mode reads before leverage POST", requests)
+			}
+			for _, request := range requests[:firstLeveragePost] {
+				if request.Method == http.MethodPost {
+					t.Fatalf("request before first leverage POST = %+v, want read only", request)
+				}
+			}
+		})
 	}
 }
 

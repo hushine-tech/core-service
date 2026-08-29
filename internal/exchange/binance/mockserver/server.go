@@ -29,6 +29,7 @@ type Server struct {
 	spotWSAPIClients  map[*spotWSAPIClient]struct{}
 	lastRequests      map[string]RequestRecord
 	requestCounts     map[string]int
+	requestLog        []RequestRecord
 	futuresLeverage   map[string]int
 	futuresHedgeMode  bool
 	futuresMarginMode map[string]string
@@ -117,6 +118,7 @@ func (s *Server) Reset(context.Context) error {
 	s.spotWSAPIClients = make(map[*spotWSAPIClient]struct{})
 	s.lastRequests = make(map[string]RequestRecord)
 	s.requestCounts = make(map[string]int)
+	s.requestLog = nil
 	s.futuresLeverage = make(map[string]int)
 	s.futuresHedgeMode = false
 	s.futuresMarginMode = make(map[string]string)
@@ -237,6 +239,19 @@ func (s *Server) Count(method, path string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.requestCounts[method+" "+path]
+}
+
+// RequestLog returns a chronological copy of the signed REST requests received
+// by the Mock.  Startup-gate integration tests use this to prove that all mode
+// reads happen before any leverage mutation is attempted.
+func (s *Server) RequestLog() []RequestRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	log := make([]RequestRecord, len(s.requestLog))
+	for index, record := range s.requestLog {
+		log[index] = record.clone()
+	}
+	return log
 }
 
 func (r RequestRecord) clone() RequestRecord {
@@ -430,11 +445,13 @@ func (s *Server) findOrder(params url.Values) (*mockOrder, bool) {
 func (s *Server) recordRequest(r *http.Request, params url.Values) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastRequests[r.URL.Path] = RequestRecord{
+	record := RequestRecord{
 		Method: r.Method,
 		Path:   r.URL.Path,
 		Params: cloneValues(params),
 	}
+	s.lastRequests[r.URL.Path] = record
+	s.requestLog = append(s.requestLog, record)
 	s.requestCounts[r.Method+" "+r.URL.Path]++
 }
 

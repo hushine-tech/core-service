@@ -178,13 +178,17 @@ func TestCurrentPortfolioBaselineDefinesStrategyOwnedFuturesLeverageLifecycle(t 
 	}
 }
 
-func TestCurrentPortfolioBaselineDefinesCompleteSessionTargetFacts(t *testing.T) {
+func TestCurrentPortfolioBaselineDefinesFinalSessionTargetFactsForFreshDeployment(t *testing.T) {
 	targetFactsSQL := currentBaselineTable(t, "strategy_session_target_facts")
 	for _, required := range []string{
+		"effective_leverage integer not null",
+		"leverage_source text not null",
+		"confirmed_leverage integer not null",
 		"required_margin_mode text not null",
 		"confirmed_margin_mode text not null",
 		"required_position_mode text not null",
 		"confirmed_position_mode text not null",
+		"confirmed_at timestamp with time zone not null",
 		"check (required_margin_mode in ('cross', 'isolated'))",
 		"check (confirmed_margin_mode in ('cross', 'isolated'))",
 		"check (required_position_mode in ('one_way', 'hedge'))",

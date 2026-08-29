@@ -80,6 +80,7 @@ func TestCompare_SoftFail_WalletBalanceDrift(t *testing.T) {
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			WalletBalance: 10_000.0,
+			MarginBalance: 10_000.0,
 		},
 	}
 	// Effective threshold on $10k is max(0.01 USDT, 10000 * 0.0002) = 2.0 USDT.
@@ -88,6 +89,7 @@ func TestCompare_SoftFail_WalletBalanceDrift(t *testing.T) {
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
 			WalletBalance: 10_010.0,
+			MarginBalance: 10_010.0,
 		},
 	}
 	res := Compare(local, exchange, testThresholds())
@@ -307,6 +309,7 @@ func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
 		},
 	}
 	local := exchange
+	local.Futures.Positions = append([]domain.FuturesPosition(nil), exchange.Futures.Positions...)
 	local.Futures.MarginBalance = 1000
 	local.Futures.TotalMarginBalance = 1000
 	local.Futures.UnrealizedPnl = 0
@@ -350,6 +353,96 @@ func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
 			t.Fatalf("%s must be advisory, not field diff: %+v", d.Field, d)
 		}
 	}
+}
+
+func TestCompareKeepsRawUPNLAdvisoryButChecksSameMarkNormalizedSoft(t *testing.T) {
+	exchange, local := mixedMarginSnapshots()
+	exchange.Futures.Positions[0].MarkPrice = 110
+	exchange.Futures.Positions[0].UnrealizedPnl = 10
+	exchange.Futures.UnrealizedPnl = 10
+	exchange.Futures.MarginBalance = exchange.Futures.WalletBalance + 10
+	local.Futures.Positions[0].MarkPrice = 108
+	local.Futures.Positions[0].UnrealizedPnl = 8
+	local.Futures.UnrealizedPnl = 8
+	local.Futures.MarginBalance = local.Futures.WalletBalance + 8
+
+	result := Compare(local, exchange, testThresholds())
+
+	assertAdvisoryField(t, result, "futures.positions[BTCUSDT].unrealized_pnl")
+	assertPassedSoftField(t, result, "futures.positions[BTCUSDT].unrealized_pnl_same_mark")
+	assertPassedSoftField(t, result, "futures.unrealized_pnl_same_mark")
+}
+
+func TestCompareFailsHardWhenLocalWalletArithmeticIsInternallyImpossible(t *testing.T) {
+	exchange, local := mixedMarginSnapshots()
+	local.Futures.UnrealizedPnl = 7
+	local.Futures.MarginBalance = local.Futures.WalletBalance + 5
+
+	result := Compare(local, exchange, testThresholds())
+
+	assertFailedHardField(t, result, "futures.local.position_unrealized_pnl_sum")
+	assertFailedHardField(t, result, "futures.local.margin_balance_identity")
+}
+
+func mixedMarginSnapshots() (domain.OnlinePortfolioInfo, domain.OnlinePortfolioInfo) {
+	wallet := domain.FuturesWallet{
+		WalletBalance:      1_000,
+		AvailableBalance:   990,
+		MarginBalance:      1_000,
+		TotalMarginBalance: 1_000,
+		Positions: []domain.FuturesPosition{
+			withPosition("BTCUSDT", "BOTH", 1, 100, 100, 0, 10, 2, 50),
+		},
+		RiskMetadata: []domain.FuturesRiskMetadata{
+			minimalRiskMetadata("BTCUSDT", 0.1, 0.001),
+		},
+	}
+	exchange := domain.OnlinePortfolioInfo{Environment: domain.EnvironmentDemo, Futures: wallet}
+	local := domain.OnlinePortfolioInfo{Environment: domain.EnvironmentDemo, Futures: wallet}
+	exchange.Futures.Positions = append([]domain.FuturesPosition(nil), wallet.Positions...)
+	exchange.Futures.RiskMetadata = append([]domain.FuturesRiskMetadata(nil), wallet.RiskMetadata...)
+	local.Futures.Positions = append([]domain.FuturesPosition(nil), wallet.Positions...)
+	local.Futures.RiskMetadata = append([]domain.FuturesRiskMetadata(nil), wallet.RiskMetadata...)
+	return exchange, local
+}
+
+func assertAdvisoryField(t *testing.T, result CompareResult, field string) {
+	t.Helper()
+	for _, diff := range result.AdvisoryDiffs {
+		if diff.Field == field {
+			if diff.Severity != domain.FieldDiffAdvisory {
+				t.Fatalf("%s severity = %s, want advisory", field, diff.Severity)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing advisory field %s: %+v", field, result.AdvisoryDiffs)
+}
+
+func assertPassedSoftField(t *testing.T, result CompareResult, field string) {
+	t.Helper()
+	for _, diff := range result.FieldDiffs {
+		if diff.Field == field {
+			if diff.Severity != domain.FieldDiffSoft || !diff.Passed {
+				t.Fatalf("%s = %+v, want passed soft diff", field, diff)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing soft field %s: %+v", field, result.FieldDiffs)
+}
+
+func assertFailedHardField(t *testing.T, result CompareResult, field string) {
+	t.Helper()
+	for _, diff := range result.FieldDiffs {
+		if diff.Field == field {
+			if diff.Severity != domain.FieldDiffHard || diff.Passed {
+				t.Fatalf("%s = %+v, want failed hard diff", field, diff)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing hard field %s: %+v", field, result.FieldDiffs)
 }
 
 func TestCompare_PositionQtyUsesCanonicalField(t *testing.T) {
@@ -506,6 +599,8 @@ func TestCompare_OneWayShortBothDoesNotProduceShortExistsDiff(t *testing.T) {
 	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
+			UnrealizedPnl: 0.01,
+			MarginBalance: 0.01,
 			Positions: []domain.FuturesPosition{
 				withPosition("ETHUSDT", "BOTH", -0.021, 2328.08, 2327.57, 0.01, 2.44, 0.19, 2100),
 			},
@@ -515,6 +610,8 @@ func TestCompare_OneWayShortBothDoesNotProduceShortExistsDiff(t *testing.T) {
 	local := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
+			UnrealizedPnl: 0.01,
+			MarginBalance: 0.01,
 			Positions: []domain.FuturesPosition{
 				withPosition("ETHUSDT", "BOTH", -0.021, 2328.08, 2327.57, 0.01, 2.44, 0.19, 2100),
 			},
@@ -589,9 +686,11 @@ func TestCompare_HedgeModePositionsKeyedBySymbolAndSide(t *testing.T) {
 	exchange := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		Futures: domain.FuturesWallet{
+			UnrealizedPnl: 50,
+			MarginBalance: 50,
 			Positions: []domain.FuturesPosition{
 				withPosition("BTCUSDT", "LONG", 0.1, 45000, 45000, 0, 450, 90, 40000),
-				withPosition("BTCUSDT", "SHORT", 0.05, 46000, 45000, 50, 230, 50, 50000),
+				withPosition("BTCUSDT", "SHORT", -0.05, 46000, 45000, 50, 230, 50, 50000),
 			},
 			RiskMetadata: []domain.FuturesRiskMetadata{minimalRiskMetadata("BTCUSDT", 0.1, 0.001)},
 		},

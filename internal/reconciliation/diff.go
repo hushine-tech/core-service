@@ -96,6 +96,7 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 	exPos := indexPositions(exchange.Futures.Positions)
 	loPos := indexPositions(local.Futures.Positions)
 	metadataBySymbol := indexRiskMetadata(exchange.Futures.RiskMetadata, local.Futures.RiskMetadata)
+	normalizedLocalUPNL := 0.0
 
 	// Every key that appears on either side
 	keys := make(map[positionKey]struct{})
@@ -176,6 +177,14 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 			ep.UnrealizedPnl, lp.UnrealizedPnl,
 			map[string]any{"rule": "mark_price_derived_observation"})
 
+		if !exFlat && !loFlat {
+			localUPNLAtExchangeMark := positionQty(lp) * (ep.MarkPrice - lp.EntryPrice)
+			normalizedLocalUPNL += localUPNLAtExchangeMark
+			res.addSoft(prefix+".unrealized_pnl_same_mark",
+				ep.UnrealizedPnl, localUPNLAtExchangeMark,
+				t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
+		}
+
 		res.addSoft(prefix+".initial_margin",
 			ep.InitialMargin, lp.InitialMargin,
 			t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
@@ -213,6 +222,14 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 			ep.Notional, lp.Notional,
 			map[string]any{"rule": "observation_only"})
 	}
+
+	res.addSoft("futures.unrealized_pnl_same_mark",
+		exchange.Futures.UnrealizedPnl, normalizedLocalUPNL,
+		t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
+	res.addHardInvariant("futures.local.position_unrealized_pnl_sum",
+		sumPositionUPNL(local.Futures.Positions), local.Futures.UnrealizedPnl)
+	res.addHardInvariant("futures.local.margin_balance_identity",
+		local.Futures.WalletBalance+local.Futures.UnrealizedPnl, local.Futures.MarginBalance)
 
 	return res
 }
@@ -435,6 +452,34 @@ func (r *CompareResult) addHardPriceTolerance(field string, exchange, local, tic
 	})
 }
 
+const localArithmeticAbsTolerance = 1e-8
+
+// addHardInvariant records a local-only arithmetic identity. These checks do
+// not reconstruct venue margin formulas; they only verify that the local
+// snapshot agrees with its own position and wallet totals.
+func (r *CompareResult) addHardInvariant(field string, expected, actual float64) {
+	diffAbs := math.Abs(expected - actual)
+	denom := math.Max(math.Abs(expected), math.Abs(actual))
+	diffRatio := 0.0
+	if denom > 0 {
+		diffRatio = diffAbs / denom
+	}
+	passed := diffAbs <= localArithmeticAbsTolerance
+	if !passed {
+		r.HardPass = false
+	}
+	r.FieldDiffs = append(r.FieldDiffs, domain.FieldDiff{
+		Field:     field,
+		Severity:  domain.FieldDiffHard,
+		Exchange:  expected,
+		Local:     actual,
+		DiffAbs:   diffAbs,
+		DiffRatio: diffRatio,
+		Threshold: map[string]any{"abs": localArithmeticAbsTolerance, "rule": "local_arithmetic_identity"},
+		Passed:    passed,
+	})
+}
+
 // addAdvisory records a field observation without affecting pass/fail.
 // DiffRatio uses symmetrized max(|exchange|, |local|) to match the hard/soft
 // tier convention; observation-only so the choice affects display, not gating.
@@ -533,4 +578,12 @@ func positionQty(p *domain.FuturesPosition) float64 {
 		return p.PositionQty
 	}
 	return p.Qty
+}
+
+func sumPositionUPNL(positions []domain.FuturesPosition) float64 {
+	total := 0.0
+	for _, position := range positions {
+		total += position.UnrealizedPnl
+	}
+	return total
 }

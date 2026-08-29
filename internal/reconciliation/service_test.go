@@ -366,6 +366,7 @@ func TestLaunchAsync_PortfolioAggregateDiffDoesNotAffectVenueOnlyPass(t *testing
 		Market:      domain.MarketPerpetualFutures,
 		Snapshot:    identicalSnapshot(),
 	}
+	venue.Snapshot.Futures.MarginBalance = venue.Snapshot.Futures.WalletBalance + venue.Snapshot.Futures.UnrealizedPnl
 
 	s.LaunchAsync(Task{
 		Portfolio:        simplePortfolio(),

@@ -378,6 +378,7 @@ message ArchiveVenueResponse {}
 message RequiredRoute {
   int32 exchange = 1;
   int32 market = 2;
+  string required_position_mode = 3;
 }
 
 message RequiredSymbol {
@@ -391,6 +392,7 @@ message RequiredSymbol {
   uint32 effective_leverage = 6;
   // order_target / strategy_default / platform_default.
   string leverage_source = 7;
+  string required_margin_mode = 8;
 }
 
 message PreflightIssue {
@@ -404,6 +406,8 @@ message PreflightIssue {
   int32 environment = 8;
   bool retryable = 9;
   string source = 10;
+  string required_value = 11;
+  string actual_value = 12;
 }
 
 message PreflightStrategySessionRequest {
@@ -424,6 +428,7 @@ message PreflightStrategySessionResponse {
   repeated VenueEntry resolved_venues = 3;
   repeated SpotRiskFactSnapshot spot_risk_snapshots = 4;
   repeated FuturesLeveragePreview futures_leverage_previews = 5;
+  repeated FuturesModePreview futures_mode_previews = 6;
 }
 
 message ProductCapabilityState {
@@ -890,7 +895,7 @@ message StrategySessionEntry {
   string error_message = 22;
   string error_detail_json = 23;
   bool indicator_finalization_pending = 25;
-  repeated SessionTargetLeverageFact target_leverage_facts = 26;
+  repeated SessionTargetFact target_leverage_facts = 26;
   // Durable identity of the atomic strategy launch that created this Session.
   // Sessions written directly through SaveSession leave this empty.
   string launch_operation_id = 27;
@@ -1276,8 +1281,23 @@ message FuturesLeveragePreview {
   bool retryable = 12;
 }
 
-// Authoritative persisted leverage fact for one confirmed Session target.
-message SessionTargetLeverageFact {
+message FuturesModePreview {
+  int64 venue_id = 1;
+  int32 exchange = 2;
+  int32 market = 3;
+  string symbol = 4;
+  string required_margin_mode = 5;
+  string current_margin_mode = 6;
+  string required_position_mode = 7;
+  string current_position_mode = 8;
+  string status = 9;
+  string error_code = 10;
+  string error_message = 11;
+  bool retryable = 12;
+}
+
+// Authoritative persisted target fact for one confirmed Session target.
+message SessionTargetFact {
   string session_id = 1;
   int64 venue_id = 2;
   int32 exchange = 3;
@@ -1291,6 +1311,10 @@ message SessionTargetLeverageFact {
   uint32 confirmed_leverage = 10;
   google.protobuf.Timestamp confirmed_at = 11;
   google.protobuf.Timestamp created_at = 12;
+  string required_margin_mode = 13;
+  string confirmed_margin_mode = 14;
+  string required_position_mode = 15;
+  string confirmed_position_mode = 16;
 }
 
 // Terminal apply/confirm/rollback state for one Futures target. status is one
@@ -1332,7 +1356,7 @@ message CommitStrategySessionStartRequest {
 message CommitStrategySessionStartResponse {
   bool ok = 1;
   repeated PreflightIssue issues = 2;
-  repeated SessionTargetLeverageFact confirmed_target_facts = 3;
+  repeated SessionTargetFact confirmed_target_facts = 3;
   repeated FuturesLeverageTargetResult target_results = 4;
   bool rollback_failed = 5;
   // LEVERAGE_ROLLBACK_FAILED whenever rollback_failed is true; otherwise the

@@ -1959,11 +1959,12 @@ func (*ArchiveVenueResponse) Descriptor() ([]byte, []int) {
 }
 
 type RequiredRoute struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Exchange      int32                  `protobuf:"varint,1,opt,name=exchange,proto3" json:"exchange,omitempty"`
-	Market        int32                  `protobuf:"varint,2,opt,name=market,proto3" json:"market,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Exchange             int32                  `protobuf:"varint,1,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	Market               int32                  `protobuf:"varint,2,opt,name=market,proto3" json:"market,omitempty"`
+	RequiredPositionMode string                 `protobuf:"bytes,3,opt,name=required_position_mode,json=requiredPositionMode,proto3" json:"required_position_mode,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *RequiredRoute) Reset() {
@@ -2010,6 +2011,13 @@ func (x *RequiredRoute) GetMarket() int32 {
 	return 0
 }
 
+func (x *RequiredRoute) GetRequiredPositionMode() string {
+	if x != nil {
+		return x.RequiredPositionMode
+	}
+	return ""
+}
+
 type RequiredSymbol struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Exchange           int32                  `protobuf:"varint,1,opt,name=exchange,proto3" json:"exchange,omitempty"`
@@ -2021,9 +2029,10 @@ type RequiredSymbol struct {
 	// populated only when leverage applies to this Futures order target.
 	EffectiveLeverage uint32 `protobuf:"varint,6,opt,name=effective_leverage,json=effectiveLeverage,proto3" json:"effective_leverage,omitempty"`
 	// order_target / strategy_default / platform_default.
-	LeverageSource string `protobuf:"bytes,7,opt,name=leverage_source,json=leverageSource,proto3" json:"leverage_source,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	LeverageSource     string `protobuf:"bytes,7,opt,name=leverage_source,json=leverageSource,proto3" json:"leverage_source,omitempty"`
+	RequiredMarginMode string `protobuf:"bytes,8,opt,name=required_margin_mode,json=requiredMarginMode,proto3" json:"required_margin_mode,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RequiredSymbol) Reset() {
@@ -2105,6 +2114,13 @@ func (x *RequiredSymbol) GetLeverageSource() string {
 	return ""
 }
 
+func (x *RequiredSymbol) GetRequiredMarginMode() string {
+	if x != nil {
+		return x.RequiredMarginMode
+	}
+	return ""
+}
+
 type PreflightIssue struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
@@ -2117,6 +2133,8 @@ type PreflightIssue struct {
 	Environment   int32                  `protobuf:"varint,8,opt,name=environment,proto3" json:"environment,omitempty"`
 	Retryable     bool                   `protobuf:"varint,9,opt,name=retryable,proto3" json:"retryable,omitempty"`
 	Source        string                 `protobuf:"bytes,10,opt,name=source,proto3" json:"source,omitempty"`
+	RequiredValue string                 `protobuf:"bytes,11,opt,name=required_value,json=requiredValue,proto3" json:"required_value,omitempty"`
+	ActualValue   string                 `protobuf:"bytes,12,opt,name=actual_value,json=actualValue,proto3" json:"actual_value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2217,6 +2235,20 @@ func (x *PreflightIssue) GetRetryable() bool {
 func (x *PreflightIssue) GetSource() string {
 	if x != nil {
 		return x.Source
+	}
+	return ""
+}
+
+func (x *PreflightIssue) GetRequiredValue() string {
+	if x != nil {
+		return x.RequiredValue
+	}
+	return ""
+}
+
+func (x *PreflightIssue) GetActualValue() string {
+	if x != nil {
+		return x.ActualValue
 	}
 	return ""
 }
@@ -2322,6 +2354,7 @@ type PreflightStrategySessionResponse struct {
 	ResolvedVenues          []*VenueEntry             `protobuf:"bytes,3,rep,name=resolved_venues,json=resolvedVenues,proto3" json:"resolved_venues,omitempty"`
 	SpotRiskSnapshots       []*SpotRiskFactSnapshot   `protobuf:"bytes,4,rep,name=spot_risk_snapshots,json=spotRiskSnapshots,proto3" json:"spot_risk_snapshots,omitempty"`
 	FuturesLeveragePreviews []*FuturesLeveragePreview `protobuf:"bytes,5,rep,name=futures_leverage_previews,json=futuresLeveragePreviews,proto3" json:"futures_leverage_previews,omitempty"`
+	FuturesModePreviews     []*FuturesModePreview     `protobuf:"bytes,6,rep,name=futures_mode_previews,json=futuresModePreviews,proto3" json:"futures_mode_previews,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
 }
@@ -2387,6 +2420,13 @@ func (x *PreflightStrategySessionResponse) GetSpotRiskSnapshots() []*SpotRiskFac
 func (x *PreflightStrategySessionResponse) GetFuturesLeveragePreviews() []*FuturesLeveragePreview {
 	if x != nil {
 		return x.FuturesLeveragePreviews
+	}
+	return nil
+}
+
+func (x *PreflightStrategySessionResponse) GetFuturesModePreviews() []*FuturesModePreview {
+	if x != nil {
+		return x.FuturesModePreviews
 	}
 	return nil
 }
@@ -6356,32 +6396,32 @@ func (x *GetActiveStrategyResponse) GetRuntimeProfile() string {
 }
 
 type StrategySessionEntry struct {
-	state                        protoimpl.MessageState       `protogen:"open.v1"`
-	SessionId                    string                       `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	PortfolioId                  int64                        `protobuf:"varint,2,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
-	StrategyId                   int64                        `protobuf:"varint,3,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
-	Environment                  int32                        `protobuf:"varint,4,opt,name=environment,proto3" json:"environment,omitempty"`
-	Status                       string                       `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
-	Interval                     string                       `protobuf:"bytes,6,opt,name=interval,proto3" json:"interval,omitempty"`
-	StartTimeMs                  int64                        `protobuf:"varint,7,opt,name=start_time_ms,json=startTimeMs,proto3" json:"start_time_ms,omitempty"`
-	EndTimeMs                    int64                        `protobuf:"varint,8,opt,name=end_time_ms,json=endTimeMs,proto3" json:"end_time_ms,omitempty"`
-	BarsProcessed                int32                        `protobuf:"varint,9,opt,name=bars_processed,json=barsProcessed,proto3" json:"bars_processed,omitempty"`
-	Error                        string                       `protobuf:"bytes,10,opt,name=error,proto3" json:"error,omitempty"`
-	StartedAt                    *timestamppb.Timestamp       `protobuf:"bytes,11,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
-	CompletedAt                  *timestamppb.Timestamp       `protobuf:"bytes,12,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
-	CreatedAt                    *timestamppb.Timestamp       `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UserId                       int64                        `protobuf:"varint,14,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	RuntimeId                    string                       `protobuf:"bytes,15,opt,name=runtime_id,json=runtimeId,proto3" json:"runtime_id,omitempty"`
-	RuntimeSource                string                       `protobuf:"bytes,16,opt,name=runtime_source,json=runtimeSource,proto3" json:"runtime_source,omitempty"`
-	RuntimeName                  string                       `protobuf:"bytes,17,opt,name=runtime_name,json=runtimeName,proto3" json:"runtime_name,omitempty"`
-	SessionType                  string                       `protobuf:"bytes,18,opt,name=session_type,json=sessionType,proto3" json:"session_type,omitempty"`
-	RuntimeVersion               string                       `protobuf:"bytes,19,opt,name=runtime_version,json=runtimeVersion,proto3" json:"runtime_version,omitempty"`
-	SessionName                  string                       `protobuf:"bytes,20,opt,name=session_name,json=sessionName,proto3" json:"session_name,omitempty"`
-	ErrorCode                    string                       `protobuf:"bytes,21,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
-	ErrorMessage                 string                       `protobuf:"bytes,22,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	ErrorDetailJson              string                       `protobuf:"bytes,23,opt,name=error_detail_json,json=errorDetailJson,proto3" json:"error_detail_json,omitempty"`
-	IndicatorFinalizationPending bool                         `protobuf:"varint,25,opt,name=indicator_finalization_pending,json=indicatorFinalizationPending,proto3" json:"indicator_finalization_pending,omitempty"`
-	TargetLeverageFacts          []*SessionTargetLeverageFact `protobuf:"bytes,26,rep,name=target_leverage_facts,json=targetLeverageFacts,proto3" json:"target_leverage_facts,omitempty"`
+	state                        protoimpl.MessageState `protogen:"open.v1"`
+	SessionId                    string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	PortfolioId                  int64                  `protobuf:"varint,2,opt,name=portfolio_id,json=portfolioId,proto3" json:"portfolio_id,omitempty"`
+	StrategyId                   int64                  `protobuf:"varint,3,opt,name=strategy_id,json=strategyId,proto3" json:"strategy_id,omitempty"`
+	Environment                  int32                  `protobuf:"varint,4,opt,name=environment,proto3" json:"environment,omitempty"`
+	Status                       string                 `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
+	Interval                     string                 `protobuf:"bytes,6,opt,name=interval,proto3" json:"interval,omitempty"`
+	StartTimeMs                  int64                  `protobuf:"varint,7,opt,name=start_time_ms,json=startTimeMs,proto3" json:"start_time_ms,omitempty"`
+	EndTimeMs                    int64                  `protobuf:"varint,8,opt,name=end_time_ms,json=endTimeMs,proto3" json:"end_time_ms,omitempty"`
+	BarsProcessed                int32                  `protobuf:"varint,9,opt,name=bars_processed,json=barsProcessed,proto3" json:"bars_processed,omitempty"`
+	Error                        string                 `protobuf:"bytes,10,opt,name=error,proto3" json:"error,omitempty"`
+	StartedAt                    *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	CompletedAt                  *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	CreatedAt                    *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UserId                       int64                  `protobuf:"varint,14,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	RuntimeId                    string                 `protobuf:"bytes,15,opt,name=runtime_id,json=runtimeId,proto3" json:"runtime_id,omitempty"`
+	RuntimeSource                string                 `protobuf:"bytes,16,opt,name=runtime_source,json=runtimeSource,proto3" json:"runtime_source,omitempty"`
+	RuntimeName                  string                 `protobuf:"bytes,17,opt,name=runtime_name,json=runtimeName,proto3" json:"runtime_name,omitempty"`
+	SessionType                  string                 `protobuf:"bytes,18,opt,name=session_type,json=sessionType,proto3" json:"session_type,omitempty"`
+	RuntimeVersion               string                 `protobuf:"bytes,19,opt,name=runtime_version,json=runtimeVersion,proto3" json:"runtime_version,omitempty"`
+	SessionName                  string                 `protobuf:"bytes,20,opt,name=session_name,json=sessionName,proto3" json:"session_name,omitempty"`
+	ErrorCode                    string                 `protobuf:"bytes,21,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	ErrorMessage                 string                 `protobuf:"bytes,22,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	ErrorDetailJson              string                 `protobuf:"bytes,23,opt,name=error_detail_json,json=errorDetailJson,proto3" json:"error_detail_json,omitempty"`
+	IndicatorFinalizationPending bool                   `protobuf:"varint,25,opt,name=indicator_finalization_pending,json=indicatorFinalizationPending,proto3" json:"indicator_finalization_pending,omitempty"`
+	TargetLeverageFacts          []*SessionTargetFact   `protobuf:"bytes,26,rep,name=target_leverage_facts,json=targetLeverageFacts,proto3" json:"target_leverage_facts,omitempty"`
 	// Durable identity of the atomic strategy launch that created this Session.
 	// Sessions written directly through SaveSession leave this empty.
 	LaunchOperationId string `protobuf:"bytes,27,opt,name=launch_operation_id,json=launchOperationId,proto3" json:"launch_operation_id,omitempty"`
@@ -6587,7 +6627,7 @@ func (x *StrategySessionEntry) GetIndicatorFinalizationPending() bool {
 	return false
 }
 
-func (x *StrategySessionEntry) GetTargetLeverageFacts() []*SessionTargetLeverageFact {
+func (x *StrategySessionEntry) GetTargetLeverageFacts() []*SessionTargetFact {
 	if x != nil {
 		return x.TargetLeverageFacts
 	}
@@ -10148,40 +10188,38 @@ func (x *FuturesLeveragePreview) GetRetryable() bool {
 	return false
 }
 
-// Authoritative persisted leverage fact for one confirmed Session target.
-type SessionTargetLeverageFact struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	SessionId         string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	VenueId           int64                  `protobuf:"varint,2,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
-	Exchange          int32                  `protobuf:"varint,3,opt,name=exchange,proto3" json:"exchange,omitempty"`
-	Environment       int32                  `protobuf:"varint,4,opt,name=environment,proto3" json:"environment,omitempty"`
-	Market            int32                  `protobuf:"varint,5,opt,name=market,proto3" json:"market,omitempty"`
-	Symbol            string                 `protobuf:"bytes,6,opt,name=symbol,proto3" json:"symbol,omitempty"`
-	EffectiveLeverage uint32                 `protobuf:"varint,7,opt,name=effective_leverage,json=effectiveLeverage,proto3" json:"effective_leverage,omitempty"`
-	LeverageSource    string                 `protobuf:"bytes,8,opt,name=leverage_source,json=leverageSource,proto3" json:"leverage_source,omitempty"`
-	// Absent only when the pre-apply exchange value was unavailable.
-	PreviousLeverage  *uint32                `protobuf:"varint,9,opt,name=previous_leverage,json=previousLeverage,proto3,oneof" json:"previous_leverage,omitempty"`
-	ConfirmedLeverage uint32                 `protobuf:"varint,10,opt,name=confirmed_leverage,json=confirmedLeverage,proto3" json:"confirmed_leverage,omitempty"`
-	ConfirmedAt       *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=confirmed_at,json=confirmedAt,proto3" json:"confirmed_at,omitempty"`
-	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+type FuturesModePreview struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	VenueId              int64                  `protobuf:"varint,1,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	Exchange             int32                  `protobuf:"varint,2,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	Market               int32                  `protobuf:"varint,3,opt,name=market,proto3" json:"market,omitempty"`
+	Symbol               string                 `protobuf:"bytes,4,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	RequiredMarginMode   string                 `protobuf:"bytes,5,opt,name=required_margin_mode,json=requiredMarginMode,proto3" json:"required_margin_mode,omitempty"`
+	CurrentMarginMode    string                 `protobuf:"bytes,6,opt,name=current_margin_mode,json=currentMarginMode,proto3" json:"current_margin_mode,omitempty"`
+	RequiredPositionMode string                 `protobuf:"bytes,7,opt,name=required_position_mode,json=requiredPositionMode,proto3" json:"required_position_mode,omitempty"`
+	CurrentPositionMode  string                 `protobuf:"bytes,8,opt,name=current_position_mode,json=currentPositionMode,proto3" json:"current_position_mode,omitempty"`
+	Status               string                 `protobuf:"bytes,9,opt,name=status,proto3" json:"status,omitempty"`
+	ErrorCode            string                 `protobuf:"bytes,10,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	ErrorMessage         string                 `protobuf:"bytes,11,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	Retryable            bool                   `protobuf:"varint,12,opt,name=retryable,proto3" json:"retryable,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
-func (x *SessionTargetLeverageFact) Reset() {
-	*x = SessionTargetLeverageFact{}
+func (x *FuturesModePreview) Reset() {
+	*x = FuturesModePreview{}
 	mi := &file_portfolio_service_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SessionTargetLeverageFact) String() string {
+func (x *FuturesModePreview) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SessionTargetLeverageFact) ProtoMessage() {}
+func (*FuturesModePreview) ProtoMessage() {}
 
-func (x *SessionTargetLeverageFact) ProtoReflect() protoreflect.Message {
+func (x *FuturesModePreview) ProtoReflect() protoreflect.Message {
 	mi := &file_portfolio_service_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -10193,93 +10231,259 @@ func (x *SessionTargetLeverageFact) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SessionTargetLeverageFact.ProtoReflect.Descriptor instead.
-func (*SessionTargetLeverageFact) Descriptor() ([]byte, []int) {
+// Deprecated: Use FuturesModePreview.ProtoReflect.Descriptor instead.
+func (*FuturesModePreview) Descriptor() ([]byte, []int) {
 	return file_portfolio_service_proto_rawDescGZIP(), []int{135}
 }
 
-func (x *SessionTargetLeverageFact) GetSessionId() string {
-	if x != nil {
-		return x.SessionId
-	}
-	return ""
-}
-
-func (x *SessionTargetLeverageFact) GetVenueId() int64 {
+func (x *FuturesModePreview) GetVenueId() int64 {
 	if x != nil {
 		return x.VenueId
 	}
 	return 0
 }
 
-func (x *SessionTargetLeverageFact) GetExchange() int32 {
+func (x *FuturesModePreview) GetExchange() int32 {
 	if x != nil {
 		return x.Exchange
 	}
 	return 0
 }
 
-func (x *SessionTargetLeverageFact) GetEnvironment() int32 {
-	if x != nil {
-		return x.Environment
-	}
-	return 0
-}
-
-func (x *SessionTargetLeverageFact) GetMarket() int32 {
+func (x *FuturesModePreview) GetMarket() int32 {
 	if x != nil {
 		return x.Market
 	}
 	return 0
 }
 
-func (x *SessionTargetLeverageFact) GetSymbol() string {
+func (x *FuturesModePreview) GetSymbol() string {
 	if x != nil {
 		return x.Symbol
 	}
 	return ""
 }
 
-func (x *SessionTargetLeverageFact) GetEffectiveLeverage() uint32 {
+func (x *FuturesModePreview) GetRequiredMarginMode() string {
+	if x != nil {
+		return x.RequiredMarginMode
+	}
+	return ""
+}
+
+func (x *FuturesModePreview) GetCurrentMarginMode() string {
+	if x != nil {
+		return x.CurrentMarginMode
+	}
+	return ""
+}
+
+func (x *FuturesModePreview) GetRequiredPositionMode() string {
+	if x != nil {
+		return x.RequiredPositionMode
+	}
+	return ""
+}
+
+func (x *FuturesModePreview) GetCurrentPositionMode() string {
+	if x != nil {
+		return x.CurrentPositionMode
+	}
+	return ""
+}
+
+func (x *FuturesModePreview) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *FuturesModePreview) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return ""
+}
+
+func (x *FuturesModePreview) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
+	}
+	return ""
+}
+
+func (x *FuturesModePreview) GetRetryable() bool {
+	if x != nil {
+		return x.Retryable
+	}
+	return false
+}
+
+// Authoritative persisted target fact for one confirmed Session target.
+type SessionTargetFact struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	SessionId         string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	VenueId           int64                  `protobuf:"varint,2,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
+	Exchange          int32                  `protobuf:"varint,3,opt,name=exchange,proto3" json:"exchange,omitempty"`
+	Environment       int32                  `protobuf:"varint,4,opt,name=environment,proto3" json:"environment,omitempty"`
+	Market            int32                  `protobuf:"varint,5,opt,name=market,proto3" json:"market,omitempty"`
+	Symbol            string                 `protobuf:"bytes,6,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	EffectiveLeverage uint32                 `protobuf:"varint,7,opt,name=effective_leverage,json=effectiveLeverage,proto3" json:"effective_leverage,omitempty"`
+	LeverageSource    string                 `protobuf:"bytes,8,opt,name=leverage_source,json=leverageSource,proto3" json:"leverage_source,omitempty"`
+	// Absent only when the pre-apply exchange value was unavailable.
+	PreviousLeverage      *uint32                `protobuf:"varint,9,opt,name=previous_leverage,json=previousLeverage,proto3,oneof" json:"previous_leverage,omitempty"`
+	ConfirmedLeverage     uint32                 `protobuf:"varint,10,opt,name=confirmed_leverage,json=confirmedLeverage,proto3" json:"confirmed_leverage,omitempty"`
+	ConfirmedAt           *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=confirmed_at,json=confirmedAt,proto3" json:"confirmed_at,omitempty"`
+	CreatedAt             *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	RequiredMarginMode    string                 `protobuf:"bytes,13,opt,name=required_margin_mode,json=requiredMarginMode,proto3" json:"required_margin_mode,omitempty"`
+	ConfirmedMarginMode   string                 `protobuf:"bytes,14,opt,name=confirmed_margin_mode,json=confirmedMarginMode,proto3" json:"confirmed_margin_mode,omitempty"`
+	RequiredPositionMode  string                 `protobuf:"bytes,15,opt,name=required_position_mode,json=requiredPositionMode,proto3" json:"required_position_mode,omitempty"`
+	ConfirmedPositionMode string                 `protobuf:"bytes,16,opt,name=confirmed_position_mode,json=confirmedPositionMode,proto3" json:"confirmed_position_mode,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *SessionTargetFact) Reset() {
+	*x = SessionTargetFact{}
+	mi := &file_portfolio_service_proto_msgTypes[136]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionTargetFact) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionTargetFact) ProtoMessage() {}
+
+func (x *SessionTargetFact) ProtoReflect() protoreflect.Message {
+	mi := &file_portfolio_service_proto_msgTypes[136]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionTargetFact.ProtoReflect.Descriptor instead.
+func (*SessionTargetFact) Descriptor() ([]byte, []int) {
+	return file_portfolio_service_proto_rawDescGZIP(), []int{136}
+}
+
+func (x *SessionTargetFact) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionTargetFact) GetVenueId() int64 {
+	if x != nil {
+		return x.VenueId
+	}
+	return 0
+}
+
+func (x *SessionTargetFact) GetExchange() int32 {
+	if x != nil {
+		return x.Exchange
+	}
+	return 0
+}
+
+func (x *SessionTargetFact) GetEnvironment() int32 {
+	if x != nil {
+		return x.Environment
+	}
+	return 0
+}
+
+func (x *SessionTargetFact) GetMarket() int32 {
+	if x != nil {
+		return x.Market
+	}
+	return 0
+}
+
+func (x *SessionTargetFact) GetSymbol() string {
+	if x != nil {
+		return x.Symbol
+	}
+	return ""
+}
+
+func (x *SessionTargetFact) GetEffectiveLeverage() uint32 {
 	if x != nil {
 		return x.EffectiveLeverage
 	}
 	return 0
 }
 
-func (x *SessionTargetLeverageFact) GetLeverageSource() string {
+func (x *SessionTargetFact) GetLeverageSource() string {
 	if x != nil {
 		return x.LeverageSource
 	}
 	return ""
 }
 
-func (x *SessionTargetLeverageFact) GetPreviousLeverage() uint32 {
+func (x *SessionTargetFact) GetPreviousLeverage() uint32 {
 	if x != nil && x.PreviousLeverage != nil {
 		return *x.PreviousLeverage
 	}
 	return 0
 }
 
-func (x *SessionTargetLeverageFact) GetConfirmedLeverage() uint32 {
+func (x *SessionTargetFact) GetConfirmedLeverage() uint32 {
 	if x != nil {
 		return x.ConfirmedLeverage
 	}
 	return 0
 }
 
-func (x *SessionTargetLeverageFact) GetConfirmedAt() *timestamppb.Timestamp {
+func (x *SessionTargetFact) GetConfirmedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.ConfirmedAt
 	}
 	return nil
 }
 
-func (x *SessionTargetLeverageFact) GetCreatedAt() *timestamppb.Timestamp {
+func (x *SessionTargetFact) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
 		return x.CreatedAt
 	}
 	return nil
+}
+
+func (x *SessionTargetFact) GetRequiredMarginMode() string {
+	if x != nil {
+		return x.RequiredMarginMode
+	}
+	return ""
+}
+
+func (x *SessionTargetFact) GetConfirmedMarginMode() string {
+	if x != nil {
+		return x.ConfirmedMarginMode
+	}
+	return ""
+}
+
+func (x *SessionTargetFact) GetRequiredPositionMode() string {
+	if x != nil {
+		return x.RequiredPositionMode
+	}
+	return ""
+}
+
+func (x *SessionTargetFact) GetConfirmedPositionMode() string {
+	if x != nil {
+		return x.ConfirmedPositionMode
+	}
+	return ""
 }
 
 // Terminal apply/confirm/rollback state for one Futures target. status is one
@@ -10309,7 +10513,7 @@ type FuturesLeverageTargetResult struct {
 
 func (x *FuturesLeverageTargetResult) Reset() {
 	*x = FuturesLeverageTargetResult{}
-	mi := &file_portfolio_service_proto_msgTypes[136]
+	mi := &file_portfolio_service_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10321,7 +10525,7 @@ func (x *FuturesLeverageTargetResult) String() string {
 func (*FuturesLeverageTargetResult) ProtoMessage() {}
 
 func (x *FuturesLeverageTargetResult) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[136]
+	mi := &file_portfolio_service_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10334,7 +10538,7 @@ func (x *FuturesLeverageTargetResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FuturesLeverageTargetResult.ProtoReflect.Descriptor instead.
 func (*FuturesLeverageTargetResult) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{136}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *FuturesLeverageTargetResult) GetVenueId() int64 {
@@ -10454,7 +10658,7 @@ type CommitStrategySessionStartRequest struct {
 
 func (x *CommitStrategySessionStartRequest) Reset() {
 	*x = CommitStrategySessionStartRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[137]
+	mi := &file_portfolio_service_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10466,7 +10670,7 @@ func (x *CommitStrategySessionStartRequest) String() string {
 func (*CommitStrategySessionStartRequest) ProtoMessage() {}
 
 func (x *CommitStrategySessionStartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[137]
+	mi := &file_portfolio_service_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10479,7 +10683,7 @@ func (x *CommitStrategySessionStartRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use CommitStrategySessionStartRequest.ProtoReflect.Descriptor instead.
 func (*CommitStrategySessionStartRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{137}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *CommitStrategySessionStartRequest) GetLaunchOperationId() string {
@@ -10528,7 +10732,7 @@ type CommitStrategySessionStartResponse struct {
 	state                protoimpl.MessageState         `protogen:"open.v1"`
 	Ok                   bool                           `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Issues               []*PreflightIssue              `protobuf:"bytes,2,rep,name=issues,proto3" json:"issues,omitempty"`
-	ConfirmedTargetFacts []*SessionTargetLeverageFact   `protobuf:"bytes,3,rep,name=confirmed_target_facts,json=confirmedTargetFacts,proto3" json:"confirmed_target_facts,omitempty"`
+	ConfirmedTargetFacts []*SessionTargetFact           `protobuf:"bytes,3,rep,name=confirmed_target_facts,json=confirmedTargetFacts,proto3" json:"confirmed_target_facts,omitempty"`
 	TargetResults        []*FuturesLeverageTargetResult `protobuf:"bytes,4,rep,name=target_results,json=targetResults,proto3" json:"target_results,omitempty"`
 	RollbackFailed       bool                           `protobuf:"varint,5,opt,name=rollback_failed,json=rollbackFailed,proto3" json:"rollback_failed,omitempty"`
 	// LEVERAGE_ROLLBACK_FAILED whenever rollback_failed is true; otherwise the
@@ -10540,7 +10744,7 @@ type CommitStrategySessionStartResponse struct {
 
 func (x *CommitStrategySessionStartResponse) Reset() {
 	*x = CommitStrategySessionStartResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[138]
+	mi := &file_portfolio_service_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10552,7 +10756,7 @@ func (x *CommitStrategySessionStartResponse) String() string {
 func (*CommitStrategySessionStartResponse) ProtoMessage() {}
 
 func (x *CommitStrategySessionStartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[138]
+	mi := &file_portfolio_service_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10565,7 +10769,7 @@ func (x *CommitStrategySessionStartResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use CommitStrategySessionStartResponse.ProtoReflect.Descriptor instead.
 func (*CommitStrategySessionStartResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{138}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *CommitStrategySessionStartResponse) GetOk() bool {
@@ -10582,7 +10786,7 @@ func (x *CommitStrategySessionStartResponse) GetIssues() []*PreflightIssue {
 	return nil
 }
 
-func (x *CommitStrategySessionStartResponse) GetConfirmedTargetFacts() []*SessionTargetLeverageFact {
+func (x *CommitStrategySessionStartResponse) GetConfirmedTargetFacts() []*SessionTargetFact {
 	if x != nil {
 		return x.ConfirmedTargetFacts
 	}
@@ -10622,7 +10826,7 @@ type FundingPositionLegFact struct {
 
 func (x *FundingPositionLegFact) Reset() {
 	*x = FundingPositionLegFact{}
-	mi := &file_portfolio_service_proto_msgTypes[139]
+	mi := &file_portfolio_service_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10634,7 +10838,7 @@ func (x *FundingPositionLegFact) String() string {
 func (*FundingPositionLegFact) ProtoMessage() {}
 
 func (x *FundingPositionLegFact) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[139]
+	mi := &file_portfolio_service_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10647,7 +10851,7 @@ func (x *FundingPositionLegFact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FundingPositionLegFact.ProtoReflect.Descriptor instead.
 func (*FundingPositionLegFact) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{139}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *FundingPositionLegFact) GetSymbol() string {
@@ -10694,7 +10898,7 @@ type FundingFact struct {
 
 func (x *FundingFact) Reset() {
 	*x = FundingFact{}
-	mi := &file_portfolio_service_proto_msgTypes[140]
+	mi := &file_portfolio_service_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10706,7 +10910,7 @@ func (x *FundingFact) String() string {
 func (*FundingFact) ProtoMessage() {}
 
 func (x *FundingFact) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[140]
+	mi := &file_portfolio_service_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10719,7 +10923,7 @@ func (x *FundingFact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FundingFact.ProtoReflect.Descriptor instead.
 func (*FundingFact) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{140}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *FundingFact) GetVenueId() int64 {
@@ -10802,7 +11006,7 @@ type VenueIncomeEntry struct {
 
 func (x *VenueIncomeEntry) Reset() {
 	*x = VenueIncomeEntry{}
-	mi := &file_portfolio_service_proto_msgTypes[141]
+	mi := &file_portfolio_service_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10814,7 +11018,7 @@ func (x *VenueIncomeEntry) String() string {
 func (*VenueIncomeEntry) ProtoMessage() {}
 
 func (x *VenueIncomeEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[141]
+	mi := &file_portfolio_service_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10827,7 +11031,7 @@ func (x *VenueIncomeEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VenueIncomeEntry.ProtoReflect.Descriptor instead.
 func (*VenueIncomeEntry) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{141}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *VenueIncomeEntry) GetIncomeEntryId() int64 {
@@ -10954,7 +11158,7 @@ type ListVenueIncomeEntriesRequest struct {
 
 func (x *ListVenueIncomeEntriesRequest) Reset() {
 	*x = ListVenueIncomeEntriesRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[142]
+	mi := &file_portfolio_service_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10966,7 +11170,7 @@ func (x *ListVenueIncomeEntriesRequest) String() string {
 func (*ListVenueIncomeEntriesRequest) ProtoMessage() {}
 
 func (x *ListVenueIncomeEntriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[142]
+	mi := &file_portfolio_service_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10979,7 +11183,7 @@ func (x *ListVenueIncomeEntriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVenueIncomeEntriesRequest.ProtoReflect.Descriptor instead.
 func (*ListVenueIncomeEntriesRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{142}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *ListVenueIncomeEntriesRequest) GetSessionId() string {
@@ -11020,7 +11224,7 @@ type ListVenueIncomeEntriesResponse struct {
 
 func (x *ListVenueIncomeEntriesResponse) Reset() {
 	*x = ListVenueIncomeEntriesResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[143]
+	mi := &file_portfolio_service_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11032,7 +11236,7 @@ func (x *ListVenueIncomeEntriesResponse) String() string {
 func (*ListVenueIncomeEntriesResponse) ProtoMessage() {}
 
 func (x *ListVenueIncomeEntriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[143]
+	mi := &file_portfolio_service_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11045,7 +11249,7 @@ func (x *ListVenueIncomeEntriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListVenueIncomeEntriesResponse.ProtoReflect.Descriptor instead.
 func (*ListVenueIncomeEntriesResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{143}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *ListVenueIncomeEntriesResponse) GetEntries() []*VenueIncomeEntry {
@@ -11075,7 +11279,7 @@ type SettleBacktestFundingRequest struct {
 
 func (x *SettleBacktestFundingRequest) Reset() {
 	*x = SettleBacktestFundingRequest{}
-	mi := &file_portfolio_service_proto_msgTypes[144]
+	mi := &file_portfolio_service_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11087,7 +11291,7 @@ func (x *SettleBacktestFundingRequest) String() string {
 func (*SettleBacktestFundingRequest) ProtoMessage() {}
 
 func (x *SettleBacktestFundingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[144]
+	mi := &file_portfolio_service_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11100,7 +11304,7 @@ func (x *SettleBacktestFundingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleBacktestFundingRequest.ProtoReflect.Descriptor instead.
 func (*SettleBacktestFundingRequest) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{144}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *SettleBacktestFundingRequest) GetSessionId() string {
@@ -11147,7 +11351,7 @@ type SettleBacktestFundingResponse struct {
 
 func (x *SettleBacktestFundingResponse) Reset() {
 	*x = SettleBacktestFundingResponse{}
-	mi := &file_portfolio_service_proto_msgTypes[145]
+	mi := &file_portfolio_service_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11159,7 +11363,7 @@ func (x *SettleBacktestFundingResponse) String() string {
 func (*SettleBacktestFundingResponse) ProtoMessage() {}
 
 func (x *SettleBacktestFundingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[145]
+	mi := &file_portfolio_service_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11172,7 +11376,7 @@ func (x *SettleBacktestFundingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleBacktestFundingResponse.ProtoReflect.Descriptor instead.
 func (*SettleBacktestFundingResponse) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{145}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *SettleBacktestFundingResponse) GetEntry() *VenueIncomeEntry {
@@ -11194,7 +11398,7 @@ type SpotOpenOrderFact struct {
 
 func (x *SpotOpenOrderFact) Reset() {
 	*x = SpotOpenOrderFact{}
-	mi := &file_portfolio_service_proto_msgTypes[146]
+	mi := &file_portfolio_service_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11206,7 +11410,7 @@ func (x *SpotOpenOrderFact) String() string {
 func (*SpotOpenOrderFact) ProtoMessage() {}
 
 func (x *SpotOpenOrderFact) ProtoReflect() protoreflect.Message {
-	mi := &file_portfolio_service_proto_msgTypes[146]
+	mi := &file_portfolio_service_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11219,7 +11423,7 @@ func (x *SpotOpenOrderFact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpotOpenOrderFact.ProtoReflect.Descriptor instead.
 func (*SpotOpenOrderFact) Descriptor() ([]byte, []int) {
-	return file_portfolio_service_proto_rawDescGZIP(), []int{146}
+	return file_portfolio_service_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *SpotOpenOrderFact) GetSymbol() string {
@@ -11404,10 +11608,11 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12\x19\n" +
 	"\bvenue_id\x18\x02 \x01(\x03R\avenueId\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x16\n" +
-	"\x14ArchiveVenueResponse\"C\n" +
+	"\x14ArchiveVenueResponse\"y\n" +
 	"\rRequiredRoute\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\x05R\bexchange\x12\x16\n" +
-	"\x06market\x18\x02 \x01(\x05R\x06market\"\x89\x02\n" +
+	"\x06market\x18\x02 \x01(\x05R\x06market\x124\n" +
+	"\x16required_position_mode\x18\x03 \x01(\tR\x14requiredPositionMode\"\xbb\x02\n" +
 	"\x0eRequiredSymbol\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\x05R\bexchange\x12\x16\n" +
 	"\x06market\x18\x02 \x01(\x05R\x06market\x12\x16\n" +
@@ -11415,7 +11620,8 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\forder_target\x18\x04 \x01(\bR\vorderTarget\x120\n" +
 	"\x14required_order_types\x18\x05 \x03(\tR\x12requiredOrderTypes\x12-\n" +
 	"\x12effective_leverage\x18\x06 \x01(\rR\x11effectiveLeverage\x12'\n" +
-	"\x0fleverage_source\x18\a \x01(\tR\x0eleverageSource\"\x9e\x02\n" +
+	"\x0fleverage_source\x18\a \x01(\tR\x0eleverageSource\x120\n" +
+	"\x14required_margin_mode\x18\b \x01(\tR\x12requiredMarginMode\"\xe8\x02\n" +
 	"\x0ePreflightIssue\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1a\n" +
@@ -11428,7 +11634,9 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\venvironment\x18\b \x01(\x05R\venvironment\x12\x1c\n" +
 	"\tretryable\x18\t \x01(\bR\tretryable\x12\x16\n" +
 	"\x06source\x18\n" +
-	" \x01(\tR\x06source\"\xd1\x02\n" +
+	" \x01(\tR\x06source\x12%\n" +
+	"\x0erequired_value\x18\v \x01(\tR\rrequiredValue\x12!\n" +
+	"\factual_value\x18\f \x01(\tR\vactualValue\"\xd1\x02\n" +
 	"\x1fPreflightStrategySessionRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\x03R\x06userId\x12!\n" +
 	"\fportfolio_id\x18\x02 \x01(\x03R\vportfolioId\x12D\n" +
@@ -11438,13 +11646,14 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"session_id\x18\x05 \x01(\tR\tsessionId\x12\x1f\n" +
 	"\vstrategy_id\x18\x06 \x01(\x03R\n" +
 	"strategyId\x12#\n" +
-	"\rdebug_package\x18\b \x01(\bR\fdebugPackage\"\xe1\x02\n" +
+	"\rdebug_package\x18\b \x01(\bR\fdebugPackage\"\xb7\x03\n" +
 	" PreflightStrategySessionResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x124\n" +
 	"\x06issues\x18\x02 \x03(\v2\x1c.portfolio.v1.PreflightIssueR\x06issues\x12A\n" +
 	"\x0fresolved_venues\x18\x03 \x03(\v2\x18.portfolio.v1.VenueEntryR\x0eresolvedVenues\x12R\n" +
 	"\x13spot_risk_snapshots\x18\x04 \x03(\v2\".portfolio.v1.SpotRiskFactSnapshotR\x11spotRiskSnapshots\x12`\n" +
-	"\x19futures_leverage_previews\x18\x05 \x03(\v2$.portfolio.v1.FuturesLeveragePreviewR\x17futuresLeveragePreviews\"\x82\x01\n" +
+	"\x19futures_leverage_previews\x18\x05 \x03(\v2$.portfolio.v1.FuturesLeveragePreviewR\x17futuresLeveragePreviews\x12T\n" +
+	"\x15futures_mode_previews\x18\x06 \x03(\v2 .portfolio.v1.FuturesModePreviewR\x13futuresModePreviews\"\x82\x01\n" +
 	"\x16ProductCapabilityState\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1e\n" +
 	"\n" +
@@ -11822,7 +12031,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x04 \x01(\tR\aversion\x12'\n" +
 	"\x0fruntime_version\x18\x05 \x01(\tR\x0eruntimeVersion\x12'\n" +
-	"\x0fruntime_profile\x18\x06 \x01(\tR\x0eruntimeProfile\"\xb9\b\n" +
+	"\x0fruntime_profile\x18\x06 \x01(\tR\x0eruntimeProfile\"\xb1\b\n" +
 	"\x14StrategySessionEntry\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12!\n" +
@@ -11854,8 +12063,8 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"error_code\x18\x15 \x01(\tR\terrorCode\x12#\n" +
 	"\rerror_message\x18\x16 \x01(\tR\ferrorMessage\x12*\n" +
 	"\x11error_detail_json\x18\x17 \x01(\tR\x0ferrorDetailJson\x12D\n" +
-	"\x1eindicator_finalization_pending\x18\x19 \x01(\bR\x1cindicatorFinalizationPending\x12[\n" +
-	"\x15target_leverage_facts\x18\x1a \x03(\v2'.portfolio.v1.SessionTargetLeverageFactR\x13targetLeverageFacts\x12.\n" +
+	"\x1eindicator_finalization_pending\x18\x19 \x01(\bR\x1cindicatorFinalizationPending\x12S\n" +
+	"\x15target_leverage_facts\x18\x1a \x03(\v2\x1f.portfolio.v1.SessionTargetFactR\x13targetLeverageFacts\x12.\n" +
 	"\x13launch_operation_id\x18\x1b \x01(\tR\x11launchOperationId\"\x91\x04\n" +
 	"\x12SaveSessionRequest\x12\x1d\n" +
 	"\n" +
@@ -12179,8 +12388,23 @@ const file_portfolio_service_proto_rawDesc = "" +
 	" \x01(\tR\terrorCode\x12#\n" +
 	"\rerror_message\x18\v \x01(\tR\ferrorMessage\x12\x1c\n" +
 	"\tretryable\x18\f \x01(\bR\tretryableB\x13\n" +
-	"\x11_current_leverage\"\x8c\x04\n" +
-	"\x19SessionTargetLeverageFact\x12\x1d\n" +
+	"\x11_current_leverage\"\xc1\x03\n" +
+	"\x12FuturesModePreview\x12\x19\n" +
+	"\bvenue_id\x18\x01 \x01(\x03R\avenueId\x12\x1a\n" +
+	"\bexchange\x18\x02 \x01(\x05R\bexchange\x12\x16\n" +
+	"\x06market\x18\x03 \x01(\x05R\x06market\x12\x16\n" +
+	"\x06symbol\x18\x04 \x01(\tR\x06symbol\x120\n" +
+	"\x14required_margin_mode\x18\x05 \x01(\tR\x12requiredMarginMode\x12.\n" +
+	"\x13current_margin_mode\x18\x06 \x01(\tR\x11currentMarginMode\x124\n" +
+	"\x16required_position_mode\x18\a \x01(\tR\x14requiredPositionMode\x122\n" +
+	"\x15current_position_mode\x18\b \x01(\tR\x13currentPositionMode\x12\x16\n" +
+	"\x06status\x18\t \x01(\tR\x06status\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\n" +
+	" \x01(\tR\terrorCode\x12#\n" +
+	"\rerror_message\x18\v \x01(\tR\ferrorMessage\x12\x1c\n" +
+	"\tretryable\x18\f \x01(\bR\tretryable\"\xd8\x05\n" +
+	"\x11SessionTargetFact\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x19\n" +
 	"\bvenue_id\x18\x02 \x01(\x03R\avenueId\x12\x1a\n" +
@@ -12195,7 +12419,11 @@ const file_portfolio_service_proto_rawDesc = "" +
 	" \x01(\rR\x11confirmedLeverage\x12=\n" +
 	"\fconfirmed_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\vconfirmedAt\x129\n" +
 	"\n" +
-	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAtB\x14\n" +
+	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x120\n" +
+	"\x14required_margin_mode\x18\r \x01(\tR\x12requiredMarginMode\x122\n" +
+	"\x15confirmed_margin_mode\x18\x0e \x01(\tR\x13confirmedMarginMode\x124\n" +
+	"\x16required_position_mode\x18\x0f \x01(\tR\x14requiredPositionMode\x126\n" +
+	"\x17confirmed_position_mode\x18\x10 \x01(\tR\x15confirmedPositionModeB\x14\n" +
 	"\x12_previous_leverage\"\xd7\x04\n" +
 	"\x1bFuturesLeverageTargetResult\x12\x19\n" +
 	"\bvenue_id\x18\x01 \x01(\x03R\avenueId\x12\x1a\n" +
@@ -12223,11 +12451,11 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x0frequired_routes\x18\x03 \x03(\v2\x1b.portfolio.v1.RequiredRouteR\x0erequiredRoutes\x12G\n" +
 	"\x10required_symbols\x18\x04 \x03(\v2\x1c.portfolio.v1.RequiredSymbolR\x0frequiredSymbols\x12*\n" +
 	"\x11resume_session_id\x18\x05 \x01(\tR\x0fresumeSessionId\x12R\n" +
-	"\x13spot_risk_snapshots\x18\x06 \x03(\v2\".portfolio.v1.SpotRiskFactSnapshotR\x11spotRiskSnapshots\"\xd8\x02\n" +
+	"\x13spot_risk_snapshots\x18\x06 \x03(\v2\".portfolio.v1.SpotRiskFactSnapshotR\x11spotRiskSnapshots\"\xd0\x02\n" +
 	"\"CommitStrategySessionStartResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x124\n" +
-	"\x06issues\x18\x02 \x03(\v2\x1c.portfolio.v1.PreflightIssueR\x06issues\x12]\n" +
-	"\x16confirmed_target_facts\x18\x03 \x03(\v2'.portfolio.v1.SessionTargetLeverageFactR\x14confirmedTargetFacts\x12P\n" +
+	"\x06issues\x18\x02 \x03(\v2\x1c.portfolio.v1.PreflightIssueR\x06issues\x12U\n" +
+	"\x16confirmed_target_facts\x18\x03 \x03(\v2\x1f.portfolio.v1.SessionTargetFactR\x14confirmedTargetFacts\x12P\n" +
 	"\x0etarget_results\x18\x04 \x03(\v2).portfolio.v1.FuturesLeverageTargetResultR\rtargetResults\x12'\n" +
 	"\x0frollback_failed\x18\x05 \x01(\bR\x0erollbackFailed\x12\x12\n" +
 	"\x04code\x18\x06 \x01(\tR\x04code\"\xc7\x01\n" +
@@ -12362,7 +12590,7 @@ func file_portfolio_service_proto_rawDescGZIP() []byte {
 }
 
 var file_portfolio_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_portfolio_service_proto_msgTypes = make([]protoimpl.MessageInfo, 147)
+var file_portfolio_service_proto_msgTypes = make([]protoimpl.MessageInfo, 148)
 var file_portfolio_service_proto_goTypes = []any{
 	(FuturesPositionSide)(0),                          // 0: portfolio.v1.FuturesPositionSide
 	(*User)(nil),                                      // 1: portfolio.v1.User
@@ -12500,33 +12728,34 @@ var file_portfolio_service_proto_goTypes = []any{
 	(*SendTestNotificationRequest)(nil),               // 133: portfolio.v1.SendTestNotificationRequest
 	(*SendTestNotificationResponse)(nil),              // 134: portfolio.v1.SendTestNotificationResponse
 	(*FuturesLeveragePreview)(nil),                    // 135: portfolio.v1.FuturesLeveragePreview
-	(*SessionTargetLeverageFact)(nil),                 // 136: portfolio.v1.SessionTargetLeverageFact
-	(*FuturesLeverageTargetResult)(nil),               // 137: portfolio.v1.FuturesLeverageTargetResult
-	(*CommitStrategySessionStartRequest)(nil),         // 138: portfolio.v1.CommitStrategySessionStartRequest
-	(*CommitStrategySessionStartResponse)(nil),        // 139: portfolio.v1.CommitStrategySessionStartResponse
-	(*FundingPositionLegFact)(nil),                    // 140: portfolio.v1.FundingPositionLegFact
-	(*FundingFact)(nil),                               // 141: portfolio.v1.FundingFact
-	(*VenueIncomeEntry)(nil),                          // 142: portfolio.v1.VenueIncomeEntry
-	(*ListVenueIncomeEntriesRequest)(nil),             // 143: portfolio.v1.ListVenueIncomeEntriesRequest
-	(*ListVenueIncomeEntriesResponse)(nil),            // 144: portfolio.v1.ListVenueIncomeEntriesResponse
-	(*SettleBacktestFundingRequest)(nil),              // 145: portfolio.v1.SettleBacktestFundingRequest
-	(*SettleBacktestFundingResponse)(nil),             // 146: portfolio.v1.SettleBacktestFundingResponse
-	(*SpotOpenOrderFact)(nil),                         // 147: portfolio.v1.SpotOpenOrderFact
-	(*timestamppb.Timestamp)(nil),                     // 148: google.protobuf.Timestamp
+	(*FuturesModePreview)(nil),                        // 136: portfolio.v1.FuturesModePreview
+	(*SessionTargetFact)(nil),                         // 137: portfolio.v1.SessionTargetFact
+	(*FuturesLeverageTargetResult)(nil),               // 138: portfolio.v1.FuturesLeverageTargetResult
+	(*CommitStrategySessionStartRequest)(nil),         // 139: portfolio.v1.CommitStrategySessionStartRequest
+	(*CommitStrategySessionStartResponse)(nil),        // 140: portfolio.v1.CommitStrategySessionStartResponse
+	(*FundingPositionLegFact)(nil),                    // 141: portfolio.v1.FundingPositionLegFact
+	(*FundingFact)(nil),                               // 142: portfolio.v1.FundingFact
+	(*VenueIncomeEntry)(nil),                          // 143: portfolio.v1.VenueIncomeEntry
+	(*ListVenueIncomeEntriesRequest)(nil),             // 144: portfolio.v1.ListVenueIncomeEntriesRequest
+	(*ListVenueIncomeEntriesResponse)(nil),            // 145: portfolio.v1.ListVenueIncomeEntriesResponse
+	(*SettleBacktestFundingRequest)(nil),              // 146: portfolio.v1.SettleBacktestFundingRequest
+	(*SettleBacktestFundingResponse)(nil),             // 147: portfolio.v1.SettleBacktestFundingResponse
+	(*SpotOpenOrderFact)(nil),                         // 148: portfolio.v1.SpotOpenOrderFact
+	(*timestamppb.Timestamp)(nil),                     // 149: google.protobuf.Timestamp
 }
 var file_portfolio_service_proto_depIdxs = []int32{
-	148, // 0: portfolio.v1.User.created_at:type_name -> google.protobuf.Timestamp
+	149, // 0: portfolio.v1.User.created_at:type_name -> google.protobuf.Timestamp
 	1,   // 1: portfolio.v1.GetUserResponse.user:type_name -> portfolio.v1.User
 	1,   // 2: portfolio.v1.CreateUserResponse.user:type_name -> portfolio.v1.User
 	1,   // 3: portfolio.v1.VerifyUserPasswordResponse.user:type_name -> portfolio.v1.User
 	14,  // 4: portfolio.v1.ListPortfoliosResponse.portfolios:type_name -> portfolio.v1.PortfolioRegistryEntry
 	14,  // 5: portfolio.v1.GetPortfolioResponse.portfolio:type_name -> portfolio.v1.PortfolioRegistryEntry
-	148, // 6: portfolio.v1.CreatePortfolioResponse.created_at:type_name -> google.protobuf.Timestamp
-	148, // 7: portfolio.v1.PortfolioRegistryEntry.created_at:type_name -> google.protobuf.Timestamp
-	148, // 8: portfolio.v1.VenueEntry.created_at:type_name -> google.protobuf.Timestamp
-	148, // 9: portfolio.v1.VenueEntry.updated_at:type_name -> google.protobuf.Timestamp
-	148, // 10: portfolio.v1.VenueEntry.last_used_at:type_name -> google.protobuf.Timestamp
-	148, // 11: portfolio.v1.VenueEntry.archived_at:type_name -> google.protobuf.Timestamp
+	149, // 6: portfolio.v1.CreatePortfolioResponse.created_at:type_name -> google.protobuf.Timestamp
+	149, // 7: portfolio.v1.PortfolioRegistryEntry.created_at:type_name -> google.protobuf.Timestamp
+	149, // 8: portfolio.v1.VenueEntry.created_at:type_name -> google.protobuf.Timestamp
+	149, // 9: portfolio.v1.VenueEntry.updated_at:type_name -> google.protobuf.Timestamp
+	149, // 10: portfolio.v1.VenueEntry.last_used_at:type_name -> google.protobuf.Timestamp
+	149, // 11: portfolio.v1.VenueEntry.archived_at:type_name -> google.protobuf.Timestamp
 	47,  // 12: portfolio.v1.CreateVenueRequest.futures:type_name -> portfolio.v1.FuturesWallet
 	52,  // 13: portfolio.v1.CreateVenueRequest.spot:type_name -> portfolio.v1.SpotWallet
 	15,  // 14: portfolio.v1.CreateVenueResponse.venue:type_name -> portfolio.v1.VenueEntry
@@ -12542,201 +12771,202 @@ var file_portfolio_service_proto_depIdxs = []int32{
 	15,  // 24: portfolio.v1.PreflightStrategySessionResponse.resolved_venues:type_name -> portfolio.v1.VenueEntry
 	58,  // 25: portfolio.v1.PreflightStrategySessionResponse.spot_risk_snapshots:type_name -> portfolio.v1.SpotRiskFactSnapshot
 	135, // 26: portfolio.v1.PreflightStrategySessionResponse.futures_leverage_previews:type_name -> portfolio.v1.FuturesLeveragePreview
-	35,  // 27: portfolio.v1.GetProductCapabilitiesResponse.capabilities:type_name -> portfolio.v1.ProductCapabilityState
-	31,  // 28: portfolio.v1.GetPortfolioSnapshotRequest.required_symbols:type_name -> portfolio.v1.RequiredSymbol
-	42,  // 29: portfolio.v1.GetPortfolioSnapshotResponse.snapshot:type_name -> portfolio.v1.PortfolioSnapshot
-	47,  // 30: portfolio.v1.UpdatePortfolioWalletStateRequest.futures:type_name -> portfolio.v1.FuturesWallet
-	52,  // 31: portfolio.v1.UpdatePortfolioWalletStateRequest.spot:type_name -> portfolio.v1.SpotWallet
-	148, // 32: portfolio.v1.UpdatePortfolioWalletStateRequest.snapshot_time:type_name -> google.protobuf.Timestamp
-	46,  // 33: portfolio.v1.UpdatePortfolioWalletStateResponse.wallet:type_name -> portfolio.v1.PortfolioWalletState
-	148, // 34: portfolio.v1.PortfolioSnapshot.updated_at:type_name -> google.protobuf.Timestamp
-	43,  // 35: portfolio.v1.PortfolioSnapshot.venues:type_name -> portfolio.v1.VenueSnapshot
-	46,  // 36: portfolio.v1.PortfolioSnapshot.wallet:type_name -> portfolio.v1.PortfolioWalletState
-	148, // 37: portfolio.v1.VenueSnapshot.updated_at:type_name -> google.protobuf.Timestamp
-	44,  // 38: portfolio.v1.VenueSnapshot.balances:type_name -> portfolio.v1.BalanceEntry
-	45,  // 39: portfolio.v1.VenueSnapshot.positions:type_name -> portfolio.v1.PositionEntry
-	46,  // 40: portfolio.v1.VenueSnapshot.wallet:type_name -> portfolio.v1.PortfolioWalletState
-	55,  // 41: portfolio.v1.VenueSnapshot.spot_symbols:type_name -> portfolio.v1.SpotSymbolMetadata
-	59,  // 42: portfolio.v1.VenueSnapshot.spot_account:type_name -> portfolio.v1.SpotAccountCapability
-	58,  // 43: portfolio.v1.VenueSnapshot.spot_risk_snapshot:type_name -> portfolio.v1.SpotRiskFactSnapshot
-	0,   // 44: portfolio.v1.PositionEntry.position_side:type_name -> portfolio.v1.FuturesPositionSide
-	47,  // 45: portfolio.v1.PortfolioWalletState.futures:type_name -> portfolio.v1.FuturesWallet
-	52,  // 46: portfolio.v1.PortfolioWalletState.spot:type_name -> portfolio.v1.SpotWallet
-	148, // 47: portfolio.v1.PortfolioWalletState.updated_at:type_name -> google.protobuf.Timestamp
-	49,  // 48: portfolio.v1.FuturesWallet.positions:type_name -> portfolio.v1.FuturesPosition
-	50,  // 49: portfolio.v1.FuturesWallet.risk_metadata:type_name -> portfolio.v1.FuturesRiskMetadata
-	48,  // 50: portfolio.v1.FuturesWallet.order_checkpoints:type_name -> portfolio.v1.FuturesOrderCheckpoint
-	0,   // 51: portfolio.v1.FuturesPosition.position_side:type_name -> portfolio.v1.FuturesPositionSide
-	51,  // 52: portfolio.v1.FuturesRiskMetadata.brackets:type_name -> portfolio.v1.FuturesRiskBracket
-	53,  // 53: portfolio.v1.SpotWallet.assets:type_name -> portfolio.v1.SpotAsset
-	54,  // 54: portfolio.v1.SpotSymbolMetadata.permission_sets:type_name -> portfolio.v1.SpotSymbolPermissionSet
-	56,  // 55: portfolio.v1.SpotSymbolMetadata.filters:type_name -> portfolio.v1.SpotSymbolFilter
-	148, // 56: portfolio.v1.SpotRiskFactSnapshot.captured_at:type_name -> google.protobuf.Timestamp
-	55,  // 57: portfolio.v1.SpotRiskFactSnapshot.metadata:type_name -> portfolio.v1.SpotSymbolMetadata
-	56,  // 58: portfolio.v1.SpotRiskFactSnapshot.exchange_filters:type_name -> portfolio.v1.SpotSymbolFilter
-	56,  // 59: portfolio.v1.SpotRiskFactSnapshot.symbol_filters:type_name -> portfolio.v1.SpotSymbolFilter
-	57,  // 60: portfolio.v1.SpotRiskFactSnapshot.asset_filters:type_name -> portfolio.v1.SpotAssetFilter
-	147, // 61: portfolio.v1.SpotRiskFactSnapshot.open_orders:type_name -> portfolio.v1.SpotOpenOrderFact
-	60,  // 62: portfolio.v1.ListSymbolsResponse.entries:type_name -> portfolio.v1.SymbolCatalogEntry
-	148, // 63: portfolio.v1.StrategyEntry.created_at:type_name -> google.protobuf.Timestamp
-	63,  // 64: portfolio.v1.CreateStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
-	63,  // 65: portfolio.v1.ListStrategiesResponse.strategies:type_name -> portfolio.v1.StrategyEntry
-	63,  // 66: portfolio.v1.GetStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
-	63,  // 67: portfolio.v1.PortfolioStrategyEntry.strategy:type_name -> portfolio.v1.StrategyEntry
-	148, // 68: portfolio.v1.PortfolioStrategyEntry.mounted_at:type_name -> google.protobuf.Timestamp
-	81,  // 69: portfolio.v1.ListPortfolioStrategiesResponse.entries:type_name -> portfolio.v1.PortfolioStrategyEntry
-	148, // 70: portfolio.v1.StrategySessionEntry.started_at:type_name -> google.protobuf.Timestamp
-	148, // 71: portfolio.v1.StrategySessionEntry.completed_at:type_name -> google.protobuf.Timestamp
-	148, // 72: portfolio.v1.StrategySessionEntry.created_at:type_name -> google.protobuf.Timestamp
-	136, // 73: portfolio.v1.StrategySessionEntry.target_leverage_facts:type_name -> portfolio.v1.SessionTargetLeverageFact
-	85,  // 74: portfolio.v1.GetSessionResponse.session:type_name -> portfolio.v1.StrategySessionEntry
-	85,  // 75: portfolio.v1.ListSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
-	85,  // 76: portfolio.v1.ListRunningSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
-	100, // 77: portfolio.v1.ListSessionSnapshotsResponse.items:type_name -> portfolio.v1.SnapshotEntry
-	148, // 78: portfolio.v1.SnapshotEntry.time:type_name -> google.protobuf.Timestamp
-	101, // 79: portfolio.v1.StrategyIndicatorChunkV2.scalar_values:type_name -> portfolio.v1.NullableDoubleV2
-	102, // 80: portfolio.v1.StrategyIndicatorChunkV2.markers:type_name -> portfolio.v1.StrategyIndicatorMarkerV2
-	103, // 81: portfolio.v1.SaveStrategyIndicatorsV2Request.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinitionV2
-	104, // 82: portfolio.v1.SaveStrategyIndicatorsV2Request.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkV2
-	105, // 83: portfolio.v1.FinalizeStrategyIndicatorChunksV2Request.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkFinalizationV2
-	103, // 84: portfolio.v1.ListStrategyIndicatorsV2Response.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinitionV2
-	104, // 85: portfolio.v1.ListStrategyIndicatorChunksV2Response.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkV2
-	118, // 86: portfolio.v1.ListReconciliationRunsResponse.items:type_name -> portfolio.v1.ReconciliationRunEntry
-	148, // 87: portfolio.v1.ReconciliationRunEntry.time:type_name -> google.protobuf.Timestamp
-	119, // 88: portfolio.v1.ReconciliationRunEntry.field_diffs:type_name -> portfolio.v1.FieldDiffEntry
-	119, // 89: portfolio.v1.ReconciliationRunEntry.advisory_diffs:type_name -> portfolio.v1.FieldDiffEntry
-	148, // 90: portfolio.v1.NotificationChannel.bound_at:type_name -> google.protobuf.Timestamp
-	148, // 91: portfolio.v1.NotificationChannel.last_delivery_at:type_name -> google.protobuf.Timestamp
-	121, // 92: portfolio.v1.GetNotificationSettingsResponse.preferences:type_name -> portfolio.v1.NotificationPreferences
-	120, // 93: portfolio.v1.GetNotificationSettingsResponse.plan:type_name -> portfolio.v1.NotificationPlan
-	122, // 94: portfolio.v1.GetNotificationSettingsResponse.telegram:type_name -> portfolio.v1.NotificationChannel
-	121, // 95: portfolio.v1.UpdateNotificationPreferencesRequest.preferences:type_name -> portfolio.v1.NotificationPreferences
-	124, // 96: portfolio.v1.UpdateNotificationPreferencesResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	148, // 97: portfolio.v1.CreateNotificationBindCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
-	124, // 98: portfolio.v1.ConfirmNotificationBindingResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	124, // 99: portfolio.v1.UnbindNotificationChannelResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	124, // 100: portfolio.v1.SendTestNotificationResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
-	148, // 101: portfolio.v1.SessionTargetLeverageFact.confirmed_at:type_name -> google.protobuf.Timestamp
-	148, // 102: portfolio.v1.SessionTargetLeverageFact.created_at:type_name -> google.protobuf.Timestamp
-	86,  // 103: portfolio.v1.CommitStrategySessionStartRequest.session:type_name -> portfolio.v1.SaveSessionRequest
-	30,  // 104: portfolio.v1.CommitStrategySessionStartRequest.required_routes:type_name -> portfolio.v1.RequiredRoute
-	31,  // 105: portfolio.v1.CommitStrategySessionStartRequest.required_symbols:type_name -> portfolio.v1.RequiredSymbol
-	58,  // 106: portfolio.v1.CommitStrategySessionStartRequest.spot_risk_snapshots:type_name -> portfolio.v1.SpotRiskFactSnapshot
-	32,  // 107: portfolio.v1.CommitStrategySessionStartResponse.issues:type_name -> portfolio.v1.PreflightIssue
-	136, // 108: portfolio.v1.CommitStrategySessionStartResponse.confirmed_target_facts:type_name -> portfolio.v1.SessionTargetLeverageFact
-	137, // 109: portfolio.v1.CommitStrategySessionStartResponse.target_results:type_name -> portfolio.v1.FuturesLeverageTargetResult
-	0,   // 110: portfolio.v1.FundingPositionLegFact.position_side:type_name -> portfolio.v1.FuturesPositionSide
-	148, // 111: portfolio.v1.FundingFact.funding_time:type_name -> google.protobuf.Timestamp
-	148, // 112: portfolio.v1.VenueIncomeEntry.occurred_at:type_name -> google.protobuf.Timestamp
-	142, // 113: portfolio.v1.ListVenueIncomeEntriesResponse.entries:type_name -> portfolio.v1.VenueIncomeEntry
-	141, // 114: portfolio.v1.SettleBacktestFundingRequest.fact:type_name -> portfolio.v1.FundingFact
-	140, // 115: portfolio.v1.SettleBacktestFundingRequest.position_legs:type_name -> portfolio.v1.FundingPositionLegFact
-	142, // 116: portfolio.v1.SettleBacktestFundingResponse.entry:type_name -> portfolio.v1.VenueIncomeEntry
-	4,   // 117: portfolio.v1.PortfolioService.CreateUser:input_type -> portfolio.v1.CreateUserRequest
-	6,   // 118: portfolio.v1.PortfolioService.VerifyUserPassword:input_type -> portfolio.v1.VerifyUserPasswordRequest
-	2,   // 119: portfolio.v1.PortfolioService.GetUser:input_type -> portfolio.v1.GetUserRequest
-	12,  // 120: portfolio.v1.PortfolioService.CreatePortfolio:input_type -> portfolio.v1.CreatePortfolioRequest
-	8,   // 121: portfolio.v1.PortfolioService.ListPortfolios:input_type -> portfolio.v1.ListPortfoliosRequest
-	10,  // 122: portfolio.v1.PortfolioService.GetPortfolio:input_type -> portfolio.v1.GetPortfolioRequest
-	16,  // 123: portfolio.v1.PortfolioService.CreateVenue:input_type -> portfolio.v1.CreateVenueRequest
-	18,  // 124: portfolio.v1.PortfolioService.ListVenues:input_type -> portfolio.v1.ListVenuesRequest
-	20,  // 125: portfolio.v1.PortfolioService.GetVenue:input_type -> portfolio.v1.GetVenueRequest
-	22,  // 126: portfolio.v1.PortfolioService.GetVenueOnlineInfo:input_type -> portfolio.v1.GetVenueOnlineInfoRequest
-	24,  // 127: portfolio.v1.PortfolioService.BindVenue:input_type -> portfolio.v1.BindVenueRequest
-	26,  // 128: portfolio.v1.PortfolioService.ReleaseVenue:input_type -> portfolio.v1.ReleaseVenueRequest
-	28,  // 129: portfolio.v1.PortfolioService.ArchiveVenue:input_type -> portfolio.v1.ArchiveVenueRequest
-	33,  // 130: portfolio.v1.PortfolioService.PreflightStrategySession:input_type -> portfolio.v1.PreflightStrategySessionRequest
-	138, // 131: portfolio.v1.PortfolioService.CommitStrategySessionStart:input_type -> portfolio.v1.CommitStrategySessionStartRequest
-	36,  // 132: portfolio.v1.PortfolioService.GetProductCapabilities:input_type -> portfolio.v1.GetProductCapabilitiesRequest
-	38,  // 133: portfolio.v1.PortfolioService.GetPortfolioSnapshot:input_type -> portfolio.v1.GetPortfolioSnapshotRequest
-	40,  // 134: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:input_type -> portfolio.v1.UpdatePortfolioWalletStateRequest
-	61,  // 135: portfolio.v1.PortfolioService.ListSymbols:input_type -> portfolio.v1.ListSymbolsRequest
-	64,  // 136: portfolio.v1.PortfolioService.CreateStrategy:input_type -> portfolio.v1.CreateStrategyRequest
-	66,  // 137: portfolio.v1.PortfolioService.ListStrategies:input_type -> portfolio.v1.ListStrategiesRequest
-	68,  // 138: portfolio.v1.PortfolioService.GetStrategy:input_type -> portfolio.v1.GetStrategyRequest
-	70,  // 139: portfolio.v1.PortfolioService.ArchiveStrategy:input_type -> portfolio.v1.ArchiveStrategyRequest
-	72,  // 140: portfolio.v1.PortfolioService.MountStrategy:input_type -> portfolio.v1.MountStrategyRequest
-	74,  // 141: portfolio.v1.PortfolioService.UnmountStrategy:input_type -> portfolio.v1.UnmountStrategyRequest
-	76,  // 142: portfolio.v1.PortfolioService.ActivateStrategy:input_type -> portfolio.v1.ActivateStrategyRequest
-	78,  // 143: portfolio.v1.PortfolioService.DeactivateStrategy:input_type -> portfolio.v1.DeactivateStrategyRequest
-	80,  // 144: portfolio.v1.PortfolioService.ListPortfolioStrategies:input_type -> portfolio.v1.ListPortfolioStrategiesRequest
-	83,  // 145: portfolio.v1.PortfolioService.GetActiveStrategy:input_type -> portfolio.v1.GetActiveStrategyRequest
-	86,  // 146: portfolio.v1.PortfolioService.SaveSession:input_type -> portfolio.v1.SaveSessionRequest
-	88,  // 147: portfolio.v1.PortfolioService.UpdateSession:input_type -> portfolio.v1.UpdateSessionRequest
-	90,  // 148: portfolio.v1.PortfolioService.GetSession:input_type -> portfolio.v1.GetSessionRequest
-	92,  // 149: portfolio.v1.PortfolioService.ListSessions:input_type -> portfolio.v1.ListSessionsRequest
-	94,  // 150: portfolio.v1.PortfolioService.ListRunningSessions:input_type -> portfolio.v1.ListRunningSessionsRequest
-	96,  // 151: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:input_type -> portfolio.v1.MarkRuntimeSessionsRecoverableRequest
-	98,  // 152: portfolio.v1.PortfolioService.ListSessionSnapshots:input_type -> portfolio.v1.ListSessionSnapshotsRequest
-	114, // 153: portfolio.v1.PortfolioService.ListReconciliationRuns:input_type -> portfolio.v1.ListReconciliationRunsRequest
-	116, // 154: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:input_type -> portfolio.v1.GetSessionReconciliationSummaryRequest
-	143, // 155: portfolio.v1.PortfolioService.ListVenueIncomeEntries:input_type -> portfolio.v1.ListVenueIncomeEntriesRequest
-	145, // 156: portfolio.v1.PortfolioService.SettleBacktestFunding:input_type -> portfolio.v1.SettleBacktestFundingRequest
-	106, // 157: portfolio.v1.PortfolioService.SaveStrategyIndicatorsV2:input_type -> portfolio.v1.SaveStrategyIndicatorsV2Request
-	108, // 158: portfolio.v1.PortfolioService.FinalizeStrategyIndicatorChunksV2:input_type -> portfolio.v1.FinalizeStrategyIndicatorChunksV2Request
-	110, // 159: portfolio.v1.PortfolioService.ListStrategyIndicatorsV2:input_type -> portfolio.v1.ListStrategyIndicatorsV2Request
-	112, // 160: portfolio.v1.PortfolioService.ListStrategyIndicatorChunksV2:input_type -> portfolio.v1.ListStrategyIndicatorChunksV2Request
-	123, // 161: portfolio.v1.PortfolioService.GetNotificationSettings:input_type -> portfolio.v1.GetNotificationSettingsRequest
-	125, // 162: portfolio.v1.PortfolioService.UpdateNotificationPreferences:input_type -> portfolio.v1.UpdateNotificationPreferencesRequest
-	127, // 163: portfolio.v1.PortfolioService.CreateNotificationBindCode:input_type -> portfolio.v1.CreateNotificationBindCodeRequest
-	129, // 164: portfolio.v1.PortfolioService.ConfirmNotificationBinding:input_type -> portfolio.v1.ConfirmNotificationBindingRequest
-	131, // 165: portfolio.v1.PortfolioService.UnbindNotificationChannel:input_type -> portfolio.v1.UnbindNotificationChannelRequest
-	133, // 166: portfolio.v1.PortfolioService.SendTestNotification:input_type -> portfolio.v1.SendTestNotificationRequest
-	5,   // 167: portfolio.v1.PortfolioService.CreateUser:output_type -> portfolio.v1.CreateUserResponse
-	7,   // 168: portfolio.v1.PortfolioService.VerifyUserPassword:output_type -> portfolio.v1.VerifyUserPasswordResponse
-	3,   // 169: portfolio.v1.PortfolioService.GetUser:output_type -> portfolio.v1.GetUserResponse
-	13,  // 170: portfolio.v1.PortfolioService.CreatePortfolio:output_type -> portfolio.v1.CreatePortfolioResponse
-	9,   // 171: portfolio.v1.PortfolioService.ListPortfolios:output_type -> portfolio.v1.ListPortfoliosResponse
-	11,  // 172: portfolio.v1.PortfolioService.GetPortfolio:output_type -> portfolio.v1.GetPortfolioResponse
-	17,  // 173: portfolio.v1.PortfolioService.CreateVenue:output_type -> portfolio.v1.CreateVenueResponse
-	19,  // 174: portfolio.v1.PortfolioService.ListVenues:output_type -> portfolio.v1.ListVenuesResponse
-	21,  // 175: portfolio.v1.PortfolioService.GetVenue:output_type -> portfolio.v1.GetVenueResponse
-	23,  // 176: portfolio.v1.PortfolioService.GetVenueOnlineInfo:output_type -> portfolio.v1.GetVenueOnlineInfoResponse
-	25,  // 177: portfolio.v1.PortfolioService.BindVenue:output_type -> portfolio.v1.BindVenueResponse
-	27,  // 178: portfolio.v1.PortfolioService.ReleaseVenue:output_type -> portfolio.v1.ReleaseVenueResponse
-	29,  // 179: portfolio.v1.PortfolioService.ArchiveVenue:output_type -> portfolio.v1.ArchiveVenueResponse
-	34,  // 180: portfolio.v1.PortfolioService.PreflightStrategySession:output_type -> portfolio.v1.PreflightStrategySessionResponse
-	139, // 181: portfolio.v1.PortfolioService.CommitStrategySessionStart:output_type -> portfolio.v1.CommitStrategySessionStartResponse
-	37,  // 182: portfolio.v1.PortfolioService.GetProductCapabilities:output_type -> portfolio.v1.GetProductCapabilitiesResponse
-	39,  // 183: portfolio.v1.PortfolioService.GetPortfolioSnapshot:output_type -> portfolio.v1.GetPortfolioSnapshotResponse
-	41,  // 184: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:output_type -> portfolio.v1.UpdatePortfolioWalletStateResponse
-	62,  // 185: portfolio.v1.PortfolioService.ListSymbols:output_type -> portfolio.v1.ListSymbolsResponse
-	65,  // 186: portfolio.v1.PortfolioService.CreateStrategy:output_type -> portfolio.v1.CreateStrategyResponse
-	67,  // 187: portfolio.v1.PortfolioService.ListStrategies:output_type -> portfolio.v1.ListStrategiesResponse
-	69,  // 188: portfolio.v1.PortfolioService.GetStrategy:output_type -> portfolio.v1.GetStrategyResponse
-	71,  // 189: portfolio.v1.PortfolioService.ArchiveStrategy:output_type -> portfolio.v1.ArchiveStrategyResponse
-	73,  // 190: portfolio.v1.PortfolioService.MountStrategy:output_type -> portfolio.v1.MountStrategyResponse
-	75,  // 191: portfolio.v1.PortfolioService.UnmountStrategy:output_type -> portfolio.v1.UnmountStrategyResponse
-	77,  // 192: portfolio.v1.PortfolioService.ActivateStrategy:output_type -> portfolio.v1.ActivateStrategyResponse
-	79,  // 193: portfolio.v1.PortfolioService.DeactivateStrategy:output_type -> portfolio.v1.DeactivateStrategyResponse
-	82,  // 194: portfolio.v1.PortfolioService.ListPortfolioStrategies:output_type -> portfolio.v1.ListPortfolioStrategiesResponse
-	84,  // 195: portfolio.v1.PortfolioService.GetActiveStrategy:output_type -> portfolio.v1.GetActiveStrategyResponse
-	87,  // 196: portfolio.v1.PortfolioService.SaveSession:output_type -> portfolio.v1.SaveSessionResponse
-	89,  // 197: portfolio.v1.PortfolioService.UpdateSession:output_type -> portfolio.v1.UpdateSessionResponse
-	91,  // 198: portfolio.v1.PortfolioService.GetSession:output_type -> portfolio.v1.GetSessionResponse
-	93,  // 199: portfolio.v1.PortfolioService.ListSessions:output_type -> portfolio.v1.ListSessionsResponse
-	95,  // 200: portfolio.v1.PortfolioService.ListRunningSessions:output_type -> portfolio.v1.ListRunningSessionsResponse
-	97,  // 201: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:output_type -> portfolio.v1.MarkRuntimeSessionsRecoverableResponse
-	99,  // 202: portfolio.v1.PortfolioService.ListSessionSnapshots:output_type -> portfolio.v1.ListSessionSnapshotsResponse
-	115, // 203: portfolio.v1.PortfolioService.ListReconciliationRuns:output_type -> portfolio.v1.ListReconciliationRunsResponse
-	117, // 204: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:output_type -> portfolio.v1.GetSessionReconciliationSummaryResponse
-	144, // 205: portfolio.v1.PortfolioService.ListVenueIncomeEntries:output_type -> portfolio.v1.ListVenueIncomeEntriesResponse
-	146, // 206: portfolio.v1.PortfolioService.SettleBacktestFunding:output_type -> portfolio.v1.SettleBacktestFundingResponse
-	107, // 207: portfolio.v1.PortfolioService.SaveStrategyIndicatorsV2:output_type -> portfolio.v1.SaveStrategyIndicatorsV2Response
-	109, // 208: portfolio.v1.PortfolioService.FinalizeStrategyIndicatorChunksV2:output_type -> portfolio.v1.FinalizeStrategyIndicatorChunksV2Response
-	111, // 209: portfolio.v1.PortfolioService.ListStrategyIndicatorsV2:output_type -> portfolio.v1.ListStrategyIndicatorsV2Response
-	113, // 210: portfolio.v1.PortfolioService.ListStrategyIndicatorChunksV2:output_type -> portfolio.v1.ListStrategyIndicatorChunksV2Response
-	124, // 211: portfolio.v1.PortfolioService.GetNotificationSettings:output_type -> portfolio.v1.GetNotificationSettingsResponse
-	126, // 212: portfolio.v1.PortfolioService.UpdateNotificationPreferences:output_type -> portfolio.v1.UpdateNotificationPreferencesResponse
-	128, // 213: portfolio.v1.PortfolioService.CreateNotificationBindCode:output_type -> portfolio.v1.CreateNotificationBindCodeResponse
-	130, // 214: portfolio.v1.PortfolioService.ConfirmNotificationBinding:output_type -> portfolio.v1.ConfirmNotificationBindingResponse
-	132, // 215: portfolio.v1.PortfolioService.UnbindNotificationChannel:output_type -> portfolio.v1.UnbindNotificationChannelResponse
-	134, // 216: portfolio.v1.PortfolioService.SendTestNotification:output_type -> portfolio.v1.SendTestNotificationResponse
-	167, // [167:217] is the sub-list for method output_type
-	117, // [117:167] is the sub-list for method input_type
-	117, // [117:117] is the sub-list for extension type_name
-	117, // [117:117] is the sub-list for extension extendee
-	0,   // [0:117] is the sub-list for field type_name
+	136, // 27: portfolio.v1.PreflightStrategySessionResponse.futures_mode_previews:type_name -> portfolio.v1.FuturesModePreview
+	35,  // 28: portfolio.v1.GetProductCapabilitiesResponse.capabilities:type_name -> portfolio.v1.ProductCapabilityState
+	31,  // 29: portfolio.v1.GetPortfolioSnapshotRequest.required_symbols:type_name -> portfolio.v1.RequiredSymbol
+	42,  // 30: portfolio.v1.GetPortfolioSnapshotResponse.snapshot:type_name -> portfolio.v1.PortfolioSnapshot
+	47,  // 31: portfolio.v1.UpdatePortfolioWalletStateRequest.futures:type_name -> portfolio.v1.FuturesWallet
+	52,  // 32: portfolio.v1.UpdatePortfolioWalletStateRequest.spot:type_name -> portfolio.v1.SpotWallet
+	149, // 33: portfolio.v1.UpdatePortfolioWalletStateRequest.snapshot_time:type_name -> google.protobuf.Timestamp
+	46,  // 34: portfolio.v1.UpdatePortfolioWalletStateResponse.wallet:type_name -> portfolio.v1.PortfolioWalletState
+	149, // 35: portfolio.v1.PortfolioSnapshot.updated_at:type_name -> google.protobuf.Timestamp
+	43,  // 36: portfolio.v1.PortfolioSnapshot.venues:type_name -> portfolio.v1.VenueSnapshot
+	46,  // 37: portfolio.v1.PortfolioSnapshot.wallet:type_name -> portfolio.v1.PortfolioWalletState
+	149, // 38: portfolio.v1.VenueSnapshot.updated_at:type_name -> google.protobuf.Timestamp
+	44,  // 39: portfolio.v1.VenueSnapshot.balances:type_name -> portfolio.v1.BalanceEntry
+	45,  // 40: portfolio.v1.VenueSnapshot.positions:type_name -> portfolio.v1.PositionEntry
+	46,  // 41: portfolio.v1.VenueSnapshot.wallet:type_name -> portfolio.v1.PortfolioWalletState
+	55,  // 42: portfolio.v1.VenueSnapshot.spot_symbols:type_name -> portfolio.v1.SpotSymbolMetadata
+	59,  // 43: portfolio.v1.VenueSnapshot.spot_account:type_name -> portfolio.v1.SpotAccountCapability
+	58,  // 44: portfolio.v1.VenueSnapshot.spot_risk_snapshot:type_name -> portfolio.v1.SpotRiskFactSnapshot
+	0,   // 45: portfolio.v1.PositionEntry.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	47,  // 46: portfolio.v1.PortfolioWalletState.futures:type_name -> portfolio.v1.FuturesWallet
+	52,  // 47: portfolio.v1.PortfolioWalletState.spot:type_name -> portfolio.v1.SpotWallet
+	149, // 48: portfolio.v1.PortfolioWalletState.updated_at:type_name -> google.protobuf.Timestamp
+	49,  // 49: portfolio.v1.FuturesWallet.positions:type_name -> portfolio.v1.FuturesPosition
+	50,  // 50: portfolio.v1.FuturesWallet.risk_metadata:type_name -> portfolio.v1.FuturesRiskMetadata
+	48,  // 51: portfolio.v1.FuturesWallet.order_checkpoints:type_name -> portfolio.v1.FuturesOrderCheckpoint
+	0,   // 52: portfolio.v1.FuturesPosition.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	51,  // 53: portfolio.v1.FuturesRiskMetadata.brackets:type_name -> portfolio.v1.FuturesRiskBracket
+	53,  // 54: portfolio.v1.SpotWallet.assets:type_name -> portfolio.v1.SpotAsset
+	54,  // 55: portfolio.v1.SpotSymbolMetadata.permission_sets:type_name -> portfolio.v1.SpotSymbolPermissionSet
+	56,  // 56: portfolio.v1.SpotSymbolMetadata.filters:type_name -> portfolio.v1.SpotSymbolFilter
+	149, // 57: portfolio.v1.SpotRiskFactSnapshot.captured_at:type_name -> google.protobuf.Timestamp
+	55,  // 58: portfolio.v1.SpotRiskFactSnapshot.metadata:type_name -> portfolio.v1.SpotSymbolMetadata
+	56,  // 59: portfolio.v1.SpotRiskFactSnapshot.exchange_filters:type_name -> portfolio.v1.SpotSymbolFilter
+	56,  // 60: portfolio.v1.SpotRiskFactSnapshot.symbol_filters:type_name -> portfolio.v1.SpotSymbolFilter
+	57,  // 61: portfolio.v1.SpotRiskFactSnapshot.asset_filters:type_name -> portfolio.v1.SpotAssetFilter
+	148, // 62: portfolio.v1.SpotRiskFactSnapshot.open_orders:type_name -> portfolio.v1.SpotOpenOrderFact
+	60,  // 63: portfolio.v1.ListSymbolsResponse.entries:type_name -> portfolio.v1.SymbolCatalogEntry
+	149, // 64: portfolio.v1.StrategyEntry.created_at:type_name -> google.protobuf.Timestamp
+	63,  // 65: portfolio.v1.CreateStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
+	63,  // 66: portfolio.v1.ListStrategiesResponse.strategies:type_name -> portfolio.v1.StrategyEntry
+	63,  // 67: portfolio.v1.GetStrategyResponse.strategy:type_name -> portfolio.v1.StrategyEntry
+	63,  // 68: portfolio.v1.PortfolioStrategyEntry.strategy:type_name -> portfolio.v1.StrategyEntry
+	149, // 69: portfolio.v1.PortfolioStrategyEntry.mounted_at:type_name -> google.protobuf.Timestamp
+	81,  // 70: portfolio.v1.ListPortfolioStrategiesResponse.entries:type_name -> portfolio.v1.PortfolioStrategyEntry
+	149, // 71: portfolio.v1.StrategySessionEntry.started_at:type_name -> google.protobuf.Timestamp
+	149, // 72: portfolio.v1.StrategySessionEntry.completed_at:type_name -> google.protobuf.Timestamp
+	149, // 73: portfolio.v1.StrategySessionEntry.created_at:type_name -> google.protobuf.Timestamp
+	137, // 74: portfolio.v1.StrategySessionEntry.target_leverage_facts:type_name -> portfolio.v1.SessionTargetFact
+	85,  // 75: portfolio.v1.GetSessionResponse.session:type_name -> portfolio.v1.StrategySessionEntry
+	85,  // 76: portfolio.v1.ListSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
+	85,  // 77: portfolio.v1.ListRunningSessionsResponse.sessions:type_name -> portfolio.v1.StrategySessionEntry
+	100, // 78: portfolio.v1.ListSessionSnapshotsResponse.items:type_name -> portfolio.v1.SnapshotEntry
+	149, // 79: portfolio.v1.SnapshotEntry.time:type_name -> google.protobuf.Timestamp
+	101, // 80: portfolio.v1.StrategyIndicatorChunkV2.scalar_values:type_name -> portfolio.v1.NullableDoubleV2
+	102, // 81: portfolio.v1.StrategyIndicatorChunkV2.markers:type_name -> portfolio.v1.StrategyIndicatorMarkerV2
+	103, // 82: portfolio.v1.SaveStrategyIndicatorsV2Request.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinitionV2
+	104, // 83: portfolio.v1.SaveStrategyIndicatorsV2Request.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkV2
+	105, // 84: portfolio.v1.FinalizeStrategyIndicatorChunksV2Request.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkFinalizationV2
+	103, // 85: portfolio.v1.ListStrategyIndicatorsV2Response.definitions:type_name -> portfolio.v1.StrategyIndicatorDefinitionV2
+	104, // 86: portfolio.v1.ListStrategyIndicatorChunksV2Response.chunks:type_name -> portfolio.v1.StrategyIndicatorChunkV2
+	118, // 87: portfolio.v1.ListReconciliationRunsResponse.items:type_name -> portfolio.v1.ReconciliationRunEntry
+	149, // 88: portfolio.v1.ReconciliationRunEntry.time:type_name -> google.protobuf.Timestamp
+	119, // 89: portfolio.v1.ReconciliationRunEntry.field_diffs:type_name -> portfolio.v1.FieldDiffEntry
+	119, // 90: portfolio.v1.ReconciliationRunEntry.advisory_diffs:type_name -> portfolio.v1.FieldDiffEntry
+	149, // 91: portfolio.v1.NotificationChannel.bound_at:type_name -> google.protobuf.Timestamp
+	149, // 92: portfolio.v1.NotificationChannel.last_delivery_at:type_name -> google.protobuf.Timestamp
+	121, // 93: portfolio.v1.GetNotificationSettingsResponse.preferences:type_name -> portfolio.v1.NotificationPreferences
+	120, // 94: portfolio.v1.GetNotificationSettingsResponse.plan:type_name -> portfolio.v1.NotificationPlan
+	122, // 95: portfolio.v1.GetNotificationSettingsResponse.telegram:type_name -> portfolio.v1.NotificationChannel
+	121, // 96: portfolio.v1.UpdateNotificationPreferencesRequest.preferences:type_name -> portfolio.v1.NotificationPreferences
+	124, // 97: portfolio.v1.UpdateNotificationPreferencesResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	149, // 98: portfolio.v1.CreateNotificationBindCodeResponse.expires_at:type_name -> google.protobuf.Timestamp
+	124, // 99: portfolio.v1.ConfirmNotificationBindingResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	124, // 100: portfolio.v1.UnbindNotificationChannelResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	124, // 101: portfolio.v1.SendTestNotificationResponse.settings:type_name -> portfolio.v1.GetNotificationSettingsResponse
+	149, // 102: portfolio.v1.SessionTargetFact.confirmed_at:type_name -> google.protobuf.Timestamp
+	149, // 103: portfolio.v1.SessionTargetFact.created_at:type_name -> google.protobuf.Timestamp
+	86,  // 104: portfolio.v1.CommitStrategySessionStartRequest.session:type_name -> portfolio.v1.SaveSessionRequest
+	30,  // 105: portfolio.v1.CommitStrategySessionStartRequest.required_routes:type_name -> portfolio.v1.RequiredRoute
+	31,  // 106: portfolio.v1.CommitStrategySessionStartRequest.required_symbols:type_name -> portfolio.v1.RequiredSymbol
+	58,  // 107: portfolio.v1.CommitStrategySessionStartRequest.spot_risk_snapshots:type_name -> portfolio.v1.SpotRiskFactSnapshot
+	32,  // 108: portfolio.v1.CommitStrategySessionStartResponse.issues:type_name -> portfolio.v1.PreflightIssue
+	137, // 109: portfolio.v1.CommitStrategySessionStartResponse.confirmed_target_facts:type_name -> portfolio.v1.SessionTargetFact
+	138, // 110: portfolio.v1.CommitStrategySessionStartResponse.target_results:type_name -> portfolio.v1.FuturesLeverageTargetResult
+	0,   // 111: portfolio.v1.FundingPositionLegFact.position_side:type_name -> portfolio.v1.FuturesPositionSide
+	149, // 112: portfolio.v1.FundingFact.funding_time:type_name -> google.protobuf.Timestamp
+	149, // 113: portfolio.v1.VenueIncomeEntry.occurred_at:type_name -> google.protobuf.Timestamp
+	143, // 114: portfolio.v1.ListVenueIncomeEntriesResponse.entries:type_name -> portfolio.v1.VenueIncomeEntry
+	142, // 115: portfolio.v1.SettleBacktestFundingRequest.fact:type_name -> portfolio.v1.FundingFact
+	141, // 116: portfolio.v1.SettleBacktestFundingRequest.position_legs:type_name -> portfolio.v1.FundingPositionLegFact
+	143, // 117: portfolio.v1.SettleBacktestFundingResponse.entry:type_name -> portfolio.v1.VenueIncomeEntry
+	4,   // 118: portfolio.v1.PortfolioService.CreateUser:input_type -> portfolio.v1.CreateUserRequest
+	6,   // 119: portfolio.v1.PortfolioService.VerifyUserPassword:input_type -> portfolio.v1.VerifyUserPasswordRequest
+	2,   // 120: portfolio.v1.PortfolioService.GetUser:input_type -> portfolio.v1.GetUserRequest
+	12,  // 121: portfolio.v1.PortfolioService.CreatePortfolio:input_type -> portfolio.v1.CreatePortfolioRequest
+	8,   // 122: portfolio.v1.PortfolioService.ListPortfolios:input_type -> portfolio.v1.ListPortfoliosRequest
+	10,  // 123: portfolio.v1.PortfolioService.GetPortfolio:input_type -> portfolio.v1.GetPortfolioRequest
+	16,  // 124: portfolio.v1.PortfolioService.CreateVenue:input_type -> portfolio.v1.CreateVenueRequest
+	18,  // 125: portfolio.v1.PortfolioService.ListVenues:input_type -> portfolio.v1.ListVenuesRequest
+	20,  // 126: portfolio.v1.PortfolioService.GetVenue:input_type -> portfolio.v1.GetVenueRequest
+	22,  // 127: portfolio.v1.PortfolioService.GetVenueOnlineInfo:input_type -> portfolio.v1.GetVenueOnlineInfoRequest
+	24,  // 128: portfolio.v1.PortfolioService.BindVenue:input_type -> portfolio.v1.BindVenueRequest
+	26,  // 129: portfolio.v1.PortfolioService.ReleaseVenue:input_type -> portfolio.v1.ReleaseVenueRequest
+	28,  // 130: portfolio.v1.PortfolioService.ArchiveVenue:input_type -> portfolio.v1.ArchiveVenueRequest
+	33,  // 131: portfolio.v1.PortfolioService.PreflightStrategySession:input_type -> portfolio.v1.PreflightStrategySessionRequest
+	139, // 132: portfolio.v1.PortfolioService.CommitStrategySessionStart:input_type -> portfolio.v1.CommitStrategySessionStartRequest
+	36,  // 133: portfolio.v1.PortfolioService.GetProductCapabilities:input_type -> portfolio.v1.GetProductCapabilitiesRequest
+	38,  // 134: portfolio.v1.PortfolioService.GetPortfolioSnapshot:input_type -> portfolio.v1.GetPortfolioSnapshotRequest
+	40,  // 135: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:input_type -> portfolio.v1.UpdatePortfolioWalletStateRequest
+	61,  // 136: portfolio.v1.PortfolioService.ListSymbols:input_type -> portfolio.v1.ListSymbolsRequest
+	64,  // 137: portfolio.v1.PortfolioService.CreateStrategy:input_type -> portfolio.v1.CreateStrategyRequest
+	66,  // 138: portfolio.v1.PortfolioService.ListStrategies:input_type -> portfolio.v1.ListStrategiesRequest
+	68,  // 139: portfolio.v1.PortfolioService.GetStrategy:input_type -> portfolio.v1.GetStrategyRequest
+	70,  // 140: portfolio.v1.PortfolioService.ArchiveStrategy:input_type -> portfolio.v1.ArchiveStrategyRequest
+	72,  // 141: portfolio.v1.PortfolioService.MountStrategy:input_type -> portfolio.v1.MountStrategyRequest
+	74,  // 142: portfolio.v1.PortfolioService.UnmountStrategy:input_type -> portfolio.v1.UnmountStrategyRequest
+	76,  // 143: portfolio.v1.PortfolioService.ActivateStrategy:input_type -> portfolio.v1.ActivateStrategyRequest
+	78,  // 144: portfolio.v1.PortfolioService.DeactivateStrategy:input_type -> portfolio.v1.DeactivateStrategyRequest
+	80,  // 145: portfolio.v1.PortfolioService.ListPortfolioStrategies:input_type -> portfolio.v1.ListPortfolioStrategiesRequest
+	83,  // 146: portfolio.v1.PortfolioService.GetActiveStrategy:input_type -> portfolio.v1.GetActiveStrategyRequest
+	86,  // 147: portfolio.v1.PortfolioService.SaveSession:input_type -> portfolio.v1.SaveSessionRequest
+	88,  // 148: portfolio.v1.PortfolioService.UpdateSession:input_type -> portfolio.v1.UpdateSessionRequest
+	90,  // 149: portfolio.v1.PortfolioService.GetSession:input_type -> portfolio.v1.GetSessionRequest
+	92,  // 150: portfolio.v1.PortfolioService.ListSessions:input_type -> portfolio.v1.ListSessionsRequest
+	94,  // 151: portfolio.v1.PortfolioService.ListRunningSessions:input_type -> portfolio.v1.ListRunningSessionsRequest
+	96,  // 152: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:input_type -> portfolio.v1.MarkRuntimeSessionsRecoverableRequest
+	98,  // 153: portfolio.v1.PortfolioService.ListSessionSnapshots:input_type -> portfolio.v1.ListSessionSnapshotsRequest
+	114, // 154: portfolio.v1.PortfolioService.ListReconciliationRuns:input_type -> portfolio.v1.ListReconciliationRunsRequest
+	116, // 155: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:input_type -> portfolio.v1.GetSessionReconciliationSummaryRequest
+	144, // 156: portfolio.v1.PortfolioService.ListVenueIncomeEntries:input_type -> portfolio.v1.ListVenueIncomeEntriesRequest
+	146, // 157: portfolio.v1.PortfolioService.SettleBacktestFunding:input_type -> portfolio.v1.SettleBacktestFundingRequest
+	106, // 158: portfolio.v1.PortfolioService.SaveStrategyIndicatorsV2:input_type -> portfolio.v1.SaveStrategyIndicatorsV2Request
+	108, // 159: portfolio.v1.PortfolioService.FinalizeStrategyIndicatorChunksV2:input_type -> portfolio.v1.FinalizeStrategyIndicatorChunksV2Request
+	110, // 160: portfolio.v1.PortfolioService.ListStrategyIndicatorsV2:input_type -> portfolio.v1.ListStrategyIndicatorsV2Request
+	112, // 161: portfolio.v1.PortfolioService.ListStrategyIndicatorChunksV2:input_type -> portfolio.v1.ListStrategyIndicatorChunksV2Request
+	123, // 162: portfolio.v1.PortfolioService.GetNotificationSettings:input_type -> portfolio.v1.GetNotificationSettingsRequest
+	125, // 163: portfolio.v1.PortfolioService.UpdateNotificationPreferences:input_type -> portfolio.v1.UpdateNotificationPreferencesRequest
+	127, // 164: portfolio.v1.PortfolioService.CreateNotificationBindCode:input_type -> portfolio.v1.CreateNotificationBindCodeRequest
+	129, // 165: portfolio.v1.PortfolioService.ConfirmNotificationBinding:input_type -> portfolio.v1.ConfirmNotificationBindingRequest
+	131, // 166: portfolio.v1.PortfolioService.UnbindNotificationChannel:input_type -> portfolio.v1.UnbindNotificationChannelRequest
+	133, // 167: portfolio.v1.PortfolioService.SendTestNotification:input_type -> portfolio.v1.SendTestNotificationRequest
+	5,   // 168: portfolio.v1.PortfolioService.CreateUser:output_type -> portfolio.v1.CreateUserResponse
+	7,   // 169: portfolio.v1.PortfolioService.VerifyUserPassword:output_type -> portfolio.v1.VerifyUserPasswordResponse
+	3,   // 170: portfolio.v1.PortfolioService.GetUser:output_type -> portfolio.v1.GetUserResponse
+	13,  // 171: portfolio.v1.PortfolioService.CreatePortfolio:output_type -> portfolio.v1.CreatePortfolioResponse
+	9,   // 172: portfolio.v1.PortfolioService.ListPortfolios:output_type -> portfolio.v1.ListPortfoliosResponse
+	11,  // 173: portfolio.v1.PortfolioService.GetPortfolio:output_type -> portfolio.v1.GetPortfolioResponse
+	17,  // 174: portfolio.v1.PortfolioService.CreateVenue:output_type -> portfolio.v1.CreateVenueResponse
+	19,  // 175: portfolio.v1.PortfolioService.ListVenues:output_type -> portfolio.v1.ListVenuesResponse
+	21,  // 176: portfolio.v1.PortfolioService.GetVenue:output_type -> portfolio.v1.GetVenueResponse
+	23,  // 177: portfolio.v1.PortfolioService.GetVenueOnlineInfo:output_type -> portfolio.v1.GetVenueOnlineInfoResponse
+	25,  // 178: portfolio.v1.PortfolioService.BindVenue:output_type -> portfolio.v1.BindVenueResponse
+	27,  // 179: portfolio.v1.PortfolioService.ReleaseVenue:output_type -> portfolio.v1.ReleaseVenueResponse
+	29,  // 180: portfolio.v1.PortfolioService.ArchiveVenue:output_type -> portfolio.v1.ArchiveVenueResponse
+	34,  // 181: portfolio.v1.PortfolioService.PreflightStrategySession:output_type -> portfolio.v1.PreflightStrategySessionResponse
+	140, // 182: portfolio.v1.PortfolioService.CommitStrategySessionStart:output_type -> portfolio.v1.CommitStrategySessionStartResponse
+	37,  // 183: portfolio.v1.PortfolioService.GetProductCapabilities:output_type -> portfolio.v1.GetProductCapabilitiesResponse
+	39,  // 184: portfolio.v1.PortfolioService.GetPortfolioSnapshot:output_type -> portfolio.v1.GetPortfolioSnapshotResponse
+	41,  // 185: portfolio.v1.PortfolioService.UpdatePortfolioWalletState:output_type -> portfolio.v1.UpdatePortfolioWalletStateResponse
+	62,  // 186: portfolio.v1.PortfolioService.ListSymbols:output_type -> portfolio.v1.ListSymbolsResponse
+	65,  // 187: portfolio.v1.PortfolioService.CreateStrategy:output_type -> portfolio.v1.CreateStrategyResponse
+	67,  // 188: portfolio.v1.PortfolioService.ListStrategies:output_type -> portfolio.v1.ListStrategiesResponse
+	69,  // 189: portfolio.v1.PortfolioService.GetStrategy:output_type -> portfolio.v1.GetStrategyResponse
+	71,  // 190: portfolio.v1.PortfolioService.ArchiveStrategy:output_type -> portfolio.v1.ArchiveStrategyResponse
+	73,  // 191: portfolio.v1.PortfolioService.MountStrategy:output_type -> portfolio.v1.MountStrategyResponse
+	75,  // 192: portfolio.v1.PortfolioService.UnmountStrategy:output_type -> portfolio.v1.UnmountStrategyResponse
+	77,  // 193: portfolio.v1.PortfolioService.ActivateStrategy:output_type -> portfolio.v1.ActivateStrategyResponse
+	79,  // 194: portfolio.v1.PortfolioService.DeactivateStrategy:output_type -> portfolio.v1.DeactivateStrategyResponse
+	82,  // 195: portfolio.v1.PortfolioService.ListPortfolioStrategies:output_type -> portfolio.v1.ListPortfolioStrategiesResponse
+	84,  // 196: portfolio.v1.PortfolioService.GetActiveStrategy:output_type -> portfolio.v1.GetActiveStrategyResponse
+	87,  // 197: portfolio.v1.PortfolioService.SaveSession:output_type -> portfolio.v1.SaveSessionResponse
+	89,  // 198: portfolio.v1.PortfolioService.UpdateSession:output_type -> portfolio.v1.UpdateSessionResponse
+	91,  // 199: portfolio.v1.PortfolioService.GetSession:output_type -> portfolio.v1.GetSessionResponse
+	93,  // 200: portfolio.v1.PortfolioService.ListSessions:output_type -> portfolio.v1.ListSessionsResponse
+	95,  // 201: portfolio.v1.PortfolioService.ListRunningSessions:output_type -> portfolio.v1.ListRunningSessionsResponse
+	97,  // 202: portfolio.v1.PortfolioService.MarkRuntimeSessionsRecoverable:output_type -> portfolio.v1.MarkRuntimeSessionsRecoverableResponse
+	99,  // 203: portfolio.v1.PortfolioService.ListSessionSnapshots:output_type -> portfolio.v1.ListSessionSnapshotsResponse
+	115, // 204: portfolio.v1.PortfolioService.ListReconciliationRuns:output_type -> portfolio.v1.ListReconciliationRunsResponse
+	117, // 205: portfolio.v1.PortfolioService.GetSessionReconciliationSummary:output_type -> portfolio.v1.GetSessionReconciliationSummaryResponse
+	145, // 206: portfolio.v1.PortfolioService.ListVenueIncomeEntries:output_type -> portfolio.v1.ListVenueIncomeEntriesResponse
+	147, // 207: portfolio.v1.PortfolioService.SettleBacktestFunding:output_type -> portfolio.v1.SettleBacktestFundingResponse
+	107, // 208: portfolio.v1.PortfolioService.SaveStrategyIndicatorsV2:output_type -> portfolio.v1.SaveStrategyIndicatorsV2Response
+	109, // 209: portfolio.v1.PortfolioService.FinalizeStrategyIndicatorChunksV2:output_type -> portfolio.v1.FinalizeStrategyIndicatorChunksV2Response
+	111, // 210: portfolio.v1.PortfolioService.ListStrategyIndicatorsV2:output_type -> portfolio.v1.ListStrategyIndicatorsV2Response
+	113, // 211: portfolio.v1.PortfolioService.ListStrategyIndicatorChunksV2:output_type -> portfolio.v1.ListStrategyIndicatorChunksV2Response
+	124, // 212: portfolio.v1.PortfolioService.GetNotificationSettings:output_type -> portfolio.v1.GetNotificationSettingsResponse
+	126, // 213: portfolio.v1.PortfolioService.UpdateNotificationPreferences:output_type -> portfolio.v1.UpdateNotificationPreferencesResponse
+	128, // 214: portfolio.v1.PortfolioService.CreateNotificationBindCode:output_type -> portfolio.v1.CreateNotificationBindCodeResponse
+	130, // 215: portfolio.v1.PortfolioService.ConfirmNotificationBinding:output_type -> portfolio.v1.ConfirmNotificationBindingResponse
+	132, // 216: portfolio.v1.PortfolioService.UnbindNotificationChannel:output_type -> portfolio.v1.UnbindNotificationChannelResponse
+	134, // 217: portfolio.v1.PortfolioService.SendTestNotification:output_type -> portfolio.v1.SendTestNotificationResponse
+	168, // [168:218] is the sub-list for method output_type
+	118, // [118:168] is the sub-list for method input_type
+	118, // [118:118] is the sub-list for extension type_name
+	118, // [118:118] is the sub-list for extension extendee
+	0,   // [0:118] is the sub-list for field type_name
 }
 
 func init() { file_portfolio_service_proto_init() }
@@ -12751,15 +12981,15 @@ func file_portfolio_service_proto_init() {
 	file_portfolio_service_proto_msgTypes[101].OneofWrappers = []any{}
 	file_portfolio_service_proto_msgTypes[120].OneofWrappers = []any{}
 	file_portfolio_service_proto_msgTypes[134].OneofWrappers = []any{}
-	file_portfolio_service_proto_msgTypes[135].OneofWrappers = []any{}
 	file_portfolio_service_proto_msgTypes[136].OneofWrappers = []any{}
+	file_portfolio_service_proto_msgTypes[137].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_portfolio_service_proto_rawDesc), len(file_portfolio_service_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   147,
+			NumMessages:   148,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -572,6 +572,37 @@ func TestBacktestPersistsDeclaredModesWithoutAdapterCalls(t *testing.T) {
 	}
 }
 
+func TestCommitReadOnlyFuturesInputsPersistSessionWithoutModesOrFacts(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "read-only-futures"}})
+	req := strategyLeverageStartRequest("launch-read-only-futures", "session-read-only-futures", 11)
+	req.RequiredRoutes[0].RequiredPositionMode = ""
+	req.RequiredSymbols = []*portfoliov1.RequiredSymbol{{
+		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
+		Symbol: "BTCUSDT", OrderTarget: false,
+	}}
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+	if err != nil || resp == nil || !resp.GetOk() {
+		t.Fatalf("read-only Futures Commit = response:%+v err:%v", resp, err)
+	}
+	if len(resp.GetConfirmedTargetFacts()) != 0 || len(resp.GetTargetResults()) != 0 {
+		t.Fatalf("read-only Futures response facts/results = %+v/%+v, want none", resp.GetConfirmedTargetFacts(), resp.GetTargetResults())
+	}
+	commits := harness.repo.commitsSnapshot()
+	if len(commits) != 1 || len(commits[0].facts) != 0 {
+		t.Fatalf("read-only Futures durable commit = %+v, want one Session with no target facts", commits)
+	}
+	if got := harness.exchangeCalls.snapshot(); len(got) != 0 {
+		t.Fatalf("read-only Futures exchange calls = %v, want none", got)
+	}
+	if got := harness.modes.callLogSnapshot(); len(got) != 0 {
+		t.Fatalf("read-only Futures mode-reader calls = %v, want none", got)
+	}
+	if get, set := harness.leverage.callCounts(); get != 0 || set != 0 {
+		t.Fatalf("read-only Futures leverage calls = GET:%d SET:%d, want none", get, set)
+	}
+}
+
 func TestResumeRechecksModes(t *testing.T) {
 	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
 	harness.modes.positionMode = "hedge"

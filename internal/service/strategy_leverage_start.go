@@ -388,6 +388,9 @@ func validateFuturesModeRequestShape(
 		if key.market != domain.MarketPerpetualFutures && key.market != domain.MarketDeliveryFutures {
 			continue
 		}
+		if _, required := requiredFuturesRoutes[key]; !required {
+			continue
+		}
 		positionMode := route.GetRequiredPositionMode()
 		if !isCanonicalFuturesPositionMode(positionMode) {
 			return requirements, nil, status.Error(codes.InvalidArgument, "Futures routes require required_position_mode=one_way or hedge")

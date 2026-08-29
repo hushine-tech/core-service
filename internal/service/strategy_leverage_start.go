@@ -647,7 +647,7 @@ func strategyTargetFact(sessionID string, target strategyLeverageTarget, previou
 }
 
 func strategyStartSuccessResponse(facts []domain.SessionTargetLeverageFact, results []*portfoliov1.FuturesLeverageTargetResult) *portfoliov1.CommitStrategySessionStartResponse {
-	protoFacts := make([]*portfoliov1.SessionTargetLeverageFact, 0, len(facts))
+	protoFacts := make([]*portfoliov1.SessionTargetFact, 0, len(facts))
 	for _, fact := range facts {
 		protoFacts = append(protoFacts, toProtoSessionTargetLeverageFact(fact))
 	}
@@ -720,8 +720,8 @@ func strategyTargetResult(target strategyLeverageTarget, previous, current, conf
 	return result
 }
 
-func toProtoSessionTargetLeverageFact(fact domain.SessionTargetLeverageFact) *portfoliov1.SessionTargetLeverageFact {
-	result := &portfoliov1.SessionTargetLeverageFact{
+func toProtoSessionTargetLeverageFact(fact domain.SessionTargetLeverageFact) *portfoliov1.SessionTargetFact {
+	result := &portfoliov1.SessionTargetFact{
 		SessionId: fact.SessionID, VenueId: fact.VenueID, Exchange: int32(fact.Exchange),
 		Environment: int32(fact.Environment), Market: int32(fact.Market), Symbol: fact.Symbol,
 		EffectiveLeverage: uint32(fact.EffectiveLeverage), LeverageSource: fact.LeverageSource,

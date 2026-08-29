@@ -5193,7 +5193,7 @@ func toProtoSession(s domain.StrategySession) *portfoliov1.StrategySessionEntry 
 		ErrorDetailJson:              s.ErrorDetailJSON,
 		IndicatorFinalizationPending: s.IndicatorFinalizationPending,
 	}
-	e.TargetLeverageFacts = make([]*portfoliov1.SessionTargetLeverageFact, 0, len(s.TargetLeverageFacts))
+	e.TargetLeverageFacts = make([]*portfoliov1.SessionTargetFact, 0, len(s.TargetLeverageFacts))
 	for _, fact := range s.TargetLeverageFacts {
 		e.TargetLeverageFacts = append(e.TargetLeverageFacts, toProtoSessionTargetLeverageFact(fact))
 	}

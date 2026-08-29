@@ -96,6 +96,7 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 	exPos := indexPositions(exchange.Futures.Positions)
 	loPos := indexPositions(local.Futures.Positions)
 	metadataBySymbol := indexRiskMetadata(exchange.Futures.RiskMetadata, local.Futures.RiskMetadata)
+	normalizedExchangeUPNL := 0.0
 	normalizedLocalUPNL := 0.0
 
 	// Every key that appears on either side
@@ -179,6 +180,7 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 
 		if !exFlat && !loFlat {
 			localUPNLAtExchangeMark := positionQty(lp) * (ep.MarkPrice - lp.EntryPrice)
+			normalizedExchangeUPNL += ep.UnrealizedPnl
 			normalizedLocalUPNL += localUPNLAtExchangeMark
 			res.addSoft(prefix+".unrealized_pnl_same_mark",
 				ep.UnrealizedPnl, localUPNLAtExchangeMark,
@@ -223,8 +225,11 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 			map[string]any{"rule": "observation_only"})
 	}
 
+	// Keep both operands on the positionRisk observation boundary. The
+	// account/portfolio total is fetched earlier and can legitimately reflect
+	// different marks even when every position-level operand is identical.
 	res.addSoft("futures.unrealized_pnl_same_mark",
-		exchange.Futures.UnrealizedPnl, normalizedLocalUPNL,
+		normalizedExchangeUPNL, normalizedLocalUPNL,
 		t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)
 	res.addHardInvariant("futures.local.position_unrealized_pnl_sum",
 		sumPositionUPNL(local.Futures.Positions), local.Futures.UnrealizedPnl)

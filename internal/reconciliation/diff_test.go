@@ -373,6 +373,31 @@ func TestCompareKeepsRawUPNLAdvisoryButChecksSameMarkNormalizedSoft(t *testing.T
 	assertPassedSoftField(t, result, "futures.unrealized_pnl_same_mark")
 }
 
+func TestCompareSameMarkAggregateUsesPositionRiskSumWhenAccountTotalIsStale(t *testing.T) {
+	exchange, local := mixedMarginSnapshots()
+	exchange.Futures.Positions[0].MarkPrice = 110
+	exchange.Futures.Positions[0].UnrealizedPnl = 10
+	exchange.Futures.UnrealizedPnl = 10.08
+	exchange.Futures.TotalUnrealizedPnl = 10.08
+	exchange.Futures.MarginBalance = exchange.Futures.WalletBalance + 10.08
+	exchange.Futures.TotalMarginBalance = exchange.Futures.MarginBalance
+
+	local.Futures.Positions[0].MarkPrice = 110
+	local.Futures.Positions[0].UnrealizedPnl = 10
+	local.Futures.UnrealizedPnl = 10
+	local.Futures.TotalUnrealizedPnl = 10
+	local.Futures.MarginBalance = local.Futures.WalletBalance + 10
+	local.Futures.TotalMarginBalance = local.Futures.MarginBalance
+
+	result := Compare(local, exchange, testThresholds())
+
+	if !result.SoftPass {
+		t.Fatalf("a stale account total must not fail same-mark reconciliation: diffs=%+v", result.FieldDiffs)
+	}
+	assertPassedSoftField(t, result, "futures.positions[BTCUSDT].unrealized_pnl_same_mark")
+	assertPassedSoftField(t, result, "futures.unrealized_pnl_same_mark")
+}
+
 func TestCompareSameMarkUsesLocalQtyAndEntryAcrossShortAndMultipleLegs(t *testing.T) {
 	localShort := withPosition("BTCUSDT", "SHORT", -2, 100, 80, 40, 10, 2, 50)
 	localShort.PositionQty = -2

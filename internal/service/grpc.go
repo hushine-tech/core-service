@@ -1270,6 +1270,18 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 	if err != nil {
 		return nil, mapRepoErr(err)
 	}
+	modeRequirements, modeShapeIssue, modeShapeErr := validateFuturesModeRequestShape(
+		req.GetRequiredRoutes(), req.GetRequiredSymbols(), environmentFromPortfolio(portfolio),
+	)
+	if modeShapeErr != nil {
+		return nil, modeShapeErr
+	}
+	if modeShapeIssue != nil {
+		decoratePreflightIssues([]*portfoliov1.PreflightIssue{modeShapeIssue}, environmentFromPortfolio(portfolio))
+		return &portfoliov1.PreflightStrategySessionResponse{
+			Ok: false, Issues: []*portfoliov1.PreflightIssue{modeShapeIssue},
+		}, nil
+	}
 	var issues []*portfoliov1.PreflightIssue
 	if portfolio.Status != 0 && portfolio.Status != domain.PortfolioStatusActive {
 		issues = append(issues, &portfoliov1.PreflightIssue{Code: "PORTFOLIO_INACTIVE", Message: "portfolio is not active"})
@@ -1425,6 +1437,40 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 		}
 		issues = append(issues, s.preflightSpotRoute(ctx, portfolio, requirement, meta, req.GetSessionId(), &spotRiskFacts)...)
 	}
+	modePreviews := make([]*portfoliov1.FuturesModePreview, 0)
+	modeTargets, modeTargetIssue, modeTargetErr := s.resolveStrategyLeverageTargets(
+		ctx, portfolio, req.GetRequiredSymbols(), modeRequirements, false,
+	)
+	if modeTargetErr != nil {
+		return nil, mapRepoErr(modeTargetErr)
+	}
+	if modeTargetIssue != nil {
+		issues = append(issues, modeTargetIssue)
+	} else if len(modeTargets) > 0 {
+		if environmentFromPortfolio(portfolio) == domain.EnvironmentBacktest {
+			confirmedModes := simulatedRequiredFuturesModes(modeTargets)
+			modePreviews = futuresModePreviews(modeTargets, confirmedModes, nil, true)
+		} else {
+			var preparationIssues []*portfoliov1.PreflightIssue
+			for index := range modeTargets {
+				if issue := s.prepareStrategyFuturesModeExchange(ctx, portfolio, &modeTargets[index]); issue != nil {
+					issue.VenueId = modeTargets[index].meta.VenueID
+					issue.RequiredValue = modeTargets[index].requiredPositionMode
+					issue.Source = "adapter"
+					preparationIssues = append(preparationIssues, issue)
+					break
+				}
+			}
+			if len(preparationIssues) > 0 {
+				issues = append(issues, preparationIssues...)
+				modePreviews = futuresModePreviews(modeTargets, confirmedFuturesModes{}, preparationIssues, false)
+			} else {
+				confirmedModes, modeIssues := s.confirmRequiredFuturesModes(ctx, modeTargets)
+				issues = append(issues, modeIssues...)
+				modePreviews = futuresModePreviews(modeTargets, confirmedModes, modeIssues, false)
+			}
+		}
+	}
 	leverageTargetCounts := make(map[string]int)
 	for _, sym := range req.GetRequiredSymbols() {
 		exchangeValue := domain.Exchange(sym.GetExchange())
@@ -1555,6 +1601,7 @@ func (s *PortfolioGRPCService) PreflightStrategySession(ctx context.Context, req
 		ResolvedVenues:          resolved,
 		SpotRiskSnapshots:       spotRiskSnapshots,
 		FuturesLeveragePreviews: leveragePreviews,
+		FuturesModePreviews:     modePreviews,
 	}, nil
 }
 

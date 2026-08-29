@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -140,6 +141,282 @@ func TestPreflightStrategySessionRouteResolutionErrorTaxonomy(t *testing.T) {
 			t.Fatalf("preview repository outage = resp:%+v err:%v", resp, err)
 		}
 	})
+}
+
+// Moving homogeneous-mode validation after symbol rules, credential parsing,
+// or any exchange read would make this test fail.
+func TestPreflightRejectsMixedRequestedMarginModesBeforeExchangeCalls(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	req := strategyLeveragePreflightRequest(5, "BTCUSDT", "ETHUSDT")
+	req.RequiredSymbols[1].RequiredMarginMode = "isolated"
+
+	resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	issue := findPreflightIssue(resp.GetIssues(), "MIXED_SESSION_MARGIN_MODE_UNSUPPORTED")
+	if resp.GetOk() || issue == nil || issue.GetRequiredValue() != "cross" || issue.GetActualValue() != "isolated" {
+		t.Fatalf("mixed-mode response = %+v", resp)
+	}
+	if got := harness.exchangeCalls.snapshot(); len(got) != 0 {
+		t.Fatalf("mixed-mode exchange calls = %v, want none", got)
+	}
+	if got := harness.credential.callsSnapshot(); len(got) != 0 {
+		t.Fatalf("mixed-mode credential calls = %v, want none", got)
+	}
+	begin, record, commit, fail, save := harness.repo.writeCounts()
+	if begin != 0 || record != 0 || commit != 0 || fail != 0 || save != 0 {
+		t.Fatalf("mixed-mode writes = %d/%d/%d/%d/%d, want none", begin, record, commit, fail, save)
+	}
+}
+
+func TestPreflightRejectsMalformedFuturesModesBeforeExchangeCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*portfoliov1.PreflightStrategySessionRequest)
+	}{
+		{name: "missing margin", mutate: func(req *portfoliov1.PreflightStrategySessionRequest) {
+			req.RequiredSymbols[0].RequiredMarginMode = ""
+		}},
+		{name: "unknown margin", mutate: func(req *portfoliov1.PreflightStrategySessionRequest) {
+			req.RequiredSymbols[0].RequiredMarginMode = "portfolio"
+		}},
+		{name: "missing position", mutate: func(req *portfoliov1.PreflightStrategySessionRequest) {
+			req.RequiredRoutes[0].RequiredPositionMode = ""
+		}},
+		{name: "unknown position", mutate: func(req *portfoliov1.PreflightStrategySessionRequest) {
+			req.RequiredRoutes[0].RequiredPositionMode = "dual"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+			req := strategyLeveragePreflightRequest(5, "BTCUSDT")
+			tc.mutate(req)
+			resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+			if resp != nil || status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("malformed response = response:%+v err:%v", resp, err)
+			}
+			if got := harness.exchangeCalls.snapshot(); len(got) != 0 {
+				t.Fatalf("malformed exchange calls = %v", got)
+			}
+			if got := harness.credential.callsSnapshot(); len(got) != 0 {
+				t.Fatalf("malformed credential calls = %v", got)
+			}
+		})
+	}
+}
+
+func TestCommitRejectsMalformedFuturesModesBeforeAdmissionAndExchangeCalls(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	req := strategyLeverageStartRequest("launch-malformed-mode", "session-malformed-mode", 11, strategyLeverageSymbol("BTCUSDT", 5))
+	req.RequiredRoutes[0].RequiredPositionMode = ""
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+	if resp != nil || status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("malformed commit = response:%+v err:%v", resp, err)
+	}
+	if got := harness.exchangeCalls.snapshot(); len(got) != 0 {
+		t.Fatalf("malformed commit exchange calls = %v", got)
+	}
+	if begin, record, commit, fail, save := harness.repo.writeCounts(); begin != 0 || record != 0 || commit != 0 || fail != 0 || save != 0 {
+		t.Fatalf("malformed commit writes = %d/%d/%d/%d/%d", begin, record, commit, fail, save)
+	}
+}
+
+func TestPreflightReportsActualPositionAndPerSymbolMarginModesWithoutMutation(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.modes.positionMode = "hedge"
+	harness.modes.marginModes = map[string]string{"BTCUSDT": "isolated", "ETHUSDT": "isolated"}
+	harness.leverage.current = map[string]int32{"BTCUSDT": 5, "ETHUSDT": 5}
+	req := strategyLeveragePreflightRequest(5, "ETHUSDT", "BTCUSDT")
+	req.RequiredRoutes[0].RequiredPositionMode = "hedge"
+	for _, target := range req.RequiredSymbols {
+		target.RequiredMarginMode = "isolated"
+	}
+
+	resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+	if err != nil || resp == nil || !resp.GetOk() {
+		t.Fatalf("mode preview = response:%+v err:%v", resp, err)
+	}
+	previews := resp.GetFuturesModePreviews()
+	if len(previews) != 2 {
+		t.Fatalf("mode previews = %+v, want two", previews)
+	}
+	for index, symbol := range []string{"BTCUSDT", "ETHUSDT"} {
+		preview := previews[index]
+		if preview.GetVenueId() != 22 || preview.GetSymbol() != symbol ||
+			preview.GetRequiredMarginMode() != "isolated" || preview.GetCurrentMarginMode() != "isolated" ||
+			preview.GetRequiredPositionMode() != "hedge" || preview.GetCurrentPositionMode() != "hedge" ||
+			preview.GetStatus() != "confirmed" || preview.GetErrorCode() != "" || preview.GetRetryable() {
+			t.Fatalf("mode preview %d = %+v", index, preview)
+		}
+	}
+	if got := harness.modes.callLogSnapshot(); fmt.Sprint(got) != fmt.Sprint([]string{
+		"get-position-mode", "get-margin-mode:BTCUSDT", "get-margin-mode:ETHUSDT",
+	}) {
+		t.Fatalf("mode reads = %v", got)
+	}
+	if _, set := harness.leverage.callCounts(); set != 0 {
+		t.Fatalf("preview leverage mutations = %d", set)
+	}
+	if begin, record, commit, fail, save := harness.repo.writeCounts(); begin != 0 || record != 0 || commit != 0 || fail != 0 || save != 0 {
+		t.Fatalf("preview writes = %d/%d/%d/%d/%d", begin, record, commit, fail, save)
+	}
+}
+
+func TestPreflightFailsClosedOnPositionModeMismatch(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.modes.positionMode = "one_way"
+	harness.modes.marginModes["BTCUSDT"] = "isolated"
+	req := strategyLeveragePreflightRequest(5, "BTCUSDT")
+	req.RequiredRoutes[0].RequiredPositionMode = "hedge"
+	req.RequiredSymbols[0].RequiredMarginMode = "isolated"
+
+	resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	issue := findPreflightIssue(resp.GetIssues(), "FUTURES_POSITION_MODE_MISMATCH")
+	if resp.GetOk() || issue == nil || issue.GetVenueId() != 22 || issue.GetSymbol() != "" ||
+		issue.GetRequiredValue() != "hedge" || issue.GetActualValue() != "one_way" || issue.GetRetryable() {
+		t.Fatalf("position-mode mismatch = %+v", resp)
+	}
+	if _, set := harness.leverage.callCounts(); set != 0 {
+		t.Fatalf("position-mode mismatch leverage mutations = %d", set)
+	}
+}
+
+func TestPreflightFailsClosedOnSymbolMarginModeMismatch(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.modes.marginModes["BTCUSDT"] = "cross"
+	req := strategyLeveragePreflightRequest(5, "BTCUSDT")
+	req.RequiredSymbols[0].RequiredMarginMode = "isolated"
+
+	resp, err := harness.service.PreflightStrategySession(context.Background(), req)
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	issue := findPreflightIssue(resp.GetIssues(), "FUTURES_MARGIN_MODE_MISMATCH")
+	if resp.GetOk() || issue == nil || issue.GetVenueId() != 22 || issue.GetSymbol() != "BTCUSDT" ||
+		issue.GetRequiredValue() != "isolated" || issue.GetActualValue() != "cross" || issue.GetRetryable() {
+		t.Fatalf("margin-mode mismatch = %+v", resp)
+	}
+	if _, set := harness.leverage.callCounts(); set != 0 {
+		t.Fatalf("margin-mode mismatch leverage mutations = %d", set)
+	}
+}
+
+func TestPreflightModeQueryFailuresUseStableCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		prepare  func(*strategyLeverageHarness)
+		wantCode string
+		wantSym  string
+	}{
+		{name: "position", prepare: func(h *strategyLeverageHarness) {
+			h.modes.positionErr = adapter.Error{Code: "BINANCE_NETWORK", Retryable: true}
+		}, wantCode: "FUTURES_POSITION_MODE_QUERY_FAILED"},
+		{name: "margin", prepare: func(h *strategyLeverageHarness) {
+			h.modes.marginErrors["BTCUSDT"] = adapter.Error{Code: "BINANCE_NETWORK", Retryable: true}
+		}, wantCode: "FUTURES_MARGIN_MODE_QUERY_FAILED", wantSym: "BTCUSDT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+			tc.prepare(harness)
+			resp, err := harness.service.PreflightStrategySession(context.Background(), strategyLeveragePreflightRequest(5, "BTCUSDT"))
+			if err != nil {
+				t.Fatalf("PreflightStrategySession: %v", err)
+			}
+			issue := findPreflightIssue(resp.GetIssues(), tc.wantCode)
+			if resp.GetOk() || issue == nil || issue.GetVenueId() != 22 || issue.GetSymbol() != tc.wantSym ||
+				issue.GetRequiredValue() == "" || issue.GetActualValue() != "" || !issue.GetRetryable() || issue.GetSource() != "adapter" {
+				t.Fatalf("query failure = %+v", resp)
+			}
+		})
+	}
+}
+
+func TestCommitRechecksModesBeforeFirstLeverageMutation(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.leverage.current = map[string]int32{"BTCUSDT": 3, "ETHUSDT": 5}
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), strategyLeverageStartRequest(
+		"launch-mode-order", "session-mode-order", 11,
+		strategyLeverageSymbol("ETHUSDT", 5), strategyLeverageSymbol("BTCUSDT", 5),
+	))
+	if err != nil || resp == nil || !resp.GetOk() {
+		t.Fatalf("CommitStrategySessionStart = response:%+v err:%v", resp, err)
+	}
+	wantPrefix := []string{
+		"get-position-mode", "get-margin-mode:BTCUSDT", "get-margin-mode:ETHUSDT",
+		"get-leverage:BTCUSDT", "set-leverage:BTCUSDT", "get-leverage:BTCUSDT",
+	}
+	got := harness.exchangeCalls.snapshot()
+	if len(got) < len(wantPrefix) || fmt.Sprint(got[:len(wantPrefix)]) != fmt.Sprint(wantPrefix) {
+		t.Fatalf("exchange call order = %v, want prefix %v", got, wantPrefix)
+	}
+
+	mismatch := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	mismatch.modes.marginModes["BTCUSDT"] = "isolated"
+	mismatchResp, mismatchErr := mismatch.service.CommitStrategySessionStart(context.Background(), strategyLeverageStartRequest(
+		"launch-mode-mismatch", "session-mode-mismatch", 11, strategyLeverageSymbol("BTCUSDT", 5),
+	))
+	if mismatchErr != nil || mismatchResp == nil || mismatchResp.GetCode() != "FUTURES_MARGIN_MODE_MISMATCH" {
+		t.Fatalf("mode mismatch = response:%+v err:%v", mismatchResp, mismatchErr)
+	}
+	if _, set := mismatch.leverage.callCounts(); set != 0 {
+		t.Fatalf("mode mismatch leverage mutations = %d", set)
+	}
+	begin, record, commit, fail, save := mismatch.repo.writeCounts()
+	if begin != 1 || record != 0 || commit != 0 || fail != 1 || save != 0 || len(mismatch.repo.commitsSnapshot()) != 0 {
+		t.Fatalf("mode mismatch writes = %d/%d/%d/%d/%d commits=%+v", begin, record, commit, fail, save, mismatch.repo.commitsSnapshot())
+	}
+	failures := mismatch.repo.failuresSnapshot()
+	if len(failures) != 1 || !failures[0].releaseAdmissions || len(mismatch.repo.admissions) != 0 {
+		t.Fatalf("mode mismatch cleanup = failures:%+v admissions:%+v", failures, mismatch.repo.admissions)
+	}
+}
+
+func TestBacktestPersistsDeclaredModesWithoutAdapterCalls(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentBacktest, []strategyLeverageVenue{{venueID: 22, fingerprint: "backtest-fingerprint"}})
+	req := strategyLeverageStartRequest("launch-backtest-modes", "session-backtest-modes", 11, strategyLeverageSymbol("BTCUSDT", 7))
+	req.Session.Environment = int32(domain.EnvironmentBacktest)
+	req.RequiredRoutes[0].RequiredPositionMode = "hedge"
+	req.RequiredSymbols[0].RequiredMarginMode = "isolated"
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+	if err != nil || resp == nil || !resp.GetOk() {
+		t.Fatalf("Backtest start = response:%+v err:%v", resp, err)
+	}
+	if got := harness.exchangeCalls.snapshot(); len(got) != 0 {
+		t.Fatalf("Backtest exchange calls = %v", got)
+	}
+	facts := resp.GetConfirmedTargetFacts()
+	if len(facts) != 1 || facts[0].GetRequiredMarginMode() != "isolated" || facts[0].GetConfirmedMarginMode() != "isolated" ||
+		facts[0].GetRequiredPositionMode() != "hedge" || facts[0].GetConfirmedPositionMode() != "hedge" {
+		t.Fatalf("Backtest confirmed facts = %+v", facts)
+	}
+	if commits := harness.repo.commitsSnapshot(); len(commits) != 1 || len(commits[0].facts) != 1 {
+		t.Fatalf("Backtest commits = %+v", commits)
+	}
+}
+
+func TestResumeRechecksModes(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.modes.positionMode = "hedge"
+	req := strategyLeverageStartRequest("launch-resume-modes", "session-resume-modes", 11, strategyLeverageSymbol("BTCUSDT", 5))
+	req.ResumeSessionId = "session-recoverable-source"
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+	if err != nil || resp == nil || resp.GetCode() != "FUTURES_POSITION_MODE_MISMATCH" {
+		t.Fatalf("Resume mode recheck = response:%+v err:%v", resp, err)
+	}
+	if got := harness.modes.callLogSnapshot(); fmt.Sprint(got) != fmt.Sprint([]string{"get-position-mode", "get-margin-mode:BTCUSDT"}) {
+		t.Fatalf("Resume mode calls = %v", got)
+	}
+	if _, set := harness.leverage.callCounts(); set != 0 || len(harness.repo.commitsSnapshot()) != 0 {
+		t.Fatalf("Resume mismatch SET=%d commits=%+v", set, harness.repo.commitsSnapshot())
+	}
 }
 
 // Skipping the second GET, posting an unchanged target, using request order, or
@@ -906,10 +1183,13 @@ type strategyLeverageVenue struct {
 }
 
 type strategyLeverageHarness struct {
-	service  *PortfolioGRPCService
-	repo     *strategyLeverageRepo
-	leverage *strategyLeverageManager
-	sender   *strategyLeverageNotificationSender
+	service       *PortfolioGRPCService
+	repo          *strategyLeverageRepo
+	leverage      *strategyLeverageManager
+	modes         *strategyFuturesModeReader
+	credential    *strategyCredentialValidator
+	exchangeCalls *strategyExchangeCallRecorder
+	sender        *strategyLeverageNotificationSender
 }
 
 func newStrategyLeverageHarness(t *testing.T, environment domain.Environment, venueDefs []strategyLeverageVenue) *strategyLeverageHarness {
@@ -956,26 +1236,33 @@ func newStrategyLeverageHarness(t *testing.T, environment domain.Environment, ve
 	if len(venues) > 0 {
 		repo.addPortfolioRoute(portfolioID, venues[0])
 	}
+	exchangeCalls := &strategyExchangeCallRecorder{}
 	leverage := &strategyLeverageManager{
 		current: make(map[string]int32), getErrors: make(map[string]error), getValues: make(map[string][]int32), setErrors: make(map[string]error),
+		exchangeCalls: exchangeCalls,
 	}
+	modes := &strategyFuturesModeReader{
+		positionMode: "one_way", marginModes: map[string]string{"BTCUSDT": "cross", "ETHUSDT": "cross", "ZECUSDT": "cross"},
+		marginErrors: make(map[string]error), exchangeCalls: exchangeCalls,
+	}
+	credentialValidator := &strategyCredentialValidator{environment: environment}
 	registry := adapter.NewRegistry()
 	registry.Register(adapter.ImplementationRoute{
 		Exchange: domain.ExchangeBinance, Environment: environment,
 		Market: domain.MarketPerpetualFutures,
 	}, preflightFactory{
-		credentialValidator: preflightCredentialValidator{},
+		credentialValidator: credentialValidator,
 		symbolRulesReader: preflightSymbolRulesReader{rules: adapter.SymbolRules{
 			Symbols: []adapter.SymbolRule{{Symbol: "BTCUSDT"}, {Symbol: "ETHUSDT"}, {Symbol: "ZECUSDT"}},
 		}},
-		leverageManager: leverage,
+		leverageManager: leverage, futuresModeReader: modes,
 	})
 	sender := &strategyLeverageNotificationSender{}
 	notifier := notification.NewService(repo, sender, notification.Config{}, time.Now)
 	outboxDrainer := notification.NewStrategyLeverageOutboxDrainer(repo, notifier, notification.StrategyLeverageOutboxConfig{}, time.Now)
 	return &strategyLeverageHarness{
 		service: NewPortfolioGRPCService(repo, nil, nil, nil, notifier, WithCredentialManager(creds), WithExchangeRegistry(registry), WithStrategyLeverageOutboxDrainer(outboxDrainer)),
-		repo:    repo, leverage: leverage, sender: sender,
+		repo:    repo, leverage: leverage, modes: modes, credential: credentialValidator, exchangeCalls: exchangeCalls, sender: sender,
 	}
 }
 
@@ -985,13 +1272,14 @@ func strategyLeveragePreflightRequest(leverage uint32, symbols ...string) *portf
 		required = append(required, &portfoliov1.RequiredSymbol{
 			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
 			Symbol: symbol, OrderTarget: true, EffectiveLeverage: leverage,
-			LeverageSource: "strategy_default",
+			LeverageSource: "strategy_default", RequiredMarginMode: "cross",
 		})
 	}
 	return &portfoliov1.PreflightStrategySessionRequest{
 		UserId: serviceTestUserID, PortfolioId: 11,
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
 			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
+			RequiredPositionMode: "one_way",
 		}},
 		RequiredSymbols: required,
 	}
@@ -1001,7 +1289,7 @@ func strategyLeverageSymbol(symbol string, leverage uint32) *portfoliov1.Require
 	return &portfoliov1.RequiredSymbol{
 		Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
 		Symbol: symbol, OrderTarget: true, EffectiveLeverage: leverage,
-		LeverageSource: "strategy_default",
+		LeverageSource: "strategy_default", RequiredMarginMode: "cross",
 	}
 }
 
@@ -1016,6 +1304,7 @@ func strategyLeverageStartRequest(operationID, sessionID string, portfolioID int
 		},
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
 			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
+			RequiredPositionMode: "one_way",
 		}},
 		RequiredSymbols: symbols,
 	}
@@ -1315,15 +1604,16 @@ func (r *strategyLeverageRepo) outboxSnapshot(dedupeKey string) (domain.Strategy
 }
 
 type strategyLeverageManager struct {
-	mu        sync.Mutex
-	current   map[string]int32
-	getCalls  []adapter.FuturesLeverageRequest
-	setCalls  []adapter.FuturesLeverageRequest
-	callLog   []string
-	getErrors map[string]error
-	getValues map[string][]int32
-	setErrors map[string]error
-	beforeSet func(adapter.FuturesLeverageRequest) error
+	mu            sync.Mutex
+	current       map[string]int32
+	getCalls      []adapter.FuturesLeverageRequest
+	setCalls      []adapter.FuturesLeverageRequest
+	callLog       []string
+	getErrors     map[string]error
+	getValues     map[string][]int32
+	setErrors     map[string]error
+	beforeSet     func(adapter.FuturesLeverageRequest) error
+	exchangeCalls *strategyExchangeCallRecorder
 }
 
 func (m *strategyLeverageManager) GetFuturesLeverage(_ context.Context, req adapter.FuturesLeverageRequest) (adapter.FuturesLeverageState, error) {
@@ -1331,6 +1621,9 @@ func (m *strategyLeverageManager) GetFuturesLeverage(_ context.Context, req adap
 	defer m.mu.Unlock()
 	m.getCalls = append(m.getCalls, req)
 	m.callLog = append(m.callLog, fmt.Sprintf("GET %s %d", req.Symbol, req.Leverage))
+	if m.exchangeCalls != nil {
+		m.exchangeCalls.record("get-leverage:" + req.Symbol)
+	}
 	if err := m.getErrors[req.Symbol]; err != nil {
 		delete(m.getErrors, req.Symbol)
 		return adapter.FuturesLeverageState{}, err
@@ -1348,6 +1641,9 @@ func (m *strategyLeverageManager) SetFuturesLeverage(_ context.Context, req adap
 	defer m.mu.Unlock()
 	m.setCalls = append(m.setCalls, req)
 	m.callLog = append(m.callLog, fmt.Sprintf("SET %s %d", req.Symbol, req.Leverage))
+	if m.exchangeCalls != nil {
+		m.exchangeCalls.record("set-leverage:" + req.Symbol)
+	}
 	if m.beforeSet != nil {
 		if err := m.beforeSet(req); err != nil {
 			return adapter.FuturesLeverageState{}, err
@@ -1374,6 +1670,80 @@ func (m *strategyLeverageManager) callLogSnapshot() []string {
 
 func strategyLeverageSetKey(symbol string, leverage int32) string {
 	return fmt.Sprintf("%s:%d", strings.ToUpper(strings.TrimSpace(symbol)), leverage)
+}
+
+type strategyExchangeCallRecorder struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (r *strategyExchangeCallRecorder) record(call string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, call)
+}
+
+func (r *strategyExchangeCallRecorder) snapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.calls...)
+}
+
+type strategyCredentialValidator struct {
+	mu          sync.Mutex
+	environment domain.Environment
+	calls       []string
+}
+
+func (v *strategyCredentialValidator) ValidateCredential(_ context.Context, raw json.RawMessage) (adapter.ParsedCredential, error) {
+	v.mu.Lock()
+	v.calls = append(v.calls, string(raw))
+	v.mu.Unlock()
+	return adapter.ParsedCredential{Exchange: domain.ExchangeBinance, Environment: v.environment, Raw: raw}, nil
+}
+
+func (v *strategyCredentialValidator) callsSnapshot() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return append([]string(nil), v.calls...)
+}
+
+type strategyFuturesModeReader struct {
+	mu            sync.Mutex
+	positionMode  string
+	positionErr   error
+	marginModes   map[string]string
+	marginErrors  map[string]error
+	callLog       []string
+	exchangeCalls *strategyExchangeCallRecorder
+}
+
+func (r *strategyFuturesModeReader) GetFuturesPositionMode(_ context.Context, _ adapter.FuturesModeRequest) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.callLog = append(r.callLog, "get-position-mode")
+	if r.exchangeCalls != nil {
+		r.exchangeCalls.record("get-position-mode")
+	}
+	return r.positionMode, r.positionErr
+}
+
+func (r *strategyFuturesModeReader) GetFuturesSymbolMarginMode(_ context.Context, req adapter.FuturesModeRequest) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	symbol := strings.ToUpper(strings.TrimSpace(req.Symbol))
+	call := "get-margin-mode:" + symbol
+	r.callLog = append(r.callLog, call)
+	if r.exchangeCalls != nil {
+		r.exchangeCalls.record(call)
+	}
+	return r.marginModes[symbol], r.marginErrors[symbol]
+}
+
+func (r *strategyFuturesModeReader) callLogSnapshot() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.callLog...)
 }
 
 type strategyLeverageNotificationSender struct {

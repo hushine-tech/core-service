@@ -20,28 +20,64 @@ import (
 )
 
 const (
-	leverageCodeAdmissionConflict = "LEVERAGE_ADMISSION_CONFLICT"
-	leverageCodeQueryFailed       = "LEVERAGE_QUERY_FAILED"
-	leverageCodeSetFailed         = "LEVERAGE_SET_FAILED"
-	leverageCodeConfirmFailed     = "LEVERAGE_CONFIRMATION_FAILED"
-	leverageCodeRollbackFailed    = "LEVERAGE_ROLLBACK_FAILED"
-	leverageCodeUnsupported       = "UNSUPPORTED_EXECUTION"
-	leverageCodeLiveGuard         = "LIVE_EXECUTION_ROLLOUT_GUARDED"
+	leverageCodeAdmissionConflict  = "LEVERAGE_ADMISSION_CONFLICT"
+	leverageCodeQueryFailed        = "LEVERAGE_QUERY_FAILED"
+	leverageCodeSetFailed          = "LEVERAGE_SET_FAILED"
+	leverageCodeConfirmFailed      = "LEVERAGE_CONFIRMATION_FAILED"
+	leverageCodeRollbackFailed     = "LEVERAGE_ROLLBACK_FAILED"
+	leverageCodeUnsupported        = "UNSUPPORTED_EXECUTION"
+	leverageCodeLiveGuard          = "LIVE_EXECUTION_ROLLOUT_GUARDED"
+	futuresPositionModeQueryFailed = "FUTURES_POSITION_MODE_QUERY_FAILED"
+	futuresPositionModeMismatch    = "FUTURES_POSITION_MODE_MISMATCH"
+	futuresMarginModeQueryFailed   = "FUTURES_MARGIN_MODE_QUERY_FAILED"
+	futuresMarginModeMismatch      = "FUTURES_MARGIN_MODE_MISMATCH"
+	futuresMixedMarginMode         = "MIXED_SESSION_MARGIN_MODE_UNSUPPORTED"
 )
 
+const (
+	futuresModeStatusConfirmed  = "confirmed"
+	futuresModeStatusMismatch   = "mismatch"
+	futuresModeStatusReadFailed = "read_failed"
+	futuresModeStatusSimulated  = "simulated"
+)
+
+type futuresModeRouteKey struct {
+	exchange domain.Exchange
+	market   domain.Market
+}
+
+type futuresModeRequirements struct {
+	positionModeByRoute map[futuresModeRouteKey]string
+}
+
+type confirmedFuturesModes struct {
+	PositionModeByVenue map[int64]string
+	MarginModeByTarget  map[futuresModeTargetKey]string
+}
+
+type futuresModeTargetKey struct {
+	VenueID int64
+	Market  domain.Market
+	Symbol  string
+}
+
 type strategyLeverageTarget struct {
-	ordinal        int
-	meta           domain.VenueRouteMeta
-	symbol         string
-	target         int32
-	source         string
-	manager        adapter.FuturesLeverageManager
-	exchangeReq    adapter.FuturesLeverageRequest
-	previous       int32
-	confirmed      int32
-	applyStatus    string
-	applyIssue     *portfoliov1.PreflightIssue
-	changeRequired bool
+	ordinal              int
+	meta                 domain.VenueRouteMeta
+	symbol               string
+	target               int32
+	source               string
+	requiredMarginMode   string
+	requiredPositionMode string
+	modeReader           adapter.FuturesModeReader
+	modeReq              adapter.FuturesModeRequest
+	manager              adapter.FuturesLeverageManager
+	exchangeReq          adapter.FuturesLeverageRequest
+	previous             int32
+	confirmed            int32
+	applyStatus          string
+	applyIssue           *portfoliov1.PreflightIssue
+	changeRequired       bool
 }
 
 func (s *PortfolioGRPCService) CommitStrategySessionStart(
@@ -87,13 +123,22 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 	if environment == domain.EnvironmentLive {
 		return strategyStartIssueResponse(strategyIssue(leverageCodeLiveGuard, "live strategy execution remains rollout guarded", environment, 0, 0, "", false)), nil
 	}
+	modeRequirements, modeShapeIssue, modeShapeErr := validateFuturesModeRequestShape(
+		req.GetRequiredRoutes(), req.GetRequiredSymbols(), environment,
+	)
+	if modeShapeErr != nil {
+		return nil, modeShapeErr
+	}
+	if modeShapeIssue != nil {
+		return strategyStartIssueResponse(modeShapeIssue), nil
+	}
 
 	if issue, routeErr := s.validateStrategyStartRoutes(ctx, portfolio, req.GetRequiredRoutes()); routeErr != nil {
 		return nil, mapRepoErr(routeErr)
 	} else if issue != nil {
 		return strategyStartIssueResponse(issue), nil
 	}
-	targets, issue, resolveErr := s.resolveStrategyLeverageTargets(ctx, portfolio, req.GetRequiredSymbols())
+	targets, issue, resolveErr := s.resolveStrategyLeverageTargets(ctx, portfolio, req.GetRequiredSymbols(), modeRequirements, true)
 	if resolveErr != nil {
 		return nil, mapRepoErr(resolveErr)
 	}
@@ -145,6 +190,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 	}
 
 	if environment == domain.EnvironmentBacktest {
+		confirmedModes := simulatedRequiredFuturesModes(targets)
 		facts := make([]domain.SessionTargetLeverageFact, 0, len(targets))
 		results := make([]*portfoliov1.FuturesLeverageTargetResult, 0, len(targets))
 		for _, target := range targets {
@@ -159,11 +205,20 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 			}
 			return nil, mapRepoErr(err)
 		}
-		return strategyStartSuccessResponse(facts, results), nil
+		return strategyStartSuccessResponse(facts, results, targets, confirmedModes), nil
 	}
 
 	for index := range targets {
-		if issue := s.prepareStrategyLeverageExchange(ctx, portfolio, &targets[index]); issue != nil {
+		if issue := s.prepareStrategyFuturesModeExchange(ctx, portfolio, &targets[index]); issue != nil {
+			return s.failStrategyStart(ctx, operation, issue, nil, nil)
+		}
+	}
+	confirmedModes, modeIssues := s.confirmRequiredFuturesModes(ctx, targets)
+	if len(modeIssues) > 0 {
+		return s.failStrategyStart(ctx, operation, modeIssues[0], nil, nil)
+	}
+	for index := range targets {
+		if issue := s.prepareStrategyLeverageManager(&targets[index]); issue != nil {
 			return s.failStrategyStart(ctx, operation, issue, nil, nil)
 		}
 	}
@@ -284,7 +339,77 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 		}
 		return nil, mapRepoErr(err)
 	}
-	return strategyStartSuccessResponse(facts, results), nil
+	return strategyStartSuccessResponse(facts, results, targets, confirmedModes), nil
+}
+
+func validateFuturesModeRequestShape(
+	routes []*portfoliov1.RequiredRoute,
+	symbols []*portfoliov1.RequiredSymbol,
+	environment domain.Environment,
+) (futuresModeRequirements, *portfoliov1.PreflightIssue, error) {
+	requirements := futuresModeRequirements{positionModeByRoute: make(map[futuresModeRouteKey]string)}
+	requiredFuturesRoutes := make(map[futuresModeRouteKey]struct{})
+	requestedMarginMode := ""
+	for _, symbol := range symbols {
+		if symbol == nil || !symbol.GetOrderTarget() {
+			continue
+		}
+		market := domain.Market(symbol.GetMarket())
+		if market != domain.MarketPerpetualFutures && market != domain.MarketDeliveryFutures {
+			continue
+		}
+		exchangeValue := domain.Exchange(symbol.GetExchange())
+		routeKey := futuresModeRouteKey{exchange: exchangeValue, market: market}
+		requiredFuturesRoutes[routeKey] = struct{}{}
+		marginMode := symbol.GetRequiredMarginMode()
+		if !isCanonicalFuturesMarginMode(marginMode) {
+			return requirements, nil, status.Error(codes.InvalidArgument, "Futures order targets require required_margin_mode=cross or isolated")
+		}
+		if requestedMarginMode == "" {
+			requestedMarginMode = marginMode
+		} else if marginMode != requestedMarginMode {
+			issue := strategyIssue(
+				futuresMixedMarginMode,
+				"one Session cannot request mixed Futures margin modes",
+				environment, exchangeValue, market,
+				strings.ToUpper(strings.TrimSpace(symbol.GetSymbol())), false,
+			)
+			issue.RequiredValue = requestedMarginMode
+			issue.ActualValue = marginMode
+			return requirements, issue, nil
+		}
+	}
+	for _, route := range routes {
+		if route == nil {
+			continue
+		}
+		key := futuresModeRouteKey{exchange: domain.Exchange(route.GetExchange()), market: domain.Market(route.GetMarket())}
+		if key.market != domain.MarketPerpetualFutures && key.market != domain.MarketDeliveryFutures {
+			continue
+		}
+		positionMode := route.GetRequiredPositionMode()
+		if !isCanonicalFuturesPositionMode(positionMode) {
+			return requirements, nil, status.Error(codes.InvalidArgument, "Futures routes require required_position_mode=one_way or hedge")
+		}
+		if existing := requirements.positionModeByRoute[key]; existing != "" && existing != positionMode {
+			return requirements, nil, status.Error(codes.InvalidArgument, "duplicate Futures routes disagree on required_position_mode")
+		}
+		requirements.positionModeByRoute[key] = positionMode
+	}
+	for key := range requiredFuturesRoutes {
+		if requirements.positionModeByRoute[key] == "" {
+			return requirements, nil, status.Error(codes.InvalidArgument, "each Futures order target requires a matching required route with required_position_mode")
+		}
+	}
+	return requirements, nil, nil
+}
+
+func isCanonicalFuturesMarginMode(value string) bool {
+	return value == "cross" || value == "isolated"
+}
+
+func isCanonicalFuturesPositionMode(value string) bool {
+	return value == "one_way" || value == "hedge"
 }
 
 func (s *PortfolioGRPCService) cleanupStrategyStartInternalFailure(
@@ -350,7 +475,13 @@ func (s *PortfolioGRPCService) validateStrategyStartRoutes(ctx context.Context, 
 	return nil, nil
 }
 
-func (s *PortfolioGRPCService) resolveStrategyLeverageTargets(ctx context.Context, portfolio domain.Portfolio, symbols []*portfoliov1.RequiredSymbol) ([]strategyLeverageTarget, *portfoliov1.PreflightIssue, error) {
+func (s *PortfolioGRPCService) resolveStrategyLeverageTargets(
+	ctx context.Context,
+	portfolio domain.Portfolio,
+	symbols []*portfoliov1.RequiredSymbol,
+	modeRequirements futuresModeRequirements,
+	requireCredentialIdentity bool,
+) ([]strategyLeverageTarget, *portfoliov1.PreflightIssue, error) {
 	targets := make([]strategyLeverageTarget, 0, len(symbols))
 	seen := make(map[string]struct{}, len(symbols))
 	for _, required := range symbols {
@@ -413,12 +544,14 @@ func (s *PortfolioGRPCService) resolveStrategyLeverageTargets(ctx context.Contex
 			if strings.TrimSpace(meta.CredentialInfo) == "" {
 				return nil, strategyIssue("VENUE_CREDENTIAL_MISSING", "venue credential is missing", meta.Environment, exchangeValue, market, symbol, false), nil
 			}
-			if strings.TrimSpace(meta.CredentialFingerprint) == "" {
+			if requireCredentialIdentity && strings.TrimSpace(meta.CredentialFingerprint) == "" {
 				return nil, strategyIssue("VENUE_CREDENTIAL_IDENTITY_MISSING", "venue credential identity is missing", meta.Environment, exchangeValue, market, symbol, false), nil
 			}
 		}
 		targets = append(targets, strategyLeverageTarget{
 			meta: meta, symbol: symbol, target: int32(required.GetEffectiveLeverage()), source: source,
+			requiredMarginMode:   required.GetRequiredMarginMode(),
+			requiredPositionMode: modeRequirements.positionModeByRoute[futuresModeRouteKey{exchange: exchangeValue, market: market}],
 		})
 	}
 	sort.Slice(targets, func(i, j int) bool {
@@ -450,18 +583,18 @@ func validateResolvedStrategyRoute(portfolio domain.Portfolio, meta domain.Venue
 	return nil
 }
 
-func (s *PortfolioGRPCService) prepareStrategyLeverageExchange(ctx context.Context, portfolio domain.Portfolio, target *strategyLeverageTarget) *portfoliov1.PreflightIssue {
+func (s *PortfolioGRPCService) prepareStrategyFuturesModeExchange(ctx context.Context, portfolio domain.Portfolio, target *strategyLeverageTarget) *portfoliov1.PreflightIssue {
 	if s.registry == nil {
-		return strategyIssue(leverageCodeQueryFailed, "Futures leverage registry is not configured", target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, true)
+		return futuresModeIssue(futuresPositionModeQueryFailed, "Futures mode registry is not configured", target, "", target.requiredPositionMode, "", true, "adapter")
 	}
 	route := adapter.Route{VenueID: target.meta.VenueID, Exchange: target.meta.Exchange, Environment: target.meta.Environment, Market: target.meta.Market}
 	validator, err := s.registry.CredentialValidator(route)
 	if err != nil || validator == nil {
-		return strategyIssue(leverageCodeQueryFailed, "Futures credential validator is unavailable", target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, retryableAdapterError(err))
+		return futuresModeIssue(futuresPositionModeQueryFailed, "Futures credential validator is unavailable", target, "", target.requiredPositionMode, "", retryableAdapterError(err), "adapter")
 	}
-	manager, err := s.registry.FuturesLeverageManager(route)
-	if err != nil || manager == nil {
-		return strategyIssue(leverageCodeUnsupported, "Futures leverage manager is unavailable", target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, retryableAdapterError(err))
+	modeReader, err := s.registry.FuturesModeReader(route)
+	if err != nil || modeReader == nil {
+		return futuresModeIssue(futuresPositionModeQueryFailed, "Futures mode reader is unavailable", target, "", target.requiredPositionMode, "", retryableAdapterError(err), "adapter")
 	}
 	portfolioID := target.meta.PortfolioID
 	venue := domain.Venue{
@@ -473,15 +606,155 @@ func (s *PortfolioGRPCService) prepareStrategyLeverageExchange(ctx context.Conte
 	}
 	parsed, err := s.parsedCredentialForVenue(ctx, venue, validator)
 	if err != nil {
-		return strategyIssue(leverageCodeQueryFailed, "Futures credential validation failed", target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, retryableAdapterError(err))
+		return futuresModeIssue(futuresPositionModeQueryFailed, "Futures credential validation failed", target, "", target.requiredPositionMode, "", retryableAdapterError(err), "adapter")
 	}
-	target.manager = manager
+	target.modeReader = modeReader
+	target.modeReq = adapter.FuturesModeRequest{
+		VenueID: target.meta.VenueID, Exchange: target.meta.Exchange,
+		Environment: target.meta.Environment, Market: target.meta.Market,
+		Symbol: target.symbol, Credential: parsed,
+	}
 	target.exchangeReq = adapter.FuturesLeverageRequest{
 		UserID: portfolio.UserID, PortfolioID: portfolio.PortfolioID, VenueID: target.meta.VenueID,
 		Exchange: target.meta.Exchange, Environment: target.meta.Environment, Market: target.meta.Market,
 		Symbol: target.symbol, Leverage: target.target, Credential: parsed,
 	}
 	return nil
+}
+
+func (s *PortfolioGRPCService) prepareStrategyLeverageManager(target *strategyLeverageTarget) *portfoliov1.PreflightIssue {
+	if s.registry == nil {
+		return strategyIssue(leverageCodeQueryFailed, "Futures leverage registry is not configured", target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, true)
+	}
+	route := adapter.Route{VenueID: target.meta.VenueID, Exchange: target.meta.Exchange, Environment: target.meta.Environment, Market: target.meta.Market}
+	manager, err := s.registry.FuturesLeverageManager(route)
+	if err != nil || manager == nil {
+		return strategyIssue(leverageCodeUnsupported, "Futures leverage manager is unavailable", target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, retryableAdapterError(err))
+	}
+	target.manager = manager
+	return nil
+}
+
+func (s *PortfolioGRPCService) prepareStrategyLeverageExchange(ctx context.Context, portfolio domain.Portfolio, target *strategyLeverageTarget) *portfoliov1.PreflightIssue {
+	if issue := s.prepareStrategyFuturesModeExchange(ctx, portfolio, target); issue != nil {
+		return issue
+	}
+	return s.prepareStrategyLeverageManager(target)
+}
+
+func (s *PortfolioGRPCService) confirmRequiredFuturesModes(
+	ctx context.Context,
+	targets []strategyLeverageTarget,
+) (confirmedFuturesModes, []*portfoliov1.PreflightIssue) {
+	confirmed := confirmedFuturesModes{
+		PositionModeByVenue: make(map[int64]string),
+		MarginModeByTarget:  make(map[futuresModeTargetKey]string),
+	}
+	issues := make([]*portfoliov1.PreflightIssue, 0)
+	queriedVenues := make(map[int64]struct{})
+	for index := range targets {
+		target := &targets[index]
+		if _, queried := queriedVenues[target.meta.VenueID]; queried {
+			continue
+		}
+		queriedVenues[target.meta.VenueID] = struct{}{}
+		request := target.modeReq
+		request.Symbol = ""
+		actual, err := target.modeReader.GetFuturesPositionMode(ctx, request)
+		if err != nil || !isCanonicalFuturesPositionMode(actual) {
+			issue := futuresModeIssue(futuresPositionModeQueryFailed, "failed to read Futures position mode", target, "", target.requiredPositionMode, "", retryableAdapterError(err), "adapter")
+			issues = append(issues, issue)
+			continue
+		}
+		confirmed.PositionModeByVenue[target.meta.VenueID] = actual
+		if actual != target.requiredPositionMode {
+			issues = append(issues, futuresModeIssue(futuresPositionModeMismatch, "Futures position mode does not match the strategy requirement", target, "", target.requiredPositionMode, actual, false, "launch_coordinator"))
+		}
+	}
+	queriedTargets := make(map[futuresModeTargetKey]struct{})
+	for index := range targets {
+		target := &targets[index]
+		key := futuresModeTargetKey{VenueID: target.meta.VenueID, Market: target.meta.Market, Symbol: target.symbol}
+		if _, queried := queriedTargets[key]; queried {
+			continue
+		}
+		queriedTargets[key] = struct{}{}
+		actual, err := target.modeReader.GetFuturesSymbolMarginMode(ctx, target.modeReq)
+		if err != nil || !isCanonicalFuturesMarginMode(actual) {
+			issue := futuresModeIssue(futuresMarginModeQueryFailed, "failed to read Futures symbol margin mode", target, target.symbol, target.requiredMarginMode, "", retryableAdapterError(err), "adapter")
+			issues = append(issues, issue)
+			continue
+		}
+		confirmed.MarginModeByTarget[key] = actual
+		if actual != target.requiredMarginMode {
+			issues = append(issues, futuresModeIssue(futuresMarginModeMismatch, "Futures symbol margin mode does not match the strategy requirement", target, target.symbol, target.requiredMarginMode, actual, false, "launch_coordinator"))
+		}
+	}
+	return confirmed, issues
+}
+
+func simulatedRequiredFuturesModes(targets []strategyLeverageTarget) confirmedFuturesModes {
+	confirmed := confirmedFuturesModes{
+		PositionModeByVenue: make(map[int64]string),
+		MarginModeByTarget:  make(map[futuresModeTargetKey]string),
+	}
+	for _, target := range targets {
+		confirmed.PositionModeByVenue[target.meta.VenueID] = target.requiredPositionMode
+		confirmed.MarginModeByTarget[futuresModeTargetKey{VenueID: target.meta.VenueID, Market: target.meta.Market, Symbol: target.symbol}] = target.requiredMarginMode
+	}
+	return confirmed
+}
+
+func futuresModeIssue(
+	code, message string,
+	target *strategyLeverageTarget,
+	symbol, requiredValue, actualValue string,
+	retryable bool,
+	source string,
+) *portfoliov1.PreflightIssue {
+	issue := strategyIssue(code, message, target.meta.Environment, target.meta.Exchange, target.meta.Market, symbol, retryable)
+	issue.VenueId = target.meta.VenueID
+	issue.Source = source
+	issue.RequiredValue = requiredValue
+	issue.ActualValue = actualValue
+	return issue
+}
+
+func futuresModePreviews(
+	targets []strategyLeverageTarget,
+	confirmed confirmedFuturesModes,
+	issues []*portfoliov1.PreflightIssue,
+	backtest bool,
+) []*portfoliov1.FuturesModePreview {
+	previews := make([]*portfoliov1.FuturesModePreview, 0, len(targets))
+	for _, target := range targets {
+		key := futuresModeTargetKey{VenueID: target.meta.VenueID, Market: target.meta.Market, Symbol: target.symbol}
+		preview := &portfoliov1.FuturesModePreview{
+			VenueId: target.meta.VenueID, Exchange: int32(target.meta.Exchange), Market: int32(target.meta.Market), Symbol: target.symbol,
+			RequiredMarginMode: target.requiredMarginMode, CurrentMarginMode: confirmed.MarginModeByTarget[key],
+			RequiredPositionMode: target.requiredPositionMode, CurrentPositionMode: confirmed.PositionModeByVenue[target.meta.VenueID],
+			Status: futuresModeStatusConfirmed,
+		}
+		if backtest {
+			preview.Status = futuresModeStatusSimulated
+		}
+		for _, issue := range issues {
+			if issue.GetVenueId() != target.meta.VenueID || (issue.GetSymbol() != "" && issue.GetSymbol() != target.symbol) {
+				continue
+			}
+			preview.ErrorCode = issue.GetCode()
+			preview.ErrorMessage = issue.GetMessage()
+			preview.Retryable = issue.GetRetryable()
+			if strings.HasSuffix(issue.GetCode(), "QUERY_FAILED") {
+				preview.Status = futuresModeStatusReadFailed
+			} else {
+				preview.Status = futuresModeStatusMismatch
+			}
+			break
+		}
+		previews = append(previews, preview)
+	}
+	return previews
 }
 
 func (s *PortfolioGRPCService) failStrategyStart(
@@ -646,10 +919,19 @@ func strategyTargetFact(sessionID string, target strategyLeverageTarget, previou
 	}
 }
 
-func strategyStartSuccessResponse(facts []domain.SessionTargetLeverageFact, results []*portfoliov1.FuturesLeverageTargetResult) *portfoliov1.CommitStrategySessionStartResponse {
+func strategyStartSuccessResponse(
+	facts []domain.SessionTargetLeverageFact,
+	results []*portfoliov1.FuturesLeverageTargetResult,
+	targets []strategyLeverageTarget,
+	confirmedModes confirmedFuturesModes,
+) *portfoliov1.CommitStrategySessionStartResponse {
 	protoFacts := make([]*portfoliov1.SessionTargetFact, 0, len(facts))
-	for _, fact := range facts {
-		protoFacts = append(protoFacts, toProtoSessionTargetLeverageFact(fact))
+	for index, fact := range facts {
+		var target *strategyLeverageTarget
+		if index < len(targets) {
+			target = &targets[index]
+		}
+		protoFacts = append(protoFacts, toProtoSessionTargetLeverageFactWithModes(fact, target, confirmedModes))
 	}
 	return &portfoliov1.CommitStrategySessionStartResponse{
 		Ok: true, ConfirmedTargetFacts: protoFacts, TargetResults: results,
@@ -720,12 +1002,30 @@ func strategyTargetResult(target strategyLeverageTarget, previous, current, conf
 	return result
 }
 
-func toProtoSessionTargetLeverageFact(fact domain.SessionTargetLeverageFact) *portfoliov1.SessionTargetFact {
+func toProtoSessionTargetLeverageFact(
+	fact domain.SessionTargetLeverageFact,
+) *portfoliov1.SessionTargetFact {
+	return toProtoSessionTargetLeverageFactWithModes(fact, nil, confirmedFuturesModes{})
+}
+
+func toProtoSessionTargetLeverageFactWithModes(
+	fact domain.SessionTargetLeverageFact,
+	target *strategyLeverageTarget,
+	confirmedModes confirmedFuturesModes,
+) *portfoliov1.SessionTargetFact {
 	result := &portfoliov1.SessionTargetFact{
 		SessionId: fact.SessionID, VenueId: fact.VenueID, Exchange: int32(fact.Exchange),
 		Environment: int32(fact.Environment), Market: int32(fact.Market), Symbol: fact.Symbol,
 		EffectiveLeverage: uint32(fact.EffectiveLeverage), LeverageSource: fact.LeverageSource,
 		ConfirmedLeverage: uint32(fact.ConfirmedLeverage),
+	}
+	if target != nil {
+		result.RequiredMarginMode = target.requiredMarginMode
+		result.RequiredPositionMode = target.requiredPositionMode
+		result.ConfirmedPositionMode = confirmedModes.PositionModeByVenue[target.meta.VenueID]
+		result.ConfirmedMarginMode = confirmedModes.MarginModeByTarget[futuresModeTargetKey{
+			VenueID: target.meta.VenueID, Market: target.meta.Market, Symbol: target.symbol,
+		}]
 	}
 	if fact.PreviousLeverage != nil && *fact.PreviousLeverage > 0 {
 		value := uint32(*fact.PreviousLeverage)

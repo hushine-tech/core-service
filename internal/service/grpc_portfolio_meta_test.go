@@ -380,6 +380,7 @@ type preflightFactory struct {
 	spotRiskFactsReader     adapter.SpotRiskFactsReader
 	portfolioSnapshotReader adapter.PortfolioSnapshotReader
 	leverageManager         adapter.FuturesLeverageManager
+	futuresModeReader       adapter.FuturesModeReader
 	credentialValidator     adapter.CredentialValidator
 	symbolRulesErr          error
 	spotRulesErr            error
@@ -455,6 +456,23 @@ func (f preflightFactory) FuturesLeverageManager() (adapter.FuturesLeverageManag
 		return f.leverageManager, nil
 	}
 	return nil, errors.New("not implemented")
+}
+
+func (f preflightFactory) FuturesModeReader() (adapter.FuturesModeReader, error) {
+	if f.futuresModeReader != nil {
+		return f.futuresModeReader, nil
+	}
+	return preflightFuturesModeReader{}, nil
+}
+
+type preflightFuturesModeReader struct{}
+
+func (preflightFuturesModeReader) GetFuturesPositionMode(context.Context, adapter.FuturesModeRequest) (string, error) {
+	return "one_way", nil
+}
+
+func (preflightFuturesModeReader) GetFuturesSymbolMarginMode(context.Context, adapter.FuturesModeRequest) (string, error) {
+	return "cross", nil
 }
 
 type preflightCredentialValidator struct{}
@@ -1395,8 +1413,9 @@ func TestPreflightStrategySessionReportsMissingVenue(t *testing.T) {
 		UserId:      serviceTestUserID,
 		PortfolioId: 11,
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
-			Exchange: int32(domain.ExchangeBinance),
-			Market:   int32(domain.MarketPerpetualFutures),
+			Exchange:             int32(domain.ExchangeBinance),
+			Market:               int32(domain.MarketPerpetualFutures),
+			RequiredPositionMode: "one_way",
 		}},
 	})
 	if err != nil {
@@ -1477,8 +1496,9 @@ func TestPreflightStrategySessionFailureDoesNotPersistSession(t *testing.T) {
 		SessionId:   "preflight-failed-service-1",
 		StrategyId:  29,
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
-			Exchange: int32(domain.ExchangeBinance),
-			Market:   int32(domain.MarketPerpetualFutures),
+			Exchange:             int32(domain.ExchangeBinance),
+			Market:               int32(domain.MarketPerpetualFutures),
+			RequiredPositionMode: "one_way",
 		}},
 	})
 	if err != nil {
@@ -1529,8 +1549,9 @@ func TestPreflightStrategySessionSymbolPreflightSucceedsWhenRulesContainSymbol(t
 		UserId:      serviceTestUserID,
 		PortfolioId: portfolioID,
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
-			Exchange: int32(domain.ExchangeBinance),
-			Market:   int32(domain.MarketPerpetualFutures),
+			Exchange:             int32(domain.ExchangeBinance),
+			Market:               int32(domain.MarketPerpetualFutures),
+			RequiredPositionMode: "one_way",
 		}},
 		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
 			Exchange: int32(domain.ExchangeBinance),
@@ -1601,16 +1622,18 @@ func TestPreflightStrategySessionReportsRequestedFuturesLeverageWithoutSetting(t
 		UserId:      serviceTestUserID,
 		PortfolioId: portfolioID,
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
-			Exchange: int32(domain.ExchangeBinance),
-			Market:   int32(domain.MarketPerpetualFutures),
+			Exchange:             int32(domain.ExchangeBinance),
+			Market:               int32(domain.MarketPerpetualFutures),
+			RequiredPositionMode: "one_way",
 		}},
 		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
-			Exchange:          int32(domain.ExchangeBinance),
-			Market:            int32(domain.MarketPerpetualFutures),
-			Symbol:            "ethusdt",
-			OrderTarget:       true,
-			EffectiveLeverage: 1,
-			LeverageSource:    "platform_default",
+			Exchange:           int32(domain.ExchangeBinance),
+			Market:             int32(domain.MarketPerpetualFutures),
+			Symbol:             "ethusdt",
+			OrderTarget:        true,
+			EffectiveLeverage:  1,
+			LeverageSource:     "platform_default",
+			RequiredMarginMode: "cross",
 		}},
 	})
 	if err != nil {
@@ -1686,13 +1709,18 @@ func TestPreflightStrategySessionReportsLeverageReadFailure(t *testing.T) {
 	resp, err := svc.PreflightStrategySession(context.Background(), &portfoliov1.PreflightStrategySessionRequest{
 		UserId:      serviceTestUserID,
 		PortfolioId: portfolioID,
+		RequiredRoutes: []*portfoliov1.RequiredRoute{{
+			Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures),
+			RequiredPositionMode: "one_way",
+		}},
 		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
-			Exchange:          int32(domain.ExchangeBinance),
-			Market:            int32(domain.MarketPerpetualFutures),
-			Symbol:            "ethusdt",
-			OrderTarget:       true,
-			EffectiveLeverage: 1,
-			LeverageSource:    "platform_default",
+			Exchange:           int32(domain.ExchangeBinance),
+			Market:             int32(domain.MarketPerpetualFutures),
+			Symbol:             "ethusdt",
+			OrderTarget:        true,
+			EffectiveLeverage:  1,
+			LeverageSource:     "platform_default",
+			RequiredMarginMode: "cross",
 		}},
 	})
 	if err != nil {
@@ -1906,8 +1934,9 @@ func TestPreflightStrategySessionReportsMissingSymbolRules(t *testing.T) {
 		UserId:      serviceTestUserID,
 		PortfolioId: portfolioID,
 		RequiredRoutes: []*portfoliov1.RequiredRoute{{
-			Exchange: int32(domain.ExchangeBinance),
-			Market:   int32(domain.MarketPerpetualFutures),
+			Exchange:             int32(domain.ExchangeBinance),
+			Market:               int32(domain.MarketPerpetualFutures),
+			RequiredPositionMode: "one_way",
 		}},
 		RequiredSymbols: []*portfoliov1.RequiredSymbol{{
 			Exchange: int32(domain.ExchangeBinance),

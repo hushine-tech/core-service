@@ -709,7 +709,7 @@ func TestPreflightSameSymbolSpotAndFuturesStayRouteIsolated(t *testing.T) {
 		UserId: serviceTestUserID, PortfolioId: portfolioID,
 		RequiredRoutes: []*portfoliov1.RequiredRoute{
 			{Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketSpot)},
-			{Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures)},
+			{Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures), RequiredPositionMode: "one_way"},
 		},
 		RequiredSymbols: []*portfoliov1.RequiredSymbol{
 			requiredSpotTarget("BTCUSDT", "MARKET"),

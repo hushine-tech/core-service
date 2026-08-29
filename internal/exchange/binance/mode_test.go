@@ -192,6 +192,20 @@ func TestFuturesModeReaderRejectsDuplicateAuthoritativeJSONMembers(t *testing.T)
 			},
 		},
 		{
+			name: "repeated Unicode-fold dualSidePosition", path: "/fapi/v1/positionSide/dual",
+			body: `{"dualSidePosition":false,"dualſidePosition":false}`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesPositionMode(context.Background(), adapter.FuturesModeRequest{Credential: credential})
+			},
+		},
+		{
+			name: "conflicting Unicode-fold dualSidePosition", path: "/fapi/v1/positionSide/dual",
+			body: `{"dualSidePosition":false,"dualſidePosition":true}`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesPositionMode(context.Background(), adapter.FuturesModeRequest{Credential: credential})
+			},
+		},
+		{
 			name: "repeated position error code", path: "/fapi/v1/positionSide/dual",
 			body: `{"dualSidePosition":false,"code":0,"code":0}`,
 			read: func(reader futuresModeReader) (string, error) {
@@ -206,6 +220,20 @@ func TestFuturesModeReaderRejectsDuplicateAuthoritativeJSONMembers(t *testing.T)
 			},
 		},
 		{
+			name: "repeated Unicode-fold position error message", path: "/fapi/v1/positionSide/dual",
+			body: `{"dualSidePosition":false,"msg":"first","mſg":"first"}`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesPositionMode(context.Background(), adapter.FuturesModeRequest{Credential: credential})
+			},
+		},
+		{
+			name: "conflicting Unicode-fold position error message", path: "/fapi/v1/positionSide/dual",
+			body: `{"dualSidePosition":false,"msg":"first","mſg":"second"}`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesPositionMode(context.Background(), adapter.FuturesModeRequest{Credential: credential})
+			},
+		},
+		{
 			name: "repeated symbol", path: "/fapi/v1/symbolConfig",
 			body: `[{"symbol":"ETHUSDT","symbol":"ETHUSDT","marginType":"cross"}]`,
 			read: func(reader futuresModeReader) (string, error) {
@@ -215,6 +243,20 @@ func TestFuturesModeReaderRejectsDuplicateAuthoritativeJSONMembers(t *testing.T)
 		{
 			name: "conflicting symbol", path: "/fapi/v1/symbolConfig",
 			body: `[{"symbol":"BTCUSDT","symbol":"ETHUSDT","marginType":"cross"}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+		{
+			name: "repeated Unicode-fold symbol", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"ETHUSDT","ſymbol":"ETHUSDT","marginType":"cross"}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+		{
+			name: "conflicting Unicode-fold symbol", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"BTCUSDT","ſymbol":"ETHUSDT","marginType":"cross"}]`,
 			read: func(reader futuresModeReader) (string, error) {
 				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
 			},
@@ -243,6 +285,13 @@ func TestFuturesModeReaderRejectsDuplicateAuthoritativeJSONMembers(t *testing.T)
 		{
 			name: "repeated symbolConfig error message", path: "/fapi/v1/symbolConfig",
 			body: `[{"symbol":"ETHUSDT","marginType":"cross","msg":"first","msg":"first"}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+		{
+			name: "conflicting Unicode-fold symbolConfig error message", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"ETHUSDT","marginType":"cross","msg":"first","mſg":"second"}]`,
 			read: func(reader futuresModeReader) (string, error) {
 				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
 			},

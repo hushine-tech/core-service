@@ -121,10 +121,6 @@ func decodeSymbolConfigModeResponse(body []byte) ([]symbolConfigModeResponse, er
 // rejectDuplicateJSONMembers preserves normal Binance response compatibility
 // while refusing repeated members that affect mode or error interpretation.
 func rejectDuplicateJSONMembers(body []byte, members ...string) error {
-	watched := make(map[string]struct{}, len(members))
-	for _, member := range members {
-		watched[strings.ToLower(member)] = struct{}{}
-	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	token, err := decoder.Token()
 	if err != nil {
@@ -134,7 +130,7 @@ func rejectDuplicateJSONMembers(body []byte, members ...string) error {
 	if !ok || opening != '{' {
 		return fmt.Errorf("expected JSON object")
 	}
-	seen := make(map[string]struct{}, len(watched))
+	seen := make(map[string]struct{}, len(members))
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
@@ -148,8 +144,8 @@ func rejectDuplicateJSONMembers(body []byte, members ...string) error {
 		if err := decoder.Decode(&value); err != nil {
 			return err
 		}
-		memberKey := strings.ToLower(member)
-		if _, watched := watched[memberKey]; !watched {
+		memberKey, watched := matchingJSONMember(member, members)
+		if !watched {
 			continue
 		}
 		if _, duplicate := seen[memberKey]; duplicate {
@@ -173,6 +169,17 @@ func rejectDuplicateJSONMembers(body []byte, members ...string) error {
 		return err
 	}
 	return nil
+}
+
+// matchingJSONMember follows encoding/json's case-folding semantics so the
+// strict pass and the subsequent struct decoder identify the same fields.
+func matchingJSONMember(member string, watched []string) (string, bool) {
+	for _, canonical := range watched {
+		if bytes.EqualFold([]byte(member), []byte(canonical)) {
+			return canonical, true
+		}
+	}
+	return "", false
 }
 
 func (r futuresModeReader) signedRequest(ctx context.Context, method, path string, params url.Values, credential adapter.ParsedCredential) ([]byte, int, error) {

@@ -63,6 +63,31 @@ func TestPreflightStrategySessionFuturesLeverageIsReadOnlyAcrossRepeatedCalls(t 
 	}
 }
 
+func TestPreflightStrategySessionTreatsZeroLeverageAsUnconfigured(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{
+		venueID: 22, fingerprint: "fingerprint-a",
+	}})
+
+	resp, err := harness.service.PreflightStrategySession(
+		context.Background(),
+		strategyLeveragePreflightRequest(10, "BTCUSDT"),
+	)
+	if err != nil {
+		t.Fatalf("PreflightStrategySession: %v", err)
+	}
+	if !resp.GetOk() || len(resp.GetIssues()) != 0 || len(resp.GetFuturesLeveragePreviews()) != 1 {
+		t.Fatalf("unconfigured leverage preview = %+v", resp)
+	}
+	preview := resp.GetFuturesLeveragePreviews()[0]
+	if preview.GetCurrentLeverage() != 0 || preview.GetEffectiveLeverage() != 10 ||
+		!preview.GetChangeRequired() || preview.GetStatus() != adapter.FuturesLeverageStatusChangeRequired {
+		t.Fatalf("unconfigured leverage preview = %+v", preview)
+	}
+	if get, set := harness.leverage.callCounts(); get != 1 || set != 0 {
+		t.Fatalf("unconfigured preview exchange calls = GET:%d SET:%d, want GET:1 SET:0", get, set)
+	}
+}
+
 func TestPreflightStrategySessionRejectsLeverageOnNonOrderTargetWithoutExchangeCalls(t *testing.T) {
 	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
 	req := strategyLeveragePreflightRequest(5, "BTCUSDT")
@@ -164,6 +189,40 @@ func TestStrategyLeverageCommitConfirmsStableOrderedTargetsBeforeOneAtomicCommit
 	if len(commits) != 1 || commits[0].session.Status != "pending" ||
 		commits[0].session.RuntimeID != "runtime-authoritative" || len(commits[0].facts) != 3 {
 		t.Fatalf("atomic commits = %+v", commits)
+	}
+}
+
+func TestStrategyLeverageCommitConfiguresUninitializedDemoTarget(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{
+		venueID: 22, fingerprint: "fingerprint-a",
+	}})
+
+	resp, err := harness.service.CommitStrategySessionStart(context.Background(), strategyLeverageStartRequest(
+		"launch-unconfigured", "session-unconfigured", 11,
+		strategyLeverageSymbol("BTCUSDT", 10),
+	))
+	if err != nil {
+		t.Fatalf("CommitStrategySessionStart: %v", err)
+	}
+	if !resp.GetOk() || len(resp.GetIssues()) != 0 || len(resp.GetTargetResults()) != 1 {
+		t.Fatalf("unconfigured leverage start = %+v", resp)
+	}
+	result := resp.GetTargetResults()[0]
+	if result.PreviousLeverage != nil || result.GetConfirmedLeverage() != 10 || result.GetStatus() != adapter.FuturesLeverageStatusConfirmed {
+		t.Fatalf("unconfigured leverage result = %+v", result)
+	}
+	if got := harness.leverage.callLogSnapshot(); fmt.Sprint(got) != fmt.Sprint([]string{
+		"GET BTCUSDT 10", "SET BTCUSDT 10", "GET BTCUSDT 10",
+	}) {
+		t.Fatalf("unconfigured leverage exchange calls = %v", got)
+	}
+	attempts := harness.repo.recordsSnapshot()
+	if len(attempts) != 2 || attempts[0].PreviousLeverage != nil || attempts[1].PreviousLeverage != nil {
+		t.Fatalf("unconfigured leverage attempts = %+v", attempts)
+	}
+	facts := resp.GetConfirmedTargetFacts()
+	if len(facts) != 1 || facts[0].PreviousLeverage != nil || facts[0].GetConfirmedLeverage() != 10 {
+		t.Fatalf("unconfigured leverage facts = %+v", facts)
 	}
 }
 

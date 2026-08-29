@@ -174,7 +174,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 	for index := range targets {
 		target := &targets[index]
 		current, getErr := target.manager.GetFuturesLeverage(ctx, target.exchangeReq)
-		if getErr != nil || current.Leverage <= 0 {
+		if getErr != nil || current.Leverage < 0 {
 			issue := leverageTargetIssue(leverageCodeQueryFailed, target, getErr, "failed to read Futures leverage before session start")
 			target.applyIssue = issue
 			target.applyStatus = domain.LeverageApplyStatusUnknown
@@ -223,7 +223,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 		}
 
 		target.applyStatus = domain.LeverageApplyStatusPending
-		if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, nil, nil, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
+		if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, optionalPositiveInt32(target.previous), nil, nil, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
 			if cleanupErr := s.cleanupStrategyStartInternalFailure(ctx, operation, changed, "STRATEGY_START_JOURNAL_FAILED", "strategy leverage journal write failed"); cleanupErr != nil {
 				return nil, cleanupErr
 			}
@@ -238,13 +238,13 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 			issue := leverageTargetIssue(leverageCodeSetFailed, target, setErr, "failed to set Futures leverage before session start")
 			target.applyIssue = issue
 			target.applyStatus = domain.LeverageApplyStatusSetFailed
-			if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, nil, issue, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
+			if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, optionalPositiveInt32(target.previous), nil, issue, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
 				if cleanupErr := s.cleanupStrategyStartInternalFailure(ctx, operation, changed, "STRATEGY_START_JOURNAL_FAILED", "strategy leverage journal write failed"); cleanupErr != nil {
 					return nil, cleanupErr
 				}
 				return nil, mapRepoErr(recordErr)
 			}
-			results = append(results, strategyTargetResult(*target, &target.previous, &target.previous, nil, true, adapter.FuturesLeverageStatusSetFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()))
+			results = append(results, strategyTargetResult(*target, optionalPositiveInt32(target.previous), optionalPositiveInt32(target.previous), nil, true, adapter.FuturesLeverageStatusSetFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()))
 			return s.failStrategyStart(ctx, operation, issue, results, changed)
 		}
 		confirmed, confirmErr := target.manager.GetFuturesLeverage(ctx, target.exchangeReq)
@@ -256,18 +256,18 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 			if confirmErr != nil {
 				currentValue = 0
 			}
-			if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, nil, issue, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
+			if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, optionalPositiveInt32(target.previous), nil, issue, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
 				if cleanupErr := s.cleanupStrategyStartInternalFailure(ctx, operation, changed, "STRATEGY_START_JOURNAL_FAILED", "strategy leverage journal write failed"); cleanupErr != nil {
 					return nil, cleanupErr
 				}
 				return nil, mapRepoErr(recordErr)
 			}
-			results = append(results, strategyTargetResult(*target, &target.previous, optionalPositiveInt32(currentValue), nil, true, adapter.FuturesLeverageStatusConfirmFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()))
+			results = append(results, strategyTargetResult(*target, optionalPositiveInt32(target.previous), optionalPositiveInt32(currentValue), nil, true, adapter.FuturesLeverageStatusConfirmFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()))
 			return s.failStrategyStart(ctx, operation, issue, results, changed)
 		}
 		target.confirmed = confirmed.Leverage
 		target.applyStatus = domain.LeverageApplyStatusConfirmed
-		if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, &target.confirmed, nil, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
+		if recordErr := s.recordStrategyLeverageAttempt(ctx, operationID, target, optionalPositiveInt32(target.previous), &target.confirmed, nil, domain.LeverageRollbackStatusPending, nil); recordErr != nil {
 			if cleanupErr := s.cleanupStrategyStartInternalFailure(ctx, operation, changed, "STRATEGY_START_JOURNAL_FAILED", "strategy leverage journal write failed"); cleanupErr != nil {
 				return nil, cleanupErr
 			}
@@ -275,7 +275,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 		}
 		fact := strategyTargetFact(session.SessionID, *target, target.previous, target.confirmed, now)
 		facts = append(facts, fact)
-		results = append(results, strategyTargetResult(*target, &target.previous, &target.confirmed, &target.confirmed, true, adapter.FuturesLeverageStatusConfirmed, "", "", false))
+		results = append(results, strategyTargetResult(*target, optionalPositiveInt32(target.previous), &target.confirmed, &target.confirmed, true, adapter.FuturesLeverageStatusConfirmed, "", "", false))
 	}
 
 	if err := s.repo.CommitStrategyLaunch(ctx, operationID, session, facts, spotFacts); err != nil {
@@ -534,7 +534,7 @@ func (s *PortfolioGRPCService) rollbackStrategyLeverageTargets(ctx context.Conte
 		readback, readErr := target.manager.GetFuturesLeverage(ctx, rollbackReq)
 		rolledBack := readErr == nil && readback.Leverage == target.previous
 		if rolledBack {
-			if err := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, optionalPositiveInt32(target.confirmed), target.applyIssue, domain.LeverageRollbackStatusRolledBack, nil); err != nil {
+			if err := s.recordStrategyLeverageAttempt(ctx, operationID, target, optionalPositiveInt32(target.previous), optionalPositiveInt32(target.confirmed), target.applyIssue, domain.LeverageRollbackStatusRolledBack, nil); err != nil {
 				issues = append(issues, strategyIssue(leverageCodeRollbackFailed, "failed to record confirmed leverage rollback", target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, true))
 			}
 			current := readback.Leverage
@@ -545,7 +545,7 @@ func (s *PortfolioGRPCService) rollbackStrategyLeverageTargets(ctx context.Conte
 		retryable := retryableAdapterError(setErr) || retryableAdapterError(readErr)
 		issue := strategyIssue(leverageCodeRollbackFailed, message, target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, retryable)
 		issues = append(issues, issue)
-		if err := s.recordStrategyLeverageAttempt(ctx, operationID, target, &target.previous, optionalPositiveInt32(target.confirmed), target.applyIssue, domain.LeverageRollbackStatusFailed, issue); err != nil {
+		if err := s.recordStrategyLeverageAttempt(ctx, operationID, target, optionalPositiveInt32(target.previous), optionalPositiveInt32(target.confirmed), target.applyIssue, domain.LeverageRollbackStatusFailed, issue); err != nil {
 			// The recovery-required launch response remains authoritative even when
 			// the journal update itself fails after the exchange became uncertain.
 			issue.Message = "Futures leverage rollback and recovery journal update failed"
@@ -641,7 +641,7 @@ func strategyTargetFact(sessionID string, target strategyLeverageTarget, previou
 		SessionID: sessionID, VenueID: target.meta.VenueID, Exchange: target.meta.Exchange,
 		Environment: target.meta.Environment, Market: target.meta.Market, Symbol: target.symbol,
 		EffectiveLeverage: target.target, LeverageSource: target.source,
-		PreviousLeverage: &previous, ConfirmedLeverage: confirmed,
+		PreviousLeverage: optionalPositiveInt32(previous), ConfirmedLeverage: confirmed,
 		ConfirmedAt: now, CreatedAt: now,
 	}
 }
@@ -795,7 +795,7 @@ func (s *PortfolioGRPCService) previewStrategyFuturesLeverage(
 		return preview, issue, nil
 	}
 	current, err := resolved.manager.GetFuturesLeverage(ctx, resolved.exchangeReq)
-	if err != nil || current.Leverage <= 0 {
+	if err != nil || current.Leverage < 0 {
 		issue := leverageTargetIssue(leverageCodeQueryFailed, &resolved, err, "failed to read Futures leverage for preview")
 		preview.Status, preview.ErrorCode, preview.ErrorMessage, preview.Retryable = adapter.FuturesLeverageStatusReadFailed, issue.GetCode(), issue.GetMessage(), issue.GetRetryable()
 		return preview, issue, nil

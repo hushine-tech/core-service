@@ -17,21 +17,23 @@ import (
 )
 
 type Server struct {
-	mu               sync.Mutex
-	config           Config
-	activeScene      SceneMode
-	nextOrderID      int64
-	nextListenSeq    int64
-	scenarios        []BinanceScenario
-	orders           map[string]*mockOrder
-	ordersByCID      map[string]string
-	listenKeys       map[string]map[*wsClient]struct{}
-	spotWSAPIClients map[*spotWSAPIClient]struct{}
-	lastRequests     map[string]RequestRecord
-	requestCounts    map[string]int
-	futuresLeverage  map[string]int
-	incomePages      []BinanceIncomePage
-	accountUpdates   []accountUpdateFrame
+	mu                sync.Mutex
+	config            Config
+	activeScene       SceneMode
+	nextOrderID       int64
+	nextListenSeq     int64
+	scenarios         []BinanceScenario
+	orders            map[string]*mockOrder
+	ordersByCID       map[string]string
+	listenKeys        map[string]map[*wsClient]struct{}
+	spotWSAPIClients  map[*spotWSAPIClient]struct{}
+	lastRequests      map[string]RequestRecord
+	requestCounts     map[string]int
+	futuresLeverage   map[string]int
+	futuresHedgeMode  bool
+	futuresMarginMode map[string]string
+	incomePages       []BinanceIncomePage
+	accountUpdates    []accountUpdateFrame
 }
 
 type mockOrder struct {
@@ -70,17 +72,18 @@ func New() *Server {
 
 func NewWithConfig(cfg Config) *Server {
 	return &Server{
-		config:           normalizeConfig(cfg),
-		activeScene:      SceneNormalFill,
-		nextOrderID:      1001,
-		nextListenSeq:    1,
-		orders:           make(map[string]*mockOrder),
-		ordersByCID:      make(map[string]string),
-		listenKeys:       make(map[string]map[*wsClient]struct{}),
-		spotWSAPIClients: make(map[*spotWSAPIClient]struct{}),
-		lastRequests:     make(map[string]RequestRecord),
-		requestCounts:    make(map[string]int),
-		futuresLeverage:  make(map[string]int),
+		config:            normalizeConfig(cfg),
+		activeScene:       SceneNormalFill,
+		nextOrderID:       1001,
+		nextListenSeq:     1,
+		orders:            make(map[string]*mockOrder),
+		ordersByCID:       make(map[string]string),
+		listenKeys:        make(map[string]map[*wsClient]struct{}),
+		spotWSAPIClients:  make(map[*spotWSAPIClient]struct{}),
+		lastRequests:      make(map[string]RequestRecord),
+		requestCounts:     make(map[string]int),
+		futuresLeverage:   make(map[string]int),
+		futuresMarginMode: make(map[string]string),
 	}
 }
 
@@ -115,8 +118,46 @@ func (s *Server) Reset(context.Context) error {
 	s.lastRequests = make(map[string]RequestRecord)
 	s.requestCounts = make(map[string]int)
 	s.futuresLeverage = make(map[string]int)
+	s.futuresHedgeMode = false
+	s.futuresMarginMode = make(map[string]string)
 	s.incomePages = nil
 	s.accountUpdates = nil
+	return nil
+}
+
+// SetFuturesPositionMode configures the account-wide Futures position mode
+// served by the signed read-only endpoint.
+func (s *Server) SetFuturesPositionMode(mode string) error {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "one_way":
+		s.mu.Lock()
+		s.futuresHedgeMode = false
+		s.mu.Unlock()
+		return nil
+	case "hedge":
+		s.mu.Lock()
+		s.futuresHedgeMode = true
+		s.mu.Unlock()
+		return nil
+	default:
+		return fmt.Errorf("unsupported Futures position mode %q", mode)
+	}
+}
+
+// SetFuturesSymbolMarginMode configures the mode for one symbol independently
+// from all other deterministic Mock Binance symbols.
+func (s *Server) SetFuturesSymbolMarginMode(symbol, mode string) error {
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
+	if symbol == "" {
+		return fmt.Errorf("Futures margin mode requires symbol")
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "cross" && mode != "isolated" {
+		return fmt.Errorf("unsupported Futures margin mode %q", mode)
+	}
+	s.mu.Lock()
+	s.futuresMarginMode[symbol] = mode
+	s.mu.Unlock()
 	return nil
 }
 

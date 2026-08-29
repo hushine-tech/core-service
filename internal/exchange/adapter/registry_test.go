@@ -16,6 +16,7 @@ type testFactory struct {
 	symbolRulesReader       SymbolRulesReader
 	spotRulesSnapshotReader SpotSymbolRulesSnapshotReader
 	futuresLeverageManager  FuturesLeverageManager
+	futuresModeReader       FuturesModeReader
 	incomeHistoryReader     IncomeHistoryReader
 	fundingFactReader       FundingFactReader
 	fundingCalculator       FundingSettlementCalculator
@@ -347,6 +348,78 @@ func (r *routeCapabilityRecorder) SetFuturesLeverage(context.Context, FuturesLev
 	return FuturesLeverageState{}, nil
 }
 
+type routeRecordingFuturesModeReader struct {
+	positionCalls []FuturesModeRequest
+	marginCalls   []FuturesModeRequest
+}
+
+func (r *routeRecordingFuturesModeReader) GetFuturesPositionMode(_ context.Context, req FuturesModeRequest) (string, error) {
+	r.positionCalls = append(r.positionCalls, req)
+	return "one_way", nil
+}
+
+func (r *routeRecordingFuturesModeReader) GetFuturesSymbolMarginMode(_ context.Context, req FuturesModeRequest) (string, error) {
+	r.marginCalls = append(r.marginCalls, req)
+	return "cross", nil
+}
+
+func TestRegistryBindsFuturesModeReaderToVenueRouteBeforeImplementation(t *testing.T) {
+	implementation := ImplementationRoute{
+		Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+	}
+	bound := implementation.Bind(101)
+	upstream := &routeRecordingFuturesModeReader{}
+	registry := NewRegistry()
+	registry.Register(implementation, testFactory{futuresModeReader: upstream})
+
+	reader, err := registry.FuturesModeReader(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := ParsedCredential{Exchange: bound.Exchange, Environment: bound.Environment}
+	position, err := reader.GetFuturesPositionMode(context.Background(), FuturesModeRequest{
+		VenueID: bound.VenueID, Exchange: bound.Exchange, Environment: bound.Environment, Market: bound.Market, Credential: credential,
+	})
+	if err != nil || position != "one_way" {
+		t.Fatalf("GetFuturesPositionMode() = %q, %v", position, err)
+	}
+	margin, err := reader.GetFuturesSymbolMarginMode(context.Background(), FuturesModeRequest{
+		VenueID: bound.VenueID, Exchange: bound.Exchange, Environment: bound.Environment, Market: bound.Market, Symbol: "ETHUSDT", Credential: credential,
+	})
+	if err != nil || margin != "cross" {
+		t.Fatalf("GetFuturesSymbolMarginMode() = %q, %v", margin, err)
+	}
+	if len(upstream.positionCalls) != 1 || len(upstream.marginCalls) != 1 {
+		t.Fatalf("upstream calls = positions:%d margins:%d", len(upstream.positionCalls), len(upstream.marginCalls))
+	}
+
+	_, err = reader.GetFuturesPositionMode(context.Background(), FuturesModeRequest{
+		VenueID: 202, Exchange: bound.Exchange, Environment: bound.Environment, Market: bound.Market, Credential: credential,
+	})
+	if !errors.Is(err, ErrRouteMismatch) || len(upstream.positionCalls) != 1 {
+		t.Fatalf("mismatched mode read err=%v calls=%d", err, len(upstream.positionCalls))
+	}
+	_, err = reader.GetFuturesSymbolMarginMode(context.Background(), FuturesModeRequest{
+		VenueID: 202, Exchange: bound.Exchange, Environment: bound.Environment, Market: bound.Market, Symbol: "ETHUSDT", Credential: credential,
+	})
+	if !errors.Is(err, ErrRouteMismatch) || len(upstream.marginCalls) != 1 {
+		t.Fatalf("mismatched margin-mode read err=%v calls=%d", err, len(upstream.marginCalls))
+	}
+}
+
+func TestRegistryKeepsOKXFuturesModeReadFailClosed(t *testing.T) {
+	implementation := ImplementationRoute{
+		Exchange: domain.ExchangeOKX, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+	}
+	registry := NewRegistry()
+	registry.Register(implementation, testFactory{})
+
+	_, err := registry.FuturesModeReader(implementation.Bind(101))
+	if !errors.Is(err, ErrCapabilityUnsupported) {
+		t.Fatalf("FuturesModeReader() error = %v, want typed capability unsupported", err)
+	}
+}
+
 func TestRegistryRejectsMismatchedStateCancelStreamAndLeverageBeforeImplementation(t *testing.T) {
 	implementation := ImplementationRoute{
 		Exchange:    domain.ExchangeBinance,
@@ -484,6 +557,13 @@ func (f testFactory) FuturesLeverageManager() (FuturesLeverageManager, error) {
 		return nil, CapabilityUnsupported("futures_leverage_manager")
 	}
 	return f.futuresLeverageManager, nil
+}
+
+func (f testFactory) FuturesModeReader() (FuturesModeReader, error) {
+	if f.futuresModeReader == nil {
+		return nil, CapabilityUnsupported("futures_mode_reader")
+	}
+	return f.futuresModeReader, nil
 }
 
 func (f testFactory) IncomeHistoryReader() (IncomeHistoryReader, error) {

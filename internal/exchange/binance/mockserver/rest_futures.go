@@ -20,6 +20,7 @@ func (s *Server) registerFuturesRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/fapi/v1/leverageBracket", s.handleFuturesLeverageBracket)
 	mux.HandleFunc("/fapi/v1/assetIndex", s.handleFuturesAssetIndex)
 	mux.HandleFunc("/fapi/v1/symbolConfig", s.handleFuturesSymbolConfig)
+	mux.HandleFunc("/fapi/v1/positionSide/dual", s.handleFuturesPositionSideMode)
 	mux.HandleFunc("/fapi/v1/leverage", s.handleFuturesLeverage)
 	mux.HandleFunc("/fapi/v3/portfolio", s.handleFuturesPortfolioV3)
 	mux.HandleFunc("/fapi/v3/balance", s.handleFuturesBalanceV3)
@@ -332,10 +333,30 @@ func (s *Server) handleFuturesSymbolConfig(w http.ResponseWriter, r *http.Reques
 		out = append(out, map[string]any{
 			"symbol":     symbol,
 			"leverage":   s.futuresLeverageForSymbol(symbol),
-			"marginType": "cross",
+			"marginType": s.futuresMarginModeForSymbol(symbol),
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) handleFuturesPositionSideMode(w http.ResponseWriter, r *http.Request) {
+	params, err := s.requestParams(r)
+	if err != nil {
+		writeBinanceError(w, http.StatusBadRequest, -1100, "Illegal characters found in parameter.")
+		return
+	}
+	s.recordRequest(r, params)
+	if !s.requireSigned(w, r, params) {
+		return
+	}
+	if r.Method != http.MethodGet {
+		unsupportedMethod(w, r.Method)
+		return
+	}
+	s.mu.Lock()
+	hedge := s.futuresHedgeMode
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"dualSidePosition": hedge})
 }
 
 func (s *Server) handleFuturesLeverage(w http.ResponseWriter, r *http.Request) {
@@ -378,6 +399,16 @@ func (s *Server) futuresLeverageForSymbol(symbol string) int {
 		return 1
 	}
 	return leverage
+}
+
+func (s *Server) futuresMarginModeForSymbol(symbol string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mode := s.futuresMarginMode[strings.ToUpper(strings.TrimSpace(symbol))]
+	if mode == "" {
+		return "cross"
+	}
+	return mode
 }
 
 func (s *Server) setFuturesLeverage(symbol string, leverage int) {

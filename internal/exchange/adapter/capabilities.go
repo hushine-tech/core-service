@@ -255,6 +255,18 @@ type FuturesLeverageState struct {
 	MarginType string
 }
 
+// FuturesModeRequest identifies one route-bound Futures mode read. Position
+// mode is account-wide; Symbol is required only for the per-symbol margin-mode
+// read.
+type FuturesModeRequest struct {
+	VenueID     int64
+	Exchange    domain.Exchange
+	Environment domain.Environment
+	Market      domain.Market
+	Symbol      string
+	Credential  ParsedCredential
+}
+
 const (
 	FuturesLeverageStatusUnchanged      = "unchanged"
 	FuturesLeverageStatusChangeRequired = "change_required"
@@ -453,6 +465,13 @@ type FuturesLeverageManager interface {
 	SetFuturesLeverage(ctx context.Context, req FuturesLeverageRequest) (FuturesLeverageState, error)
 }
 
+// FuturesModeReader reads the effective Futures trading modes without
+// changing exchange configuration.
+type FuturesModeReader interface {
+	GetFuturesPositionMode(ctx context.Context, req FuturesModeRequest) (string, error)
+	GetFuturesSymbolMarginMode(ctx context.Context, req FuturesModeRequest) (string, error)
+}
+
 type OrderExecutor interface {
 	PlaceOrder(ctx context.Context, req OrderRequest) (OrderResult, error)
 }
@@ -491,6 +510,10 @@ type FundingSettlementCalculatorFactory interface {
 
 type FuturesLeverageManagerFactory interface {
 	FuturesLeverageManager() (FuturesLeverageManager, error)
+}
+
+type FuturesModeReaderFactory interface {
+	FuturesModeReader() (FuturesModeReader, error)
 }
 
 type SpotSymbolRulesSnapshotReaderFactory interface {

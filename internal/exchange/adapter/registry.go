@@ -201,6 +201,46 @@ func (r boundSymbolRulesReader) ReadSymbolRules(ctx context.Context, req SymbolR
 	return r.reader.ReadSymbolRules(ctx, req)
 }
 
+func (r *Registry) FuturesModeReader(route Route) (FuturesModeReader, error) {
+	if route.Market != domain.MarketPerpetualFutures {
+		return nil, CapabilityUnsupported("futures_mode_reader")
+	}
+	factory, err := r.factory(route)
+	if err != nil {
+		return nil, err
+	}
+	modeFactory, ok := factory.(FuturesModeReaderFactory)
+	if !ok {
+		return nil, CapabilityUnsupported("futures_mode_reader")
+	}
+	reader, err := modeFactory.FuturesModeReader()
+	if err != nil {
+		return nil, err
+	}
+	return boundFuturesModeReader{route: route, reader: reader}, nil
+}
+
+type boundFuturesModeReader struct {
+	route  Route
+	reader FuturesModeReader
+}
+
+func (r boundFuturesModeReader) GetFuturesPositionMode(ctx context.Context, req FuturesModeRequest) (string, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
+		return "", err
+	}
+	return r.reader.GetFuturesPositionMode(ctx, req)
+}
+
+func (r boundFuturesModeReader) GetFuturesSymbolMarginMode(ctx context.Context, req FuturesModeRequest) (string, error) {
+	requestRoute := Route{VenueID: req.VenueID, Exchange: req.Exchange, Environment: req.Environment, Market: req.Market}
+	if err := validateBoundRoute(r.route, requestRoute, req.Credential); err != nil {
+		return "", err
+	}
+	return r.reader.GetFuturesSymbolMarginMode(ctx, req)
+}
+
 func (r *Registry) FuturesLeverageManager(route Route) (FuturesLeverageManager, error) {
 	factory, err := r.factory(route)
 	if err != nil {

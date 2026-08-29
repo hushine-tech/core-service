@@ -134,6 +134,21 @@ func (f *Factory) FuturesLeverageManager() (adapter.FuturesLeverageManager, erro
 	}, nil
 }
 
+func (f *Factory) FuturesModeReader() (adapter.FuturesModeReader, error) {
+	if err := f.requirePerpetualFutures("futures_mode_reader"); err != nil {
+		return nil, err
+	}
+	switch f.route.Environment {
+	case domain.EnvironmentDemo, domain.EnvironmentLive:
+		return futuresModeReader{
+			baseURL:    f.futuresBaseURL(),
+			httpClient: &http.Client{Timeout: 10 * time.Second},
+		}, nil
+	default:
+		return nil, adapter.CapabilityUnsupported("futures_mode_reader")
+	}
+}
+
 func (f *Factory) OrderExecutor() (adapter.OrderExecutor, error) {
 	if err := f.requireOrderMarket("order_executor"); err != nil {
 		return nil, err

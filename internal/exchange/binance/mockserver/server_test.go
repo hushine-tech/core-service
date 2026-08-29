@@ -547,6 +547,53 @@ func TestMockServerFuturesLeveragePreflightEndpoints(t *testing.T) {
 	}
 }
 
+func TestMockServerFuturesModeEndpointsDefaultAndIndependentConfiguration(t *testing.T) {
+	mock := New()
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	if position := getMockFuturesPositionMode(t, server.URL, server.Client()); position {
+		t.Fatal("default dualSidePosition = true, want false")
+	}
+	_, defaults := getMockFuturesSymbolConfigForSymbol(t, server.URL, server.Client(), "ETHUSDT")
+	if len(defaults) != 1 || defaults[0]["marginType"] != "cross" {
+		t.Fatalf("default symbolConfig = %#v, want ETHUSDT cross", defaults)
+	}
+
+	if err := mock.SetFuturesPositionMode("hedge"); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []struct {
+		symbol string
+		mode   string
+	}{
+		{symbol: "BTCUSDT", mode: "isolated"},
+		{symbol: "ETHUSDT", mode: "cross"},
+		{symbol: "ZECUSDT", mode: "isolated"},
+	} {
+		if err := mock.SetFuturesSymbolMarginMode(mode.symbol, mode.mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	position := getMockFuturesPositionMode(t, server.URL, server.Client())
+	if position != true {
+		t.Fatalf("dualSidePosition = %t, want true", position)
+	}
+	for _, want := range []struct {
+		symbol string
+		mode   string
+	}{
+		{symbol: "BTCUSDT", mode: "isolated"},
+		{symbol: "ETHUSDT", mode: "cross"},
+		{symbol: "ZECUSDT", mode: "isolated"},
+	} {
+		_, got := getMockFuturesSymbolConfigForSymbol(t, server.URL, server.Client(), want.symbol)
+		if len(got) != 1 || got[0]["marginType"] != want.mode {
+			t.Fatalf("symbolConfig(%s) = %#v, want %s", want.symbol, got, want.mode)
+		}
+	}
+}
+
 func TestMockServerSceneAPISetGetAndReset(t *testing.T) {
 	mock := New()
 	server := mock.StartHTTP(t)
@@ -953,9 +1000,13 @@ func placeRawMockOrder(t *testing.T, baseURL string, client *http.Client, market
 }
 
 func getMockFuturesSymbolConfig(t *testing.T, baseURL string, client *http.Client) (*http.Response, []map[string]any) {
+	return getMockFuturesSymbolConfigForSymbol(t, baseURL, client, "ETHUSDT")
+}
+
+func getMockFuturesSymbolConfigForSymbol(t *testing.T, baseURL string, client *http.Client, symbol string) (*http.Response, []map[string]any) {
 	t.Helper()
 	form := url.Values{}
-	form.Set("symbol", "ETHUSDT")
+	form.Set("symbol", symbol)
 	form.Set("timestamp", "1700000000000")
 	form.Set("signature", "sig")
 	req, err := http.NewRequest(http.MethodGet, baseURL+"/fapi/v1/symbolConfig?"+form.Encode(), nil)
@@ -972,6 +1023,33 @@ func getMockFuturesSymbolConfig(t *testing.T, baseURL string, client *http.Clien
 		t.Fatal(err)
 	}
 	return resp, payload
+}
+
+func getMockFuturesPositionMode(t *testing.T, baseURL string, client *http.Client) bool {
+	t.Helper()
+	form := url.Values{}
+	form.Set("timestamp", "1700000000000")
+	form.Set("signature", "sig")
+	req, err := http.NewRequest(http.MethodGet, baseURL+"/fapi/v1/positionSide/dual?"+form.Encode(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-MBX-APIKEY", "key")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var payload struct {
+		DualSidePosition bool `json:"dualSidePosition"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET positionSide status = %d", resp.StatusCode)
+	}
+	return payload.DualSidePosition
 }
 
 func setMockFuturesLeverage(t *testing.T, baseURL string, client *http.Client, leverage int) (*http.Response, map[string]any) {

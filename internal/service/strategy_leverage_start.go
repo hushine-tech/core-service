@@ -20,6 +20,7 @@ import (
 )
 
 const (
+	strategyStartCleanupTimeout    = 10 * time.Second
 	leverageCodeAdmissionConflict  = "LEVERAGE_ADMISSION_CONFLICT"
 	leverageCodeQueryFailed        = "LEVERAGE_QUERY_FAILED"
 	leverageCodeSetFailed          = "LEVERAGE_SET_FAILED"
@@ -419,7 +420,9 @@ func (s *PortfolioGRPCService) cleanupStrategyStartInternalFailure(
 	failureCode string,
 	failureMessage string,
 ) error {
-	_, rollbackIssues := s.rollbackStrategyLeverageTargets(ctx, operation.OperationID, changed)
+	cleanupCtx, cancel := strategyStartCleanupContext(ctx)
+	defer cancel()
+	_, rollbackIssues := s.rollbackStrategyLeverageTargets(cleanupCtx, operation.OperationID, changed)
 	releaseAdmissions := len(rollbackIssues) == 0
 	operation.State = domain.StrategyLaunchStateFailed
 	operation.PrimaryErrorCode = failureCode
@@ -431,12 +434,12 @@ func (s *PortfolioGRPCService) cleanupStrategyStartInternalFailure(
 	}
 	operation.UpdatedAt = time.Now().UTC()
 	if !releaseAdmissions {
-		if err := s.persistStrategyLeverageRecovery(ctx, operation, rollbackIssues); err != nil {
+		if err := s.persistStrategyLeverageRecovery(cleanupCtx, operation, rollbackIssues); err != nil {
 			return mapRepoErr(err)
 		}
 		return nil
 	}
-	if err := s.repo.FailStrategyLaunch(ctx, operation.OperationID, operation, true); err != nil {
+	if err := s.repo.FailStrategyLaunch(cleanupCtx, operation.OperationID, operation, true); err != nil {
 		return mapRepoErr(err)
 	}
 	return nil
@@ -636,10 +639,35 @@ func (s *PortfolioGRPCService) prepareStrategyLeverageManager(target *strategyLe
 }
 
 func (s *PortfolioGRPCService) prepareStrategyLeverageExchange(ctx context.Context, portfolio domain.Portfolio, target *strategyLeverageTarget) *portfoliov1.PreflightIssue {
-	if issue := s.prepareStrategyFuturesModeExchange(ctx, portfolio, target); issue != nil {
+	if s.registry == nil {
+		return strategyIssue(leverageCodeQueryFailed, "Futures leverage registry is not configured", target.meta.Environment, target.meta.Exchange, target.meta.Market, target.symbol, true)
+	}
+	route := adapter.Route{VenueID: target.meta.VenueID, Exchange: target.meta.Exchange, Environment: target.meta.Environment, Market: target.meta.Market}
+	validator, err := s.registry.CredentialValidator(route)
+	if err != nil || validator == nil {
+		return leverageTargetIssue(leverageCodeQueryFailed, target, err, "Futures credential validator is unavailable")
+	}
+	portfolioID := target.meta.PortfolioID
+	venue := domain.Venue{
+		VenueID: target.meta.VenueID, UserID: target.meta.UserID, PortfolioID: &portfolioID,
+		Exchange: target.meta.Exchange, Market: target.meta.Market, Environment: target.meta.Environment,
+		Status: domain.VenueStatusActive, APIKey: target.meta.APIKey,
+		CredentialInfo: target.meta.CredentialInfo, CredentialFingerprint: target.meta.CredentialFingerprint,
+		MarginMode: target.meta.MarginMode, PositionMode: target.meta.PositionMode,
+	}
+	parsed, err := s.parsedCredentialForVenue(ctx, venue, validator)
+	if err != nil {
+		return leverageTargetIssue(leverageCodeQueryFailed, target, err, "Futures credential validation failed")
+	}
+	if issue := s.prepareStrategyLeverageManager(target); issue != nil {
 		return issue
 	}
-	return s.prepareStrategyLeverageManager(target)
+	target.exchangeReq = adapter.FuturesLeverageRequest{
+		UserID: portfolio.UserID, PortfolioID: portfolio.PortfolioID, VenueID: target.meta.VenueID,
+		Exchange: target.meta.Exchange, Environment: target.meta.Environment, Market: target.meta.Market,
+		Symbol: target.symbol, Leverage: target.target, Credential: parsed,
+	}
+	return nil
 }
 
 func (s *PortfolioGRPCService) confirmRequiredFuturesModes(
@@ -662,7 +690,11 @@ func (s *PortfolioGRPCService) confirmRequiredFuturesModes(
 		request.Symbol = ""
 		actual, err := target.modeReader.GetFuturesPositionMode(ctx, request)
 		if err != nil || !isCanonicalFuturesPositionMode(actual) {
-			issue := futuresModeIssue(futuresPositionModeQueryFailed, "failed to read Futures position mode", target, "", target.requiredPositionMode, "", retryableAdapterError(err), "adapter")
+			actualValue := ""
+			if err == nil {
+				actualValue = actual
+			}
+			issue := futuresModeIssue(futuresPositionModeQueryFailed, "failed to read Futures position mode", target, "", target.requiredPositionMode, actualValue, retryableAdapterError(err), "adapter")
 			issues = append(issues, issue)
 			continue
 		}
@@ -681,7 +713,11 @@ func (s *PortfolioGRPCService) confirmRequiredFuturesModes(
 		queriedTargets[key] = struct{}{}
 		actual, err := target.modeReader.GetFuturesSymbolMarginMode(ctx, target.modeReq)
 		if err != nil || !isCanonicalFuturesMarginMode(actual) {
-			issue := futuresModeIssue(futuresMarginModeQueryFailed, "failed to read Futures symbol margin mode", target, target.symbol, target.requiredMarginMode, "", retryableAdapterError(err), "adapter")
+			actualValue := ""
+			if err == nil {
+				actualValue = actual
+			}
+			issue := futuresModeIssue(futuresMarginModeQueryFailed, "failed to read Futures symbol margin mode", target, target.symbol, target.requiredMarginMode, actualValue, retryableAdapterError(err), "adapter")
 			issues = append(issues, issue)
 			continue
 		}
@@ -764,7 +800,9 @@ func (s *PortfolioGRPCService) failStrategyStart(
 	results []*portfoliov1.FuturesLeverageTargetResult,
 	changed []*strategyLeverageTarget,
 ) (*portfoliov1.CommitStrategySessionStartResponse, error) {
-	rollbackResults, rollbackIssues := s.rollbackStrategyLeverageTargets(ctx, operation.OperationID, changed)
+	cleanupCtx, cancel := strategyStartCleanupContext(ctx)
+	defer cancel()
+	rollbackResults, rollbackIssues := s.rollbackStrategyLeverageTargets(cleanupCtx, operation.OperationID, changed)
 	results = append(results, rollbackResults...)
 	issues := []*portfoliov1.PreflightIssue{primary}
 	issues = append(issues, rollbackIssues...)
@@ -784,16 +822,20 @@ func (s *PortfolioGRPCService) failStrategyStart(
 	operation.PrimaryErrorMessage = message
 	operation.UpdatedAt = time.Now().UTC()
 	if rollbackFailed {
-		if err := s.persistStrategyLeverageRecovery(ctx, operation, rollbackIssues); err != nil {
+		if err := s.persistStrategyLeverageRecovery(cleanupCtx, operation, rollbackIssues); err != nil {
 			return nil, mapRepoErr(err)
 		}
-	} else if err := s.repo.FailStrategyLaunch(ctx, operation.OperationID, operation, releaseAdmissions); err != nil {
+	} else if err := s.repo.FailStrategyLaunch(cleanupCtx, operation.OperationID, operation, releaseAdmissions); err != nil {
 		return nil, mapRepoErr(err)
 	}
 	return &portfoliov1.CommitStrategySessionStartResponse{
 		Ok: false, Issues: issues, TargetResults: results,
 		RollbackFailed: rollbackFailed, Code: code,
 	}, nil
+}
+
+func strategyStartCleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), strategyStartCleanupTimeout)
 }
 
 func (s *PortfolioGRPCService) rollbackStrategyLeverageTargets(ctx context.Context, operationID string, changed []*strategyLeverageTarget) ([]*portfoliov1.FuturesLeverageTargetResult, []*portfoliov1.PreflightIssue) {

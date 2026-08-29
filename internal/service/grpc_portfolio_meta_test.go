@@ -381,6 +381,7 @@ type preflightFactory struct {
 	portfolioSnapshotReader adapter.PortfolioSnapshotReader
 	leverageManager         adapter.FuturesLeverageManager
 	futuresModeReader       adapter.FuturesModeReader
+	futuresModeErr          error
 	credentialValidator     adapter.CredentialValidator
 	symbolRulesErr          error
 	spotRulesErr            error
@@ -459,6 +460,9 @@ func (f preflightFactory) FuturesLeverageManager() (adapter.FuturesLeverageManag
 }
 
 func (f preflightFactory) FuturesModeReader() (adapter.FuturesModeReader, error) {
+	if f.futuresModeErr != nil {
+		return nil, f.futuresModeErr
+	}
 	if f.futuresModeReader != nil {
 		return f.futuresModeReader, nil
 	}

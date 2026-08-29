@@ -336,6 +336,150 @@ func TestPreflightModeQueryFailuresUseStableCodes(t *testing.T) {
 	}
 }
 
+func TestPreflightMalformedModeReaderValuesPreserveActualValue(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		prepare      func(*strategyLeverageHarness)
+		wantCode     string
+		wantSymbol   string
+		wantRequired string
+		wantActual   string
+	}{
+		{name: "position", prepare: func(h *strategyLeverageHarness) {
+			h.modes.positionMode = "dual"
+		}, wantCode: "FUTURES_POSITION_MODE_QUERY_FAILED", wantRequired: "one_way", wantActual: "dual"},
+		{name: "margin", prepare: func(h *strategyLeverageHarness) {
+			h.modes.marginModes["BTCUSDT"] = "portfolio"
+		}, wantCode: "FUTURES_MARGIN_MODE_QUERY_FAILED", wantSymbol: "BTCUSDT", wantRequired: "cross", wantActual: "portfolio"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+			tc.prepare(harness)
+
+			resp, err := harness.service.PreflightStrategySession(context.Background(), strategyLeveragePreflightRequest(5, "BTCUSDT"))
+			if err != nil {
+				t.Fatalf("PreflightStrategySession: %v", err)
+			}
+			issue := findPreflightIssue(resp.GetIssues(), tc.wantCode)
+			if resp.GetOk() || issue == nil || issue.GetVenueId() != 22 || issue.GetSymbol() != tc.wantSymbol ||
+				issue.GetRequiredValue() != tc.wantRequired || issue.GetActualValue() != tc.wantActual ||
+				issue.GetRetryable() || issue.GetSource() != "adapter" {
+				t.Fatalf("malformed mode response = %+v", resp)
+			}
+		})
+	}
+}
+
+func TestPreflightModePreparationFailuresEmitOneCompleteModeIssue(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		credentialValidator adapter.CredentialValidator
+		modeReader          adapter.FuturesModeReader
+		modeErr             error
+		wantLeverageStatus  string
+		wantLeverageCode    string
+		wantLeverageGets    int
+	}{
+		{
+			name:               "missing mode reader still previews leverage",
+			modeErr:            adapter.CapabilityUnsupported("futures_mode_reader"),
+			wantLeverageStatus: adapter.FuturesLeverageStatusChangeRequired,
+			wantLeverageGets:   1,
+		},
+		{
+			name:                "invalid credential labels leverage read failure",
+			credentialValidator: strategyRejectingCredentialValidator{},
+			modeReader:          preflightFuturesModeReader{},
+			wantLeverageStatus:  adapter.FuturesLeverageStatusReadFailed,
+			wantLeverageCode:    leverageCodeQueryFailed,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+			validator := tc.credentialValidator
+			if validator == nil {
+				validator = harness.credential
+			}
+			harness.service.registry.Register(adapter.ImplementationRoute{
+				Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+			}, preflightFactory{
+				credentialValidator: validator,
+				symbolRulesReader:   preflightSymbolRulesReader{rules: adapter.SymbolRules{Symbols: []adapter.SymbolRule{{Symbol: "BTCUSDT"}}}},
+				leverageManager:     harness.leverage,
+				futuresModeReader:   tc.modeReader,
+				futuresModeErr:      tc.modeErr,
+			})
+
+			resp, err := harness.service.PreflightStrategySession(context.Background(), strategyLeveragePreflightRequest(5, "BTCUSDT"))
+			if err != nil {
+				t.Fatalf("PreflightStrategySession: %v", err)
+			}
+			var modeIssues []*portfoliov1.PreflightIssue
+			for _, issue := range resp.GetIssues() {
+				if issue.GetCode() == futuresPositionModeQueryFailed {
+					modeIssues = append(modeIssues, issue)
+				}
+			}
+			if len(modeIssues) != 1 {
+				t.Fatalf("mode issues = %+v, want exactly one", modeIssues)
+			}
+			issue := modeIssues[0]
+			if issue.GetVenueId() != 22 || issue.GetExchange() != int32(domain.ExchangeBinance) ||
+				issue.GetMarket() != int32(domain.MarketPerpetualFutures) || issue.GetSymbol() != "" ||
+				issue.GetRequiredValue() != "one_way" || issue.GetActualValue() != "" ||
+				issue.GetSource() != "adapter" || issue.GetRetryable() {
+				t.Fatalf("mode preparation issue = %+v", issue)
+			}
+			previews := resp.GetFuturesLeveragePreviews()
+			if len(previews) != 1 || previews[0].GetStatus() != tc.wantLeverageStatus ||
+				previews[0].GetErrorCode() != tc.wantLeverageCode {
+				t.Fatalf("leverage previews = %+v", previews)
+			}
+			if get, set := harness.leverage.callCounts(); get != tc.wantLeverageGets || set != 0 {
+				t.Fatalf("leverage calls = GET:%d SET:%d", get, set)
+			}
+		})
+	}
+}
+
+type strategyCleanupContextKey struct{}
+
+func TestCommitModeCancellationUsesDetachedBoundedCleanupContext(t *testing.T) {
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
+	harness.repo.rejectDeadFailureContext = true
+	harness.repo.requireBoundedFailureContext = true
+	harness.repo.expectedFailureContextValue = "trace-value"
+	requestCtx, cancelRequest := context.WithCancel(context.WithValue(context.Background(), strategyCleanupContextKey{}, "trace-value"))
+	harness.modes.positionHook = func(ctx context.Context) error {
+		cancelRequest()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	resp, err := harness.service.CommitStrategySessionStart(requestCtx, strategyLeverageStartRequest(
+		"launch-canceled-mode", "session-canceled-mode", 11, strategyLeverageSymbol("BTCUSDT", 5),
+	))
+	if err != nil || resp == nil || resp.GetCode() != futuresPositionModeQueryFailed {
+		t.Fatalf("canceled mode start = response:%+v err:%v", resp, err)
+	}
+	begin, record, commit, fail, save := harness.repo.writeCounts()
+	if begin != 1 || record != 0 || commit != 0 || fail != 1 || save != 0 {
+		t.Fatalf("canceled mode writes = %d/%d/%d/%d/%d", begin, record, commit, fail, save)
+	}
+	if _, set := harness.leverage.callCounts(); set != 0 {
+		t.Fatalf("canceled mode leverage SETs = %d", set)
+	}
+	if commits := harness.repo.commitsSnapshot(); len(commits) != 0 {
+		t.Fatalf("canceled mode Session commits = %+v", commits)
+	}
+	if failures := harness.repo.failuresSnapshot(); len(failures) != 1 || !failures[0].releaseAdmissions {
+		t.Fatalf("canceled mode failures = %+v", failures)
+	}
+	if admissions := harness.repo.admissionsSnapshot(); len(admissions) != 0 {
+		t.Fatalf("canceled mode admissions = %+v", admissions)
+	}
+}
+
 func TestCommitRechecksModesBeforeFirstLeverageMutation(t *testing.T) {
 	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "fingerprint-a"}})
 	harness.leverage.current = map[string]int32{"BTCUSDT": 3, "ETHUSDT": 5}
@@ -1314,20 +1458,23 @@ func pointerTo[T any](value T) *T { return &value }
 
 type strategyLeverageRepo struct {
 	stubRepo
-	mu              sync.Mutex
-	beginCalls      int
-	beginOperations []domain.StrategyLaunchOperation
-	records         []domain.LeverageApplyAttempt
-	commits         []strategyLeverageCommit
-	failures        []strategyLeverageFailure
-	saveCalls       int
-	admissions      map[string]string
-	portfolios      map[int64]domain.Portfolio
-	routeMetas      map[string]domain.VenueRouteMeta
-	commitErr       error
-	recordErr       error
-	resolveErr      error
-	outbox          map[string]domain.StrategyLeverageNotification
+	mu                           sync.Mutex
+	beginCalls                   int
+	beginOperations              []domain.StrategyLaunchOperation
+	records                      []domain.LeverageApplyAttempt
+	commits                      []strategyLeverageCommit
+	failures                     []strategyLeverageFailure
+	saveCalls                    int
+	admissions                   map[string]string
+	portfolios                   map[int64]domain.Portfolio
+	routeMetas                   map[string]domain.VenueRouteMeta
+	commitErr                    error
+	recordErr                    error
+	resolveErr                   error
+	outbox                       map[string]domain.StrategyLeverageNotification
+	rejectDeadFailureContext     bool
+	requireBoundedFailureContext bool
+	expectedFailureContextValue  any
 }
 
 type strategyLeverageCommit struct {
@@ -1476,9 +1623,20 @@ func (r *strategyLeverageRepo) CommitStrategyLaunch(_ context.Context, operation
 	return nil
 }
 
-func (r *strategyLeverageRepo) FailStrategyLaunch(_ context.Context, operationID string, result domain.StrategyLaunchOperation, releaseAdmissions bool) error {
+func (r *strategyLeverageRepo) FailStrategyLaunch(ctx context.Context, operationID string, result domain.StrategyLaunchOperation, releaseAdmissions bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.rejectDeadFailureContext && ctx.Err() != nil {
+		return fmt.Errorf("failure cleanup received dead context: %w", ctx.Err())
+	}
+	if r.requireBoundedFailureContext {
+		if _, ok := ctx.Deadline(); !ok {
+			return errors.New("failure cleanup context is not bounded")
+		}
+		if got := ctx.Value(strategyCleanupContextKey{}); got != r.expectedFailureContextValue {
+			return fmt.Errorf("failure cleanup context value = %v, want %v", got, r.expectedFailureContextValue)
+		}
+	}
 	r.failures = append(r.failures, strategyLeverageFailure{
 		operationID: operationID, result: result, releaseAdmissions: releaseAdmissions,
 	})
@@ -1588,6 +1746,16 @@ func (r *strategyLeverageRepo) failuresSnapshot() []strategyLeverageFailure {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]strategyLeverageFailure(nil), r.failures...)
+}
+
+func (r *strategyLeverageRepo) admissionsSnapshot() map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	result := make(map[string]string, len(r.admissions))
+	for key, value := range r.admissions {
+		result[key] = value
+	}
+	return result
 }
 
 func (r *strategyLeverageRepo) recordsSnapshot() []domain.LeverageApplyAttempt {
@@ -1716,16 +1884,27 @@ type strategyFuturesModeReader struct {
 	marginErrors  map[string]error
 	callLog       []string
 	exchangeCalls *strategyExchangeCallRecorder
+	positionHook  func(context.Context) error
 }
 
-func (r *strategyFuturesModeReader) GetFuturesPositionMode(_ context.Context, _ adapter.FuturesModeRequest) (string, error) {
+func (r *strategyFuturesModeReader) GetFuturesPositionMode(ctx context.Context, _ adapter.FuturesModeRequest) (string, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.callLog = append(r.callLog, "get-position-mode")
 	if r.exchangeCalls != nil {
 		r.exchangeCalls.record("get-position-mode")
 	}
-	return r.positionMode, r.positionErr
+	mode, err, hook := r.positionMode, r.positionErr, r.positionHook
+	r.mu.Unlock()
+	if hook != nil {
+		return "", hook(ctx)
+	}
+	return mode, err
+}
+
+type strategyRejectingCredentialValidator struct{}
+
+func (strategyRejectingCredentialValidator) ValidateCredential(context.Context, json.RawMessage) (adapter.ParsedCredential, error) {
+	return adapter.ParsedCredential{}, errors.New("invalid stored credential")
 }
 
 func (r *strategyFuturesModeReader) GetFuturesSymbolMarginMode(_ context.Context, req adapter.FuturesModeRequest) (string, error) {

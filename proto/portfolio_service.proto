@@ -542,7 +542,8 @@ message PortfolioWalletState {
 }
 
 message FuturesWallet {
-  string margin_mode = 1;
+  reserved 1, 9;
+  reserved "margin_mode", "total_unrealized_pnl";
   string position_mode = 2;
   double initial_balance = 3;
   double deposit_sum = 4;
@@ -550,7 +551,6 @@ message FuturesWallet {
   repeated FuturesPosition positions = 6;
   double wallet_balance = 7;
   double available_balance = 8;
-  double total_unrealized_pnl = 9;
   // Phase A: Binance-standard portfolio-level fields (additive, field #100+).
   double total_margin_balance = 100;
   double total_position_initial_margin = 101;

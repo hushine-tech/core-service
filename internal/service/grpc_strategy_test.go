@@ -1166,7 +1166,6 @@ func TestPendingStrategyStartWalletSnapshotIsAccepted(t *testing.T) {
 		SessionId:      "sess-pending-wallet-snapshot",
 		SnapshotReason: int32(domain.SnapshotReasonStrategyStart),
 		Futures: &portfoliov1.FuturesWallet{
-			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			InitialBalance:   1000,
 			WalletBalance:    1000,
@@ -1512,7 +1511,6 @@ func TestUpdatePortfolioWalletStateAllowsStrategyEndForTerminalSession(t *testin
 		WalletBalance:    1000,
 		AvailableBalance: 1000,
 		Futures: &portfoliov1.FuturesWallet{
-			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			WalletBalance:    1000,
 			AvailableBalance: 1000,
@@ -1533,7 +1531,6 @@ func TestUpdatePortfolioWalletStateAllowsStrategyEndForTerminalSession(t *testin
 		WalletBalance:    1000,
 		AvailableBalance: 1000,
 		Futures: &portfoliov1.FuturesWallet{
-			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			WalletBalance:    1000,
 			AvailableBalance: 1000,

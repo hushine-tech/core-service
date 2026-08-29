@@ -3,9 +3,28 @@ package reconciliation
 import (
 	"testing"
 
+	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/domain"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
+
+func TestFuturesWalletContractReservesObsoleteAliases(t *testing.T) {
+	descriptor := (&portfoliov1.FuturesWallet{}).ProtoReflect().Descriptor()
+	for _, name := range []string{"margin_mode", "total_unrealized_pnl"} {
+		if descriptor.Fields().ByName(protoreflect.Name(name)) != nil {
+			t.Fatalf("FuturesWallet still exposes obsolete field %q", name)
+		}
+		if !descriptor.ReservedNames().Has(protoreflect.Name(name)) {
+			t.Fatalf("FuturesWallet does not reserve obsolete field name %q", name)
+		}
+	}
+	for _, number := range []protoreflect.FieldNumber{1, 9} {
+		if !descriptor.ReservedRanges().Has(number) {
+			t.Fatalf("FuturesWallet does not reserve obsolete field number %d", number)
+		}
+	}
+}
 
 // testThresholds returns the Phase C calibration defaults used in all tests.
 func testThresholds() Thresholds {
@@ -42,7 +61,6 @@ func TestCompare_AllPass_IdenticalSnapshots(t *testing.T) {
 		MarginBalance:      10_050.0,
 		TotalMarginBalance: 10_050.0,
 		UnrealizedPnl:      50.0,
-		TotalUnrealizedPnl: 50.0,
 		Positions: []domain.FuturesPosition{
 			withPosition("BTCUSDT", "BOTH", 0.1, 45000.0, 45500.0, 50.0, 500.0, 100.0, 42000.0),
 		},
@@ -298,7 +316,6 @@ func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
 			MarginBalance:               999.91873,
 			TotalMarginBalance:          999.91873,
 			UnrealizedPnl:               -0.08127,
-			TotalUnrealizedPnl:          -0.08127,
 			TotalPositionInitialMargin:  5,
 			TotalOpenOrderInitialMargin: 0,
 			TotalMaintMargin:            0.4,
@@ -313,7 +330,6 @@ func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
 	local.Futures.MarginBalance = 1000
 	local.Futures.TotalMarginBalance = 1000
 	local.Futures.UnrealizedPnl = 0
-	local.Futures.TotalUnrealizedPnl = 0
 	local.Futures.Positions[0].MarkPrice = 1723.49
 	local.Futures.Positions[0].UnrealizedPnl = 0
 
@@ -329,7 +345,6 @@ func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
 
 	wantAdvisory := map[string]bool{
 		"futures.unrealized_pnl":                    false,
-		"futures.total_unrealized_pnl":              false,
 		"futures.positions[ETHUSDT].unrealized_pnl": false,
 		"futures.positions[ETHUSDT].mark_price":     false,
 	}
@@ -348,7 +363,6 @@ func TestCompare_UnrealizedPnlIsAdvisoryWhenMarkDrifts(t *testing.T) {
 	}
 	for _, d := range res.FieldDiffs {
 		if d.Field == "futures.unrealized_pnl" ||
-			d.Field == "futures.total_unrealized_pnl" ||
 			d.Field == "futures.positions[ETHUSDT].unrealized_pnl" {
 			t.Fatalf("%s must be advisory, not field diff: %+v", d.Field, d)
 		}
@@ -378,14 +392,12 @@ func TestCompareSameMarkAggregateUsesPositionRiskSumWhenAccountTotalIsStale(t *t
 	exchange.Futures.Positions[0].MarkPrice = 110
 	exchange.Futures.Positions[0].UnrealizedPnl = 10
 	exchange.Futures.UnrealizedPnl = 10.08
-	exchange.Futures.TotalUnrealizedPnl = 10.08
 	exchange.Futures.MarginBalance = exchange.Futures.WalletBalance + 10.08
 	exchange.Futures.TotalMarginBalance = exchange.Futures.MarginBalance
 
 	local.Futures.Positions[0].MarkPrice = 110
 	local.Futures.Positions[0].UnrealizedPnl = 10
 	local.Futures.UnrealizedPnl = 10
-	local.Futures.TotalUnrealizedPnl = 10
 	local.Futures.MarginBalance = local.Futures.WalletBalance + 10
 	local.Futures.TotalMarginBalance = local.Futures.MarginBalance
 
@@ -420,7 +432,6 @@ func TestCompareSameMarkUsesLocalQtyAndEntryAcrossShortAndMultipleLegs(t *testin
 			MarginBalance:      1_050,
 			TotalMarginBalance: 1_050,
 			UnrealizedPnl:      50,
-			TotalUnrealizedPnl: 50,
 			Positions:          []domain.FuturesPosition{localShort, localLong},
 			RiskMetadata:       metadata,
 		},
@@ -433,7 +444,6 @@ func TestCompareSameMarkUsesLocalQtyAndEntryAcrossShortAndMultipleLegs(t *testin
 			MarginBalance:      1_050,
 			TotalMarginBalance: 1_050,
 			UnrealizedPnl:      50,
-			TotalUnrealizedPnl: 50,
 			Positions:          []domain.FuturesPosition{exchangeShort, exchangeLong},
 			RiskMetadata:       metadata,
 		},
@@ -457,7 +467,6 @@ func TestCompareSameMarkUsesLocalQtyAndEntryAcrossShortAndMultipleLegs(t *testin
 	wrongOperands.Futures.Positions[0].UnrealizedPnl = 300
 	wrongOperands.Futures.Positions[1].UnrealizedPnl = -40
 	wrongOperands.Futures.UnrealizedPnl = 260
-	wrongOperands.Futures.TotalUnrealizedPnl = 260
 
 	incorrect := Compare(local, wrongOperands, testThresholds())
 	if !incorrect.HardPass || incorrect.SoftPass {

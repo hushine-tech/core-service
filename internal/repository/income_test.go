@@ -161,7 +161,6 @@ func incomeTestWallet(marginMode domain.MarginMode, cursor int64) domain.Futures
 		mode = "isolated"
 	}
 	return domain.FuturesWallet{
-		MarginMode:               mode,
 		PositionMode:             "hedge",
 		WalletBalance:            100,
 		AvailableBalance:         100,

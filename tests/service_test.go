@@ -61,7 +61,6 @@ func setupService(t *testing.T) (*service.PortfolioGRPCService, *mockRepo, int64
 		PortfolioID: id,
 		Environment: domain.EnvironmentBacktest,
 		Futures: domain.FuturesWallet{
-			MarginMode:         "cross",
 			PositionMode:       "one_way",
 			InitialBalance:     10000,
 			WalletBalance:      10000,

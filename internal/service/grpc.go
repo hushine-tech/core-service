@@ -2812,7 +2812,6 @@ func defaultBacktestVenueOnlineInfo(portfolio domain.Portfolio, venue domain.Ven
 	switch venue.Market {
 	case domain.MarketPerpetualFutures, domain.MarketDeliveryFutures:
 		info.Futures = domain.FuturesWallet{
-			MarginMode:   marginModeText(venue.MarginMode),
 			PositionMode: positionModeText(venue.PositionMode),
 		}
 	}
@@ -2831,15 +2830,6 @@ func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlinePortfolioInfo, port
 	}
 	switch venue.Market {
 	case domain.MarketPerpetualFutures, domain.MarketDeliveryFutures:
-		if info.Futures.MarginMode == "" {
-			info.Futures.MarginMode = marginModeText(venue.MarginMode)
-		}
-		if info.Futures.MarginMode == "" {
-			info.Futures.MarginMode = portfolio.MarginMode
-		}
-		if info.Futures.MarginMode == "" {
-			info.Futures.MarginMode = "cross"
-		}
 		if info.Futures.PositionMode == "" {
 			info.Futures.PositionMode = positionModeText(venue.PositionMode)
 		}
@@ -2854,9 +2844,6 @@ func ensureBacktestVenueOnlineInfoDefaults(info domain.OnlinePortfolioInfo, port
 		}
 		if info.Futures.AvailableBalance == 0 && info.AvailableBalance != 0 {
 			info.Futures.AvailableBalance = info.AvailableBalance
-		}
-		if info.Futures.UnrealizedPnl == 0 && info.Futures.TotalUnrealizedPnl != 0 {
-			info.Futures.UnrealizedPnl = info.Futures.TotalUnrealizedPnl
 		}
 		if info.Futures.MarginBalance == 0 {
 			info.Futures.MarginBalance = info.Futures.WalletBalance + info.Futures.UnrealizedPnl
@@ -2988,9 +2975,6 @@ func futuresPortfolioSnapshotFromOnlineInfoForVenue(info domain.OnlinePortfolioI
 	}
 	futures := info.Futures
 	futures.Positions = stampPositionVenue(futures.Positions, venue.VenueID)
-	if futures.MarginMode == "" {
-		futures.MarginMode = marginModeText(venue.MarginMode)
-	}
 	if futures.PositionMode == "" {
 		futures.PositionMode = positionModeText(venue.PositionMode)
 	}
@@ -3166,7 +3150,6 @@ func onlineInfoFromPortfolioSnapshot(snapshot adapter.PortfolioSnapshot, portfol
 		return info
 	}
 	futures := domain.FuturesWallet{
-		MarginMode:       portfolio.MarginMode,
 		PositionMode:     portfolio.PositionMode,
 		WalletBalance:    snapshot.WalletBalance,
 		AvailableBalance: snapshot.AvailableBalance,
@@ -3467,12 +3450,6 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		if marginMode == "" {
 			marginMode = p.MarginType
 		}
-		if marginMode == "" {
-			marginMode = fw.MarginMode
-		}
-		if marginMode == "" {
-			marginMode = "cross"
-		}
 		positionSide, err := domain.FuturesPositionSideFromLabel(p.PositionSide)
 		if err != nil {
 			return nil, fmt.Errorf("futures position %s: %w", p.Symbol, err)
@@ -3543,28 +3520,18 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 	if marginBalance == 0 {
 		marginBalance = fw.TotalMarginBalance
 	}
-	unrealizedPnL := fw.UnrealizedPnl
-	if unrealizedPnL == 0 {
-		unrealizedPnL = fw.TotalUnrealizedPnl
-	}
-	walletMarginMode := fw.MarginMode
-	if walletMarginMode == "" {
-		walletMarginMode = "cross"
-	}
 	positionMode := fw.PositionMode
 	if positionMode == "" {
 		positionMode = "one_way"
 	}
 	return &portfoliov1.FuturesWallet{
-		MarginMode:         walletMarginMode,
-		PositionMode:       positionMode,
-		InitialBalance:     fw.InitialBalance,
-		DepositSum:         fw.DepositSum,
-		WithdrawalSum:      fw.WithdrawalSum,
-		Positions:          positions,
-		WalletBalance:      fw.WalletBalance,
-		AvailableBalance:   fw.AvailableBalance,
-		TotalUnrealizedPnl: fw.TotalUnrealizedPnl,
+		PositionMode:     positionMode,
+		InitialBalance:   fw.InitialBalance,
+		DepositSum:       fw.DepositSum,
+		WithdrawalSum:    fw.WithdrawalSum,
+		Positions:        positions,
+		WalletBalance:    fw.WalletBalance,
+		AvailableBalance: fw.AvailableBalance,
 		// Phase A additive portfolio-level fields
 		TotalMarginBalance:          fw.TotalMarginBalance,
 		TotalPositionInitialMargin:  fw.TotalPositionInitialMargin,
@@ -3574,7 +3541,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 		TotalCrossUnPnl:             fw.TotalCrossUnPnl,
 		RiskMetadata:                riskMetadata,
 		MarginBalance:               marginBalance,
-		UnrealizedPnl:               unrealizedPnL,
+		UnrealizedPnl:               fw.UnrealizedPnl,
 		MultiAssetsMode:             fw.MultiAssetsMode,
 		PortfolioMargin:             fw.PortfolioMargin,
 		DisplayWalletBalanceUsd:     fw.DisplayWalletBalanceUsd,
@@ -3613,12 +3580,6 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) (domain.FuturesWallet,
 		marginMode := p.GetMarginMode()
 		if marginMode == "" {
 			marginMode = p.GetMarginType()
-		}
-		if marginMode == "" {
-			marginMode = f.GetMarginMode()
-		}
-		if marginMode == "" {
-			marginMode = "cross"
 		}
 		positionSide, err := domain.FuturesPositionSideLabel(p.GetPositionSide())
 		if err != nil {
@@ -3686,9 +3647,6 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) (domain.FuturesWallet,
 		marginBalance = f.GetTotalMarginBalance()
 	}
 	unrealizedPnL := f.GetUnrealizedPnl()
-	if unrealizedPnL == 0 {
-		unrealizedPnL = f.GetTotalUnrealizedPnl()
-	}
 	if marginBalance == 0 {
 		marginBalance = f.GetWalletBalance() + unrealizedPnL
 	}
@@ -3696,24 +3654,18 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) (domain.FuturesWallet,
 	if totalMarginBalance == 0 {
 		totalMarginBalance = marginBalance
 	}
-	walletMarginMode := f.GetMarginMode()
-	if walletMarginMode == "" {
-		walletMarginMode = "cross"
-	}
 	positionMode := f.GetPositionMode()
 	if positionMode == "" {
 		positionMode = "one_way"
 	}
 	return domain.FuturesWallet{
-		MarginMode:         walletMarginMode,
-		PositionMode:       positionMode,
-		InitialBalance:     f.GetInitialBalance(),
-		DepositSum:         f.GetDepositSum(),
-		WithdrawalSum:      f.GetWithdrawalSum(),
-		Positions:          positions,
-		WalletBalance:      f.GetWalletBalance(),
-		AvailableBalance:   f.GetAvailableBalance(),
-		TotalUnrealizedPnl: f.GetTotalUnrealizedPnl(),
+		PositionMode:     positionMode,
+		InitialBalance:   f.GetInitialBalance(),
+		DepositSum:       f.GetDepositSum(),
+		WithdrawalSum:    f.GetWithdrawalSum(),
+		Positions:        positions,
+		WalletBalance:    f.GetWalletBalance(),
+		AvailableBalance: f.GetAvailableBalance(),
 		// Phase A additive portfolio-level fields
 		TotalMarginBalance:          totalMarginBalance,
 		TotalPositionInitialMargin:  f.GetTotalPositionInitialMargin(),

@@ -182,7 +182,6 @@ func TestGetPortfolioSnapshotReturnsVenueArray(t *testing.T) {
 			WalletBalance:    900,
 			AvailableBalance: 800,
 			Futures: domain.FuturesWallet{
-				MarginMode:       "cross",
 				PositionMode:     "one_way",
 				WalletBalance:    900,
 				AvailableBalance: 800,
@@ -571,7 +570,6 @@ func TestBacktestPortfolioSnapshotUsesPersistedVenueWalletDefaults(t *testing.T)
 				PortfolioID: portfolioID,
 				Environment: domain.EnvironmentBacktest,
 				Futures: domain.FuturesWallet{
-					MarginMode:   "cross",
 					PositionMode: "one_way",
 				},
 				UpdatedAt: time.Unix(100, 0).UTC(),
@@ -596,8 +594,8 @@ func TestBacktestPortfolioSnapshotUsesPersistedVenueWalletDefaults(t *testing.T)
 		t.Fatalf("venue snapshot = %+v, want full futures wallet", venue)
 	}
 	futures := venue.GetWallet().GetFutures()
-	if futures.GetMarginMode() != "cross" || futures.GetPositionMode() != "one_way" {
-		t.Fatalf("venue futures modes = %q/%q, want cross/one_way", futures.GetMarginMode(), futures.GetPositionMode())
+	if futures.GetPositionMode() != "one_way" {
+		t.Fatalf("venue futures position mode = %q, want one_way", futures.GetPositionMode())
 	}
 	if venue.GetWalletBalance() != 0 || venue.GetAvailableBalance() != 0 || venue.GetTotalValue() != 0 {
 		t.Fatalf("venue balances = total:%v wallet:%v available:%v, want zero defaults",
@@ -722,7 +720,6 @@ func TestGetVenueOnlineInfoBacktestReturnsPersistedVenueWalletState(t *testing.T
 				WalletBalance:    1000,
 				AvailableBalance: 900,
 				Futures: domain.FuturesWallet{
-					MarginMode:       "cross",
 					PositionMode:     "one_way",
 					WalletBalance:    1000,
 					AvailableBalance: 900,
@@ -942,7 +939,6 @@ func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 			WalletBalance:    1200,
 			AvailableBalance: 1100,
 			Futures: domain.FuturesWallet{
-				MarginMode:       "cross",
 				PositionMode:     "one_way",
 				WalletBalance:    1200,
 				AvailableBalance: 1100,
@@ -1008,7 +1004,6 @@ func TestUpdatePortfolioWalletStateDemoLaunchesReconciliation(t *testing.T) {
 		StrategyId:       43,
 		SessionId:        sessionID,
 		Futures: &portfoliov1.FuturesWallet{
-			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			WalletBalance:    900,
 			AvailableBalance: 800,
@@ -1176,7 +1171,6 @@ func TestUpdatePortfolioWalletStatePersistsBacktestVenueAndSnapshot(t *testing.T
 		StrategyId:       43,
 		SessionId:        "sess-wallet-sync",
 		Futures: &portfoliov1.FuturesWallet{
-			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			WalletBalance:    1200,
 			AvailableBalance: 1100,

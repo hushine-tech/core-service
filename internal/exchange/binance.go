@@ -230,11 +230,9 @@ func (a *BinanceAdapter) fetchFuturesPortfolio(ctx context.Context, portfolio do
 
 	// Step 1: canonical wallet (single-asset USDT@-M semantics).
 	wallet := domain.FuturesWallet{
-		MarginMode:                  portfolio.MarginMode,
 		PositionMode:                portfolio.PositionMode,
 		WalletBalance:               parseFloat(raw.TotalWalletBalance),
 		AvailableBalance:            parseFloat(raw.AvailableBalance),
-		TotalUnrealizedPnl:          parseFloat(raw.TotalUnrealizedProfit),
 		UnrealizedPnl:               parseFloat(raw.TotalUnrealizedProfit),
 		TotalMarginBalance:          parseFloat(raw.TotalMarginBalance),
 		MarginBalance:               parseFloat(raw.TotalMarginBalance),
@@ -910,7 +908,6 @@ func mergeFuturesBalanceSummary(wallet *domain.FuturesWallet, balances []binance
 		wallet.WalletBalance = summaryWallet
 		wallet.AvailableBalance = summaryAvailable
 		wallet.UnrealizedPnl = summaryCrossUnPnl
-		wallet.TotalUnrealizedPnl = summaryCrossUnPnl
 		wallet.MarginBalance = summaryMargin
 		wallet.TotalMarginBalance = summaryMargin
 		wallet.TotalCrossWalletBalance = summaryCrossWallet

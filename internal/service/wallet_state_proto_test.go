@@ -92,7 +92,7 @@ func TestToProtoPortfolioWalletState_liveDisplayMetrics(t *testing.T) {
 		Futures: domain.FuturesWallet{
 			WalletBalance:           8910,
 			TotalMarginBalance:      8930,
-			TotalUnrealizedPnl:      20,
+			UnrealizedPnl:           20,
 			MultiAssetsMode:         true,
 			PortfolioMargin:         false,
 			DisplayWalletBalanceUsd: 10761.5682,
@@ -275,7 +275,7 @@ func TestWalletStateProtoPreservesIsolatedMarginBasisPresence(t *testing.T) {
 	}
 }
 
-func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T) {
+func TestToProtoPortfolioWalletStateDoesNotSynthesizeWalletMarginMode(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,
 		TotalValue:  5000,
@@ -283,7 +283,6 @@ func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T
 			WalletBalance:    5000,
 			MarginBalance:    5000,
 			PositionMode:     "",
-			MarginMode:       "",
 			AvailableBalance: 4990,
 			Positions: []domain.FuturesPosition{
 				{
@@ -305,17 +304,14 @@ func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T
 		t.Fatal(err)
 	}
 
-	if got := w.GetFutures().GetMarginMode(); got != "cross" {
-		t.Fatalf("futures.margin_mode = %q, want cross", got)
-	}
 	if got := w.GetFutures().GetPositionMode(); got != "one_way" {
 		t.Fatalf("futures.position_mode = %q, want one_way", got)
 	}
 	if len(w.GetFutures().GetPositions()) != 1 {
 		t.Fatalf("positions = %d, want 1", len(w.GetFutures().GetPositions()))
 	}
-	if got := w.GetFutures().GetPositions()[0].GetMarginMode(); got != "cross" {
-		t.Fatalf("position.margin_mode = %q, want cross", got)
+	if got := w.GetFutures().GetPositions()[0].GetMarginMode(); got != "" {
+		t.Fatalf("position.margin_mode = %q, want empty without a compatibility default", got)
 	}
 }
 

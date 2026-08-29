@@ -82,10 +82,9 @@ func TestComputeDisplay_isolatedFlat(t *testing.T) {
 			Asset: "USDT", FreeDecimal: "1000", LockedDecimal: "0",
 		}}},
 		Futures: domain.FuturesWallet{
-			MarginMode:   "isolated",
 			PositionMode: "one_way",
 			Positions: []domain.FuturesPosition{
-				{Symbol: "BTCUSDT", InitialBalance: 1000, Leverage: 10, FeeRate: 0.0004},
+				{Symbol: "BTCUSDT", MarginMode: "isolated", InitialBalance: 1000, Leverage: 10, FeeRate: 0.0004},
 			},
 		},
 	}
@@ -107,11 +106,10 @@ func TestComputeDisplay_isolatedOpen(t *testing.T) {
 		TotalValue:  1500,
 		Spot:        domain.SpotWallet{},
 		Futures: domain.FuturesWallet{
-			MarginMode:   "isolated",
 			PositionMode: "one_way",
 			Positions: []domain.FuturesPosition{
 				{
-					Symbol: "BTCUSDT", InitialBalance: 1000, Leverage: 10, FeeRate: 0.0004,
+					Symbol: "BTCUSDT", MarginMode: "isolated", InitialBalance: 1000, Leverage: 10, FeeRate: 0.0004,
 					Qty: 0.1, EntryPrice: 50000, MarkPrice: 50000, UnrealizedPnl: 500,
 				},
 			},
@@ -139,13 +137,11 @@ func TestComputeDisplay_crossWithPositions(t *testing.T) {
 			Asset: "USDT", FreeDecimal: "50", LockedDecimal: "0",
 		}}},
 		Futures: domain.FuturesWallet{
-			MarginMode:         "cross",
-			PositionMode:       "one_way",
-			InitialBalance:     10000,
-			WalletBalance:      10000,
-			TotalUnrealizedPnl: 0,
+			PositionMode:   "one_way",
+			InitialBalance: 10000,
+			WalletBalance:  10000,
 			Positions: []domain.FuturesPosition{
-				{Symbol: "BTCUSDT", Qty: 0.01, Leverage: 10, MarkPrice: 50000, EntryPrice: 50000},
+				{Symbol: "BTCUSDT", MarginMode: "cross", Qty: 0.01, Leverage: 10, MarkPrice: 50000, EntryPrice: 50000},
 			},
 		},
 	}
@@ -160,7 +156,27 @@ func TestComputeDisplay_crossWithPositions(t *testing.T) {
 	if !b.Authoritative {
 		t.Fatalf("not authoritative se=%v fe=%v", b.SpotEstimated, b.FuturesEquity)
 	}
-	if b.PositionDisplay != nil {
-		t.Fatal("cross mode should not set per-position display")
+	if len(b.PositionDisplay) != 1 || b.PositionDisplay[0] != nil {
+		t.Fatalf("cross position display=%+v, want one absent row", b.PositionDisplay)
+	}
+}
+
+func TestComputeDisplay_mixedMarginPositionsOnlyDisplayIsolatedRows(t *testing.T) {
+	info := domain.OnlinePortfolioInfo{
+		Environment: domain.EnvironmentBacktest,
+		Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{
+			{Symbol: "BTCUSDT", MarginMode: "cross", Qty: 1, EntryPrice: 100, MarkPrice: 110, Leverage: 10},
+			{Symbol: "ETHUSDT", MarginMode: "isolated", Qty: 1, EntryPrice: 100, MarkPrice: 110, Leverage: 10, InitialBalance: 5, UnrealizedPnl: 10},
+		}},
+	}
+	b, err := ComputeDisplay(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.PositionDisplay) != 2 || b.PositionDisplay[0] != nil || b.PositionDisplay[1] == nil {
+		t.Fatalf("mixed position display=%+v; only the isolated row must have display equity", b.PositionDisplay)
+	}
+	if got, want := *b.PositionDisplay[1], 25.0; got != want {
+		t.Fatalf("isolated display equity=%v want %v", got, want)
 	}
 }

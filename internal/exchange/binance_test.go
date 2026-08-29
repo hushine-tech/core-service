@@ -169,9 +169,6 @@ func TestBinanceAdapter_FetchOnlinePortfolioInfo_MapsPhaseASnapshot(t *testing.T
 	if info.Futures.PortfolioMargin {
 		t.Fatal("PortfolioMargin = true, want false")
 	}
-	if got, want := info.Futures.MarginMode, "isolated"; got != want {
-		t.Fatalf("Futures.MarginMode = %q, want %q from portfolio venue fact", got, want)
-	}
 	if got, want := info.Futures.PositionMode, "hedge"; got != want {
 		t.Fatalf("Futures.PositionMode = %q, want %q from portfolio venue fact", got, want)
 	}

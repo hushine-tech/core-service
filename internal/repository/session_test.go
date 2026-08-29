@@ -435,7 +435,6 @@ func TestSaveSnapshotAllowsRepeatedBacktestMarketTimeAcrossSessions(t *testing.T
 		WalletBalance:    1600,
 		AvailableBalance: 1600,
 		Futures: domain.FuturesWallet{
-			MarginMode:     "cross",
 			PositionMode:   "one_way",
 			InitialBalance: 1600,
 			WalletBalance:  1600,

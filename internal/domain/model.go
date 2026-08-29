@@ -450,18 +450,16 @@ type FuturesOrderCheckpoint struct {
 }
 
 type FuturesWallet struct {
-	MarginMode     string            `json:"margin_mode"`
 	PositionMode   string            `json:"position_mode"`
 	InitialBalance float64           `json:"initial_balance"`
 	DepositSum     float64           `json:"deposit_sum"`
 	WithdrawalSum  float64           `json:"withdrawal_sum"`
 	Positions      []FuturesPosition `json:"positions"`
 	// Live computed fields
-	WalletBalance      float64 `json:"wallet_balance,omitempty"`
-	AvailableBalance   float64 `json:"available_balance,omitempty"`
-	TotalUnrealizedPnl float64 `json:"total_unrealized_pnl,omitempty"`
-	UnrealizedPnl      float64 `json:"unrealized_pnl,omitempty"`
-	MarginBalance      float64 `json:"margin_balance,omitempty"`
+	WalletBalance    float64 `json:"wallet_balance,omitempty"`
+	AvailableBalance float64 `json:"available_balance,omitempty"`
+	UnrealizedPnl    float64 `json:"unrealized_pnl,omitempty"`
+	MarginBalance    float64 `json:"margin_balance,omitempty"`
 	// Phase A: Binance-standard portfolio-level fields (additive)
 	TotalMarginBalance          float64                  `json:"total_margin_balance,omitempty"`
 	TotalPositionInitialMargin  float64                  `json:"total_position_initial_margin,omitempty"`

@@ -71,10 +71,6 @@ func Compare(local, exchange domain.OnlinePortfolioInfo, t Thresholds) CompareRe
 		exchange.Futures.UnrealizedPnl, local.Futures.UnrealizedPnl,
 		map[string]any{"rule": "mark_price_derived_observation"})
 
-	res.addAdvisory("futures.total_unrealized_pnl",
-		exchange.Futures.TotalUnrealizedPnl, local.Futures.TotalUnrealizedPnl,
-		map[string]any{"rule": "mark_price_derived_observation"})
-
 	res.addSoft("futures.total_position_initial_margin",
 		exchange.Futures.TotalPositionInitialMargin, local.Futures.TotalPositionInitialMargin,
 		t.raw.DerivedRiskAbsToleranceUSDT, t.raw.DerivedRiskRatioTolerance)

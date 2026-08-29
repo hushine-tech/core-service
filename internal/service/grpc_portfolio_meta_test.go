@@ -998,8 +998,8 @@ func TestCreateUnboundBacktestVenueInitializesWalletState(t *testing.T) {
 	if state.PortfolioID != 0 {
 		t.Fatalf("wallet state portfolio_id = %d, want 0 for unbound venue", state.PortfolioID)
 	}
-	if state.Futures.MarginMode != "cross" || state.Futures.PositionMode != "one_way" {
-		t.Fatalf("state futures modes = %q/%q, want cross/one_way", state.Futures.MarginMode, state.Futures.PositionMode)
+	if state.Futures.PositionMode != "one_way" {
+		t.Fatalf("state futures position mode = %q, want one_way", state.Futures.PositionMode)
 	}
 }
 
@@ -1035,8 +1035,8 @@ func TestCreateBoundBacktestVenueInitializesWalletState(t *testing.T) {
 	if state.PortfolioID != portfolioID || state.Environment != domain.EnvironmentBacktest {
 		t.Fatalf("state = %+v, want backtest portfolio %d", state, portfolioID)
 	}
-	if state.Futures.MarginMode != "cross" || state.Futures.PositionMode != "one_way" {
-		t.Fatalf("state futures modes = %q/%q, want cross/one_way", state.Futures.MarginMode, state.Futures.PositionMode)
+	if state.Futures.PositionMode != "one_way" {
+		t.Fatalf("state futures position mode = %q, want one_way", state.Futures.PositionMode)
 	}
 }
 
@@ -1055,7 +1055,6 @@ func TestCreateBacktestFuturesVenueUsesOnlyFuturesBootstrapWalletState(t *testin
 		WalletBalance:    1500,
 		AvailableBalance: 1400,
 		Futures: &portfoliov1.FuturesWallet{
-			MarginMode:       "cross",
 			PositionMode:     "one_way",
 			InitialBalance:   1500,
 			WalletBalance:    1500,
@@ -1184,7 +1183,7 @@ func TestGetVenueOnlineInfoBacktestUnboundReturnsVenueWalletState(t *testing.T) 
 				TotalValue:       1000,
 				WalletBalance:    1000,
 				AvailableBalance: 900,
-				Futures:          domain.FuturesWallet{MarginMode: "cross", PositionMode: "one_way", WalletBalance: 1000, AvailableBalance: 900},
+				Futures:          domain.FuturesWallet{PositionMode: "one_way", WalletBalance: 1000, AvailableBalance: 900},
 				UpdatedAt:        time.Now().UTC(),
 			},
 		},
@@ -1231,7 +1230,7 @@ func TestBindBacktestVenuePreservesExistingWalletState(t *testing.T) {
 				TotalValue:       1234,
 				WalletBalance:    1234,
 				AvailableBalance: 1200,
-				Futures:          domain.FuturesWallet{MarginMode: "cross", PositionMode: "one_way", WalletBalance: 1234, AvailableBalance: 1200},
+				Futures:          domain.FuturesWallet{PositionMode: "one_way", WalletBalance: 1234, AvailableBalance: 1200},
 				UpdatedAt:        time.Now().UTC(),
 			},
 		},
@@ -1399,8 +1398,8 @@ func TestBindBacktestVenueInitializesWalletState(t *testing.T) {
 	if state.PortfolioID != portfolioID || state.Environment != domain.EnvironmentBacktest {
 		t.Fatalf("state = %+v, want backtest portfolio %d", state, portfolioID)
 	}
-	if state.Futures.MarginMode != "cross" || state.Futures.PositionMode != "one_way" {
-		t.Fatalf("state futures modes = %q/%q, want cross/one_way", state.Futures.MarginMode, state.Futures.PositionMode)
+	if state.Futures.PositionMode != "one_way" {
+		t.Fatalf("state futures position mode = %q, want one_way", state.Futures.PositionMode)
 	}
 }
 

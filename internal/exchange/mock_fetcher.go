@@ -18,11 +18,9 @@ func NewIntegrationMockFetcher() *MockOnlineInfoFetcher {
 	return &MockOnlineInfoFetcher{
 		Fixed: domain.OnlinePortfolioInfo{
 			Futures: domain.FuturesWallet{
-				MarginMode:         "cross",
 				PositionMode:       "one_way",
 				WalletBalance:      8888.5,
 				AvailableBalance:   7777.25,
-				TotalUnrealizedPnl: 42,
 				UnrealizedPnl:      42,
 				TotalMarginBalance: 8930.5,
 				MarginBalance:      8930.5,

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"math/big"
-	"strings"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 )
@@ -55,49 +54,32 @@ func SumMatchesTotal(sum, total float64) bool {
 
 // FuturesPositionEquityDomain mirrors handler walletagg logic on domain types (backtest / DB snapshots).
 func FuturesPositionEquityDomain(fw domain.FuturesWallet) float64 {
-	mode := strings.ToLower(strings.TrimSpace(fw.MarginMode))
-	pos := fw.Positions
-	switch mode {
-	case "cross":
-		if len(pos) == 0 {
-			return fw.InitialBalance
-		}
-		wb := fw.WalletBalance
-		upnl := fw.TotalUnrealizedPnl
-		im := 0.0
-		for _, p := range pos {
-			if math.Abs(p.Qty) <= qtyEps {
-				continue
-			}
-			lev := p.Leverage
-			if lev <= 0 {
+	if len(fw.Positions) == 0 {
+		return fw.InitialBalance
+	}
+	crossEquity := fw.WalletBalance
+	hasCross := false
+	isolatedEquity := 0.0
+	for _, p := range fw.Positions {
+		switch p.MarginMode {
+		case "cross":
+			hasCross = true
+			if math.Abs(p.Qty) <= qtyEps || p.Leverage <= 0 {
 				continue
 			}
 			mark := p.MarkPrice
 			if mark == 0 {
 				mark = p.EntryPrice
 			}
-			im += math.Abs(p.Qty) * mark / lev
+			crossEquity += p.UnrealizedPnl + math.Abs(p.Qty)*mark/p.Leverage
+		case "isolated":
+			isolatedEquity += IsolatedPositionDisplayEquity(p)
 		}
-		if wb == 0 && upnl == 0 && im == 0 && fw.InitialBalance > 0 {
-			return fw.InitialBalance
-		}
-		return wb + upnl + im
-	default:
-		sum := 0.0
-		for _, p := range pos {
-			if math.Abs(p.Qty) <= qtyEps {
-				sum += p.InitialBalance
-				continue
-			}
-			im := 0.0
-			if p.Leverage > 0 && p.EntryPrice > 0 {
-				im = math.Abs(p.Qty) * p.EntryPrice / p.Leverage
-			}
-			sum += im + p.InitialBalance + p.UnrealizedPnl
-		}
-		return sum
 	}
+	if !hasCross && crossEquity == 0 && fw.InitialBalance > 0 {
+		crossEquity = fw.InitialBalance
+	}
+	return crossEquity + isolatedEquity
 }
 
 // IsolatedPositionDisplayEquity is a per-row estimate for isolated margin (IM + shell + unrealized).
@@ -159,12 +141,11 @@ func ComputeDisplay(info domain.OnlinePortfolioInfo) (Bundle, error) {
 }
 
 func positionDisplaySlice(fw domain.FuturesWallet) []*float64 {
-	mm := strings.ToLower(strings.TrimSpace(fw.MarginMode))
-	if mm != "isolated" {
-		return nil
-	}
 	out := make([]*float64, len(fw.Positions))
 	for i := range fw.Positions {
+		if fw.Positions[i].MarginMode != "isolated" {
+			continue
+		}
 		v := IsolatedPositionDisplayEquity(fw.Positions[i])
 		x := v
 		out[i] = &x

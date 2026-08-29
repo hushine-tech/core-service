@@ -3421,16 +3421,14 @@ func (x *PortfolioWalletState) GetMetricsAuthoritative() bool {
 }
 
 type FuturesWallet struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	MarginMode         string                 `protobuf:"bytes,1,opt,name=margin_mode,json=marginMode,proto3" json:"margin_mode,omitempty"`
-	PositionMode       string                 `protobuf:"bytes,2,opt,name=position_mode,json=positionMode,proto3" json:"position_mode,omitempty"`
-	InitialBalance     float64                `protobuf:"fixed64,3,opt,name=initial_balance,json=initialBalance,proto3" json:"initial_balance,omitempty"`
-	DepositSum         float64                `protobuf:"fixed64,4,opt,name=deposit_sum,json=depositSum,proto3" json:"deposit_sum,omitempty"`
-	WithdrawalSum      float64                `protobuf:"fixed64,5,opt,name=withdrawal_sum,json=withdrawalSum,proto3" json:"withdrawal_sum,omitempty"`
-	Positions          []*FuturesPosition     `protobuf:"bytes,6,rep,name=positions,proto3" json:"positions,omitempty"`
-	WalletBalance      float64                `protobuf:"fixed64,7,opt,name=wallet_balance,json=walletBalance,proto3" json:"wallet_balance,omitempty"`
-	AvailableBalance   float64                `protobuf:"fixed64,8,opt,name=available_balance,json=availableBalance,proto3" json:"available_balance,omitempty"`
-	TotalUnrealizedPnl float64                `protobuf:"fixed64,9,opt,name=total_unrealized_pnl,json=totalUnrealizedPnl,proto3" json:"total_unrealized_pnl,omitempty"`
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	PositionMode     string                 `protobuf:"bytes,2,opt,name=position_mode,json=positionMode,proto3" json:"position_mode,omitempty"`
+	InitialBalance   float64                `protobuf:"fixed64,3,opt,name=initial_balance,json=initialBalance,proto3" json:"initial_balance,omitempty"`
+	DepositSum       float64                `protobuf:"fixed64,4,opt,name=deposit_sum,json=depositSum,proto3" json:"deposit_sum,omitempty"`
+	WithdrawalSum    float64                `protobuf:"fixed64,5,opt,name=withdrawal_sum,json=withdrawalSum,proto3" json:"withdrawal_sum,omitempty"`
+	Positions        []*FuturesPosition     `protobuf:"bytes,6,rep,name=positions,proto3" json:"positions,omitempty"`
+	WalletBalance    float64                `protobuf:"fixed64,7,opt,name=wallet_balance,json=walletBalance,proto3" json:"wallet_balance,omitempty"`
+	AvailableBalance float64                `protobuf:"fixed64,8,opt,name=available_balance,json=availableBalance,proto3" json:"available_balance,omitempty"`
 	// Phase A: Binance-standard portfolio-level fields (additive, field #100+).
 	TotalMarginBalance          float64                `protobuf:"fixed64,100,opt,name=total_margin_balance,json=totalMarginBalance,proto3" json:"total_margin_balance,omitempty"`
 	TotalPositionInitialMargin  float64                `protobuf:"fixed64,101,opt,name=total_position_initial_margin,json=totalPositionInitialMargin,proto3" json:"total_position_initial_margin,omitempty"`
@@ -3486,13 +3484,6 @@ func (*FuturesWallet) Descriptor() ([]byte, []int) {
 	return file_portfolio_service_proto_rawDescGZIP(), []int{46}
 }
 
-func (x *FuturesWallet) GetMarginMode() string {
-	if x != nil {
-		return x.MarginMode
-	}
-	return ""
-}
-
 func (x *FuturesWallet) GetPositionMode() string {
 	if x != nil {
 		return x.PositionMode
@@ -3538,13 +3529,6 @@ func (x *FuturesWallet) GetWalletBalance() float64 {
 func (x *FuturesWallet) GetAvailableBalance() float64 {
 	if x != nil {
 		return x.AvailableBalance
-	}
-	return 0
-}
-
-func (x *FuturesWallet) GetTotalUnrealizedPnl() float64 {
-	if x != nil {
-		return x.TotalUnrealizedPnl
 	}
 	return 0
 }
@@ -11752,11 +11736,8 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x14spot_estimated_value\x18\b \x01(\x01R\x12spotEstimatedValue\x126\n" +
 	"\x17futures_position_equity\x18\t \x01(\x01R\x15futuresPositionEquity\x123\n" +
 	"\x15metrics_authoritative\x18\n" +
-	" \x01(\bR\x14metricsAuthoritative\"\x93\n" +
-	"\n" +
-	"\rFuturesWallet\x12\x1f\n" +
-	"\vmargin_mode\x18\x01 \x01(\tR\n" +
-	"marginMode\x12#\n" +
+	" \x01(\bR\x14metricsAuthoritative\"\xef\t\n" +
+	"\rFuturesWallet\x12#\n" +
 	"\rposition_mode\x18\x02 \x01(\tR\fpositionMode\x12'\n" +
 	"\x0finitial_balance\x18\x03 \x01(\x01R\x0einitialBalance\x12\x1f\n" +
 	"\vdeposit_sum\x18\x04 \x01(\x01R\n" +
@@ -11765,7 +11746,6 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\tpositions\x18\x06 \x03(\v2\x1d.portfolio.v1.FuturesPositionR\tpositions\x12%\n" +
 	"\x0ewallet_balance\x18\a \x01(\x01R\rwalletBalance\x12+\n" +
 	"\x11available_balance\x18\b \x01(\x01R\x10availableBalance\x120\n" +
-	"\x14total_unrealized_pnl\x18\t \x01(\x01R\x12totalUnrealizedPnl\x120\n" +
 	"\x14total_margin_balance\x18d \x01(\x01R\x12totalMarginBalance\x12A\n" +
 	"\x1dtotal_position_initial_margin\x18e \x01(\x01R\x1atotalPositionInitialMargin\x12D\n" +
 	"\x1ftotal_open_order_initial_margin\x18f \x01(\x01R\x1btotalOpenOrderInitialMargin\x12,\n" +
@@ -11781,7 +11761,8 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x1adisplay_margin_balance_usd\x18s \x01(\x01R\x17displayMarginBalanceUsd\x12;\n" +
 	"\x1adisplay_unrealized_pnl_usd\x18t \x01(\x01R\x17displayUnrealizedPnlUsd\x12>\n" +
 	"\x1clast_applied_income_entry_id\x18u \x01(\x03R\x18lastAppliedIncomeEntryId\x12Q\n" +
-	"\x11order_checkpoints\x18v \x03(\v2$.portfolio.v1.FuturesOrderCheckpointR\x10orderCheckpoints\"\x81\x01\n" +
+	"\x11order_checkpoints\x18v \x03(\v2$.portfolio.v1.FuturesOrderCheckpointR\x10orderCheckpointsJ\x04\b\x01\x10\x02J\x04\b\t\x10\n" +
+	"R\vmargin_modeR\x14total_unrealized_pnl\"\x81\x01\n" +
 	"\x16FuturesOrderCheckpoint\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x120\n" +
 	"\x14executed_qty_decimal\x18\x02 \x01(\tR\x12executedQtyDecimal\x12\x1a\n" +

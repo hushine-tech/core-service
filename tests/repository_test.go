@@ -416,7 +416,7 @@ func (m *mockRepo) RecordLeverageAttempt(_ context.Context, _ domain.LeverageApp
 	return errors.New("not implemented")
 }
 
-func (m *mockRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetLeverageFact, _ []orderrisk.StoredSpotRiskFact) error {
+func (m *mockRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetFact, _ []orderrisk.StoredSpotRiskFact) error {
 	return errors.New("not implemented")
 }
 
@@ -428,7 +428,7 @@ func (m *mockRepo) FailStrategyLaunchWithNotification(_ context.Context, _ strin
 	return errors.New("not implemented")
 }
 
-func (m *mockRepo) ListSessionTargetLeverageFacts(_ context.Context, _ string) ([]domain.SessionTargetLeverageFact, error) {
+func (m *mockRepo) ListSessionTargetFacts(_ context.Context, _ string) ([]domain.SessionTargetFact, error) {
 	return nil, errors.New("not implemented")
 }
 

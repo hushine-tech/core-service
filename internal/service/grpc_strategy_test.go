@@ -127,15 +127,15 @@ func newSessionStubRepo() *sessionStubRepo {
 	return &sessionStubRepo{sessions: make(map[string]domain.StrategySession)}
 }
 
-func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixedFacts(t *testing.T) {
+func TestStrategySessionReadPathsExposeTargetFactsWithoutCollapsingMixedFacts(t *testing.T) {
 	previousBTC, previousETH := int32(3), int32(7)
 	mixed := domain.StrategySession{
 		SessionID: "session-mixed-facts", PortfolioID: 11, UserID: strategyTestUserID,
 		StrategyID: 41, Environment: domain.EnvironmentDemo, Status: "pending",
 		RuntimeID: "runtime-1", LaunchOperationID: "launch-mixed-facts",
-		TargetLeverageFacts: []domain.SessionTargetLeverageFact{
-			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default", PreviousLeverage: &previousBTC, ConfirmedLeverage: 5},
-			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", EffectiveLeverage: 10, LeverageSource: "order_target", PreviousLeverage: &previousETH, ConfirmedLeverage: 10},
+		TargetFacts: []domain.SessionTargetFact{
+			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default", PreviousLeverage: &previousBTC, ConfirmedLeverage: 5, RequiredMarginMode: "cross", ConfirmedMarginMode: "cross", RequiredPositionMode: "one_way", ConfirmedPositionMode: "one_way"},
+			{SessionID: "session-mixed-facts", VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", EffectiveLeverage: 10, LeverageSource: "order_target", PreviousLeverage: &previousETH, ConfirmedLeverage: 10, RequiredMarginMode: "isolated", ConfirmedMarginMode: "isolated", RequiredPositionMode: "hedge", ConfirmedPositionMode: "hedge"},
 		},
 	}
 
@@ -177,6 +177,12 @@ func TestStrategySessionReadPathsExposeTargetLeverageFactsWithoutCollapsingMixed
 			if entry.GetTargetLeverageFacts()[0].GetSymbol() != "BTCUSDT" || entry.GetTargetLeverageFacts()[0].GetEffectiveLeverage() != 5 ||
 				entry.GetTargetLeverageFacts()[1].GetSymbol() != "ETHUSDT" || entry.GetTargetLeverageFacts()[1].GetEffectiveLeverage() != 10 {
 				t.Fatalf("mixed Session facts = %+v", entry.GetTargetLeverageFacts())
+			}
+			if entry.GetTargetLeverageFacts()[0].GetRequiredMarginMode() != "cross" ||
+				entry.GetTargetLeverageFacts()[0].GetConfirmedPositionMode() != "one_way" ||
+				entry.GetTargetLeverageFacts()[1].GetRequiredMarginMode() != "isolated" ||
+				entry.GetTargetLeverageFacts()[1].GetConfirmedPositionMode() != "hedge" {
+				t.Fatalf("mixed Session mode facts = %+v", entry.GetTargetLeverageFacts())
 			}
 		})
 	}

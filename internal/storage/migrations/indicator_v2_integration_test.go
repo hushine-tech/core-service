@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -27,6 +28,7 @@ func TestPortfolioBaselineFreshBootstrapIsCompleteAndIdempotent(t *testing.T) {
 
 	applyPortfolioBaselines(t, ctx, db)
 	assertCurrentPortfolioObjects(t, ctx, db)
+	assertSessionTargetFactModeConstraints(t, ctx, db)
 	assertPortfolioBaselineLedger(t, ctx, db)
 
 	applyPortfolioBaselines(t, ctx, db)
@@ -198,6 +200,10 @@ func assertCurrentPortfolioObjects(t *testing.T, ctx context.Context, db *sql.DB
 		{"reconciliation_runs", "repair_status"},
 		{"reconciliation_runs", "repaired_identities_json"},
 		{"strategy_target_admissions", "lease_expires_at"},
+		{"strategy_session_target_facts", "required_margin_mode"},
+		{"strategy_session_target_facts", "confirmed_margin_mode"},
+		{"strategy_session_target_facts", "required_position_mode"},
+		{"strategy_session_target_facts", "confirmed_position_mode"},
 	} {
 		var exists bool
 		if err := db.QueryRowContext(
@@ -241,6 +247,86 @@ func assertCurrentPortfolioObjects(t *testing.T, ctx context.Context, db *sql.DB
 		 )`,
 	).Scan(&triggerExists); err != nil || !triggerExists {
 		t.Fatalf("portfolio Indicator V2 validation trigger exists=%t err=%v", triggerExists, err)
+	}
+}
+
+func assertSessionTargetFactModeConstraints(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	var userID, portfolioID, venueID int64
+	if err := db.QueryRowContext(ctx, `
+		INSERT INTO users (username, password_hash)
+		VALUES ('target-fact-mode-user', 'test-hash')
+		RETURNING id`).Scan(&userID); err != nil {
+		t.Fatalf("create target-fact mode user: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `
+		INSERT INTO portfolios (user_id, name, environment)
+		VALUES ($1, 'target-fact-mode-portfolio', 1)
+		RETURNING portfolio_id`, userID).Scan(&portfolioID); err != nil {
+		t.Fatalf("create target-fact mode Portfolio: %v", err)
+	}
+	if err := db.QueryRowContext(ctx, `
+		INSERT INTO venues (
+			user_id, portfolio_id, exchange, market, environment, display_name,
+			api_key, credential_info, credential_key_version, credential_fingerprint,
+			margin_mode, position_mode
+		) VALUES ($1, $2, 1, 2, 1, 'target-fact-mode-venue',
+		          'target-fact-api-key', 'target-fact-secret', 'test',
+		          'target-fact-fingerprint', 1, 1)
+		RETURNING venue_id`, userID, portfolioID).Scan(&venueID); err != nil {
+		t.Fatalf("create target-fact mode Venue: %v", err)
+	}
+	const sessionID = "target-fact-mode-session"
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO strategy_sessions (
+			session_id, portfolio_id, user_id, environment, status, runtime_id
+		) VALUES ($1, $2, $3, 1, 1, 'target-fact-runtime')`,
+		sessionID, portfolioID, userID); err != nil {
+		t.Fatalf("create target-fact mode Session: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO session_venues (
+			session_id, venue_id, portfolio_id, user_id, exchange, market,
+			environment, display_name, api_key, credential_fingerprint,
+			margin_mode, position_mode, venue_status
+		) VALUES ($1, $2, $3, $4, 1, 2, 1, 'target-fact-mode-venue',
+		          'target-fact-api-key', 'target-fact-fingerprint', 1, 1, 1)`,
+		sessionID, venueID, portfolioID, userID); err != nil {
+		t.Fatalf("create target-fact mode Session Venue: %v", err)
+	}
+
+	for _, test := range []struct {
+		name              string
+		requiredMargin    string
+		confirmedMargin   string
+		requiredPosition  string
+		confirmedPosition string
+		constraint        string
+	}{
+		{name: "required margin", requiredMargin: "portfolio", confirmedMargin: "cross", requiredPosition: "one_way", confirmedPosition: "one_way", constraint: "chk_strategy_session_target_facts_required_margin_mode"},
+		{name: "confirmed margin", requiredMargin: "cross", confirmedMargin: "portfolio", requiredPosition: "one_way", confirmedPosition: "one_way", constraint: "chk_strategy_session_target_facts_confirmed_margin_mode"},
+		{name: "required position", requiredMargin: "cross", confirmedMargin: "cross", requiredPosition: "dual", confirmedPosition: "one_way", constraint: "chk_strategy_session_target_facts_required_position_mode"},
+		{name: "confirmed position", requiredMargin: "cross", confirmedMargin: "cross", requiredPosition: "one_way", confirmedPosition: "dual", constraint: "chk_strategy_session_target_facts_confirmed_position_mode"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := db.ExecContext(ctx, `
+				INSERT INTO strategy_session_target_facts (
+					session_id, venue_id, exchange, environment, market, symbol,
+					effective_leverage, leverage_source, confirmed_leverage,
+					required_margin_mode, confirmed_margin_mode,
+					required_position_mode, confirmed_position_mode, confirmed_at
+				) VALUES ($1, $2, 1, 1, 2, 'BTCUSDT', 5, 'strategy_default', 5,
+				          $3, $4, $5, $6, NOW())`,
+				sessionID, venueID, test.requiredMargin, test.confirmedMargin,
+				test.requiredPosition, test.confirmedPosition)
+			if err == nil {
+				t.Fatal("invalid Session target fact mode insert succeeded")
+			}
+			var pqErr *pq.Error
+			if !errors.As(err, &pqErr) || pqErr.Code != "23514" || pqErr.Constraint != test.constraint {
+				t.Fatalf("invalid Session target fact mode error = %v, want check constraint %q", err, test.constraint)
+			}
+		})
 	}
 }
 

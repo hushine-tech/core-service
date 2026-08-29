@@ -532,11 +532,13 @@ func TestTerminalSessionUpdateReleasesTargetAdmissions(t *testing.T) {
 		fixture.ctx,
 		operationID,
 		strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
-		[]domain.SessionTargetLeverageFact{{
+		[]domain.SessionTargetFact{{
 			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+			RequiredMarginMode: "cross", ConfirmedMarginMode: "cross",
+			RequiredPositionMode: "one_way", ConfirmedPositionMode: "one_way",
 		}},
 		nil,
 	); err != nil {
@@ -592,11 +594,13 @@ func TestRecoverableSessionRetainsTargetAdmissions(t *testing.T) {
 		fixture.ctx,
 		operationID,
 		strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
-		[]domain.SessionTargetLeverageFact{{
+		[]domain.SessionTargetFact{{
 			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+			RequiredMarginMode: "cross", ConfirmedMarginMode: "cross",
+			RequiredPositionMode: "one_way", ConfirmedPositionMode: "one_way",
 		}},
 		nil,
 	); err != nil {
@@ -649,11 +653,13 @@ func TestRuntimeDeathFailsPendingSessionAndReleasesTargetAdmissions(t *testing.T
 		fixture.ctx,
 		operationID,
 		strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
-		[]domain.SessionTargetLeverageFact{{
+		[]domain.SessionTargetFact{{
 			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+			RequiredMarginMode: "cross", ConfirmedMarginMode: "cross",
+			RequiredPositionMode: "one_way", ConfirmedPositionMode: "one_way",
 		}},
 		nil,
 	); err != nil {
@@ -730,11 +736,13 @@ func TestReleaseSessionTargetAdmissionsHonorsSessionStatusBoundary(t *testing.T)
 				fixture.ctx,
 				operationID,
 				strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
-				[]domain.SessionTargetLeverageFact{{
+				[]domain.SessionTargetFact{{
 					VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 					Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 					Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 					ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+					RequiredMarginMode: "cross", ConfirmedMarginMode: "cross",
+					RequiredPositionMode: "one_way", ConfirmedPositionMode: "one_way",
 				}},
 				nil,
 			); err != nil {

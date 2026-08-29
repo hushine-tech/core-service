@@ -227,7 +227,7 @@ type StrategySession struct {
 	RuntimeVersion               string
 	SessionName                  string
 	LaunchOperationID            string // durable strategy launch identity
-	TargetLeverageFacts          []SessionTargetLeverageFact
+	TargetFacts                  []SessionTargetFact
 	IndicatorFinalizationPending bool
 	StartedAt                    time.Time
 	CompletedAt                  *time.Time
@@ -331,21 +331,25 @@ type TargetAdmission struct {
 	ReleasedAt            *time.Time
 }
 
-// SessionTargetLeverageFact is the authoritative confirmed leverage for one
-// Session target facts are the canonical per-route execution configuration.
-type SessionTargetLeverageFact struct {
-	SessionID         string
-	VenueID           int64
-	Exchange          Exchange
-	Environment       Environment
-	Market            Market
-	Symbol            string
-	EffectiveLeverage int32
-	LeverageSource    string
-	PreviousLeverage  *int32
-	ConfirmedLeverage int32
-	ConfirmedAt       time.Time
-	CreatedAt         time.Time
+// SessionTargetFact is the authoritative per-route execution configuration
+// confirmed when a Session starts.
+type SessionTargetFact struct {
+	SessionID             string
+	VenueID               int64
+	Exchange              Exchange
+	Environment           Environment
+	Market                Market
+	Symbol                string
+	EffectiveLeverage     int32
+	LeverageSource        string
+	PreviousLeverage      *int32
+	ConfirmedLeverage     int32
+	RequiredMarginMode    string
+	ConfirmedMarginMode   string
+	RequiredPositionMode  string
+	ConfirmedPositionMode string
+	ConfirmedAt           time.Time
+	CreatedAt             time.Time
 }
 
 const (

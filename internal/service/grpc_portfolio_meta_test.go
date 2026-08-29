@@ -556,7 +556,7 @@ func (s *stubRepo) BeginStrategyLaunch(_ context.Context, _ domain.StrategyLaunc
 func (s *stubRepo) RecordLeverageAttempt(_ context.Context, _ domain.LeverageApplyAttempt) error {
 	return errors.New("not implemented")
 }
-func (s *stubRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetLeverageFact, _ []orderrisk.StoredSpotRiskFact) error {
+func (s *stubRepo) CommitStrategyLaunch(_ context.Context, _ string, _ domain.StrategySession, _ []domain.SessionTargetFact, _ []orderrisk.StoredSpotRiskFact) error {
 	return errors.New("not implemented")
 }
 func (s *stubRepo) FailStrategyLaunch(_ context.Context, _ string, _ domain.StrategyLaunchOperation, _ bool) error {
@@ -565,7 +565,7 @@ func (s *stubRepo) FailStrategyLaunch(_ context.Context, _ string, _ domain.Stra
 func (s *stubRepo) FailStrategyLaunchWithNotification(_ context.Context, _ string, _ domain.StrategyLaunchOperation, _ domain.StrategyLeverageNotification) error {
 	return errors.New("not implemented")
 }
-func (s *stubRepo) ListSessionTargetLeverageFacts(_ context.Context, _ string) ([]domain.SessionTargetLeverageFact, error) {
+func (s *stubRepo) ListSessionTargetFacts(_ context.Context, _ string) ([]domain.SessionTargetFact, error) {
 	return nil, errors.New("not implemented")
 }
 func (s *stubRepo) ReleaseSessionTargetAdmissions(_ context.Context, _ string) error {

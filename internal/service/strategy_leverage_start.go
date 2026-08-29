@@ -192,11 +192,11 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 
 	if environment == domain.EnvironmentBacktest {
 		confirmedModes := simulatedRequiredFuturesModes(targets)
-		facts := make([]domain.SessionTargetLeverageFact, 0, len(targets))
+		facts := make([]domain.SessionTargetFact, 0, len(targets))
 		results := make([]*portfoliov1.FuturesLeverageTargetResult, 0, len(targets))
 		for _, target := range targets {
 			previous := target.target
-			fact := strategyTargetFact(session.SessionID, target, previous, target.target, now)
+			fact := strategyTargetFact(session.SessionID, target, previous, target.target, confirmedModes, now)
 			facts = append(facts, fact)
 			results = append(results, strategyTargetResult(target, &previous, &previous, &previous, false, adapter.FuturesLeverageStatusUnchanged, "", "", false))
 		}
@@ -206,7 +206,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 			}
 			return nil, mapRepoErr(err)
 		}
-		return strategyStartSuccessResponse(facts, results, targets, confirmedModes), nil
+		return strategyStartSuccessResponse(facts, results), nil
 	}
 
 	for index := range targets {
@@ -224,7 +224,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 		}
 	}
 
-	facts := make([]domain.SessionTargetLeverageFact, 0, len(targets))
+	facts := make([]domain.SessionTargetFact, 0, len(targets))
 	results := make([]*portfoliov1.FuturesLeverageTargetResult, 0, len(targets))
 	changed := make([]*strategyLeverageTarget, 0, len(targets))
 	for index := range targets {
@@ -272,7 +272,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 				}
 				return nil, mapRepoErr(recordErr)
 			}
-			fact := strategyTargetFact(session.SessionID, *target, target.previous, target.confirmed, now)
+			fact := strategyTargetFact(session.SessionID, *target, target.previous, target.confirmed, confirmedModes, now)
 			facts = append(facts, fact)
 			results = append(results, strategyTargetResult(*target, &target.previous, &target.confirmed, &target.confirmed, false, adapter.FuturesLeverageStatusUnchanged, "", "", false))
 			continue
@@ -329,7 +329,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 			}
 			return nil, mapRepoErr(recordErr)
 		}
-		fact := strategyTargetFact(session.SessionID, *target, target.previous, target.confirmed, now)
+		fact := strategyTargetFact(session.SessionID, *target, target.previous, target.confirmed, confirmedModes, now)
 		facts = append(facts, fact)
 		results = append(results, strategyTargetResult(*target, optionalPositiveInt32(target.previous), &target.confirmed, &target.confirmed, true, adapter.FuturesLeverageStatusConfirmed, "", "", false))
 	}
@@ -340,7 +340,7 @@ func (s *PortfolioGRPCService) CommitStrategySessionStart(
 		}
 		return nil, mapRepoErr(err)
 	}
-	return strategyStartSuccessResponse(facts, results, targets, confirmedModes), nil
+	return strategyStartSuccessResponse(facts, results), nil
 }
 
 func validateFuturesModeRequestShape(
@@ -951,29 +951,35 @@ func strategyStartSession(req *portfoliov1.SaveSessionRequest, portfolio domain.
 	return session
 }
 
-func strategyTargetFact(sessionID string, target strategyLeverageTarget, previous, confirmed int32, now time.Time) domain.SessionTargetLeverageFact {
-	return domain.SessionTargetLeverageFact{
+func strategyTargetFact(
+	sessionID string,
+	target strategyLeverageTarget,
+	previous, confirmed int32,
+	confirmedModes confirmedFuturesModes,
+	now time.Time,
+) domain.SessionTargetFact {
+	return domain.SessionTargetFact{
 		SessionID: sessionID, VenueID: target.meta.VenueID, Exchange: target.meta.Exchange,
 		Environment: target.meta.Environment, Market: target.meta.Market, Symbol: target.symbol,
 		EffectiveLeverage: target.target, LeverageSource: target.source,
 		PreviousLeverage: optionalPositiveInt32(previous), ConfirmedLeverage: confirmed,
-		ConfirmedAt: now, CreatedAt: now,
+		RequiredMarginMode: target.requiredMarginMode,
+		ConfirmedMarginMode: confirmedModes.MarginModeByTarget[futuresModeTargetKey{
+			VenueID: target.meta.VenueID, Market: target.meta.Market, Symbol: target.symbol,
+		}],
+		RequiredPositionMode:  target.requiredPositionMode,
+		ConfirmedPositionMode: confirmedModes.PositionModeByVenue[target.meta.VenueID],
+		ConfirmedAt:           now, CreatedAt: now,
 	}
 }
 
 func strategyStartSuccessResponse(
-	facts []domain.SessionTargetLeverageFact,
+	facts []domain.SessionTargetFact,
 	results []*portfoliov1.FuturesLeverageTargetResult,
-	targets []strategyLeverageTarget,
-	confirmedModes confirmedFuturesModes,
 ) *portfoliov1.CommitStrategySessionStartResponse {
 	protoFacts := make([]*portfoliov1.SessionTargetFact, 0, len(facts))
-	for index, fact := range facts {
-		var target *strategyLeverageTarget
-		if index < len(targets) {
-			target = &targets[index]
-		}
-		protoFacts = append(protoFacts, toProtoSessionTargetLeverageFactWithModes(fact, target, confirmedModes))
+	for _, fact := range facts {
+		protoFacts = append(protoFacts, toProtoSessionTargetFact(fact))
 	}
 	return &portfoliov1.CommitStrategySessionStartResponse{
 		Ok: true, ConfirmedTargetFacts: protoFacts, TargetResults: results,
@@ -1044,30 +1050,16 @@ func strategyTargetResult(target strategyLeverageTarget, previous, current, conf
 	return result
 }
 
-func toProtoSessionTargetLeverageFact(
-	fact domain.SessionTargetLeverageFact,
-) *portfoliov1.SessionTargetFact {
-	return toProtoSessionTargetLeverageFactWithModes(fact, nil, confirmedFuturesModes{})
-}
-
-func toProtoSessionTargetLeverageFactWithModes(
-	fact domain.SessionTargetLeverageFact,
-	target *strategyLeverageTarget,
-	confirmedModes confirmedFuturesModes,
+func toProtoSessionTargetFact(
+	fact domain.SessionTargetFact,
 ) *portfoliov1.SessionTargetFact {
 	result := &portfoliov1.SessionTargetFact{
 		SessionId: fact.SessionID, VenueId: fact.VenueID, Exchange: int32(fact.Exchange),
 		Environment: int32(fact.Environment), Market: int32(fact.Market), Symbol: fact.Symbol,
 		EffectiveLeverage: uint32(fact.EffectiveLeverage), LeverageSource: fact.LeverageSource,
-		ConfirmedLeverage: uint32(fact.ConfirmedLeverage),
-	}
-	if target != nil {
-		result.RequiredMarginMode = target.requiredMarginMode
-		result.RequiredPositionMode = target.requiredPositionMode
-		result.ConfirmedPositionMode = confirmedModes.PositionModeByVenue[target.meta.VenueID]
-		result.ConfirmedMarginMode = confirmedModes.MarginModeByTarget[futuresModeTargetKey{
-			VenueID: target.meta.VenueID, Market: target.meta.Market, Symbol: target.symbol,
-		}]
+		ConfirmedLeverage:  uint32(fact.ConfirmedLeverage),
+		RequiredMarginMode: fact.RequiredMarginMode, ConfirmedMarginMode: fact.ConfirmedMarginMode,
+		RequiredPositionMode: fact.RequiredPositionMode, ConfirmedPositionMode: fact.ConfirmedPositionMode,
 	}
 	if fact.PreviousLeverage != nil && *fact.PreviousLeverage > 0 {
 		value := uint32(*fact.PreviousLeverage)

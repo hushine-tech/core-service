@@ -540,7 +540,11 @@ func TestBacktestPersistsDeclaredModesWithoutAdapterCalls(t *testing.T) {
 		facts[0].GetRequiredPositionMode() != "hedge" || facts[0].GetConfirmedPositionMode() != "hedge" {
 		t.Fatalf("Backtest confirmed facts = %+v", facts)
 	}
-	if commits := harness.repo.commitsSnapshot(); len(commits) != 1 || len(commits[0].facts) != 1 {
+	if commits := harness.repo.commitsSnapshot(); len(commits) != 1 || len(commits[0].facts) != 1 ||
+		commits[0].facts[0].RequiredMarginMode != "isolated" ||
+		commits[0].facts[0].ConfirmedMarginMode != "isolated" ||
+		commits[0].facts[0].RequiredPositionMode != "hedge" ||
+		commits[0].facts[0].ConfirmedPositionMode != "hedge" {
 		t.Fatalf("Backtest commits = %+v", commits)
 	}
 }
@@ -610,6 +614,12 @@ func TestStrategyLeverageCommitConfirmsStableOrderedTargetsBeforeOneAtomicCommit
 	if len(commits) != 1 || commits[0].session.Status != "pending" ||
 		commits[0].session.RuntimeID != "runtime-authoritative" || len(commits[0].facts) != 3 {
 		t.Fatalf("atomic commits = %+v", commits)
+	}
+	for _, fact := range commits[0].facts {
+		if fact.RequiredMarginMode != "cross" || fact.ConfirmedMarginMode != "cross" ||
+			fact.RequiredPositionMode != "one_way" || fact.ConfirmedPositionMode != "one_way" {
+			t.Fatalf("atomic committed mode facts = %+v", commits[0].facts)
+		}
 	}
 }
 
@@ -1480,7 +1490,7 @@ type strategyLeverageRepo struct {
 type strategyLeverageCommit struct {
 	operationID string
 	session     domain.StrategySession
-	facts       []domain.SessionTargetLeverageFact
+	facts       []domain.SessionTargetFact
 	spotFacts   []orderrisk.StoredSpotRiskFact
 }
 
@@ -1609,7 +1619,7 @@ func (r *strategyLeverageRepo) RecordLeverageAttempt(_ context.Context, attempt 
 	return nil
 }
 
-func (r *strategyLeverageRepo) CommitStrategyLaunch(_ context.Context, operationID string, session domain.StrategySession, facts []domain.SessionTargetLeverageFact, spotFacts []orderrisk.StoredSpotRiskFact) error {
+func (r *strategyLeverageRepo) CommitStrategyLaunch(_ context.Context, operationID string, session domain.StrategySession, facts []domain.SessionTargetFact, spotFacts []orderrisk.StoredSpotRiskFact) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.commitErr != nil {
@@ -1617,7 +1627,7 @@ func (r *strategyLeverageRepo) CommitStrategyLaunch(_ context.Context, operation
 	}
 	r.commits = append(r.commits, strategyLeverageCommit{
 		operationID: operationID, session: session,
-		facts:     append([]domain.SessionTargetLeverageFact(nil), facts...),
+		facts:     append([]domain.SessionTargetFact(nil), facts...),
 		spotFacts: append([]orderrisk.StoredSpotRiskFact(nil), spotFacts...),
 	})
 	return nil

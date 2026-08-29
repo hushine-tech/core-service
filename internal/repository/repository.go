@@ -113,10 +113,10 @@ type Repository interface {
 	// Strategy session management
 	BeginStrategyLaunch(ctx context.Context, operation domain.StrategyLaunchOperation, intents []domain.TargetAdmission) error
 	RecordLeverageAttempt(ctx context.Context, attempt domain.LeverageApplyAttempt) error
-	CommitStrategyLaunch(ctx context.Context, operationID string, session domain.StrategySession, facts []domain.SessionTargetLeverageFact, spotFacts []orderrisk.StoredSpotRiskFact) error
+	CommitStrategyLaunch(ctx context.Context, operationID string, session domain.StrategySession, facts []domain.SessionTargetFact, spotFacts []orderrisk.StoredSpotRiskFact) error
 	FailStrategyLaunch(ctx context.Context, operationID string, result domain.StrategyLaunchOperation, releaseAdmissions bool) error
 	FailStrategyLaunchWithNotification(ctx context.Context, operationID string, result domain.StrategyLaunchOperation, event domain.StrategyLeverageNotification) error
-	ListSessionTargetLeverageFacts(ctx context.Context, sessionID string) ([]domain.SessionTargetLeverageFact, error)
+	ListSessionTargetFacts(ctx context.Context, sessionID string) ([]domain.SessionTargetFact, error)
 	ReleaseSessionTargetAdmissions(ctx context.Context, sessionID string) error
 	SaveSession(ctx context.Context, s domain.StrategySession) error
 	UpdateSession(ctx context.Context, sessionID string, status string, barsProcessed int, errMsg string, runtimeID string) error

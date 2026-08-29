@@ -178,6 +178,24 @@ func TestCurrentPortfolioBaselineDefinesStrategyOwnedFuturesLeverageLifecycle(t 
 	}
 }
 
+func TestCurrentPortfolioBaselineDefinesCompleteSessionTargetFacts(t *testing.T) {
+	targetFactsSQL := currentBaselineTable(t, "strategy_session_target_facts")
+	for _, required := range []string{
+		"required_margin_mode text not null",
+		"confirmed_margin_mode text not null",
+		"required_position_mode text not null",
+		"confirmed_position_mode text not null",
+		"check (required_margin_mode in ('cross', 'isolated'))",
+		"check (confirmed_margin_mode in ('cross', 'isolated'))",
+		"check (required_position_mode in ('one_way', 'hedge'))",
+		"check (confirmed_position_mode in ('one_way', 'hedge'))",
+	} {
+		if !strings.Contains(targetFactsSQL, required) {
+			t.Fatalf("current baseline Session target facts missing %q", required)
+		}
+	}
+}
+
 func TestCurrentPortfolioBaselineDefinesDeduplicatedLeverageNotificationLifecycle(t *testing.T) {
 	outboxSQL := currentBaselineTable(t, "strategy_leverage_notification_outbox")
 	for _, required := range []string{

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -195,11 +196,13 @@ func seedRecoverableStrategySession(
 		fixture.ctx,
 		operationID,
 		session,
-		[]domain.SessionTargetLeverageFact{{
+		[]domain.SessionTargetFact{{
 			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 			Symbol: symbol, EffectiveLeverage: 3, LeverageSource: "strategy_default",
 			PreviousLeverage: &previousLeverage, ConfirmedLeverage: 3, ConfirmedAt: time.Now().UTC(),
+			RequiredMarginMode: "cross", ConfirmedMarginMode: "cross",
+			RequiredPositionMode: "one_way", ConfirmedPositionMode: "one_way",
 		}},
 		nil,
 	); err != nil {
@@ -788,13 +791,14 @@ func TestRecoverExpiredStrategyLaunchesQuarantinesAmbiguousJournal(t *testing.T)
 	}
 }
 
-func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *testing.T) {
+func TestCommitStrategyLaunchPersistsAndReloadsTargetFactsOnEverySessionReadPath(t *testing.T) {
 	fixture := newStrategyLeverageFixture(t)
 	operationID := fmt.Sprintf("launch-commit-%d", time.Now().UnixNano())
 	operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
 	intents := []domain.TargetAdmission{
 		strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT"),
 		strategyTargetAdmission(fixture, fixture.venueOne, "ETHUSDT"),
+		strategyTargetAdmission(fixture, fixture.venueOne, "ZECUSDT"),
 	}
 	if err := fixture.repo.BeginStrategyLaunch(fixture.ctx, operation, intents); err != nil {
 		t.Fatalf("begin strategy launch: %v", err)
@@ -802,6 +806,7 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 
 	previousBTC, confirmedBTC := int32(3), int32(5)
 	previousETH, confirmedETH := int32(4), int32(10)
+	previousZEC, confirmedZEC := int32(6), int32(8)
 	for _, attempt := range []domain.LeverageApplyAttempt{
 		{
 			OperationID: operationID, Ordinal: 0, VenueID: fixture.venueOne.VenueID,
@@ -817,6 +822,13 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 			PreviousLeverage: &previousETH, TargetLeverage: 10, ConfirmedLeverage: &confirmedETH,
 			ApplyStatus: domain.LeverageApplyStatusConfirmed,
 		},
+		{
+			OperationID: operationID, Ordinal: 2, VenueID: fixture.venueOne.VenueID,
+			Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo,
+			Market: domain.MarketPerpetualFutures, Symbol: "ZECUSDT",
+			PreviousLeverage: &previousZEC, TargetLeverage: 8, ConfirmedLeverage: &confirmedZEC,
+			ApplyStatus: domain.LeverageApplyStatusConfirmed,
+		},
 	} {
 		if err := fixture.repo.RecordLeverageAttempt(fixture.ctx, attempt); err != nil {
 			t.Fatalf("record leverage attempt %d: %v", attempt.Ordinal, err)
@@ -824,18 +836,30 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 	}
 
 	confirmedAt := time.Now().UTC()
-	facts := []domain.SessionTargetLeverageFact{
+	facts := []domain.SessionTargetFact{
+		{
+			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
+			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+			Symbol: "ZECUSDT", EffectiveLeverage: 8, LeverageSource: "order_target",
+			PreviousLeverage: &previousZEC, ConfirmedLeverage: 8, ConfirmedAt: confirmedAt,
+			RequiredMarginMode: "isolated", ConfirmedMarginMode: "isolated",
+			RequiredPositionMode: "hedge", ConfirmedPositionMode: "hedge",
+		},
 		{
 			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			PreviousLeverage: &previousBTC, ConfirmedLeverage: 5, ConfirmedAt: confirmedAt,
+			RequiredMarginMode: "isolated", ConfirmedMarginMode: "isolated",
+			RequiredPositionMode: "hedge", ConfirmedPositionMode: "hedge",
 		},
 		{
 			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 			Symbol: "ETHUSDT", EffectiveLeverage: 10, LeverageSource: "order_target",
 			PreviousLeverage: &previousETH, ConfirmedLeverage: 10, ConfirmedAt: confirmedAt,
+			RequiredMarginMode: "isolated", ConfirmedMarginMode: "isolated",
+			RequiredPositionMode: "hedge", ConfirmedPositionMode: "hedge",
 		},
 	}
 	if err := fixture.repo.CommitStrategyLaunch(
@@ -858,9 +882,59 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 	if got.LaunchOperationID != operationID {
 		t.Fatalf("committed Session launch operation = %q, want %q", got.LaunchOperationID, operationID)
 	}
-	if len(got.TargetLeverageFacts) != 2 || got.TargetLeverageFacts[0].Symbol != "BTCUSDT" || got.TargetLeverageFacts[1].Symbol != "ETHUSDT" {
-		t.Fatalf("committed Session facts = %+v", got.TargetLeverageFacts)
+	assertTargetFacts := func(readPath string, sessions []domain.StrategySession) {
+		t.Helper()
+		var session *domain.StrategySession
+		for index := range sessions {
+			if sessions[index].SessionID == operation.SessionID {
+				session = &sessions[index]
+				break
+			}
+		}
+		if session == nil {
+			t.Fatalf("%s did not return committed Session %q", readPath, operation.SessionID)
+		}
+		if len(session.TargetFacts) != 3 ||
+			session.TargetFacts[0].Symbol != "BTCUSDT" ||
+			session.TargetFacts[1].Symbol != "ETHUSDT" ||
+			session.TargetFacts[2].Symbol != "ZECUSDT" {
+			t.Fatalf("%s Session target facts = %+v", readPath, session.TargetFacts)
+		}
+		for _, fact := range session.TargetFacts {
+			if fact.RequiredMarginMode != "isolated" || fact.ConfirmedMarginMode != "isolated" ||
+				fact.RequiredPositionMode != "hedge" || fact.ConfirmedPositionMode != "hedge" {
+				t.Fatalf("%s reloaded Session target fact modes = %+v", readPath, fact)
+			}
+		}
 	}
+	assertTargetFacts("GetSession", []domain.StrategySession{got})
+
+	listed, err := fixture.repo.ListSessions(fixture.ctx, fixture.portfolioOne, fixture.user.ID, 50, 0)
+	if err != nil {
+		t.Fatalf("list committed Sessions: %v", err)
+	}
+	assertTargetFacts("ListSessions", listed)
+
+	paged, _, err := fixture.repo.ListSessionsPage(fixture.ctx, SessionListFilter{
+		PortfolioID: fixture.portfolioOne,
+		UserID:      fixture.user.ID,
+		Limit:       50,
+	})
+	if err != nil {
+		t.Fatalf("list committed Sessions page: %v", err)
+	}
+	assertTargetFacts("ListSessionsPage", paged)
+
+	if err := fixture.repo.UpdateSession(
+		fixture.ctx, operation.SessionID, "running", 0, "", "runtime-strategy-leverage",
+	); err != nil {
+		t.Fatalf("mark committed Session running: %v", err)
+	}
+	running, err := fixture.repo.ListRunningSessions(fixture.ctx, "runtime-strategy-leverage")
+	if err != nil {
+		t.Fatalf("list running Sessions: %v", err)
+	}
+	assertTargetFacts("ListRunningSessions", running)
 
 	var operationState string
 	var holderCount, attemptCount int
@@ -880,8 +954,70 @@ func TestCommitStrategyLaunchCreatesPendingSessionFactsAndTransfersHolders(t *te
 	).Scan(&attemptCount); err != nil {
 		t.Fatalf("count apply attempts: %v", err)
 	}
-	if operationState != domain.StrategyLaunchStateCommitted || holderCount != 2 || attemptCount != 2 {
+	if operationState != domain.StrategyLaunchStateCommitted || holderCount != 3 || attemptCount != 3 {
 		t.Fatalf("commit journal = state:%q holders:%d attempts:%d", operationState, holderCount, attemptCount)
+	}
+}
+
+func TestCommitStrategyLaunchRejectsInvalidTargetFactModes(t *testing.T) {
+	tests := []struct {
+		name            string
+		requiredMargin  string
+		confirmedMargin string
+		requiredMode    string
+		confirmedMode   string
+		constraint      string
+	}{
+		{name: "required margin", requiredMargin: "portfolio", confirmedMargin: "cross", requiredMode: "one_way", confirmedMode: "one_way", constraint: "chk_strategy_session_target_facts_required_margin_mode"},
+		{name: "confirmed margin", requiredMargin: "cross", confirmedMargin: "portfolio", requiredMode: "one_way", confirmedMode: "one_way", constraint: "chk_strategy_session_target_facts_confirmed_margin_mode"},
+		{name: "required position", requiredMargin: "cross", confirmedMargin: "cross", requiredMode: "dual", confirmedMode: "one_way", constraint: "chk_strategy_session_target_facts_required_position_mode"},
+		{name: "confirmed position", requiredMargin: "cross", confirmedMargin: "cross", requiredMode: "one_way", confirmedMode: "dual", constraint: "chk_strategy_session_target_facts_confirmed_position_mode"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixture := newStrategyLeverageFixture(t)
+			operationID := fmt.Sprintf("launch-invalid-mode-%d", time.Now().UnixNano())
+			operation := strategyLaunchOperation(fixture, operationID, fixture.portfolioOne)
+			if err := fixture.repo.BeginStrategyLaunch(
+				fixture.ctx,
+				operation,
+				[]domain.TargetAdmission{strategyTargetAdmission(fixture, fixture.venueOne, "BTCUSDT")},
+			); err != nil {
+				t.Fatalf("begin strategy launch: %v", err)
+			}
+
+			err := fixture.repo.CommitStrategyLaunch(
+				fixture.ctx,
+				operationID,
+				strategyLaunchSession(fixture, operationID, fixture.portfolioOne),
+				[]domain.SessionTargetFact{{
+					VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
+					Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
+					Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
+					ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+					RequiredMarginMode: tt.requiredMargin, ConfirmedMarginMode: tt.confirmedMargin,
+					RequiredPositionMode: tt.requiredMode, ConfirmedPositionMode: tt.confirmedMode,
+				}},
+				nil,
+			)
+			if err == nil {
+				t.Fatal("commit with invalid target fact mode = nil, want database constraint error")
+			}
+			var pqErr *pq.Error
+			if !errors.As(err, &pqErr) || pqErr.Code != "23514" || pqErr.Constraint != tt.constraint {
+				t.Fatalf("invalid target fact mode error = %v, want check constraint %q", err, tt.constraint)
+			}
+
+			var sessionCount int
+			if err := fixture.repo.db.QueryRowContext(fixture.ctx,
+				`SELECT COUNT(*) FROM strategy_sessions WHERE session_id = $1`, operation.SessionID,
+			).Scan(&sessionCount); err != nil {
+				t.Fatalf("count rolled-back Session: %v", err)
+			}
+			if sessionCount != 0 {
+				t.Fatalf("invalid mode commit persisted %d Sessions, want 0", sessionCount)
+			}
+		})
 	}
 }
 
@@ -930,8 +1066,8 @@ func TestCommitStrategyLaunchSpotOnlyPersistsNoFuturesFacts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Spot-only Session: %v", err)
 	}
-	if len(got.TargetLeverageFacts) != 0 {
-		t.Fatalf("Spot-only coordinated Session facts = %+v, want none", got.TargetLeverageFacts)
+	if len(got.TargetFacts) != 0 {
+		t.Fatalf("Spot-only coordinated Session facts = %+v, want none", got.TargetFacts)
 	}
 	stored, err := fixture.repo.LoadSpotRiskFact(fixture.ctx, snapshotID)
 	if err != nil {
@@ -954,11 +1090,13 @@ func TestCommitStrategyLaunchRollsBackSessionWhenFactsFail(t *testing.T) {
 		t.Fatalf("begin strategy launch: %v", err)
 	}
 
-	invalidFacts := []domain.SessionTargetLeverageFact{{
+	invalidFacts := []domain.SessionTargetFact{{
 		VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 		Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 		Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "invalid-source",
 		ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+		RequiredMarginMode: "cross", ConfirmedMarginMode: "cross",
+		RequiredPositionMode: "one_way", ConfirmedPositionMode: "one_way",
 	}}
 	err := fixture.repo.CommitStrategyLaunch(
 		fixture.ctx,
@@ -1006,11 +1144,13 @@ func TestCommitStrategyLaunchRejectsRuntimeOwnershipMismatchWithoutMutation(t *t
 		fixture.ctx,
 		operationID,
 		session,
-		[]domain.SessionTargetLeverageFact{{
+		[]domain.SessionTargetFact{{
 			VenueID: fixture.venueOne.VenueID, Exchange: domain.ExchangeBinance,
 			Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures,
 			Symbol: "BTCUSDT", EffectiveLeverage: 5, LeverageSource: "strategy_default",
 			ConfirmedLeverage: 5, ConfirmedAt: time.Now().UTC(),
+			RequiredMarginMode: "cross", ConfirmedMarginMode: "cross",
+			RequiredPositionMode: "one_way", ConfirmedPositionMode: "one_way",
 		}},
 		nil,
 	)

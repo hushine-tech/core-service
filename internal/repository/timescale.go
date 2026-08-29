@@ -1959,7 +1959,7 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 	ctx context.Context,
 	operationID string,
 	session domain.StrategySession,
-	facts []domain.SessionTargetLeverageFact,
+	facts []domain.SessionTargetFact,
 	spotFacts []orderrisk.StoredSpotRiskFact,
 ) error {
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -2045,13 +2045,14 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 			INSERT INTO strategy_session_target_facts (
 				session_id, venue_id, exchange, environment, market, symbol,
 				effective_leverage, leverage_source, previous_leverage,
-				confirmed_leverage, confirmed_at, created_at
+				confirmed_leverage, required_margin_mode, confirmed_margin_mode,
+				required_position_mode, confirmed_position_mode, confirmed_at, created_at
 			)
-			SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+			SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
 			WHERE $4::smallint = 0::smallint OR EXISTS (
 				SELECT 1
 				FROM strategy_target_admissions
-				WHERE operation_id = $13
+				WHERE operation_id = $17
 				  AND venue_id = $2
 				  AND exchange = $3
 				  AND environment = $4
@@ -2063,7 +2064,9 @@ func (r *TimescaleRepository) CommitStrategyLaunch(
 			expectedSessionID, fact.VenueID, int16(fact.Exchange), int16(fact.Environment),
 			int16(fact.Market), symbol, fact.EffectiveLeverage,
 			strings.TrimSpace(fact.LeverageSource), fact.PreviousLeverage,
-			fact.ConfirmedLeverage, confirmedAt.UTC(), createdAt.UTC(), operationID)
+			fact.ConfirmedLeverage, strings.TrimSpace(fact.RequiredMarginMode),
+			strings.TrimSpace(fact.ConfirmedMarginMode), strings.TrimSpace(fact.RequiredPositionMode),
+			strings.TrimSpace(fact.ConfirmedPositionMode), confirmedAt.UTC(), createdAt.UTC(), operationID)
 		if err != nil {
 			if isUniqueViolation(err) {
 				return ErrConflict
@@ -2443,14 +2446,15 @@ func failStrategyLaunchTx(
 	return userID, portfolioID, nil
 }
 
-func (r *TimescaleRepository) ListSessionTargetLeverageFacts(
+func (r *TimescaleRepository) ListSessionTargetFacts(
 	ctx context.Context,
 	sessionID string,
-) ([]domain.SessionTargetLeverageFact, error) {
+) ([]domain.SessionTargetFact, error) {
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT session_id, venue_id, exchange, environment, market, symbol,
 		       effective_leverage, leverage_source, previous_leverage,
-		       confirmed_leverage, confirmed_at, created_at
+		       confirmed_leverage, required_margin_mode, confirmed_margin_mode,
+		       required_position_mode, confirmed_position_mode, confirmed_at, created_at
 		FROM strategy_session_target_facts
 		WHERE session_id = $1
 		ORDER BY venue_id, market, symbol`, strings.TrimSpace(sessionID))
@@ -2459,15 +2463,17 @@ func (r *TimescaleRepository) ListSessionTargetLeverageFacts(
 	}
 	defer rows.Close()
 
-	var result []domain.SessionTargetLeverageFact
+	var result []domain.SessionTargetFact
 	for rows.Next() {
-		var fact domain.SessionTargetLeverageFact
+		var fact domain.SessionTargetFact
 		var exchange, environment, market int16
 		var previousLeverage sql.NullInt64
 		if err := rows.Scan(
 			&fact.SessionID, &fact.VenueID, &exchange, &environment, &market,
 			&fact.Symbol, &fact.EffectiveLeverage, &fact.LeverageSource,
-			&previousLeverage, &fact.ConfirmedLeverage, &fact.ConfirmedAt,
+			&previousLeverage, &fact.ConfirmedLeverage, &fact.RequiredMarginMode,
+			&fact.ConfirmedMarginMode, &fact.RequiredPositionMode,
+			&fact.ConfirmedPositionMode, &fact.ConfirmedAt,
 			&fact.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -2701,7 +2707,7 @@ func (r *TimescaleRepository) GetSession(ctx context.Context, sessionID string, 
 	if err != nil {
 		return domain.StrategySession{}, err
 	}
-	if err := r.attachSessionTargetLeverageFacts(ctx, &session); err != nil {
+	if err := r.attachSessionTargetFacts(ctx, &session); err != nil {
 		return domain.StrategySession{}, err
 	}
 	return session, nil
@@ -2739,7 +2745,7 @@ func (r *TimescaleRepository) ListSessions(ctx context.Context, portfolioID, use
 		return nil, err
 	}
 	for i := range result {
-		if err := r.attachSessionTargetLeverageFacts(ctx, &result[i]); err != nil {
+		if err := r.attachSessionTargetFacts(ctx, &result[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -2814,7 +2820,7 @@ func (r *TimescaleRepository) ListSessionsPage(ctx context.Context, filter Sessi
 		return nil, PageMeta{}, err
 	}
 	for i := range result {
-		if err := r.attachSessionTargetLeverageFacts(ctx, &result[i]); err != nil {
+		if err := r.attachSessionTargetFacts(ctx, &result[i]); err != nil {
 			return nil, PageMeta{}, err
 		}
 	}
@@ -2849,7 +2855,7 @@ func (r *TimescaleRepository) ListRunningSessions(ctx context.Context, runtimeID
 		return nil, err
 	}
 	for i := range result {
-		if err := r.attachSessionTargetLeverageFacts(ctx, &result[i]); err != nil {
+		if err := r.attachSessionTargetFacts(ctx, &result[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -3685,15 +3691,15 @@ func scanSession(s interface{ Scan(...any) error }) (domain.StrategySession, err
 	return sess, nil
 }
 
-func (r *TimescaleRepository) attachSessionTargetLeverageFacts(
+func (r *TimescaleRepository) attachSessionTargetFacts(
 	ctx context.Context,
 	session *domain.StrategySession,
 ) error {
-	facts, err := r.ListSessionTargetLeverageFacts(ctx, session.SessionID)
+	facts, err := r.ListSessionTargetFacts(ctx, session.SessionID)
 	if err != nil {
 		return err
 	}
-	session.TargetLeverageFacts = facts
+	session.TargetFacts = facts
 	return nil
 }
 

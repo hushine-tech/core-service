@@ -163,8 +163,8 @@ func (r StrategySessionConfigReader) ReadSessionConfig(ctx context.Context, req 
 		return SessionConfig{}, fmt.Errorf("session %q does not match request ownership or route", sessionID)
 	}
 
-	matches := make([]domain.SessionTargetLeverageFact, 0, 1)
-	for _, fact := range session.TargetLeverageFacts {
+	matches := make([]domain.SessionTargetFact, 0, 1)
+	for _, fact := range session.TargetFacts {
 		if strings.TrimSpace(fact.SessionID) == sessionID &&
 			fact.VenueID == req.VenueID && int32(fact.Exchange) == req.Exchange &&
 			int32(fact.Environment) == req.Environment && int32(fact.Market) == req.Market &&

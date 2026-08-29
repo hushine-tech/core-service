@@ -137,7 +137,7 @@ func TestVenueWalletSnapshotReaderUsesCanonicalExactSpotBalances(t *testing.T) {
 func TestStrategySessionConfigReaderSelectsConfirmedTargetLeverage(t *testing.T) {
 	baseSession := domain.StrategySession{
 		SessionID: "session-1", PortfolioID: 1, UserID: 77, Environment: domain.EnvironmentDemo,
-		TargetLeverageFacts: []domain.SessionTargetLeverageFact{
+		TargetFacts: []domain.SessionTargetFact{
 			{SessionID: "session-1", VenueID: 10, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "BTCUSDT", EffectiveLeverage: 5, ConfirmedLeverage: 5},
 			{SessionID: "session-1", VenueID: 10, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures, Symbol: "ETHUSDT", EffectiveLeverage: 10, ConfirmedLeverage: 7},
 		},
@@ -168,17 +168,17 @@ func TestStrategySessionConfigReaderSelectsConfirmedTargetLeverage(t *testing.T)
 		{name: "missing target", mutate: func(_ *domain.StrategySession, req *SessionConfigRequest) { req.Symbol = "SOLUSDT" }, wantErr: "no confirmed leverage fact"},
 		{name: "wrong route", mutate: func(_ *domain.StrategySession, req *SessionConfigRequest) { req.VenueID = 11 }, wantErr: "no confirmed leverage fact"},
 		{name: "ambiguous target", mutate: func(session *domain.StrategySession, _ *SessionConfigRequest) {
-			session.TargetLeverageFacts = append(session.TargetLeverageFacts, session.TargetLeverageFacts[1])
+			session.TargetFacts = append(session.TargetFacts, session.TargetFacts[1])
 		}, wantErr: "ambiguous confirmed leverage facts"},
 		{name: "invalid confirmed leverage", mutate: func(session *domain.StrategySession, _ *SessionConfigRequest) {
-			session.TargetLeverageFacts[1].ConfirmedLeverage = 0
+			session.TargetFacts[1].ConfirmedLeverage = 0
 		}, wantErr: "invalid confirmed leverage"},
 		{name: "wrong Session owner", mutate: func(session *domain.StrategySession, _ *SessionConfigRequest) { session.UserID = 88 }, wantErr: "does not match request ownership"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			session := baseSession
-			session.TargetLeverageFacts = append([]domain.SessionTargetLeverageFact(nil), baseSession.TargetLeverageFacts...)
+			session.TargetFacts = append([]domain.SessionTargetFact(nil), baseSession.TargetFacts...)
 			req := baseRequest
 			test.mutate(&session, &req)
 			_, err := NewStrategySessionConfigReader(riskTestSessionReader{session: session}).ReadSessionConfig(context.Background(), req)

@@ -525,30 +525,50 @@ func TestCommitRechecksModesBeforeFirstLeverageMutation(t *testing.T) {
 }
 
 func TestBacktestPersistsDeclaredModesWithoutAdapterCalls(t *testing.T) {
-	harness := newStrategyLeverageHarness(t, domain.EnvironmentBacktest, []strategyLeverageVenue{{venueID: 22, fingerprint: "backtest-fingerprint"}})
-	req := strategyLeverageStartRequest("launch-backtest-modes", "session-backtest-modes", 11, strategyLeverageSymbol("BTCUSDT", 7))
-	req.Session.Environment = int32(domain.EnvironmentBacktest)
-	req.RequiredRoutes[0].RequiredPositionMode = "hedge"
-	req.RequiredSymbols[0].RequiredMarginMode = "isolated"
+	for _, tc := range []struct {
+		name         string
+		marginMode   string
+		positionMode string
+	}{
+		{name: "cross one-way", marginMode: "cross", positionMode: "one_way"},
+		{name: "isolated hedge", marginMode: "isolated", positionMode: "hedge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			harness := newStrategyLeverageHarness(t, domain.EnvironmentBacktest, []strategyLeverageVenue{{venueID: 22, fingerprint: "backtest-fingerprint"}})
+			req := strategyLeverageStartRequest("launch-backtest-"+strings.ReplaceAll(tc.name, " ", "-"), "session-backtest-modes", 11,
+				strategyLeverageSymbol("BTCUSDT", 7), strategyLeverageSymbol("ETHUSDT", 7), strategyLeverageSymbol("ZECUSDT", 7),
+			)
+			req.Session.Environment = int32(domain.EnvironmentBacktest)
+			req.RequiredRoutes[0].RequiredPositionMode = tc.positionMode
+			for _, target := range req.RequiredSymbols {
+				target.RequiredMarginMode = tc.marginMode
+			}
 
-	resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
-	if err != nil || resp == nil || !resp.GetOk() {
-		t.Fatalf("Backtest start = response:%+v err:%v", resp, err)
-	}
-	if got := harness.exchangeCalls.snapshot(); len(got) != 0 {
-		t.Fatalf("Backtest exchange calls = %v", got)
-	}
-	facts := resp.GetConfirmedTargetFacts()
-	if len(facts) != 1 || facts[0].GetRequiredMarginMode() != "isolated" || facts[0].GetConfirmedMarginMode() != "isolated" ||
-		facts[0].GetRequiredPositionMode() != "hedge" || facts[0].GetConfirmedPositionMode() != "hedge" {
-		t.Fatalf("Backtest confirmed facts = %+v", facts)
-	}
-	if commits := harness.repo.commitsSnapshot(); len(commits) != 1 || len(commits[0].facts) != 1 ||
-		commits[0].facts[0].RequiredMarginMode != "isolated" ||
-		commits[0].facts[0].ConfirmedMarginMode != "isolated" ||
-		commits[0].facts[0].RequiredPositionMode != "hedge" ||
-		commits[0].facts[0].ConfirmedPositionMode != "hedge" {
-		t.Fatalf("Backtest commits = %+v", commits)
+			resp, err := harness.service.CommitStrategySessionStart(context.Background(), req)
+			if err != nil || resp == nil || !resp.GetOk() {
+				t.Fatalf("Backtest start = response:%+v err:%v", resp, err)
+			}
+			if got := harness.exchangeCalls.snapshot(); len(got) != 0 {
+				t.Fatalf("Backtest exchange calls = %v", got)
+			}
+			if got := harness.modes.callLogSnapshot(); len(got) != 0 {
+				t.Fatalf("Backtest mode-reader calls = %v", got)
+			}
+			if get, set := harness.leverage.callCounts(); get != 0 || set != 0 {
+				t.Fatalf("Backtest leverage calls = GET:%d SET:%d, want none", get, set)
+			}
+			facts := resp.GetConfirmedTargetFacts()
+			commits := harness.repo.commitsSnapshot()
+			if len(facts) != 3 || len(commits) != 1 || commits[0].session.Environment != domain.EnvironmentBacktest || len(commits[0].facts) != 3 {
+				t.Fatalf("Backtest persisted facts = response:%+v commits:%+v", facts, commits)
+			}
+			for _, fact := range commits[0].facts {
+				if fact.RequiredMarginMode != tc.marginMode || fact.ConfirmedMarginMode != tc.marginMode ||
+					fact.RequiredPositionMode != tc.positionMode || fact.ConfirmedPositionMode != tc.positionMode {
+					t.Fatalf("Backtest simulated fact = %+v", fact)
+				}
+			}
+		})
 	}
 }
 
@@ -567,6 +587,54 @@ func TestResumeRechecksModes(t *testing.T) {
 	}
 	if _, set := harness.leverage.callCounts(); set != 0 || len(harness.repo.commitsSnapshot()) != 0 {
 		t.Fatalf("Resume mismatch SET=%d commits=%+v", set, harness.repo.commitsSnapshot())
+	}
+}
+
+func TestResumeModeDriftAgainstMockBinanceLeavesExistingSessionAndLeverageUntouched(t *testing.T) {
+	mock := mockserver.New()
+	for _, symbol := range []string{"BTCUSDT", "ETHUSDT", "ZECUSDT"} {
+		if err := mock.SetFuturesSymbolMarginMode(symbol, "cross"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := mock.StartHTTP(t)
+	defer server.Close()
+
+	harness := newStrategyLeverageHarness(t, domain.EnvironmentDemo, []strategyLeverageVenue{{venueID: 22, fingerprint: "resume-mock-fingerprint"}})
+	route := adapter.Route{VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	harness.service.registry = adapter.NewRegistry()
+	harness.service.registry.Register(route.Implementation(), binance.NewFactoryWithEndpoints(route, nil, binance.Endpoints{RESTBaseURL: server.URL}))
+
+	initial := strategyLeverageStartRequest("launch-resume-initial", "session-resume-initial", 11,
+		strategyLeverageSymbol("BTCUSDT", 5), strategyLeverageSymbol("ETHUSDT", 5), strategyLeverageSymbol("ZECUSDT", 5),
+	)
+	initialResponse, err := harness.service.CommitStrategySessionStart(context.Background(), initial)
+	if err != nil || initialResponse == nil || !initialResponse.GetOk() || len(harness.repo.commitsSnapshot()) != 1 {
+		t.Fatalf("initial Mock start = response:%+v err:%v commits:%+v", initialResponse, err, harness.repo.commitsSnapshot())
+	}
+	postsBefore := mock.Count(http.MethodPost, "/fapi/v1/leverage")
+
+	if err := mock.SetFuturesPositionMode("hedge"); err != nil {
+		t.Fatal(err)
+	}
+	requestsBeforeResume := len(mock.RequestLog())
+	resume := strategyLeverageStartRequest("launch-resume-drift", "session-resume-replacement", 11,
+		strategyLeverageSymbol("BTCUSDT", 5), strategyLeverageSymbol("ETHUSDT", 5), strategyLeverageSymbol("ZECUSDT", 5),
+	)
+	resume.ResumeSessionId = initial.GetSession().GetSessionId()
+	response, err := harness.service.CommitStrategySessionStart(context.Background(), resume)
+	if err != nil || response == nil || response.GetOk() || response.GetCode() != futuresPositionModeMismatch {
+		t.Fatalf("Resume mode drift = response:%+v err:%v", response, err)
+	}
+	if commits := harness.repo.commitsSnapshot(); len(commits) != 1 || commits[0].session.SessionID != initial.GetSession().GetSessionId() {
+		t.Fatalf("Resume mode drift replaced/committed Session = %+v", commits)
+	}
+	if postsAfter := mock.Count(http.MethodPost, "/fapi/v1/leverage"); postsAfter != postsBefore {
+		t.Fatalf("Resume mode drift leverage POSTs = before:%d after:%d", postsBefore, postsAfter)
+	}
+	requests := mock.RequestLog()
+	if len(requests) <= requestsBeforeResume || requests[requestsBeforeResume].Method != http.MethodGet || requests[requestsBeforeResume].Path != "/fapi/v1/positionSide/dual" {
+		t.Fatalf("Resume mode drift request segment = %+v, want position-mode reread before any mutation", requests[requestsBeforeResume:])
 	}
 }
 
@@ -621,8 +689,20 @@ func TestFuturesStartupModeGateUsesMockBinanceBeforeLeverageMutation(t *testing.
 				if !resp.GetOk() {
 					t.Fatalf("matching mode start = %+v", resp)
 				}
+				commits := harness.repo.commitsSnapshot()
+				if len(commits) != 1 || commits[0].session.Status != "pending" || len(commits[0].facts) != 3 {
+					t.Fatalf("matching mode durable commit = %+v, want one pending Session with three facts", commits)
+				}
+				for _, fact := range commits[0].facts {
+					if fact.RequiredMarginMode != tc.requiredMargin || fact.ConfirmedMarginMode != tc.requiredMargin ||
+						fact.RequiredPositionMode != tc.requiredPosition || fact.ConfirmedPositionMode != tc.requiredPosition {
+						t.Fatalf("matching mode durable fact = %+v", fact)
+					}
+				}
 			} else if resp.GetOk() || resp.GetCode() != tc.wantCode {
 				t.Fatalf("mismatched mode start = %+v, want %s", resp, tc.wantCode)
+			} else if commits := harness.repo.commitsSnapshot(); len(commits) != 0 {
+				t.Fatalf("mismatched mode committed Sessions/facts = %+v, want none", commits)
 			}
 
 			requests := mock.RequestLog()
@@ -1667,6 +1747,22 @@ func (r *strategyLeverageRepo) BeginStrategyLaunch(_ context.Context, operation 
 	defer r.mu.Unlock()
 	if r.admissions == nil {
 		r.admissions = make(map[string]string)
+	}
+	// A real resume atomically supersedes the prior session's target admissions
+	// before it admits the replacement launch. Model that repository seam here so
+	// the Resume mode-gate test reaches the same exchange check as production.
+	if operation.ResumeSessionID != "" {
+		for _, commit := range r.commits {
+			if commit.session.SessionID != operation.ResumeSessionID {
+				continue
+			}
+			for key, holder := range r.admissions {
+				if holder == commit.operationID {
+					delete(r.admissions, key)
+				}
+			}
+			break
+		}
 	}
 	keys := make([]string, 0, len(intents))
 	for _, intent := range intents {

@@ -373,6 +373,79 @@ func TestCompareKeepsRawUPNLAdvisoryButChecksSameMarkNormalizedSoft(t *testing.T
 	assertPassedSoftField(t, result, "futures.unrealized_pnl_same_mark")
 }
 
+func TestCompareSameMarkUsesLocalQtyAndEntryAcrossShortAndMultipleLegs(t *testing.T) {
+	localShort := withPosition("BTCUSDT", "SHORT", -2, 100, 80, 40, 10, 2, 50)
+	localShort.PositionQty = -2
+	localLong := withPosition("ETHUSDT", "LONG", 3, 200, 203.33333333333334, 10, 10, 2, 50)
+	localLong.PositionQty = 3
+	exchangeShort := withPosition("BTCUSDT", "SHORT", -5, 150, 90, 20, 10, 2, 50)
+	exchangeShort.PositionQty = -5
+	exchangeLong := withPosition("ETHUSDT", "LONG", 1, 250, 210, 30, 10, 2, 50)
+	exchangeLong.PositionQty = 1
+
+	metadata := []domain.FuturesRiskMetadata{
+		minimalRiskMetadata("BTCUSDT", 100, 10),
+		minimalRiskMetadata("ETHUSDT", 100, 10),
+	}
+	local := domain.OnlinePortfolioInfo{
+		Environment: domain.EnvironmentDemo,
+		Futures: domain.FuturesWallet{
+			WalletBalance:      1_000,
+			AvailableBalance:   980,
+			MarginBalance:      1_050,
+			TotalMarginBalance: 1_050,
+			UnrealizedPnl:      50,
+			TotalUnrealizedPnl: 50,
+			Positions:          []domain.FuturesPosition{localShort, localLong},
+			RiskMetadata:       metadata,
+		},
+	}
+	exchange := domain.OnlinePortfolioInfo{
+		Environment: domain.EnvironmentDemo,
+		Futures: domain.FuturesWallet{
+			WalletBalance:      1_000,
+			AvailableBalance:   980,
+			MarginBalance:      1_050,
+			TotalMarginBalance: 1_050,
+			UnrealizedPnl:      50,
+			TotalUnrealizedPnl: 50,
+			Positions:          []domain.FuturesPosition{exchangeShort, exchangeLong},
+			RiskMetadata:       metadata,
+		},
+	}
+
+	correct := Compare(local, exchange, testThresholds())
+	if !correct.HardPass || !correct.SoftPass {
+		t.Fatalf("local same-mark operands must pass: hard=%v soft=%v diffs=%+v",
+			correct.HardPass, correct.SoftPass, correct.FieldDiffs)
+	}
+	assertPassedSoftField(t, correct, "futures.positions[BTCUSDT/SHORT].unrealized_pnl_same_mark")
+	assertPassedSoftField(t, correct, "futures.positions[ETHUSDT/LONG].unrealized_pnl_same_mark")
+	assertPassedSoftField(t, correct, "futures.unrealized_pnl_same_mark")
+	assertAdvisoryField(t, correct, "futures.positions[BTCUSDT/SHORT].unrealized_pnl")
+	assertAdvisoryField(t, correct, "futures.positions[ETHUSDT/LONG].unrealized_pnl")
+
+	wrongOperands := exchange
+	wrongOperands.Futures.Positions = append(
+		[]domain.FuturesPosition(nil), exchange.Futures.Positions...,
+	)
+	wrongOperands.Futures.Positions[0].UnrealizedPnl = 300
+	wrongOperands.Futures.Positions[1].UnrealizedPnl = -40
+	wrongOperands.Futures.UnrealizedPnl = 260
+	wrongOperands.Futures.TotalUnrealizedPnl = 260
+
+	incorrect := Compare(local, wrongOperands, testThresholds())
+	if !incorrect.HardPass || incorrect.SoftPass {
+		t.Fatalf("incorrect exchange qty/entry operands must fail only Soft checks: hard=%v soft=%v diffs=%+v",
+			incorrect.HardPass, incorrect.SoftPass, incorrect.FieldDiffs)
+	}
+	assertFailedSoftField(t, incorrect, "futures.positions[BTCUSDT/SHORT].unrealized_pnl_same_mark")
+	assertFailedSoftField(t, incorrect, "futures.positions[ETHUSDT/LONG].unrealized_pnl_same_mark")
+	assertFailedSoftField(t, incorrect, "futures.unrealized_pnl_same_mark")
+	assertAdvisoryField(t, incorrect, "futures.positions[BTCUSDT/SHORT].unrealized_pnl")
+	assertAdvisoryField(t, incorrect, "futures.positions[ETHUSDT/LONG].unrealized_pnl")
+}
+
 func TestCompareFailsHardWhenLocalWalletArithmeticIsInternallyImpossible(t *testing.T) {
 	exchange, local := mixedMarginSnapshots()
 	local.Futures.UnrealizedPnl = 7
@@ -425,6 +498,19 @@ func assertPassedSoftField(t *testing.T, result CompareResult, field string) {
 		if diff.Field == field {
 			if diff.Severity != domain.FieldDiffSoft || !diff.Passed {
 				t.Fatalf("%s = %+v, want passed soft diff", field, diff)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing soft field %s: %+v", field, result.FieldDiffs)
+}
+
+func assertFailedSoftField(t *testing.T, result CompareResult, field string) {
+	t.Helper()
+	for _, diff := range result.FieldDiffs {
+		if diff.Field == field {
+			if diff.Severity != domain.FieldDiffSoft || diff.Passed {
+				t.Fatalf("%s = %+v, want failed soft diff", field, diff)
 			}
 			return
 		}

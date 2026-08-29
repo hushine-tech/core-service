@@ -762,19 +762,18 @@ func applyIncomeToWallets(
 		return err
 	}
 
-	hasCrossLeg := len(crossAmounts) > 0
-	if err := updateIncomeWalletAggregate(ctx, tx, "venue_wallet_states", "venue_id", owner.VenueID, entry.AppliedAmountDecimal, crossAmount, hasCrossLeg, entry.IncomeEntryID); err != nil {
+	if err := updateIncomeWalletAggregate(ctx, tx, "venue_wallet_states", "venue_id", owner.VenueID, entry.AppliedAmountDecimal, crossAmount, entry.IncomeEntryID); err != nil {
 		return err
 	}
-	if err := updateIncomeWalletAggregate(ctx, tx, "portfolios", "portfolio_id", owner.PortfolioID, entry.AppliedAmountDecimal, crossAmount, hasCrossLeg, entry.IncomeEntryID); err != nil {
+	if err := updateIncomeWalletAggregate(ctx, tx, "portfolios", "portfolio_id", owner.PortfolioID, entry.AppliedAmountDecimal, crossAmount, entry.IncomeEntryID); err != nil {
 		return err
 	}
 	for _, leg := range legs {
 		if strings.EqualFold(strings.TrimSpace(leg.MarginMode), "isolated") {
-			if err := applyIsolatedIncomeLeg(ctx, tx, "venue_wallet_states", "venue_id", owner.VenueID, leg); err != nil {
+			if err := applyIsolatedIncomeLeg(ctx, tx, "venue_wallet_states", "venue_id", owner.VenueID, owner.VenueID, leg); err != nil {
 				return err
 			}
-			if err := applyIsolatedIncomeLeg(ctx, tx, "portfolios", "portfolio_id", owner.PortfolioID, leg); err != nil {
+			if err := applyIsolatedIncomeLeg(ctx, tx, "portfolios", "portfolio_id", owner.PortfolioID, owner.VenueID, leg); err != nil {
 				return err
 			}
 		}
@@ -801,7 +800,6 @@ func updateIncomeWalletAggregate(
 	id int64,
 	appliedAmount string,
 	crossAmount string,
-	hasCrossLeg bool,
 	incomeEntryID int64,
 ) error {
 	if (table != "venue_wallet_states" && table != "portfolios") ||
@@ -815,7 +813,7 @@ func updateIncomeWalletAggregate(
 		UPDATE %s
 		SET total_value = (total_value + $1::numeric(38,18))::numeric(38,18),
 		    wallet_balance = (wallet_balance + $1::numeric(38,18))::numeric(38,18),
-		    available_balance = (available_balance + $1::numeric(38,18))::numeric(38,18),
+		    available_balance = (available_balance + $2::numeric(38,18))::numeric(38,18),
 		    snapshot_json = jsonb_set(
 		        jsonb_set(
 		            jsonb_set(
@@ -828,7 +826,7 @@ func updateIncomeWalletAggregate(
 		                            true
 		                        ),
 		                        '{futures,available_balance}',
-		                        to_jsonb((COALESCE((snapshot_json #>> '{futures,available_balance}')::numeric, available_balance) + $1::numeric(38,18))::numeric(38,18)),
+		                        to_jsonb((COALESCE((snapshot_json #>> '{futures,available_balance}')::numeric, available_balance) + $2::numeric(38,18))::numeric(38,18)),
 		                        true
 		                    ),
 		                    '{futures,margin_balance}',
@@ -840,22 +838,21 @@ func updateIncomeWalletAggregate(
 		                true
 		            ),
 		            '{futures,total_cross_wallet_balance}',
-		            to_jsonb((COALESCE(
-		                (snapshot_json #>> '{futures,total_cross_wallet_balance}')::numeric,
-		                CASE WHEN $4 THEN wallet_balance ELSE 0 END
-		            ) + $2::numeric(38,18))::numeric(38,18)),
+		            to_jsonb(((snapshot_json #>> '{futures,total_cross_wallet_balance}')::numeric
+		                + $2::numeric(38,18))::numeric(38,18)),
 		            true
 		        ),
 		        '{futures,last_applied_income_entry_id}',
 		        to_jsonb(GREATEST(
 		            COALESCE((snapshot_json #>> '{futures,last_applied_income_entry_id}')::bigint, 0),
-		            $5::bigint
+		            $4::bigint
 		        )),
 		        true
 		    ),
 		    updated_at = NOW()
-		WHERE %s = $3`, table, idColumn)
-	result, err := tx.ExecContext(ctx, query, appliedAmount, crossAmount, id, hasCrossLeg, incomeEntryID)
+		WHERE %s = $3
+		  AND jsonb_typeof(snapshot_json #> '{futures,total_cross_wallet_balance}') = 'number'`, table, idColumn)
+	result, err := tx.ExecContext(ctx, query, appliedAmount, crossAmount, id, incomeEntryID)
 	if err != nil {
 		return fmt.Errorf("update Income %s aggregate: %w", table, err)
 	}
@@ -864,7 +861,11 @@ func updateIncomeWalletAggregate(
 		return fmt.Errorf("count Income %s aggregate update: %w", table, err)
 	}
 	if rows != 1 {
-		return fmt.Errorf("update Income %s aggregate: %w", table, ErrNotFound)
+		return fmt.Errorf(
+			"%w: Income %s aggregate requires explicit numeric Futures total_cross_wallet_balance",
+			income.ErrIntegrity,
+			table,
+		)
 	}
 	return nil
 }
@@ -875,10 +876,12 @@ func applyIsolatedIncomeLeg(
 	table string,
 	idColumn string,
 	id int64,
+	venueID int64,
 	leg income.WalletApplicationLeg,
 ) error {
 	if (table != "venue_wallet_states" && table != "portfolios") ||
-		(idColumn != "venue_id" && idColumn != "portfolio_id") {
+		(idColumn != "venue_id" && idColumn != "portfolio_id") ||
+		venueID <= 0 || strings.ToLower(strings.TrimSpace(leg.MarginMode)) != "isolated" {
 		return fmt.Errorf("invalid isolated Income wallet target")
 	}
 	query := fmt.Sprintf(`
@@ -890,6 +893,11 @@ func applyIsolatedIncomeLeg(
 			WHERE target.%s = $1
 			  AND upper(position.value ->> 'symbol') = upper($2)
 			  AND upper(position.value ->> 'position_side') = upper($3)
+			  AND lower(btrim(position.value ->> 'margin_mode')) = 'isolated'
+			  AND CASE
+			        WHEN jsonb_typeof(position.value -> 'venue_id') = 'number'
+			        THEN (position.value ->> 'venue_id')::bigint
+			      END = $5
 		), selected AS (
 			SELECT MIN(position_index) AS position_index, COUNT(*) AS match_count FROM matches
 		), updated AS (
@@ -911,12 +919,12 @@ func applyIsolatedIncomeLeg(
 		FROM selected LEFT JOIN updated ON true
 		GROUP BY selected.match_count`, table, idColumn, table, idColumn)
 	var matchCount, updateCount int
-	if err := tx.QueryRowContext(ctx, query, id, leg.Symbol, leg.PositionSide, leg.AmountDecimal).Scan(&matchCount, &updateCount); err != nil {
+	if err := tx.QueryRowContext(ctx, query, id, leg.Symbol, leg.PositionSide, leg.AmountDecimal, venueID).Scan(&matchCount, &updateCount); err != nil {
 		return fmt.Errorf("apply isolated Income leg to %s: %w", table, err)
 	}
 	if matchCount != 1 || updateCount != 1 {
-		return fmt.Errorf("apply isolated Income leg to %s: symbol=%s position_side=%s matches=%d",
-			table, leg.Symbol, leg.PositionSide, matchCount)
+		return fmt.Errorf("apply isolated Income leg to %s: venue_id=%d margin_mode=isolated symbol=%s position_side=%s matches=%d",
+			table, venueID, leg.Symbol, leg.PositionSide, matchCount)
 	}
 	return nil
 }

@@ -463,7 +463,7 @@ type FuturesWallet struct {
 	TotalPositionInitialMargin  float64                  `json:"total_position_initial_margin,omitempty"`
 	TotalOpenOrderInitialMargin float64                  `json:"total_open_order_initial_margin,omitempty"`
 	TotalMaintMargin            float64                  `json:"total_maint_margin,omitempty"`
-	TotalCrossWalletBalance     float64                  `json:"total_cross_wallet_balance,omitempty"`
+	TotalCrossWalletBalance     float64                  `json:"total_cross_wallet_balance"`
 	TotalCrossUnPnl             float64                  `json:"total_cross_un_pnl,omitempty"`
 	RiskMetadata                []FuturesRiskMetadata    `json:"risk_metadata,omitempty"`
 	MultiAssetsMode             bool                     `json:"multi_assets_mode,omitempty"`

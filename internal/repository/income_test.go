@@ -110,6 +110,9 @@ func newIncomeTestFixtureForEnvironment(
 	}
 
 	wallet := incomeTestWallet(marginMode, 0)
+	for index := range wallet.Positions {
+		wallet.Positions[index].VenueID = venue.VenueID
+	}
 	if err := repo.UpdatePortfolioState(ctx, domain.OnlinePortfolioInfo{
 		PortfolioID:      portfolioID,
 		Environment:      environment,
@@ -170,6 +173,36 @@ func incomeTestWallet(marginMode domain.MarginMode, cursor int64) domain.Futures
 			{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: mode, MarginType: mode, IsolatedWallet: 50},
 			{Symbol: "BTCUSDT", PositionSide: "SHORT", MarginMode: mode, MarginType: mode, IsolatedWallet: 60},
 		},
+	}
+}
+
+func seedIncomeWallet(t *testing.T, f incomeTestFixture, wallet domain.FuturesWallet) {
+	t.Helper()
+	venue, err := f.repo.GetVenue(f.ctx, f.venueID, f.userID)
+	if err != nil {
+		t.Fatalf("get Income test Venue: %v", err)
+	}
+	state := domain.OnlinePortfolioInfo{
+		PortfolioID:      f.portfolioID,
+		Environment:      domain.EnvironmentDemo,
+		Futures:          wallet,
+		TotalValue:       wallet.WalletBalance,
+		WalletBalance:    wallet.WalletBalance,
+		AvailableBalance: wallet.AvailableBalance,
+	}
+	if err := f.repo.UpdatePortfolioState(f.ctx, state); err != nil {
+		t.Fatalf("seed Income Portfolio wallet: %v", err)
+	}
+	venueWallet := wallet
+	venueWallet.Positions = nil
+	for _, item := range wallet.Positions {
+		if item.VenueID == f.venueID {
+			venueWallet.Positions = append(venueWallet.Positions, item)
+		}
+	}
+	state.Futures = venueWallet
+	if err := f.repo.UpsertVenueWalletState(f.ctx, venue, state); err != nil {
+		t.Fatalf("seed Income Venue wallet: %v", err)
 	}
 }
 
@@ -773,7 +806,7 @@ func TestUpdateIncomeWalletAggregateRejectsNonpositiveIncomeEntryIDBeforeMutatio
 
 	err = updateIncomeWalletAggregate(
 		f.ctx, tx, "venue_wallet_states", "venue_id", f.venueID,
-		"1", "1", true, 0,
+		"1", "1", 0,
 	)
 	if err == nil || !strings.Contains(err.Error(), "income_entry_id must be positive") {
 		t.Fatalf("nonpositive cursor error = %v", err)
@@ -1184,20 +1217,8 @@ func TestIncomeWalletWriteFailureRollsBackEntryAndPortfolioAggregate(t *testing.
 }
 
 func TestIncomeCrossAggregateAndIsolatedLegAttribution(t *testing.T) {
-	t.Run("Cross aggregates exact legs into shared Futures wallet", func(t *testing.T) {
+	t.Run("Cross-only updates total and available cash by the Cross allocation", func(t *testing.T) {
 		f := newIncomeTestFixture(t, domain.MarginModeCross, true)
-		if _, err := f.repo.db.ExecContext(f.ctx, `
-			UPDATE venue_wallet_states
-			SET snapshot_json = snapshot_json #- '{futures,total_cross_wallet_balance}'
-			WHERE venue_id = $1`, f.venueID); err != nil {
-			t.Fatalf("remove optional Venue Cross aggregate: %v", err)
-		}
-		if _, err := f.repo.db.ExecContext(f.ctx, `
-			UPDATE portfolios
-			SET snapshot_json = snapshot_json #- '{futures,total_cross_wallet_balance}'
-			WHERE portfolio_id = $1`, f.portfolioID); err != nil {
-			t.Fatalf("remove optional Portfolio Cross aggregate: %v", err)
-		}
 		req := f.request(income.EntryConfirmed, "cross-attribution", "cross-attribution-tran", "0.300000000000000003")
 		req.WalletLegs = []income.WalletApplicationLeg{
 			{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "cross", AmountDecimal: "0.100000000000000001"},
@@ -1208,13 +1229,27 @@ func TestIncomeCrossAggregateAndIsolatedLegAttribution(t *testing.T) {
 		} else if !outcome.Applied {
 			t.Fatal("Cross Income was not applied")
 		}
-		assertIncomeExactBalance(t, f, "100.300000000000000003")
-		assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,wallet_balance}", "100.300000000000000003")
-		assertIncomeSnapshotNumber(t, f, "venue_wallet_states", "{futures,total_cross_wallet_balance}", "100.300000000000000003")
+		assertIncomeCashPartition(
+			t, f,
+			"100.300000000000000003",
+			"100.300000000000000003",
+			"100.300000000000000003",
+		)
 	})
 
-	t.Run("Isolated applies to the selected symbol and position side", func(t *testing.T) {
+	t.Run("Isolated-only leaves Cross available cash unchanged", func(t *testing.T) {
 		f := newIncomeTestFixture(t, domain.MarginModeIsolated, true)
+		wallet := incomeTestWallet(domain.MarginModeIsolated, 0)
+		wallet.WalletBalance = 100
+		wallet.AvailableBalance = 0
+		wallet.MarginBalance = 100
+		wallet.TotalMarginBalance = 100
+		wallet.TotalCrossWalletBalance = 0
+		wallet.Positions[0].VenueID = f.venueID
+		wallet.Positions[0].IsolatedWallet = 50
+		wallet.Positions[1].VenueID = f.venueID
+		wallet.Positions[1].IsolatedWallet = 50
+		seedIncomeWallet(t, f, wallet)
 		req := f.request(income.EntryConfirmed, "isolated-attribution", "isolated-attribution-tran", "-0.125000000000000001")
 		req.WalletLegs = []income.WalletApplicationLeg{{
 			Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "isolated", AmountDecimal: "-0.125000000000000001",
@@ -1224,9 +1259,208 @@ func TestIncomeCrossAggregateAndIsolatedLegAttribution(t *testing.T) {
 		} else if !outcome.Applied {
 			t.Fatal("Isolated Income was not applied")
 		}
-		assertIncomeExactBalance(t, f, "99.874999999999999999")
+		assertIncomeCashPartition(
+			t, f,
+			"99.874999999999999999",
+			"0.000000000000000000",
+			"0.000000000000000000",
+		)
 		assertIncomePositionWallet(t, f, "LONG", "49.874999999999999999")
-		assertIncomePositionWallet(t, f, "SHORT", "60.000000000000000000")
+		assertIncomePositionWallet(t, f, "SHORT", "50.000000000000000000")
+	})
+
+	t.Run("mixed allocations update available cash by only the Cross amount", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+		wallet := incomeTestWallet(domain.MarginModeCross, 0)
+		wallet.WalletBalance = 100
+		wallet.AvailableBalance = 90
+		wallet.MarginBalance = 100
+		wallet.TotalMarginBalance = 100
+		wallet.TotalCrossWalletBalance = 90
+		wallet.Positions[0].VenueID = f.venueID
+		wallet.Positions[0].MarginMode = "isolated"
+		wallet.Positions[0].MarginType = "isolated"
+		wallet.Positions[0].IsolatedWallet = 10
+		wallet.Positions[1].VenueID = f.venueID
+		wallet.Positions[1].IsolatedWallet = 0
+		seedIncomeWallet(t, f, wallet)
+
+		req := f.request(income.EntryConfirmed, "mixed-attribution", "mixed-attribution-tran", "1.000000000000000000")
+		req.WalletLegs = []income.WalletApplicationLeg{
+			{Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "isolated", AmountDecimal: "-0.250000000000000000"},
+			{Symbol: "BTCUSDT", PositionSide: "SHORT", MarginMode: "cross", AmountDecimal: "1.250000000000000000"},
+		}
+		if _, outcome, err := f.repo.UpsertAndApply(f.ctx, req); err != nil {
+			t.Fatalf("apply mixed Income: %v", err)
+		} else if !outcome.Applied {
+			t.Fatal("mixed Income was not applied")
+		}
+		assertIncomeCashPartition(
+			t, f,
+			"101.000000000000000000",
+			"91.250000000000000000",
+			"91.250000000000000000",
+		)
+		assertIncomePositionWallet(t, f, "LONG", "9.750000000000000000")
+	})
+
+	t.Run("aggregate and allocations mismatch rolls back", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+		req := f.request(income.EntryConfirmed, "aggregate-mismatch", "aggregate-mismatch-tran", "1")
+		req.WalletLegs[0].AmountDecimal = "0.5"
+		if _, _, err := f.repo.UpsertAndApply(f.ctx, req); err == nil ||
+			!strings.Contains(err.Error(), "do not sum") {
+			t.Fatalf("aggregate mismatch error = %v", err)
+		}
+		assertIncomeCashPartition(
+			t, f,
+			"100.000000000000000000",
+			"100.000000000000000000",
+			"100.000000000000000000",
+		)
+		assertIncomeRowCount(t, f, 0)
+	})
+
+	t.Run("missing explicit Cross cash rolls back", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeCross, true)
+		for _, target := range []struct {
+			table string
+			where string
+			id    int64
+		}{
+			{table: "venue_wallet_states", where: "venue_id", id: f.venueID},
+			{table: "portfolios", where: "portfolio_id", id: f.portfolioID},
+		} {
+			query := fmt.Sprintf(`UPDATE %s SET snapshot_json = snapshot_json #- '{futures,total_cross_wallet_balance}' WHERE %s = $1`, target.table, target.where)
+			if _, err := f.repo.db.ExecContext(f.ctx, query, target.id); err != nil {
+				t.Fatalf("remove %s Cross cash: %v", target.table, err)
+			}
+		}
+		req := f.request(income.EntryConfirmed, "missing-cross", "missing-cross-tran", "1")
+		if _, _, err := f.repo.UpsertAndApply(f.ctx, req); err == nil {
+			t.Fatal("Income with missing Cross cash was accepted")
+		}
+		assertIncomeRowCount(t, f, 0)
+		assertIncomeExactBalance(t, f, "100.000000000000000000")
+	})
+}
+
+func TestIncomeIsolatedLegRequiresOneExactVenueModeSymbolSideMatch(t *testing.T) {
+	isolatedRequest := func(f incomeTestFixture, key string) income.ApplyRequest {
+		req := f.request(income.EntryConfirmed, key, key+"-tran", "1")
+		req.WalletLegs = []income.WalletApplicationLeg{{
+			Symbol: "BTCUSDT", PositionSide: "LONG", MarginMode: "isolated", AmountDecimal: "1",
+		}}
+		return req
+	}
+	position := func(venueID int64, marginMode string, isolatedWallet float64) domain.FuturesPosition {
+		return domain.FuturesPosition{
+			VenueID: venueID, Symbol: "BTCUSDT", PositionSide: "LONG",
+			MarginMode: marginMode, MarginType: marginMode, IsolatedWallet: isolatedWallet,
+		}
+	}
+	wallet := func(cross float64, positions ...domain.FuturesPosition) domain.FuturesWallet {
+		return domain.FuturesWallet{
+			PositionMode: "hedge", WalletBalance: 100, AvailableBalance: cross,
+			MarginBalance: 100, TotalMarginBalance: 100,
+			TotalCrossWalletBalance: cross, Positions: positions,
+		}
+	}
+
+	t.Run("same symbol and side on another Venue does not make the exact leg ambiguous", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeIsolated, true)
+		otherVenueID := f.venueID + 1_000_000
+		seedIncomeWallet(t, f, wallet(0,
+			position(f.venueID, "isolated", 40),
+			position(otherVenueID, "isolated", 60),
+		))
+
+		if _, outcome, err := f.repo.UpsertAndApply(f.ctx, isolatedRequest(f, "exact-venue")); err != nil {
+			t.Fatalf("apply exact-Venue isolated Income: %v", err)
+		} else if !outcome.Applied {
+			t.Fatal("exact-Venue isolated Income was not applied")
+		}
+		assertIncomePositionWalletForRoute(t, f, f.venueID, "isolated", "41.000000000000000000")
+		assertIncomePositionWalletForRoute(t, f, otherVenueID, "isolated", "60.000000000000000000")
+	})
+
+	t.Run("Cross leg with the same Venue symbol and side is not an isolated match", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeIsolated, true)
+		seedIncomeWallet(t, f, wallet(60,
+			position(f.venueID, "isolated", 40),
+			position(f.venueID, "cross", 0),
+		))
+
+		if _, outcome, err := f.repo.UpsertAndApply(f.ctx, isolatedRequest(f, "exact-mode")); err != nil {
+			t.Fatalf("apply exact-mode isolated Income: %v", err)
+		} else if !outcome.Applied {
+			t.Fatal("exact-mode isolated Income was not applied")
+		}
+		assertIncomePositionWalletForRoute(t, f, f.venueID, "isolated", "41.000000000000000000")
+		assertIncomePositionWalletForRoute(t, f, f.venueID, "cross", "0.000000000000000000")
+	})
+
+	t.Run("wrong Venue match rolls back every write", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeIsolated, true)
+		otherVenueID := f.venueID + 1_000_000
+		seedIncomeWallet(t, f, wallet(0, position(otherVenueID, "isolated", 100)))
+		if _, err := f.repo.db.ExecContext(f.ctx, `
+			UPDATE venue_wallet_states AS venue
+			SET snapshot_json = jsonb_set(
+				venue.snapshot_json,
+				'{futures,positions}',
+				portfolio.snapshot_json #> '{futures,positions}',
+				true
+			)
+			FROM portfolios AS portfolio
+			WHERE venue.venue_id = $1 AND portfolio.portfolio_id = $2`,
+			f.venueID, f.portfolioID,
+		); err != nil {
+			t.Fatalf("install wrong-Venue controlled snapshot: %v", err)
+		}
+
+		if _, _, err := f.repo.UpsertAndApply(f.ctx, isolatedRequest(f, "wrong-venue")); err == nil {
+			t.Fatal("wrong-Venue isolated Income was accepted")
+		}
+		assertIncomeCashPartition(t, f,
+			"100.000000000000000000",
+			"0.000000000000000000",
+			"0.000000000000000000",
+		)
+		assertIncomeRowCount(t, f, 0)
+	})
+
+	t.Run("Cross-only mode conflict rolls back every write", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeIsolated, true)
+		seedIncomeWallet(t, f, wallet(100, position(f.venueID, "cross", 0)))
+
+		if _, _, err := f.repo.UpsertAndApply(f.ctx, isolatedRequest(f, "wrong-mode")); err == nil {
+			t.Fatal("Cross position was accepted as an isolated Income target")
+		}
+		assertIncomeCashPartition(t, f,
+			"100.000000000000000000",
+			"100.000000000000000000",
+			"100.000000000000000000",
+		)
+		assertIncomeRowCount(t, f, 0)
+	})
+
+	t.Run("duplicate exact isolated legs fail closed", func(t *testing.T) {
+		f := newIncomeTestFixture(t, domain.MarginModeIsolated, true)
+		seedIncomeWallet(t, f, wallet(0,
+			position(f.venueID, "isolated", 40),
+			position(f.venueID, "isolated", 60),
+		))
+
+		if _, _, err := f.repo.UpsertAndApply(f.ctx, isolatedRequest(f, "duplicate-exact")); err == nil {
+			t.Fatal("duplicate exact isolated Income target was accepted")
+		}
+		assertIncomeCashPartition(t, f,
+			"100.000000000000000000",
+			"0.000000000000000000",
+			"0.000000000000000000",
+		)
+		assertIncomeRowCount(t, f, 0)
 	})
 }
 
@@ -1397,6 +1631,60 @@ func assertIncomeExactBalance(t *testing.T, f incomeTestFixture, want string) {
 	}
 }
 
+func assertIncomeCashPartition(
+	t *testing.T,
+	f incomeTestFixture,
+	wantWallet string,
+	wantAvailable string,
+	wantCross string,
+) {
+	t.Helper()
+	for _, target := range []struct {
+		name  string
+		table string
+		where string
+		id    int64
+	}{
+		{name: "Venue", table: "venue_wallet_states", where: "venue_id", id: f.venueID},
+		{name: "Portfolio", table: "portfolios", where: "portfolio_id", id: f.portfolioID},
+	} {
+		query := fmt.Sprintf(`
+			SELECT wallet_balance::numeric(38,18)::text,
+			       total_value::numeric(38,18)::text,
+			       available_balance::numeric(38,18)::text,
+			       (snapshot_json #>> '{futures,wallet_balance}')::numeric(38,18)::text,
+			       COALESCE((snapshot_json #>> '{futures,available_balance}')::numeric, 0)::numeric(38,18)::text,
+			       (snapshot_json #>> '{futures,total_cross_wallet_balance}')::numeric(38,18)::text
+			FROM %s WHERE %s = $1`, target.table, target.where)
+		var wallet, total, available, snapshotWallet, snapshotAvailable, snapshotCross string
+		if err := f.repo.db.QueryRowContext(f.ctx, query, target.id).Scan(
+			&wallet, &total, &available, &snapshotWallet, &snapshotAvailable, &snapshotCross,
+		); err != nil {
+			t.Fatalf("read exact %s Income cash partition: %v", target.name, err)
+		}
+		for field, value := range map[string]string{
+			"wallet_balance":                  wallet,
+			"total_value":                     total,
+			"snapshot futures.wallet_balance": snapshotWallet,
+		} {
+			if value != wantWallet {
+				t.Errorf("%s %s = %s, want exact %s", target.name, field, value, wantWallet)
+			}
+		}
+		for field, value := range map[string]string{
+			"available_balance":                  available,
+			"snapshot futures.available_balance": snapshotAvailable,
+		} {
+			if value != wantAvailable {
+				t.Errorf("%s %s = %s, want exact %s", target.name, field, value, wantAvailable)
+			}
+		}
+		if snapshotCross != wantCross {
+			t.Errorf("%s snapshot futures.total_cross_wallet_balance = %s, want exact %s", target.name, snapshotCross, wantCross)
+		}
+	}
+}
+
 func assertIncomeExactPortfolioBalance(t *testing.T, f incomeTestFixture, want string) {
 	t.Helper()
 	for _, query := range []struct {
@@ -1454,6 +1742,47 @@ func assertIncomePositionWallet(t *testing.T, f incomeTestFixture, positionSide,
 	}
 	if got != want {
 		t.Fatalf("%s isolated wallet = %s, want exact %s", positionSide, got, want)
+	}
+}
+
+func assertIncomePositionWalletForRoute(
+	t *testing.T,
+	f incomeTestFixture,
+	venueID int64,
+	marginMode string,
+	want string,
+) {
+	t.Helper()
+	for _, target := range []struct {
+		name  string
+		table string
+		where string
+		id    int64
+	}{
+		{name: "Venue", table: "venue_wallet_states", where: "venue_id", id: f.venueID},
+		{name: "Portfolio", table: "portfolios", where: "portfolio_id", id: f.portfolioID},
+	} {
+		if target.table == "venue_wallet_states" && venueID != f.venueID {
+			continue
+		}
+		query := fmt.Sprintf(`
+			SELECT COALESCE((position ->> 'isolated_wallet')::numeric, 0)::numeric(38,18)::text
+			FROM %s,
+			     jsonb_array_elements(snapshot_json #> '{futures,positions}') AS position
+			WHERE %s = $1
+			  AND (position ->> 'venue_id')::bigint = $2
+			  AND position ->> 'symbol' = 'BTCUSDT'
+			  AND position ->> 'position_side' = 'LONG'
+			  AND position ->> 'margin_mode' = $3`, target.table, target.where)
+		var got string
+		if err := f.repo.db.QueryRowContext(
+			f.ctx, query, target.id, venueID, marginMode,
+		).Scan(&got); err != nil {
+			t.Fatalf("read exact %s %d/%s isolated wallet: %v", target.name, venueID, marginMode, err)
+		}
+		if got != want {
+			t.Errorf("%s %d/%s isolated wallet = %s, want exact %s", target.name, venueID, marginMode, got, want)
+		}
 	}
 }
 

@@ -168,6 +168,106 @@ func TestFuturesModeReaderFailsClosedForInvalidResponsesAndRequests(t *testing.T
 	})
 }
 
+func TestFuturesModeReaderRejectsDuplicateAuthoritativeJSONMembers(t *testing.T) {
+	route := adapter.Route{VenueID: 22, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	credential := testFuturesModeCredential(route)
+	tests := []struct {
+		name string
+		path string
+		body string
+		read func(futuresModeReader) (string, error)
+	}{
+		{
+			name: "repeated dualSidePosition", path: "/fapi/v1/positionSide/dual",
+			body: `{"dualSidePosition":false,"dualSidePosition":false}`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesPositionMode(context.Background(), adapter.FuturesModeRequest{Credential: credential})
+			},
+		},
+		{
+			name: "conflicting dualSidePosition", path: "/fapi/v1/positionSide/dual",
+			body: `{"dualSidePosition":false,"dualSidePosition":true}`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesPositionMode(context.Background(), adapter.FuturesModeRequest{Credential: credential})
+			},
+		},
+		{
+			name: "repeated position error code", path: "/fapi/v1/positionSide/dual",
+			body: `{"dualSidePosition":false,"code":0,"code":0}`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesPositionMode(context.Background(), adapter.FuturesModeRequest{Credential: credential})
+			},
+		},
+		{
+			name: "conflicting position error message", path: "/fapi/v1/positionSide/dual",
+			body: `{"dualSidePosition":false,"msg":"first","msg":"second"}`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesPositionMode(context.Background(), adapter.FuturesModeRequest{Credential: credential})
+			},
+		},
+		{
+			name: "repeated symbol", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"ETHUSDT","symbol":"ETHUSDT","marginType":"cross"}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+		{
+			name: "conflicting symbol", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"BTCUSDT","symbol":"ETHUSDT","marginType":"cross"}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+		{
+			name: "repeated marginType", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"ETHUSDT","marginType":"cross","marginType":"cross"}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+		{
+			name: "conflicting marginType", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"ETHUSDT","marginType":"cross","marginType":"isolated"}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+		{
+			name: "conflicting symbolConfig error code", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"ETHUSDT","marginType":"cross","code":1,"code":0}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+		{
+			name: "repeated symbolConfig error message", path: "/fapi/v1/symbolConfig",
+			body: `[{"symbol":"ETHUSDT","marginType":"cross","msg":"first","msg":"first"}]`,
+			read: func(reader futuresModeReader) (string, error) {
+				return reader.GetFuturesSymbolMarginMode(context.Background(), adapter.FuturesModeRequest{Symbol: "ETHUSDT", Credential: credential})
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.path {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			got, err := tc.read(futuresModeReader{baseURL: server.URL, httpClient: server.Client()})
+			if err == nil || got != "" {
+				t.Fatalf("duplicate response mode = %q, error = %v; want no mode and failure", got, err)
+			}
+		})
+	}
+}
+
 func TestBinanceFuturesModeReaderRejectsUnsupportedMarkets(t *testing.T) {
 	factory := NewFactory(adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot}, nil)
 	_, err := factory.FuturesModeReader()

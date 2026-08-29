@@ -406,17 +406,17 @@ type FuturesPosition struct {
 	UnrealizedPnl    float64 `json:"unrealized_pnl,omitempty"`
 	PositionSide     string  `json:"position_side,omitempty"` // LONG / SHORT / BOTH
 	// Phase A: Binance-standard position fields (additive, optional on non-exchange paths)
-	MarginType             string  `json:"margin_type,omitempty"` // cross / isolated
-	MarginMode             string  `json:"margin_mode,omitempty"` // canonical alias of margin_type
-	Notional               float64 `json:"notional,omitempty"`
-	InitialMargin          float64 `json:"initial_margin,omitempty"`
-	PositionInitialMargin  float64 `json:"position_initial_margin,omitempty"`
-	OpenOrderInitialMargin float64 `json:"open_order_initial_margin,omitempty"`
-	MaintMargin            float64 `json:"maint_margin,omitempty"`
-	IsolatedWallet         float64 `json:"isolated_wallet,omitempty"`
-	IsolatedMarginBasis    float64 `json:"isolated_margin_basis,omitempty"`
-	LiquidationPrice       float64 `json:"liquidation_price,omitempty"`
-	BreakEvenPrice         float64 `json:"break_even_price,omitempty"`
+	MarginType             string   `json:"margin_type,omitempty"` // cross / isolated
+	MarginMode             string   `json:"margin_mode,omitempty"` // canonical alias of margin_type
+	Notional               float64  `json:"notional,omitempty"`
+	InitialMargin          float64  `json:"initial_margin,omitempty"`
+	PositionInitialMargin  float64  `json:"position_initial_margin,omitempty"`
+	OpenOrderInitialMargin float64  `json:"open_order_initial_margin,omitempty"`
+	MaintMargin            float64  `json:"maint_margin,omitempty"`
+	IsolatedWallet         float64  `json:"isolated_wallet,omitempty"`
+	IsolatedMarginBasis    *float64 `json:"isolated_margin_basis,omitempty"`
+	LiquidationPrice       float64  `json:"liquidation_price,omitempty"`
+	BreakEvenPrice         float64  `json:"break_even_price,omitempty"`
 }
 
 type FuturesRiskBracket struct {

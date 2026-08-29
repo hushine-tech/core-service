@@ -210,9 +210,10 @@ func TestFuturesPositionProtoRoundTripsExactSignedQuantity(t *testing.T) {
 }
 
 func TestWalletStateProtoRoundTripsIsolatedMarginBasis(t *testing.T) {
+	basis := 100.25
 	info := domain.OnlinePortfolioInfo{Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{{
 		Symbol: "ETHUSDT", PositionSide: "BOTH", MarginMode: "isolated",
-		PositionQty: 1, IsolatedMarginBasis: 100.25,
+		PositionQty: 1, IsolatedMarginBasis: &basis,
 	}}}}
 	wallet, err := toProtoPortfolioWalletState(info)
 	if err != nil {
@@ -225,8 +226,52 @@ func TestWalletStateProtoRoundTripsIsolatedMarginBasis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := decoded.Positions[0].IsolatedMarginBasis; got != 100.25 {
+	if got := decoded.Positions[0].IsolatedMarginBasis; got == nil || *got != 100.25 {
 		t.Fatalf("domain isolated_margin_basis after round trip = %v, want 100.25", got)
+	}
+}
+
+func TestWalletStateProtoPreservesIsolatedMarginBasisPresence(t *testing.T) {
+	zero := 0.0
+	for _, tc := range []struct {
+		name    string
+		input   *portfoliov1.FuturesPosition
+		present bool
+	}{
+		{
+			name: "absent",
+			input: &portfoliov1.FuturesPosition{
+				Symbol: "ETHUSDT", PositionSide: portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH,
+				MarginMode: "isolated", PositionQty: 1,
+			},
+			present: false,
+		},
+		{
+			name: "present zero",
+			input: &portfoliov1.FuturesPosition{
+				Symbol: "ETHUSDT", PositionSide: portfoliov1.FuturesPositionSide_FUTURES_POSITION_SIDE_BOTH,
+				MarginMode: "isolated", PositionQty: 1, IsolatedMarginBasis: &zero,
+			},
+			present: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decoded, err := fromProtoFuturesWallet(&portfoliov1.FuturesWallet{Positions: []*portfoliov1.FuturesPosition{tc.input}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wallet, err := toProtoPortfolioWalletState(domain.OnlinePortfolioInfo{Futures: decoded})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := wallet.GetFutures().GetPositions()[0].IsolatedMarginBasis
+			if (got != nil) != tc.present {
+				t.Fatalf("isolated_margin_basis presence = %t, want %t", got != nil, tc.present)
+			}
+			if got != nil && *got != 0.0 {
+				t.Fatalf("isolated_margin_basis = %v, want 0", *got)
+			}
+		})
 	}
 }
 

@@ -604,6 +604,8 @@ message FuturesPosition {
   string margin_mode = 110;
   string signed_qty_decimal = 111;
   int64 venue_id = 112;
+  // Internal collateral-transfer basis; not a user-facing exchange metric.
+  optional double isolated_margin_basis = 113;
 }
 
 message FuturesRiskMetadata {

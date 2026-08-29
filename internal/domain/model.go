@@ -414,6 +414,7 @@ type FuturesPosition struct {
 	OpenOrderInitialMargin float64 `json:"open_order_initial_margin,omitempty"`
 	MaintMargin            float64 `json:"maint_margin,omitempty"`
 	IsolatedWallet         float64 `json:"isolated_wallet,omitempty"`
+	IsolatedMarginBasis    float64 `json:"isolated_margin_basis,omitempty"`
 	LiquidationPrice       float64 `json:"liquidation_price,omitempty"`
 	BreakEvenPrice         float64 `json:"break_even_price,omitempty"`
 }

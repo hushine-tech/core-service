@@ -209,6 +209,27 @@ func TestFuturesPositionProtoRoundTripsExactSignedQuantity(t *testing.T) {
 	}
 }
 
+func TestWalletStateProtoRoundTripsIsolatedMarginBasis(t *testing.T) {
+	info := domain.OnlinePortfolioInfo{Futures: domain.FuturesWallet{Positions: []domain.FuturesPosition{{
+		Symbol: "ETHUSDT", PositionSide: "BOTH", MarginMode: "isolated",
+		PositionQty: 1, IsolatedMarginBasis: 100.25,
+	}}}}
+	wallet, err := toProtoPortfolioWalletState(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wallet.GetFutures().GetPositions()[0].GetIsolatedMarginBasis(); got != 100.25 {
+		t.Fatalf("proto isolated_margin_basis = %v, want 100.25", got)
+	}
+	decoded, err := fromProtoFuturesWallet(wallet.GetFutures())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.Positions[0].IsolatedMarginBasis; got != 100.25 {
+		t.Fatalf("domain isolated_margin_basis after round trip = %v, want 100.25", got)
+	}
+}
+
 func TestToProtoPortfolioWalletState_DefaultsEmptyFuturesMarginMode(t *testing.T) {
 	info := domain.OnlinePortfolioInfo{
 		Environment: domain.EnvironmentDemo,

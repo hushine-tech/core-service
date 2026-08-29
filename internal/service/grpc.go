@@ -3452,6 +3452,7 @@ func toProtoFuturesWalletWithDisplay(fw domain.FuturesWallet, display []*float64
 			OpenOrderInitialMargin: p.OpenOrderInitialMargin,
 			MaintMargin:            p.MaintMargin,
 			IsolatedWallet:         p.IsolatedWallet,
+			IsolatedMarginBasis:    &p.IsolatedMarginBasis,
 			LiquidationPrice:       p.LiquidationPrice,
 			BreakEvenPrice:         p.BreakEvenPrice,
 		}
@@ -3598,6 +3599,7 @@ func fromProtoFuturesWallet(f *portfoliov1.FuturesWallet) (domain.FuturesWallet,
 			OpenOrderInitialMargin: p.GetOpenOrderInitialMargin(),
 			MaintMargin:            p.GetMaintMargin(),
 			IsolatedWallet:         p.GetIsolatedWallet(),
+			IsolatedMarginBasis:    p.GetIsolatedMarginBasis(),
 			LiquidationPrice:       p.GetLiquidationPrice(),
 			BreakEvenPrice:         p.GetBreakEvenPrice(),
 		})

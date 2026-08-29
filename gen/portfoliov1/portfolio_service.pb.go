@@ -3709,8 +3709,10 @@ type FuturesPosition struct {
 	MarginMode       string  `protobuf:"bytes,110,opt,name=margin_mode,json=marginMode,proto3" json:"margin_mode,omitempty"`
 	SignedQtyDecimal string  `protobuf:"bytes,111,opt,name=signed_qty_decimal,json=signedQtyDecimal,proto3" json:"signed_qty_decimal,omitempty"`
 	VenueId          int64   `protobuf:"varint,112,opt,name=venue_id,json=venueId,proto3" json:"venue_id,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Internal collateral-transfer basis; not a user-facing exchange metric.
+	IsolatedMarginBasis *float64 `protobuf:"fixed64,113,opt,name=isolated_margin_basis,json=isolatedMarginBasis,proto3,oneof" json:"isolated_margin_basis,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *FuturesPosition) Reset() {
@@ -3900,6 +3902,13 @@ func (x *FuturesPosition) GetSignedQtyDecimal() string {
 func (x *FuturesPosition) GetVenueId() int64 {
 	if x != nil {
 		return x.VenueId
+	}
+	return 0
+}
+
+func (x *FuturesPosition) GetIsolatedMarginBasis() float64 {
+	if x != nil && x.IsolatedMarginBasis != nil {
+		return *x.IsolatedMarginBasis
 	}
 	return 0
 }
@@ -11567,7 +11576,7 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\x16FuturesOrderCheckpoint\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\x120\n" +
 	"\x14executed_qty_decimal\x18\x02 \x01(\tR\x12executedQtyDecimal\x12\x1a\n" +
-	"\bterminal\x18\x03 \x01(\bR\bterminal\"\xa1\a\n" +
+	"\bterminal\x18\x03 \x01(\bR\bterminal\"\xf4\a\n" +
 	"\x0fFuturesPosition\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12'\n" +
 	"\x0finitial_balance\x18\x03 \x01(\x01R\x0einitialBalance\x12\x1a\n" +
@@ -11596,8 +11605,10 @@ const file_portfolio_service_proto_rawDesc = "" +
 	"\vmargin_mode\x18n \x01(\tR\n" +
 	"marginMode\x12,\n" +
 	"\x12signed_qty_decimal\x18o \x01(\tR\x10signedQtyDecimal\x12\x19\n" +
-	"\bvenue_id\x18p \x01(\x03R\avenueIdB\x11\n" +
-	"\x0f_display_equityJ\x04\b\x02\x10\x03R\tdirection\"\xe4\x02\n" +
+	"\bvenue_id\x18p \x01(\x03R\avenueId\x127\n" +
+	"\x15isolated_margin_basis\x18q \x01(\x01H\x01R\x13isolatedMarginBasis\x88\x01\x01B\x11\n" +
+	"\x0f_display_equityB\x18\n" +
+	"\x16_isolated_margin_basisJ\x04\b\x02\x10\x03R\tdirection\"\xe4\x02\n" +
 	"\x13FuturesRiskMetadata\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12/\n" +
 	"\x13configured_leverage\x18\x02 \x01(\x01R\x12configuredLeverage\x124\n" +

@@ -9,6 +9,7 @@ import (
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	orderfacts "github.com/hushine-tech/core-service/internal/order"
+	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
@@ -195,6 +196,7 @@ func fromAdapterOrderResult(result exchangeadapter.OrderResult) OrderResult {
 			FeeAsset:         fill.FeeAsset,
 			FeeMissing:       fill.FeeMissing,
 			TradeTime:        fill.TradeTime,
+			ExecutionMark:    executionMarkFromAdapter(fill.ExecutionMark),
 		})
 	}
 	return OrderResult{
@@ -231,6 +233,7 @@ func fromAdapterOrderState(state exchangeadapter.OrderState, trades []exchangead
 			FeeAsset:         fill.FeeAsset,
 			FeeMissing:       fill.FeeMissing,
 			TradeTime:        fill.TradeTime,
+			ExecutionMark:    executionMarkFromAdapter(fill.ExecutionMark),
 		})
 	}
 	return OrderResult{
@@ -255,6 +258,13 @@ func cloneStringPointer(value *string) *string {
 	}
 	copyValue := *value
 	return &copyValue
+}
+
+func executionMarkFromAdapter(mark *exchangeadapter.ExecutionMark) *lifecycle.ExecutionMark {
+	if mark == nil {
+		return nil
+	}
+	return &lifecycle.ExecutionMark{PriceDecimal: mark.PriceDecimal, ObservedAt: mark.ObservedAt, ReceivedAt: mark.ReceivedAt, Source: mark.Source}
 }
 
 func recoveredFillPendingMessage(expected RecoveryRequest, state exchangeadapter.OrderState, trades []exchangeadapter.FillDelta) string {

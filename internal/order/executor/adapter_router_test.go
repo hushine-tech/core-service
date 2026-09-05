@@ -128,6 +128,28 @@ func TestAdapterRouterPreservesSpotExactFillsAndCommissionAsset(t *testing.T) {
 	}
 }
 
+func TestAdapterRouterPreservesExecutionMarkOnEachFill(t *testing.T) {
+	firstObserved := time.UnixMilli(1700000000000).UTC()
+	secondObserved := time.UnixMilli(1700000001000).UTC()
+	adapterExec := &recordingAdapterOrderExecutor{result: exchangeadapter.OrderResult{
+		ExchangeOrderID: "exchange-1", ClientOrderID: "client-1", Symbol: "BTCUSDT", Side: "BUY", Status: "FILLED",
+		OrigQtyDecimal: "2", ExecutedQtyDecimal: "2", RemainingQtyDecimal: "0", AvgPriceDecimal: "100.5", CumulativeQuoteQtyDecimal: "201",
+		Fills: []exchangeadapter.FillDelta{
+			{ExchangeTradeID: "trade-1", ExchangeOrderID: "exchange-1", Symbol: "BTCUSDT", QtyDecimal: "1", FillPriceDecimal: "100", FeeDecimal: "0", QuoteQtyDecimal: "100", FeeAsset: "USDT", TradeTime: firstObserved.Add(500 * time.Millisecond), ExecutionMark: &exchangeadapter.ExecutionMark{PriceDecimal: "99.5", ObservedAt: firstObserved, ReceivedAt: firstObserved.Add(5 * time.Millisecond), Source: "binance_mark_price_stream_1s"}},
+			{ExchangeTradeID: "trade-2", ExchangeOrderID: "exchange-1", Symbol: "BTCUSDT", QtyDecimal: "1", FillPriceDecimal: "101", FeeDecimal: "0", QuoteQtyDecimal: "101", FeeAsset: "USDT", TradeTime: secondObserved.Add(500 * time.Millisecond), ExecutionMark: &exchangeadapter.ExecutionMark{PriceDecimal: "100.5", ObservedAt: secondObserved, ReceivedAt: secondObserved.Add(5 * time.Millisecond), Source: "binance_mark_price_stream_1s"}},
+		},
+	}}
+	registry := exchangeadapter.NewRegistry()
+	registry.Register(exchangeadapter.ImplementationRoute{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures}, stubAdapterFactory{orderExecutor: adapterExec})
+	got, err := NewAdapterRouter(registry).Execute(context.Background(), OrderRequest{PortfolioID: 1, Symbol: "BTCUSDT", Side: "BUY", OrderType: "MARKET", QtyDecimal: "2", ClientOrderID: "client-1"}, portfoliometa.Meta{PortfolioID: 1, VenueID: 10, UserID: 77, Environment: int32(domain.EnvironmentBacktest), Exchange: int32(domain.ExchangeBinance), Market: int32(domain.MarketPerpetualFutures)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Fills) != 2 || got.Fills[0].ExecutionMark == nil || got.Fills[1].ExecutionMark == nil || got.Fills[0].ExecutionMark.PriceDecimal != "99.5" || got.Fills[1].ExecutionMark.PriceDecimal != "100.5" {
+		t.Fatalf("execution marks = %+v, want distinct per-fill facts", got.Fills)
+	}
+}
+
 type stubAdapterOrderStateReader struct {
 	state  exchangeadapter.OrderState
 	trades []exchangeadapter.FillDelta

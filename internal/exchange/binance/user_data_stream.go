@@ -15,7 +15,8 @@ import (
 const MetricBinanceUserDataIgnoredTotal = "binance_user_data_ignored_total"
 
 type UserDataStreamParser struct {
-	Market domain.Market
+	Market         domain.Market
+	executionMarks *executionMarkCollector
 }
 
 func NewUserDataStreamParser(market domain.Market) UserDataStreamParser {
@@ -50,6 +51,7 @@ func (p UserDataStreamParser) ParseEvent(payload []byte) (adapter.UserDataEvent,
 				return adapter.UserDataEvent{}, false, err
 			}
 			order := toAdapterUserDataOrderEvent(raw)
+			order.ExecutionMark = p.executionMarks.lookup(order.Symbol, order.TradeTime)
 			return adapter.UserDataEvent{Kind: adapter.UserDataEventOrderUpdate, EventTime: order.EventTime, Order: &order}, true, nil
 		case "ACCOUNT_UPDATE":
 			event, err := ParseFuturesUserDataAccountEvent(payload)

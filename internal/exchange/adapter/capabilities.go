@@ -375,6 +375,16 @@ type FillDelta struct {
 	FeeAsset         string
 	FeeMissing       bool
 	TradeTime        time.Time
+	ExecutionMark    *ExecutionMark
+}
+
+// ExecutionMark is an auditable sampled public-price fact associated with a
+// fill. It is not the exchange matching engine's exact millisecond mark.
+type ExecutionMark struct {
+	PriceDecimal string    `json:"price_decimal"`
+	ObservedAt   time.Time `json:"observed_at"`
+	ReceivedAt   time.Time `json:"received_at"`
+	Source       string    `json:"source"`
 }
 
 type CancelOrderRequest struct {
@@ -416,6 +426,7 @@ type UserDataStreamRequest struct {
 type UserDataOrderEvent struct {
 	EventSource                 string
 	EventTime                   time.Time
+	TradeTime                   time.Time
 	Symbol                      string
 	ClientOrderID               string
 	ExchangeOrderID             string
@@ -438,6 +449,7 @@ type UserDataOrderEvent struct {
 	ReduceOnly                  bool
 	Liquidation                 bool
 	LiquidationReason           string
+	ExecutionMark               *ExecutionMark
 }
 
 type CredentialValidator interface {

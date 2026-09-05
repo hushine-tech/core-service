@@ -89,6 +89,7 @@ func (c *AdapterRecoveryClient) QueryRecoverySnapshot(ctx context.Context, order
 			FeeAsset:         trade.FeeAsset,
 			FeeMissing:       trade.FeeMissing,
 			TradeTime:        trade.TradeTime,
+			ExecutionMark:    cloneLifecycleExecutionMark(trade.ExecutionMark),
 		})
 	}
 	return state, out, nil
@@ -153,6 +154,14 @@ func validateRecoveryOwner(meta portfoliometa.Meta, persistedUserID int64) error
 		return fmt.Errorf("recovery venue owner does not match persisted order")
 	}
 	return nil
+}
+
+func cloneLifecycleExecutionMark(mark *lifecycle.ExecutionMark) *lifecycle.ExecutionMark {
+	if mark == nil {
+		return nil
+	}
+	copyMark := *mark
+	return &copyMark
 }
 
 func resolveRecoveryMeta(

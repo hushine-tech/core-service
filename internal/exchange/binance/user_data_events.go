@@ -17,6 +17,7 @@ const userDataEventSourceWebsocket = "websocket"
 type UserDataOrderEvent struct {
 	EventSource                 string
 	EventTime                   time.Time
+	TradeTime                   time.Time
 	Symbol                      string
 	ClientOrderID               string
 	ExchangeOrderID             string
@@ -112,6 +113,7 @@ type futuresUserDataOrderPayload struct {
 	OrderStatus          string `json:"X"`
 	ExchangeOrderID      *int64 `json:"i"`
 	ExchangeTradeID      *int64 `json:"t"`
+	TradeTime            int64  `json:"T"`
 	OrigQty              string `json:"q"`
 	Price                string `json:"p"`
 	AveragePrice         string `json:"ap"`
@@ -378,9 +380,14 @@ func normalizeFuturesUserDataOrder(eventTime int64, raw futuresUserDataOrderPayl
 	if feeRat.Sign() > 0 && feeAsset == "" {
 		return UserDataOrderEvent{}, fmt.Errorf("fee asset is required for nonzero fee")
 	}
+	tradeTime := eventTime
+	if raw.TradeTime > 0 {
+		tradeTime = raw.TradeTime
+	}
 	return UserDataOrderEvent{
 		EventSource:                 userDataEventSourceWebsocket,
 		EventTime:                   time.UnixMilli(eventTime).UTC(),
+		TradeTime:                   time.UnixMilli(tradeTime).UTC(),
 		Symbol:                      normalizeUserDataText(raw.Symbol),
 		ClientOrderID:               strings.TrimSpace(raw.ClientOrderID),
 		ExchangeOrderID:             formatUserDataID(raw.ExchangeOrderID),

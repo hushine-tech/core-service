@@ -8,7 +8,31 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+	orderexecutor "github.com/hushine-tech/core-service/internal/order/executor"
+	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
+
+type executionMarkRecoveryResolver struct{}
+
+func (executionMarkRecoveryResolver) Resolve(context.Context, orderexecutor.RecoveryRequest, portfoliometa.Meta) (orderexecutor.OrderResult, error) {
+	return orderexecutor.OrderResult{ExchangeOrderID: "1", Symbol: "BTCUSDT", Status: "NEW", OrigQtyDecimal: "1", ExecutedQtyDecimal: "0", RemainingQtyDecimal: "1", AvgPriceDecimal: "0", CumulativeQuoteQtyDecimal: "0"}, nil
+}
+
+func TestFuturesRecoveryStartsExecutionMarkCollectionForSymbol(t *testing.T) {
+	collectorCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	collector := newExecutionMarkCollector(collectorCtx, "ws://unused.invalid", nil, time.Now)
+	reader := orderStateReader{exec: executionMarkRecoveryResolver{}, executionMarks: collector}
+	if _, _, err := reader.QueryRecoverySnapshot(context.Background(), adapter.RecoverySnapshotRequest{Symbol: "BTCUSDT"}); err != nil {
+		t.Fatal(err)
+	}
+	collector.mu.Lock()
+	_, subscribed := collector.symbols["BTCUSDT"]
+	collector.mu.Unlock()
+	if !subscribed {
+		t.Fatal("recovery did not begin public mark collection for BTCUSDT")
+	}
+}
 
 func TestBinanceSpotOrderStateReaderQueriesOrderAndTrades(t *testing.T) {
 	var orderPathHit bool

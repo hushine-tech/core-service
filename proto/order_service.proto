@@ -309,6 +309,14 @@ message OrderFillEntry {
   string fill_price_decimal = 24;
   string fee_decimal = 25;
   string quote_qty_decimal = 26;
+  ExecutionMarkEntry execution_mark = 27;
+}
+
+message ExecutionMarkEntry {
+  string price_decimal = 1;
+  google.protobuf.Timestamp observed_at = 2;
+  google.protobuf.Timestamp received_at = 3;
+  string source = 4;
 }
 
 message ListOrderLifecycleEventsRequest {
@@ -356,6 +364,7 @@ message FillDeltaEntry {
   string fill_price_decimal = 11;
   string fee_decimal = 12;
   string quote_qty_decimal = 13;
+  ExecutionMarkEntry execution_mark = 14;
 }
 
 message OrderStateEntry {

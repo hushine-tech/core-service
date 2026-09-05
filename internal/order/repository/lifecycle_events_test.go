@@ -414,12 +414,18 @@ func TestSaveLifecycleEventDeduplicatesExchangeTrade(t *testing.T) {
 	event.OrderStatus = "PARTIALLY_FILLED"
 	event.FillDelta.FeeDecimal = "9.99"
 	event.FillDelta.FeeMissing = true
+	observed := event.FillDelta.TradeTime.Add(-time.Second)
+	event.FillDelta.ExecutionMark = &lifecycle.ExecutionMark{PriceDecimal: "2999", ObservedAt: observed, ReceivedAt: observed.Add(time.Millisecond), Source: "binance_mark_price_stream_1s"}
 	second, err := repo.SaveLifecycleEvent(ctx, event)
 	if err != nil {
 		t.Fatalf("second SaveLifecycleEvent: %v", err)
 	}
 	if second.EventID != first.EventID {
 		t.Fatalf("duplicate trade produced new event_id: first=%d second=%d", first.EventID, second.EventID)
+	}
+	event.FillDelta.ExecutionMark = &lifecycle.ExecutionMark{PriceDecimal: "3001", ObservedAt: observed.Add(time.Second), ReceivedAt: observed.Add(time.Second + time.Millisecond), Source: "binance_mark_price_stream_1s"}
+	if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
+		t.Fatalf("third SaveLifecycleEvent: %v", err)
 	}
 
 	events, err := repo.ListLifecycleEvents(ctx, sessionID, 0, 10)
@@ -431,6 +437,13 @@ func TestSaveLifecycleEventDeduplicatesExchangeTrade(t *testing.T) {
 	}
 	if events[0].FillDelta.FeeMissing || events[0].FillDelta.FeeDecimal == "9.99" || events[0].OrderStatus != "FILLED" {
 		t.Fatalf("duplicate trade mutated the original lifecycle payload: %+v", events[0])
+	}
+	if events[0].FillDelta.ExecutionMark == nil || events[0].FillDelta.ExecutionMark.PriceDecimal != "2999" {
+		t.Fatalf("lifecycle first valid execution mark = %+v, want 2999", events[0].FillDelta.ExecutionMark)
+	}
+	fills, err := repo.ListOrderFillsByAttempt(ctx, event.AttemptID)
+	if err != nil || len(fills) != 1 || fills[0].ExecutionMark == nil || fills[0].ExecutionMark.PriceDecimal != "2999" {
+		t.Fatalf("persisted first valid execution mark fills=%+v err=%v", fills, err)
 	}
 }
 

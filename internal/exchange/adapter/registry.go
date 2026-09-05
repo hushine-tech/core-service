@@ -17,6 +17,21 @@ func NewRegistry() *Registry {
 	}
 }
 
+func (r *Registry) Close() error {
+	if r == nil {
+		return nil
+	}
+	var firstErr error
+	for _, factory := range r.factories {
+		if closer, ok := factory.(interface{ Close() error }); ok {
+			if err := closer.Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
 func (r *Registry) Register(route ImplementationRoute, factory Factory) {
 	if r.factories == nil {
 		r.factories = make(map[ImplementationRoute]Factory)

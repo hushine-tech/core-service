@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
+	"github.com/hushine-tech/core-service/internal/order/lifecycle"
 	"github.com/hushine-tech/core-service/internal/order/portfoliometa"
 )
 
@@ -48,6 +49,7 @@ type FillResult struct {
 	FeeAsset         string
 	FeeMissing       bool
 	TradeTime        time.Time
+	ExecutionMark    *lifecycle.ExecutionMark
 }
 
 // OrderResult captures the exchange execution outcome for one attempt.

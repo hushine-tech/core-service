@@ -108,6 +108,10 @@ func (i *UserDataIngestor) IngestWithResult(ctx context.Context, venueID int64, 
 		return Event{}, fmt.Errorf("invalid user-data last filled quantity: %w", err)
 	}
 	if (execType == "TRADE" || event.Liquidation) && hasFillQty {
+		tradeTime := event.TradeTime
+		if tradeTime.IsZero() {
+			tradeTime = occurredAt
+		}
 		if event.Liquidation {
 			lifecycleEvent.EventType = "liquidation"
 		} else {
@@ -122,7 +126,8 @@ func (i *UserDataIngestor) IngestWithResult(ctx context.Context, venueID int64, 
 			FeeDecimal:       event.FeeDecimal,
 			QuoteQtyDecimal:  event.LastQuoteQtyDecimal,
 			FeeAsset:         event.FeeAsset,
-			TradeTime:        occurredAt,
+			TradeTime:        tradeTime,
+			ExecutionMark:    executionMarkFromUserData(event.ExecutionMark),
 		}
 	} else if event.Liquidation {
 		lifecycleEvent.EventType = "liquidation"
@@ -135,6 +140,13 @@ func (i *UserDataIngestor) IngestWithResult(ctx context.Context, venueID int64, 
 		return Event{}, err
 	}
 	return i.store.SaveLifecycleEvent(ctx, lifecycleEvent)
+}
+
+func executionMarkFromUserData(mark *adapter.ExecutionMark) *ExecutionMark {
+	if mark == nil {
+		return nil
+	}
+	return &ExecutionMark{PriceDecimal: mark.PriceDecimal, ObservedAt: mark.ObservedAt, ReceivedAt: mark.ReceivedAt, Source: mark.Source}
 }
 
 func positiveExactUserDataDecimal(exact string) (bool, error) {

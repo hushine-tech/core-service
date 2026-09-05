@@ -65,6 +65,7 @@ func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 		Symbol:          "ETHUSDT",
 	}}
 	ingestor := NewUserDataIngestor(store)
+	markObserved := time.UnixMilli(1699999999000).UTC()
 	err := ingestor.Ingest(context.Background(), 2, 1, 2, adapter.UserDataOrderEvent{
 		EventSource:                 "websocket",
 		EventTime:                   time.UnixMilli(1700000000000).UTC(),
@@ -85,6 +86,7 @@ func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 		RemainingQtyDecimal:         "0.8",
 		FeeDecimal:                  "0.08",
 		FeeAsset:                    "USDT",
+		ExecutionMark:               &adapter.ExecutionMark{PriceDecimal: "1999.5", ObservedAt: markObserved, ReceivedAt: markObserved.Add(time.Millisecond), Source: "binance_mark_price_stream_1s"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -98,6 +100,9 @@ func TestUserDataIngestorWritesPartialFillEvent(t *testing.T) {
 	}
 	if got.FillDelta.QtyDecimal != "0.2" || got.FillDelta.FillPriceDecimal != "2000" || got.FillDelta.FeeDecimal != "0.08" {
 		t.Fatalf("unexpected fill delta: %+v", got.FillDelta)
+	}
+	if got.FillDelta.ExecutionMark == nil || got.FillDelta.ExecutionMark.PriceDecimal != "1999.5" {
+		t.Fatalf("execution mark = %+v, want preserved sampled fact", got.FillDelta.ExecutionMark)
 	}
 	if got.OrderState.Status != "PARTIALLY_FILLED" || got.OrderState.ExecutedQtyDecimal != "0.2" {
 		t.Fatalf("unexpected order state: %+v", got.OrderState)

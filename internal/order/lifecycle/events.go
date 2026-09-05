@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -12,16 +13,38 @@ import (
 var ErrPendingRecoverySignal = errors.New("pending forced-event recovery signal")
 
 type FillDelta struct {
-	ExchangeTradeID  string    `json:"exchange_trade_id,omitempty"`
-	ExchangeOrderID  string    `json:"exchange_order_id,omitempty"`
-	Symbol           string    `json:"symbol,omitempty"`
-	QtyDecimal       string    `json:"qty_decimal,omitempty"`
-	FillPriceDecimal string    `json:"fill_price_decimal,omitempty"`
-	FeeDecimal       string    `json:"fee_decimal,omitempty"`
-	QuoteQtyDecimal  string    `json:"quote_qty_decimal,omitempty"`
-	FeeAsset         string    `json:"fee_asset,omitempty"`
-	FeeMissing       bool      `json:"fee_missing,omitempty"`
-	TradeTime        time.Time `json:"trade_time,omitempty"`
+	ExchangeTradeID  string         `json:"exchange_trade_id,omitempty"`
+	ExchangeOrderID  string         `json:"exchange_order_id,omitempty"`
+	Symbol           string         `json:"symbol,omitempty"`
+	QtyDecimal       string         `json:"qty_decimal,omitempty"`
+	FillPriceDecimal string         `json:"fill_price_decimal,omitempty"`
+	FeeDecimal       string         `json:"fee_decimal,omitempty"`
+	QuoteQtyDecimal  string         `json:"quote_qty_decimal,omitempty"`
+	FeeAsset         string         `json:"fee_asset,omitempty"`
+	FeeMissing       bool           `json:"fee_missing,omitempty"`
+	TradeTime        time.Time      `json:"trade_time,omitempty"`
+	ExecutionMark    *ExecutionMark `json:"execution_mark,omitempty"`
+}
+
+type ExecutionMark struct {
+	PriceDecimal string    `json:"price_decimal"`
+	ObservedAt   time.Time `json:"observed_at"`
+	ReceivedAt   time.Time `json:"received_at"`
+	Source       string    `json:"source"`
+}
+
+func ValidateExecutionMark(mark ExecutionMark) error {
+	price, ok := new(big.Rat).SetString(strings.TrimSpace(mark.PriceDecimal))
+	if !ok || price.Sign() <= 0 {
+		return fmt.Errorf("execution mark price must be a positive decimal")
+	}
+	if mark.ObservedAt.IsZero() || mark.ReceivedAt.IsZero() {
+		return fmt.Errorf("execution mark timestamps are required")
+	}
+	if strings.TrimSpace(mark.Source) == "" {
+		return fmt.Errorf("execution mark source is required")
+	}
+	return nil
 }
 
 type OrderState struct {

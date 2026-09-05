@@ -1,6 +1,7 @@
 package binance
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -13,10 +14,11 @@ import (
 )
 
 type Factory struct {
-	route        adapter.Route
-	logger       log.Logger
-	endpoints    Endpoints
-	spotMetadata adapter.SpotSymbolRulesSnapshotReader
+	route          adapter.Route
+	logger         log.Logger
+	endpoints      Endpoints
+	spotMetadata   adapter.SpotSymbolRulesSnapshotReader
+	executionMarks *executionMarkCollector
 }
 
 func NewFactory(route adapter.Route, logger log.Logger) *Factory {
@@ -32,6 +34,9 @@ func NewFactoryWithEndpoints(route adapter.Route, logger log.Logger, endpoints E
 		endpoints.WSBaseURL = defaults.WSBaseURL
 	}
 	factory := &Factory{route: route, logger: logger, endpoints: endpoints}
+	if route.Market == domain.MarketPerpetualFutures && route.Environment != domain.EnvironmentBacktest {
+		factory.executionMarks = newExecutionMarkCollector(context.Background(), endpoints.WSBaseURL, websocket.DefaultDialer, time.Now)
+	}
 	if route.Market == domain.MarketSpot && route.Environment != domain.EnvironmentBacktest {
 		factory.spotMetadata = newSpotMetadataReader(endpoints.RESTBaseURL, route.Environment, &http.Client{Timeout: 10 * time.Second}, time.Now)
 	}
@@ -193,9 +198,9 @@ func (f *Factory) OrderStateReader() (adapter.OrderStateReader, error) {
 	case domain.EnvironmentBacktest:
 		return simulatedOrderStateReader{}, nil
 	case domain.EnvironmentDemo:
-		return orderStateReader{exec: orderexecutor.NewBinanceExecutorWithBaseURL(f.futuresBaseURL(), f.logger, "binance_order_testnet")}, nil
+		return orderStateReader{exec: orderexecutor.NewBinanceExecutorWithBaseURL(f.futuresBaseURL(), f.logger, "binance_order_testnet"), executionMarks: f.executionMarks}, nil
 	case domain.EnvironmentLive:
-		return orderStateReader{exec: orderexecutor.NewBinanceExecutorWithBaseURL(f.futuresBaseURL(), f.logger, "binance_order_live")}, nil
+		return orderStateReader{exec: orderexecutor.NewBinanceExecutorWithBaseURL(f.futuresBaseURL(), f.logger, "binance_order_live"), executionMarks: f.executionMarks}, nil
 	default:
 		return nil, adapter.CapabilityUnsupported("order_state_reader")
 	}
@@ -226,10 +231,11 @@ func (f *Factory) UserDataStream() (adapter.UserDataStream, error) {
 		}, nil
 	}
 	return futuresUserDataListenKeyClient{
-		route:      f.route,
-		endpoints:  f.endpoints,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
-		dialer:     websocket.DefaultDialer,
+		route:          f.route,
+		endpoints:      f.endpoints,
+		httpClient:     &http.Client{Timeout: 10 * time.Second},
+		dialer:         websocket.DefaultDialer,
+		executionMarks: f.executionMarks,
 	}, nil
 }
 
@@ -307,8 +313,9 @@ func (f *Factory) remoteBaseURL() string {
 
 func (f *Factory) remoteOrderExecutor(futuresExec *orderexecutor.BinanceExecutor) adapter.OrderExecutor {
 	exec := orderExecutor{
-		route:      f.route,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		route:          f.route,
+		httpClient:     &http.Client{Timeout: 10 * time.Second},
+		executionMarks: f.executionMarks,
 	}
 	switch f.route.Market {
 	case domain.MarketSpot:
@@ -318,4 +325,11 @@ func (f *Factory) remoteOrderExecutor(futuresExec *orderexecutor.BinanceExecutor
 		exec.baseURL = f.futuresBaseURL()
 	}
 	return exec
+}
+
+func (f *Factory) Close() error {
+	if f == nil || f.executionMarks == nil {
+		return nil
+	}
+	return f.executionMarks.close()
 }

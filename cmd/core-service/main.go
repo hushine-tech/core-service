@@ -120,6 +120,7 @@ func main() {
 	router := exchange.NewAdapterRouter(fetchers, repo.GetPortfolioState)
 	exchangeRegistry := exchangeadapter.NewRegistry()
 	registerExchangeFactories(exchangeRegistry, logger.Instance())
+	defer func() { _ = exchangeRegistry.Close() }()
 	symbolCatalog := catalog.New(cfg.Exchange.SymbolCacheDuration(), logger.Instance())
 
 	var credentialManager *credential.Manager

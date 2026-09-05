@@ -134,6 +134,19 @@ type OrderFill struct {
 	Market           int32
 	PositionSide     portfoliov1.FuturesPositionSide
 	SessionID        string
+	ExecutionMark    *lifecycle.ExecutionMark
+}
+
+func firstValidExecutionMark(existing, incoming *lifecycle.ExecutionMark) *lifecycle.ExecutionMark {
+	if existing != nil && lifecycle.ValidateExecutionMark(*existing) == nil {
+		copyMark := *existing
+		return &copyMark
+	}
+	if incoming != nil && lifecycle.ValidateExecutionMark(*incoming) == nil {
+		copyMark := *incoming
+		return &copyMark
+	}
+	return nil
 }
 
 // Repository is the data access interface for the order domain.

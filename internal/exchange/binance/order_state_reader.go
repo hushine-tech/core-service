@@ -19,9 +19,13 @@ type orderStateReader struct {
 	exec interface {
 		Resolve(context.Context, orderexecutor.RecoveryRequest, portfoliometa.Meta) (orderexecutor.OrderResult, error)
 	}
+	executionMarks *executionMarkCollector
 }
 
 func (r orderStateReader) QueryRecoverySnapshot(ctx context.Context, order adapter.RecoverySnapshotRequest) (adapter.OrderState, []adapter.FillDelta, error) {
+	if r.executionMarks != nil {
+		_, _ = r.executionMarks.start(order.Symbol)
+	}
 	result, err := r.exec.Resolve(ctx, orderexecutor.RecoveryRequest{
 		PortfolioID:     order.PortfolioID,
 		Symbol:          order.Symbol,
@@ -40,6 +44,7 @@ func (r orderStateReader) QueryRecoverySnapshot(ctx context.Context, order adapt
 		return adapter.OrderState{}, nil, err
 	}
 	recovered := fromOrderExecutorResult(result)
+	enrichExecutionMarks(r.executionMarks, recovered.Fills)
 	state := adapter.OrderState{
 		ExchangeOrderID:           recovered.ExchangeOrderID,
 		ClientOrderID:             recovered.ClientOrderID,

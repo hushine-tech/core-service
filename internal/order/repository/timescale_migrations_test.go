@@ -98,6 +98,7 @@ func TestOrderMigrationsIncludeRiskRecoveryContractColumns(t *testing.T) {
 		"orders.force_closed_at",
 		"order_lifecycle_events.event_source",
 		"order_lifecycle_events.event_identity",
+		"order_fills.execution_mark",
 	}
 	for _, required := range requiredColumns {
 		table, column, ok := strings.Cut(required, ".")

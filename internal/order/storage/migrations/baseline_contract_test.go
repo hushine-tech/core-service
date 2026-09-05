@@ -23,6 +23,7 @@ func TestCurrentOrderMigrationSet(t *testing.T) {
 	want := []string{
 		"0000_create_schema_migrations.sql",
 		"0001_current_schema_baseline.sql",
+		"0002_add_order_fill_execution_mark.sql",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("order migration set = %v, want %v", got, want)

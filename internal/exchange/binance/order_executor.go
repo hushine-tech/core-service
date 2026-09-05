@@ -29,6 +29,7 @@ type orderExecutor struct {
 	exec       interface {
 		Execute(context.Context, orderexecutor.OrderRequest, portfoliometa.Meta) (orderexecutor.OrderResult, error)
 	}
+	executionMarks *executionMarkCollector
 }
 
 func (e orderExecutor) PlaceOrder(ctx context.Context, req adapter.OrderRequest) (adapter.OrderResult, error) {
@@ -39,6 +40,18 @@ func (e orderExecutor) PlaceOrder(ctx context.Context, req adapter.OrderRequest)
 	}
 	if market == domain.MarketSpot {
 		return e.placeSpotOrder(ctx, req, contract)
+	}
+	if e.executionMarks != nil {
+		if req.MarginMode == domain.MarginModeIsolated && !req.ReduceOnly {
+			warmCtx, cancel := context.WithTimeout(ctx, executionMarkWarmTimeout)
+			err := e.executionMarks.warm(warmCtx, req.Symbol)
+			cancel()
+			if err != nil {
+				return failedAdapterOrder(req, "EXECUTION_MARK_UNAVAILABLE: no fresh Binance public mark sample before order transmission"), nil
+			}
+		} else {
+			_, _ = e.executionMarks.start(req.Symbol)
+		}
 	}
 	if e.exec == nil {
 		return failedAdapterOrder(req, "binance futures order executor is not configured"), nil
@@ -52,6 +65,7 @@ func (e orderExecutor) PlaceOrder(ctx context.Context, req adapter.OrderRequest)
 		return adapter.OrderResult{}, binanceTransportError(http.MethodPost, "/fapi/v1/order", req.Credential, err)
 	}
 	out := fromOrderExecutorResult(result)
+	enrichExecutionMarks(e.executionMarks, out.Fills)
 	out.ErrorMessage = sanitizeBinanceText(out.ErrorMessage, req.Credential)
 	return out, nil
 }
@@ -689,6 +703,7 @@ func fromOrderExecutorResult(result orderexecutor.OrderResult) adapter.OrderResu
 			FeeAsset:         fill.FeeAsset,
 			FeeMissing:       fill.FeeMissing,
 			TradeTime:        fill.TradeTime,
+			ExecutionMark:    executionMarkToAdapter(fill.ExecutionMark),
 		})
 	}
 	return adapter.OrderResult{
@@ -709,6 +724,13 @@ func fromOrderExecutorResult(result orderexecutor.OrderResult) adapter.OrderResu
 		ErrorMessage:              result.ErrorMessage,
 		FillPending:               result.FillPending,
 	}
+}
+
+func executionMarkToAdapter(mark *lifecycle.ExecutionMark) *adapter.ExecutionMark {
+	if mark == nil {
+		return nil
+	}
+	return &adapter.ExecutionMark{PriceDecimal: mark.PriceDecimal, ObservedAt: mark.ObservedAt, ReceivedAt: mark.ReceivedAt, Source: mark.Source}
 }
 
 func positionSideCode(positionSide string) (portfoliov1.FuturesPositionSide, error) {

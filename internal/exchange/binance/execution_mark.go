@@ -1,0 +1,309 @@
+package binance
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/hushine-tech/core-service/internal/exchange/adapter"
+)
+
+const (
+	executionMarkSource      = "binance_mark_price_stream_1s"
+	executionMarkMaxAge      = 2500 * time.Millisecond
+	executionMarkHistory     = 10 * time.Minute
+	executionMarkWarmTimeout = 1500 * time.Millisecond
+)
+
+type executionMarkCache struct {
+	mu      sync.RWMutex
+	samples map[string][]adapter.ExecutionMark
+}
+
+func newExecutionMarkCache() *executionMarkCache {
+	return &executionMarkCache{samples: make(map[string][]adapter.ExecutionMark)}
+}
+
+func (c *executionMarkCache) insert(symbol string, mark adapter.ExecutionMark) error {
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
+	if symbol == "" {
+		return fmt.Errorf("execution mark symbol is required")
+	}
+	price, ok := new(big.Rat).SetString(strings.TrimSpace(mark.PriceDecimal))
+	if !ok || price.Sign() <= 0 {
+		return fmt.Errorf("execution mark price must be a positive decimal")
+	}
+	if mark.ObservedAt.IsZero() || mark.ReceivedAt.IsZero() {
+		return fmt.Errorf("execution mark timestamps are required")
+	}
+	if strings.TrimSpace(mark.Source) != executionMarkSource {
+		return fmt.Errorf("unsupported execution mark source")
+	}
+	mark.PriceDecimal = strings.TrimSpace(mark.PriceDecimal)
+	mark.ObservedAt = mark.ObservedAt.UTC()
+	mark.ReceivedAt = mark.ReceivedAt.UTC()
+	mark.Source = executionMarkSource
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	samples := append(c.samples[symbol], mark)
+	sort.SliceStable(samples, func(i, j int) bool { return samples[i].ObservedAt.Before(samples[j].ObservedAt) })
+	newest := samples[len(samples)-1].ObservedAt
+	cutoff := newest.Add(-executionMarkHistory)
+	first := sort.Search(len(samples), func(i int) bool { return !samples[i].ObservedAt.Before(cutoff) })
+	c.samples[symbol] = append([]adapter.ExecutionMark(nil), samples[first:]...)
+	return nil
+}
+
+func (c *executionMarkCache) lookup(symbol string, fillTime time.Time) *adapter.ExecutionMark {
+	if c == nil || fillTime.IsZero() {
+		return nil
+	}
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
+	c.mu.RLock()
+	samples := c.samples[symbol]
+	index := sort.Search(len(samples), func(i int) bool { return samples[i].ObservedAt.After(fillTime) }) - 1
+	if index < 0 {
+		c.mu.RUnlock()
+		return nil
+	}
+	mark := samples[index]
+	c.mu.RUnlock()
+	age := fillTime.Sub(mark.ObservedAt)
+	if age < 0 || age > executionMarkMaxAge {
+		return nil
+	}
+	return &mark
+}
+
+type executionMarkCollector struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	wsURL  string
+	dialer *websocket.Dialer
+	now    func() time.Time
+	cache  *executionMarkCache
+
+	mu          sync.Mutex
+	writeMu     sync.Mutex
+	symbols     map[string]struct{}
+	conn        *websocket.Conn
+	started     bool
+	done        chan struct{}
+	reconnectIn time.Duration
+}
+
+func newExecutionMarkCollector(parent context.Context, wsURL string, dialer *websocket.Dialer, now func() time.Time) *executionMarkCollector {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	if dialer == nil {
+		dialer = websocket.DefaultDialer
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &executionMarkCollector{
+		ctx: ctx, cancel: cancel, wsURL: strings.TrimRight(wsURL, "/"), dialer: dialer, now: now,
+		cache: newExecutionMarkCache(), symbols: make(map[string]struct{}), done: make(chan struct{}),
+		reconnectIn: 250 * time.Millisecond,
+	}
+}
+
+func (c *executionMarkCollector) warm(ctx context.Context, symbol string) error {
+	symbol, err := c.start(symbol)
+	if err != nil {
+		return err
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if c.cache.lookup(symbol, c.now()) != nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.ctx.Done():
+			return c.ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *executionMarkCollector) start(symbol string) (string, error) {
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
+	if symbol == "" {
+		return "", fmt.Errorf("execution mark symbol is required")
+	}
+	c.mu.Lock()
+	_, known := c.symbols[symbol]
+	c.symbols[symbol] = struct{}{}
+	if !c.started {
+		c.started = true
+		go c.run()
+	}
+	conn := c.conn
+	c.mu.Unlock()
+	if conn != nil && !known {
+		_ = c.subscribe(conn, []string{symbol})
+	}
+	return symbol, nil
+}
+
+func (c *executionMarkCollector) lookup(symbol string, fillTime time.Time) *adapter.ExecutionMark {
+	if c == nil {
+		return nil
+	}
+	return c.cache.lookup(symbol, fillTime)
+}
+
+func (c *executionMarkCollector) close() error {
+	if c == nil {
+		return nil
+	}
+	c.cancel()
+	c.mu.Lock()
+	conn := c.conn
+	started := c.started
+	c.mu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if started {
+		<-c.done
+	}
+	return nil
+}
+
+func (c *executionMarkCollector) run() {
+	defer close(c.done)
+	backoff := c.reconnectIn
+	if backoff <= 0 {
+		backoff = 250 * time.Millisecond
+	}
+	for c.ctx.Err() == nil {
+		if err := c.connectAndRead(); err == nil || c.ctx.Err() != nil {
+			return
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-c.ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		if backoff < 5*time.Second {
+			backoff *= 2
+			if backoff > 5*time.Second {
+				backoff = 5 * time.Second
+			}
+		}
+	}
+}
+
+func (c *executionMarkCollector) connectAndRead() error {
+	conn, _, err := c.dialer.DialContext(c.ctx, c.streamURL(), nil)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.conn = conn
+	symbols := make([]string, 0, len(c.symbols))
+	for symbol := range c.symbols {
+		symbols = append(symbols, symbol)
+	}
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		if c.conn == conn {
+			c.conn = nil
+		}
+		c.mu.Unlock()
+		_ = conn.Close()
+	}()
+	if err := c.subscribe(conn, symbols); err != nil {
+		return err
+	}
+	closed := make(chan struct{})
+	go func() {
+		select {
+		case <-c.ctx.Done():
+			_ = conn.Close()
+		case <-closed:
+		}
+	}()
+	defer close(closed)
+	for {
+		_, payload, err := conn.ReadMessage()
+		if err != nil {
+			return err
+		}
+		if err := c.consume(payload); err != nil {
+			continue
+		}
+	}
+}
+
+func (c *executionMarkCollector) subscribe(conn *websocket.Conn, symbols []string) error {
+	if len(symbols) == 0 {
+		return nil
+	}
+	sort.Strings(symbols)
+	params := make([]string, 0, len(symbols))
+	for _, symbol := range symbols {
+		params = append(params, strings.ToLower(symbol)+"@markPrice@1s")
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return conn.WriteJSON(map[string]any{"method": "SUBSCRIBE", "params": params, "id": c.now().UnixNano()})
+}
+
+func (c *executionMarkCollector) consume(payload []byte) error {
+	var event struct {
+		EventType string `json:"e"`
+		EventTime int64  `json:"E"`
+		Symbol    string `json:"s"`
+		Price     string `json:"p"`
+	}
+	if err := json.Unmarshal(payload, &event); err != nil {
+		return err
+	}
+	if event.EventType != "markPriceUpdate" {
+		return nil
+	}
+	return c.cache.insert(event.Symbol, adapter.ExecutionMark{
+		PriceDecimal: event.Price,
+		ObservedAt:   time.UnixMilli(event.EventTime).UTC(),
+		ReceivedAt:   c.now().UTC(),
+		Source:       executionMarkSource,
+	})
+}
+
+func (c *executionMarkCollector) streamURL() string {
+	parsed, err := url.Parse(c.wsURL)
+	if err == nil && (parsed.Path == "" || parsed.Path == "/") {
+		parsed.Path = "/ws"
+		return parsed.String()
+	}
+	return c.wsURL
+}
+
+func enrichExecutionMarks(collector *executionMarkCollector, fills []adapter.FillDelta) {
+	if collector == nil {
+		return
+	}
+	for index := range fills {
+		if fills[index].ExecutionMark == nil {
+			fills[index].ExecutionMark = collector.lookup(fills[index].Symbol, fills[index].TradeTime)
+		}
+	}
+}

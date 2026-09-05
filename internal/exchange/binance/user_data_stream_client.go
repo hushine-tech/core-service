@@ -27,6 +27,7 @@ type futuresUserDataListenKeyClient struct {
 	dialer            *websocket.Dialer
 	keepAliveInterval time.Duration
 	backoff           time.Duration
+	executionMarks    *executionMarkCollector
 }
 
 type listenKeyResponse struct {
@@ -93,7 +94,7 @@ func (c futuresUserDataListenKeyClient) listenOnce(ctx context.Context, req adap
 	defer close(keepAliveDone)
 
 	messages := readUserDataMessages(conn)
-	parser := NewUserDataStreamParser(c.route.Market)
+	parser := UserDataStreamParser{Market: c.route.Market, executionMarks: c.executionMarks}
 	if req.Recover != nil {
 		if err := req.Recover(ctx); err != nil {
 			return fmt.Errorf("recover binance Futures user data stream: %w", err)
@@ -274,6 +275,7 @@ func toAdapterUserDataOrderEvent(event UserDataOrderEvent) adapter.UserDataOrder
 	return adapter.UserDataOrderEvent{
 		EventSource:                 event.EventSource,
 		EventTime:                   event.EventTime,
+		TradeTime:                   event.TradeTime,
 		Symbol:                      event.Symbol,
 		ClientOrderID:               event.ClientOrderID,
 		ExchangeOrderID:             event.ExchangeOrderID,

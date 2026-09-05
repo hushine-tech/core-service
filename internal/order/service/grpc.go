@@ -1034,6 +1034,7 @@ func (s *OrderGRPCService) emitLifecycleEvents(ctx context.Context, order *repos
 				QuoteQtyDecimal:  fill.QuoteQtyDecimal,
 				FeeAsset:         fill.FeeAsset,
 				TradeTime:        fill.Time,
+				ExecutionMark:    cloneExecutionMark(fill.ExecutionMark),
 			},
 			OrderState: lifecycle.OrderState{
 				ExchangeOrderID:           order.ExchangeOrderID,
@@ -1247,6 +1248,7 @@ func buildPersistedExecution(
 			Status:           result.Status,
 			StrategyID:       strategyID,
 			SessionID:        sessionID,
+			ExecutionMark:    cloneExecutionMark(fill.ExecutionMark),
 		})
 	}
 	return order, fills, nil
@@ -1824,6 +1826,7 @@ func toProtoFill(item repository.OrderFill) *orderv1.OrderFillEntry {
 		FillPriceDecimal: item.FillPriceDecimal,
 		FeeDecimal:       item.FeeDecimal,
 		QuoteQtyDecimal:  item.QuoteQtyDecimal,
+		ExecutionMark:    toProtoExecutionMark(item.ExecutionMark),
 	}
 }
 
@@ -1857,6 +1860,7 @@ func toProtoLifecycleEvent(item lifecycle.Event) *orderv1.OrderLifecycleEventEnt
 			FillPriceDecimal: item.FillDelta.FillPriceDecimal,
 			FeeDecimal:       item.FillDelta.FeeDecimal,
 			QuoteQtyDecimal:  item.FillDelta.QuoteQtyDecimal,
+			ExecutionMark:    toProtoExecutionMark(item.FillDelta.ExecutionMark),
 		},
 		OrderState: &orderv1.OrderStateEntry{
 			ExchangeOrderId:           item.OrderState.ExchangeOrderID,
@@ -1881,6 +1885,26 @@ func timestampOrNil(value time.Time) *timestamppb.Timestamp {
 		return nil
 	}
 	return timestamppb.New(value)
+}
+
+func cloneExecutionMark(mark *lifecycle.ExecutionMark) *lifecycle.ExecutionMark {
+	if mark == nil {
+		return nil
+	}
+	copyMark := *mark
+	return &copyMark
+}
+
+func toProtoExecutionMark(mark *lifecycle.ExecutionMark) *orderv1.ExecutionMarkEntry {
+	if mark == nil {
+		return nil
+	}
+	return &orderv1.ExecutionMarkEntry{
+		PriceDecimal: mark.PriceDecimal,
+		ObservedAt:   timestampOrNil(mark.ObservedAt),
+		ReceivedAt:   timestampOrNil(mark.ReceivedAt),
+		Source:       mark.Source,
+	}
 }
 
 func timestampPtrOrNil(value *time.Time) *timestamppb.Timestamp {

@@ -48,6 +48,33 @@ func NewTimescaleRepository(dsn string, logger elog.Logger) (*TimescaleRepositor
 	return repo, nil
 }
 
+func nullableExecutionMarkJSON(mark *lifecycle.ExecutionMark) any {
+	if mark == nil || lifecycle.ValidateExecutionMark(*mark) != nil {
+		return nil
+	}
+	body, err := json.Marshal(mark)
+	if err != nil {
+		return nil
+	}
+	return string(body)
+}
+
+func assignExecutionMark(fill *OrderFill, encoded sql.NullString) error {
+	if !encoded.Valid || strings.TrimSpace(encoded.String) == "" || encoded.String == "null" {
+		fill.ExecutionMark = nil
+		return nil
+	}
+	var mark lifecycle.ExecutionMark
+	if err := json.Unmarshal([]byte(encoded.String), &mark); err != nil {
+		return err
+	}
+	if err := lifecycle.ValidateExecutionMark(mark); err != nil {
+		return err
+	}
+	fill.ExecutionMark = &mark
+	return nil
+}
+
 func (r *TimescaleRepository) runMigrations() error {
 	migrationsDir, err := resolveMigrationsDir()
 	if err != nil {
@@ -364,6 +391,7 @@ func (r *TimescaleRepository) FinalizeOrderAttempt(ctx context.Context, attempt 
 	}
 
 	for index, fill := range fills {
+		executionMarkJSON := nullableExecutionMarkJSON(fill.ExecutionMark)
 		tradeID := strings.TrimSpace(fill.ExchangeTradeID)
 		exchangeOrderID := strings.TrimSpace(fill.ExchangeOrderID)
 		if tradeID == "" || strings.HasPrefix(tradeID, "-") {
@@ -386,17 +414,30 @@ func (r *TimescaleRepository) FinalizeOrderAttempt(ctx context.Context, attempt 
 			return fmt.Errorf("insert order_fill_identities: %w", identityErr)
 		}
 		if affected, rowsErr := identityResult.RowsAffected(); rowsErr == nil && affected == 0 {
+			if executionMarkJSON != nil {
+				if _, updateErr := tx.ExecContext(ctx, `
+					UPDATE order_fills AS fill
+					SET execution_mark = COALESCE(fill.execution_mark, $7::jsonb)
+					FROM order_fill_identities AS identity
+					WHERE identity.venue_id=$1 AND identity.exchange=$2 AND identity.market=$3 AND identity.symbol=$4
+					  AND identity.exchange_order_id=$5 AND identity.exchange_trade_id=$6
+					  AND fill.fill_id=identity.fill_id AND fill.order_id=identity.order_id`,
+					fill.VenueID, fill.Exchange, fill.Market, strings.ToUpper(strings.TrimSpace(fill.Symbol)), exchangeOrderID, tradeID, executionMarkJSON,
+				); updateErr != nil {
+					return fmt.Errorf("enrich order fill execution mark: %w", updateErr)
+				}
+			}
 			continue
 		}
 		if _, err = tx.ExecContext(ctx, `
 				INSERT INTO order_fills (
 					time, fill_id, exchange_trade_id, order_id, exchange_order_id, attempt_id, intent_id,
-					qty, fill_price, fee, fee_asset, quote_qty, quote_qty_unresolved, status
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false,$13)`,
+					qty, fill_price, fee, fee_asset, quote_qty, quote_qty_unresolved, status, execution_mark
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false,$13,$14::jsonb)`,
 			fill.Time, fill.FillID, nullableString(fill.ExchangeTradeID), fill.OrderID,
 			nullableString(fill.ExchangeOrderID), fill.AttemptID, fill.IntentID,
 			fillDecimalValues[index][0], fillDecimalValues[index][1], fillDecimalValues[index][2],
-			fill.FeeAsset, fillDecimalValues[index][3], fillStatusCode(fill.Status),
+			fill.FeeAsset, fillDecimalValues[index][3], fillStatusCode(fill.Status), executionMarkJSON,
 		); err != nil {
 			return fmt.Errorf("insert order_fills: %w", err)
 		}
@@ -666,7 +707,7 @@ func (r *TimescaleRepository) ListOrderFillsByAttempt(ctx context.Context, attem
 			       f.qty::text, f.fill_price::text, f.fee::text,
 			       COALESCE(f.quote_qty::text, (f.qty * f.fill_price)::text), f.fee_asset,
 			       f.status, COALESCE(i.strategy_id, 0),
-		       i.environment, i.exchange, i.market, i.position_side, COALESCE(i.session_id, '')
+		       i.environment, i.exchange, i.market, i.position_side, COALESCE(i.session_id, ''), f.execution_mark::text
 		FROM order_fills f
 		JOIN order_intents i ON i.intent_id = f.intent_id
 		WHERE f.attempt_id = $1
@@ -680,16 +721,20 @@ func (r *TimescaleRepository) ListOrderFillsByAttempt(ctx context.Context, attem
 		var item OrderFill
 		var sideCode, statusCode, env, exchange, market, positionSide int16
 		var qtyDecimal, fillPriceDecimal, feeDecimal, quoteQtyDecimal string
+		var executionMarkJSON sql.NullString
 		if err := rows.Scan(
 			&item.Time, &item.FillID, &item.ExchangeTradeID, &item.OrderID, &item.ExchangeOrderID, &item.AttemptID,
 			&item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
 			&qtyDecimal, &fillPriceDecimal, &feeDecimal, &quoteQtyDecimal, &item.FeeAsset,
-			&statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
+			&statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID, &executionMarkJSON,
 		); err != nil {
 			return nil, err
 		}
 		if err := assignFillDecimals(&item, qtyDecimal, fillPriceDecimal, feeDecimal, quoteQtyDecimal); err != nil {
 			return nil, fmt.Errorf("scan order fill exact decimals: %w", err)
+		}
+		if err := assignExecutionMark(&item, executionMarkJSON); err != nil {
+			return nil, fmt.Errorf("scan order fill execution mark: %w", err)
 		}
 		item.Side = orderSideText(sideCode)
 		item.Status = fillStatusText(statusCode)
@@ -980,7 +1025,7 @@ func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, user
 			       i.symbol, i.side, f.qty::text, f.fill_price::text, f.fee::text,
 			       COALESCE(f.quote_qty::text, (f.qty * f.fill_price)::text), f.fee_asset, f.status,
 		       COALESCE(i.strategy_id, 0), i.environment, i.exchange, i.market, i.position_side,
-		       COALESCE(i.session_id, '')
+		       COALESCE(i.session_id, ''), f.execution_mark::text
 		FROM order_fills f
 		JOIN order_intents i ON i.intent_id = f.intent_id ` + where + " ORDER BY f.time DESC"
 	query, pageArgs := applyLimitOffset(query, args, limit, offset)
@@ -995,16 +1040,20 @@ func (r *TimescaleRepository) QueryOrderFillsPaginated(ctx context.Context, user
 		var item OrderFill
 		var sideCode, statusCode, env, exchange, market, positionSide int16
 		var qtyDecimal, fillPriceDecimal, feeDecimal, quoteQtyDecimal string
+		var executionMarkJSON sql.NullString
 		if err := rows.Scan(
 			&item.Time, &item.FillID, &item.ExchangeTradeID, &item.OrderID, &item.ExchangeOrderID, &item.AttemptID,
 			&item.IntentID, &item.PortfolioID, &item.VenueID, &item.UserID, &item.Symbol, &sideCode,
 			&qtyDecimal, &fillPriceDecimal, &feeDecimal, &quoteQtyDecimal, &item.FeeAsset,
-			&statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID,
+			&statusCode, &item.StrategyID, &env, &exchange, &market, &positionSide, &item.SessionID, &executionMarkJSON,
 		); err != nil {
 			return nil, 0, err
 		}
 		if err := assignFillDecimals(&item, qtyDecimal, fillPriceDecimal, feeDecimal, quoteQtyDecimal); err != nil {
 			return nil, 0, fmt.Errorf("scan order fill exact decimals: %w", err)
+		}
+		if err := assignExecutionMark(&item, executionMarkJSON); err != nil {
+			return nil, 0, fmt.Errorf("scan order fill execution mark: %w", err)
 		}
 		item.Side = orderSideText(sideCode)
 		item.Status = fillStatusText(statusCode)
@@ -1430,6 +1479,9 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		if existing, found, findErr := findLifecycleEventIdentityTx(ctx, tx, event, symbol, eventIdentity); findErr != nil {
 			return lifecycle.Event{}, findErr
 		} else if found {
+			if err := preserveLifecycleExecutionMarkTx(ctx, tx, existing, &event); err != nil {
+				return lifecycle.Event{}, err
+			}
 			event.EventID = existing.EventID
 			event.CreatedAt = existing.CreatedAt
 			if hasSignal {
@@ -1483,6 +1535,9 @@ func (r *TimescaleRepository) SaveLifecycleEvent(ctx context.Context, event life
 		if existing, found, findErr := findLifecycleEventIdentityTx(ctx, tx, event, symbol, eventIdentity); findErr != nil {
 			return lifecycle.Event{}, findErr
 		} else if found {
+			if err := preserveLifecycleExecutionMarkTx(ctx, tx, existing, &event); err != nil {
+				return lifecycle.Event{}, err
+			}
 			event.EventID = existing.EventID
 			event.CreatedAt = existing.CreatedAt
 		}
@@ -1695,21 +1750,47 @@ func findLifecycleEventIdentityTx(ctx context.Context, tx *sql.Tx, event lifecyc
 		return lifecycle.Event{}, false, nil
 	}
 	var existing lifecycle.Event
+	var fillJSON []byte
 	err := tx.QueryRowContext(ctx, `
-		SELECT event_id, created_at
+		SELECT event_id, created_at, fill_delta_json
 		FROM order_lifecycle_events
 		WHERE venue_id=$1 AND exchange=$2 AND market=$3 AND symbol=$4 AND event_identity=$5
 		ORDER BY event_id ASC
 		LIMIT 1`,
 		event.VenueID, event.Exchange, event.Market, symbol, eventIdentity,
-	).Scan(&existing.EventID, &existing.CreatedAt)
+	).Scan(&existing.EventID, &existing.CreatedAt, &fillJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return lifecycle.Event{}, false, nil
 	}
 	if err != nil {
 		return lifecycle.Event{}, false, fmt.Errorf("find duplicate lifecycle event: %w", err)
 	}
+	if err := json.Unmarshal(fillJSON, &existing.FillDelta); err != nil {
+		return lifecycle.Event{}, false, fmt.Errorf("decode duplicate lifecycle fill: %w", err)
+	}
 	return existing, true, nil
+}
+
+func preserveLifecycleExecutionMarkTx(ctx context.Context, tx *sql.Tx, existing lifecycle.Event, incoming *lifecycle.Event) error {
+	chosen := firstValidExecutionMark(existing.FillDelta.ExecutionMark, incoming.FillDelta.ExecutionMark)
+	incoming.FillDelta.ExecutionMark = chosen
+	existingValid := existing.FillDelta.ExecutionMark != nil && lifecycle.ValidateExecutionMark(*existing.FillDelta.ExecutionMark) == nil
+	if chosen == nil || existingValid {
+		return nil
+	}
+	encoded := nullableExecutionMarkJSON(chosen)
+	if encoded == nil {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE order_lifecycle_events
+		SET fill_delta_json = jsonb_set(fill_delta_json, '{execution_mark}', $2::jsonb, true)
+		WHERE event_id = $1
+		  AND NOT (fill_delta_json ? 'execution_mark')`, existing.EventID, encoded)
+	if err != nil {
+		return fmt.Errorf("enrich lifecycle execution mark: %w", err)
+	}
+	return nil
 }
 
 func applyLifecycleOrderStateTx(ctx context.Context, tx *sql.Tx, event lifecycle.Event) (bool, bool, error) {
@@ -1839,6 +1920,7 @@ func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle
 	if err != nil {
 		return false, err
 	}
+	executionMarkJSON := nullableExecutionMarkJSON(event.FillDelta.ExecutionMark)
 	fillID := fmt.Sprintf("lifecycle-%s-%s", orderID, tradeID)
 	identityResult, err := tx.ExecContext(ctx, `
 		INSERT INTO order_fill_identities (
@@ -1864,6 +1946,19 @@ func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle
 			return false, fmt.Errorf("touch lifecycle fill identity: %w", updateErr)
 		}
 		if event.FillDelta.FeeMissing {
+			if executionMarkJSON != nil {
+				if _, markErr := tx.ExecContext(ctx, `
+					UPDATE order_fills AS fill
+					SET execution_mark = COALESCE(fill.execution_mark, $7::jsonb)
+					FROM order_fill_identities AS identity
+					WHERE identity.venue_id=$1 AND identity.exchange=$2 AND identity.market=$3 AND identity.symbol=$4
+					  AND identity.exchange_order_id=$5 AND identity.exchange_trade_id=$6
+					  AND fill.fill_id=identity.fill_id AND fill.order_id=identity.order_id`,
+					event.VenueID, event.Exchange, event.Market, symbol, exchangeOrderID, tradeID, executionMarkJSON,
+				); markErr != nil {
+					return false, fmt.Errorf("enrich lifecycle fill execution mark: %w", markErr)
+				}
+			}
 			return false, nil
 		}
 		enriched, enrichErr := tx.ExecContext(ctx, `
@@ -1880,6 +1975,19 @@ func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle
 		if enrichErr != nil {
 			return false, fmt.Errorf("enrich missing lifecycle fill fee: %w", enrichErr)
 		}
+		if executionMarkJSON != nil {
+			if _, markErr := tx.ExecContext(ctx, `
+				UPDATE order_fills AS fill
+				SET execution_mark = COALESCE(fill.execution_mark, $7::jsonb)
+				FROM order_fill_identities AS identity
+				WHERE identity.venue_id=$1 AND identity.exchange=$2 AND identity.market=$3 AND identity.symbol=$4
+				  AND identity.exchange_order_id=$5 AND identity.exchange_trade_id=$6
+				  AND fill.fill_id=identity.fill_id AND fill.order_id=identity.order_id`,
+				event.VenueID, event.Exchange, event.Market, symbol, exchangeOrderID, tradeID, executionMarkJSON,
+			); markErr != nil {
+				return false, fmt.Errorf("enrich lifecycle fill execution mark: %w", markErr)
+			}
+		}
 		if enrichedRows, rowsErr := enriched.RowsAffected(); rowsErr == nil {
 			return enrichedRows == 1, nil
 		}
@@ -1888,10 +1996,10 @@ func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle
 	fillResult, err := tx.ExecContext(ctx, `
 			INSERT INTO order_fills (
 				time, fill_id, exchange_trade_id, order_id, exchange_order_id, attempt_id, intent_id,
-				qty, fill_price, fee, fee_asset, quote_qty, quote_qty_unresolved, status
+				qty, fill_price, fee, fee_asset, quote_qty, quote_qty_unresolved, status, execution_mark
 			)
 			SELECT $1, $2, $3, o.order_id, COALESCE(NULLIF($4, ''), o.exchange_order_id), o.attempt_id, o.intent_id,
-			       $5, $6, $7, $8, $9, false, $10
+			       $5, $6, $7, $8, $9, false, $10, $12::jsonb
 			FROM orders o
 			WHERE o.order_id = $11`,
 		fillTime.UTC(),
@@ -1905,6 +2013,7 @@ func insertLifecycleOrderFillTx(ctx context.Context, tx *sql.Tx, event lifecycle
 		decimalValues[3],
 		fillStatusCode(status),
 		orderID,
+		executionMarkJSON,
 	)
 	if err != nil {
 		return false, fmt.Errorf("insert lifecycle order fill: %w", err)

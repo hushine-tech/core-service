@@ -1814,6 +1814,19 @@ func TestEmitLifecycleEventsSkipsAmbiguousRouteFacts(t *testing.T) {
 	}
 }
 
+func TestProtoFillCarriesExecutionMark(t *testing.T) {
+	observed := time.UnixMilli(1700000000000).UTC()
+	received := observed.Add(7 * time.Millisecond)
+	got := toProtoFill(repository.OrderFill{
+		Time: observed.Add(time.Second), FillID: "fill-1", ExecutionMark: &lifecycle.ExecutionMark{
+			PriceDecimal: "806.83070477", ObservedAt: observed, ReceivedAt: received, Source: "binance_mark_price_stream_1s",
+		},
+	})
+	if got.GetExecutionMark() == nil || got.GetExecutionMark().GetPriceDecimal() != "806.83070477" || got.GetExecutionMark().GetObservedAt().AsTime() != observed || got.GetExecutionMark().GetReceivedAt().AsTime() != received || got.GetExecutionMark().GetSource() != "binance_mark_price_stream_1s" {
+		t.Fatalf("proto execution mark = %+v", got.GetExecutionMark())
+	}
+}
+
 func TestEmitLifecycleEventsAllowsPositionSideBoth(t *testing.T) {
 	svc, repo := newTestSvc(portfoliometa.Meta{}, nil, executor.OrderResult{}, nil)
 	order := &repository.Order{

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,8 +15,13 @@ import (
 
 func lifecycleTestRepo(t *testing.T) (*TimescaleRepository, context.Context) {
 	t.Helper()
-	if os.Getenv("ORDER_DATABASE_HOST") == "" {
+	host := strings.TrimSpace(os.Getenv("ORDER_DATABASE_HOST"))
+	databaseName := strings.TrimSpace(os.Getenv("ORDER_DATABASE_DBNAME"))
+	if host == "" && databaseName == "" {
 		t.Skip("skip: canonical ORDER_DATABASE_* fields are required for order lifecycle repository tests")
+	}
+	if err := validateLifecycleTestDatabaseName(databaseName); err != nil {
+		t.Fatal(err)
 	}
 	cfg := config.Default()
 	_ = cfg.ApplyEnvOverrides()
@@ -25,7 +31,42 @@ func lifecycleTestRepo(t *testing.T) (*TimescaleRepository, context.Context) {
 		t.Fatalf("canonical order database is unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = repo.Close() })
+	var connectedDatabase string
+	if err := repo.db.QueryRowContext(context.Background(), `SELECT current_database()`).Scan(&connectedDatabase); err != nil {
+		t.Fatalf("verify disposable order database: %v", err)
+	}
+	if connectedDatabase != databaseName {
+		t.Fatalf("connected order database = %q, want explicit disposable database %q", connectedDatabase, databaseName)
+	}
 	return repo, context.Background()
+}
+
+func validateLifecycleTestDatabaseName(databaseName string) error {
+	databaseName = strings.TrimSpace(databaseName)
+	if databaseName == "" || strings.EqualFold(databaseName, "order") {
+		return fmt.Errorf("ORDER_DATABASE_DBNAME must name an explicit non-default disposable test database")
+	}
+	return nil
+}
+
+func TestLifecycleTestDatabaseNameGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		databaseName string
+		wantErr      bool
+	}{
+		{name: "empty", wantErr: true},
+		{name: "default order database", databaseName: "order", wantErr: true},
+		{name: "case-insensitive default", databaseName: " ORDER ", wantErr: true},
+		{name: "explicit disposable database", databaseName: "hushine_execution_mark_test_20260905"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateLifecycleTestDatabaseName(tc.databaseName)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validateLifecycleTestDatabaseName(%q) err=%v wantErr=%v", tc.databaseName, err, tc.wantErr)
+			}
+		})
+	}
 }
 
 func lifecycleTestEvent(sessionID string, seq int) lifecycle.Event {
@@ -595,9 +636,10 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	if total != 1 || len(fills) != 1 {
 		t.Fatalf("fills total=%d len=%d, want 1/1", total, len(fills))
 	}
-	if fills[0].AttemptID != attemptID || fills[0].OrderID != orderID || fills[0].ExchangeTradeID != tradeID || fills[0].QtyDecimal != "0.3" {
+	if fills[0].AttemptID != attemptID || fills[0].OrderID != orderID || fills[0].ExchangeTradeID != tradeID {
 		t.Fatalf("backfilled fill = %+v, want recovered trade on original attempt/order", fills[0])
 	}
+	assertDecimalEqual(t, "backfilled fill quantity", fills[0].QtyDecimal, "0.3")
 
 	event.FillDelta.FeeDecimal = "0.42"
 	event.OrderStatus = "FILLED"
@@ -608,9 +650,10 @@ func TestSaveLifecycleEventBackfillsOrderFillForRecoveryEvent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryOrderFillsPaginated after duplicate: %v", err)
 	}
-	if total != 1 || len(fills) != 1 || fills[0].FeeDecimal != "0.3612" {
+	if total != 1 || len(fills) != 1 {
 		t.Fatalf("duplicate lifecycle fill should be a no-op, total=%d fills=%+v", total, fills)
 	}
+	assertDecimalEqual(t, "duplicate lifecycle fill fee", fills[0].FeeDecimal, "0.3612")
 }
 
 func TestSaveLifecycleEventEnrichesMissingFeeOnce(t *testing.T) {
@@ -642,18 +685,20 @@ func TestSaveLifecycleEventEnrichesMissingFeeOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("query enriched fill: %v", err)
 	}
-	if total != 1 || len(fills) != 1 || fills[0].FeeDecimal != "0.12" || fills[0].FeeAsset != "USDT" || fills[0].Status != "FILLED" {
+	if total != 1 || len(fills) != 1 || fills[0].FeeAsset != "USDT" || fills[0].Status != "FILLED" {
 		t.Fatalf("enriched fill total=%d fills=%+v", total, fills)
 	}
+	assertDecimalEqual(t, "enriched fill fee", fills[0].FeeDecimal, "0.12")
 
 	event.FillDelta.FeeDecimal = "9.99"
 	if _, err := repo.SaveLifecycleEvent(ctx, event); err != nil {
 		t.Fatalf("replay completed fee: %v", err)
 	}
 	fills, _, err = repo.QueryOrderFillsPaginated(ctx, userID, event.PortfolioID, 0, sessionID, event.IntentID, event.AttemptID, event.OrderID, 10, 0)
-	if err != nil || len(fills) != 1 || fills[0].FeeDecimal != "0.12" {
+	if err != nil || len(fills) != 1 {
 		t.Fatalf("completed fee was mutated by replay: fills=%+v err=%v", fills, err)
 	}
+	assertDecimalEqual(t, "completed fee after replay", fills[0].FeeDecimal, "0.12")
 }
 
 func TestSaveLifecycleEventDeduplicatesOrderStateWithoutTradeID(t *testing.T) {

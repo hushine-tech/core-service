@@ -164,6 +164,119 @@ func TestExecutionMarkCollectorReconnectsAndResubscribes(t *testing.T) {
 	}
 }
 
+func TestExecutionMarkCollectorReconnectsWhenSocketStaysOpenButSilent(t *testing.T) {
+	var connections atomic.Int32
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		connection := connections.Add(1)
+		var request struct {
+			Params []string `json:"params"`
+		}
+		if err := conn.ReadJSON(&request); err != nil || len(request.Params) != 1 || request.Params[0] != "btcusdt@markPrice@1s" {
+			return
+		}
+		price := "100.25"
+		if connection > 1 {
+			price = "100.50"
+		}
+		_ = conn.WriteJSON(map[string]any{"e": "markPriceUpdate", "E": int64(1000), "s": "BTCUSDT", "p": price})
+		_, _, _ = conn.ReadMessage()
+	}))
+	defer server.Close()
+
+	collector := newExecutionMarkCollector(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http"), websocket.DefaultDialer, func() time.Time { return time.UnixMilli(1500).UTC() })
+	collector.readTimeout = 40 * time.Millisecond
+	collector.reconnectIn = 10 * time.Millisecond
+	defer collector.close()
+	warmCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := collector.warm(warmCtx, "BTCUSDT"); err != nil {
+		t.Fatalf("initial warm: %v", err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for connections.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if connections.Load() < 2 {
+		t.Fatalf("connections = %d, want reconnect after mark stream stayed silent", connections.Load())
+	}
+}
+
+func TestExecutionMarkCollectorStalledLazySubscribeIsBoundedAndReconnects(t *testing.T) {
+	var connections atomic.Int32
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		connection := connections.Add(1)
+		var request struct {
+			Params []string `json:"params"`
+		}
+		if err := conn.ReadJSON(&request); err != nil {
+			return
+		}
+		if connection == 1 {
+			_ = conn.WriteJSON(map[string]any{"e": "markPriceUpdate", "E": int64(1000), "s": "BTCUSDT", "p": "100.25"})
+			_, _, _ = conn.ReadMessage()
+			return
+		}
+		if len(request.Params) != 2 || request.Params[0] != "btcusdt@markPrice@1s" || request.Params[1] != "ethusdt@markPrice@1s" {
+			t.Errorf("reconnect subscription = %+v", request.Params)
+			return
+		}
+		_ = conn.WriteJSON(map[string]any{"e": "markPriceUpdate", "E": int64(1000), "s": "ETHUSDT", "p": "200.25"})
+		_, _, _ = conn.ReadMessage()
+	}))
+	defer server.Close()
+
+	collector := newExecutionMarkCollector(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http"), websocket.DefaultDialer, func() time.Time { return time.UnixMilli(1500).UTC() })
+	collector.writeTimeout = 40 * time.Millisecond
+	collector.reconnectIn = 10 * time.Millisecond
+	writeRelease := make(chan struct{})
+	defer close(writeRelease)
+	var writes atomic.Int32
+	collector.writeJSON = func(conn *websocket.Conn, value any) error {
+		if writes.Add(1) == 2 {
+			<-writeRelease
+			return context.DeadlineExceeded
+		}
+		return conn.WriteJSON(value)
+	}
+	defer collector.close()
+
+	warmCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := collector.warm(warmCtx, "BTCUSDT"); err != nil {
+		t.Fatalf("initial warm: %v", err)
+	}
+	started := time.Now()
+	if _, err := collector.start("ETHUSDT"); err == nil {
+		t.Fatal("stalled lazy subscription unexpectedly succeeded")
+	}
+	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
+		t.Fatalf("stalled lazy subscription took %s, want bounded by write timeout", elapsed)
+	}
+	ethWarmCtx, ethCancel := context.WithTimeout(context.Background(), time.Second)
+	defer ethCancel()
+	if err := collector.warm(ethWarmCtx, "ETHUSDT"); err != nil {
+		t.Fatalf("warm after lazy-subscribe recovery: %v", err)
+	}
+	if got := collector.lookup("ETHUSDT", time.UnixMilli(1500)); got == nil || got.PriceDecimal != "200.25" {
+		t.Fatalf("ETH mark after lazy-subscribe recovery = %+v", got)
+	}
+	if connections.Load() < 2 {
+		t.Fatalf("connections = %d, want reconnect after stalled lazy subscription", connections.Load())
+	}
+}
+
 func TestExecutionMarkCacheBoundsHistoryToTenMinutes(t *testing.T) {
 	cache := newExecutionMarkCache()
 	insertExecutionMark(t, cache, "BTCUSDT", "90", 1000, 1010)

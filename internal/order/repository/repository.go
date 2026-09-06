@@ -153,6 +153,8 @@ func firstValidExecutionMark(existing, incoming *lifecycle.ExecutionMark) *lifec
 type Repository interface {
 	UpsertOrderIntent(ctx context.Context, intent OrderIntent) error
 	CreateOrderAttempt(ctx context.Context, attempt OrderAttempt) error
+	// FinalizeOrderAttempt replaces each supplied fill's execution mark with the
+	// canonical first-valid fact selected under the persistence transaction.
 	FinalizeOrderAttempt(ctx context.Context, attempt OrderAttempt, order *Order, fills []OrderFill) error
 	FindOrderAttempt(ctx context.Context, userID, portfolioID int64, intentID, attemptID, clientOrderID string) (OrderAttempt, error)
 	FindOrderByAttempt(ctx context.Context, attemptID string) (Order, error)

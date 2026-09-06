@@ -134,14 +134,15 @@ func (g *stubRiskGate) Review(_ context.Context, req orderrisk.ReviewRequest) (o
 }
 
 type stubRepo struct {
-	intents       []repository.OrderIntent
-	attempts      []repository.OrderAttempt
-	orders        []repository.Order
-	fills         []repository.OrderFill
-	events        []lifecycle.Event
-	finalizeErr   error
-	finalizeErrs  []error
-	finalizeCalls int
+	intents               []repository.OrderIntent
+	attempts              []repository.OrderAttempt
+	orders                []repository.Order
+	fills                 []repository.OrderFill
+	events                []lifecycle.Event
+	finalizeErr           error
+	finalizeErrs          []error
+	finalizeCalls         int
+	canonicalFinalizeMark *lifecycle.ExecutionMark
 }
 
 func (s *stubRepo) ListDueRecoveringAttempts(_ context.Context, now time.Time, limit int) ([]repository.OrderAttempt, error) {
@@ -193,6 +194,11 @@ func (s *stubRepo) FinalizeOrderAttempt(_ context.Context, attempt repository.Or
 	}
 	if order != nil {
 		s.orders = append(s.orders, *order)
+	}
+	if s.canonicalFinalizeMark != nil {
+		for index := range fills {
+			fills[index].ExecutionMark = cloneExecutionMark(s.canonicalFinalizeMark)
+		}
 	}
 	s.fills = append(s.fills, fills...)
 	return nil
@@ -1179,6 +1185,89 @@ func TestPlaceOrder_failedAttemptDoesNotCreateOrderOrFill(t *testing.T) {
 	}
 	if len(repo.attempts) != 1 || len(repo.orders) != 0 || len(repo.fills) != 0 {
 		t.Fatalf("persisted counts attempts=%d orders=%d fills=%d", len(repo.attempts), len(repo.orders), len(repo.fills))
+	}
+}
+
+func TestPlaceOrderResponseAndLifecycleUseCanonicalMarkSelectedByFinalize(t *testing.T) {
+	canonical := serviceExecutionMark("2499", 1)
+	for _, tc := range []struct {
+		name     string
+		incoming *lifecycle.ExecutionMark
+	}{
+		{name: "distinct valid", incoming: serviceExecutionMark("2501", 2)},
+		{name: "missing", incoming: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := executor.OrderResult{
+				ExchangeOrderID: "canonical-order-1", ClientOrderID: exchangeEchoClientOrderID,
+				Symbol: "ETHUSDT", Side: "BUY", Status: "FILLED",
+				OrigQtyDecimal: "1", ExecutedQtyDecimal: "1", RemainingQtyDecimal: "0",
+				AvgPriceDecimal: "2500", CumulativeQuoteQtyDecimal: "2500",
+				Fills: []executor.FillResult{{
+					ExchangeTradeID: "canonical-trade-1", ExchangeOrderID: "canonical-order-1", Symbol: "ETHUSDT",
+					QtyDecimal: "1", FillPriceDecimal: "2500", FeeDecimal: "1", QuoteQtyDecimal: "2500",
+					FeeAsset: "USDT", TradeTime: time.UnixMilli(1700000000000).UTC(), ExecutionMark: tc.incoming,
+				}},
+			}
+			svc, repo := newTestSvc(testOrderMeta(environmentBacktest), nil, result, nil)
+			repo.canonicalFinalizeMark = canonical
+			resp, err := svc.PlaceOrder(context.Background(), testPlaceOrderRequest())
+			if err != nil {
+				t.Fatalf("PlaceOrder: %v", err)
+			}
+			assertServiceCanonicalMark(t, resp.GetFillDeltas(), repo, canonical.PriceDecimal)
+		})
+	}
+}
+
+func TestRecoveryResponseAndLifecycleUseCanonicalMarkSelectedByFinalize(t *testing.T) {
+	canonical := serviceExecutionMark("2398", 1)
+	for _, tc := range []struct {
+		name     string
+		incoming *lifecycle.ExecutionMark
+	}{
+		{name: "distinct valid", incoming: serviceExecutionMark("2401", 2)},
+		{name: "missing", incoming: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := completeRecoveryResult()
+			result.Fills[0].ExecutionMark = tc.incoming
+			attempt := dueRecoveringAttempt(time.Now().UTC())
+			repo := &stubRepo{attempts: []repository.OrderAttempt{attempt}, canonicalFinalizeMark: canonical}
+			router := &stubRouterExec{resolveResult: result}
+			svc := NewOrderGRPCService(&rotatingMetaGetter{persisted: testOrderMeta(environmentDemo)}, router, repo)
+			resp, err := svc.ResolveOrderAttempt(context.Background(), &orderv1.ResolveOrderAttemptRequest{
+				PortfolioId: attempt.PortfolioID,
+				AttemptId:   attempt.AttemptID,
+			})
+			if err != nil {
+				t.Fatalf("ResolveOrderAttempt: %v", err)
+			}
+			assertServiceCanonicalMark(t, resp.GetFillDeltas(), repo, canonical.PriceDecimal)
+		})
+	}
+}
+
+func serviceExecutionMark(price string, offset int) *lifecycle.ExecutionMark {
+	observed := time.Date(2026, 9, 5, 12, 0, offset, 0, time.UTC)
+	return &lifecycle.ExecutionMark{
+		PriceDecimal: price,
+		ObservedAt:   observed,
+		ReceivedAt:   observed.Add(time.Millisecond),
+		Source:       "binance_mark_price_stream_1s",
+	}
+}
+
+func assertServiceCanonicalMark(t *testing.T, fills []*orderv1.OrderFillEntry, repo *stubRepo, wantPrice string) {
+	t.Helper()
+	if len(fills) != 1 || fills[0].GetExecutionMark().GetPriceDecimal() != wantPrice {
+		t.Fatalf("immediate response fills = %+v, want canonical mark %s", fills, wantPrice)
+	}
+	if len(repo.fills) != 1 || repo.fills[0].ExecutionMark == nil || repo.fills[0].ExecutionMark.PriceDecimal != wantPrice {
+		t.Fatalf("finalized fills = %+v, want canonical mark %s", repo.fills, wantPrice)
+	}
+	if len(repo.events) != 1 || repo.events[0].FillDelta.ExecutionMark == nil || repo.events[0].FillDelta.ExecutionMark.PriceDecimal != wantPrice {
+		t.Fatalf("emitted lifecycle events = %+v, want canonical mark %s", repo.events, wantPrice)
 	}
 }
 

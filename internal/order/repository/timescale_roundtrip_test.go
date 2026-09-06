@@ -69,9 +69,12 @@ func TestOrderRepositoryExactDecimalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FindOrderAttempt: %v", err)
 	}
-	if got.RequestedQtyDecimal != intent.RequestedQtyDecimal || got.RequestedPriceDecimal == nil || *got.RequestedPriceDecimal != price || got.MarkPriceDecimal != mark {
+	if got.RequestedPriceDecimal == nil {
 		t.Fatalf("exact attempt round trip=%+v", got)
 	}
+	assertDecimalEqual(t, "attempt requested quantity", got.RequestedQtyDecimal, intent.RequestedQtyDecimal)
+	assertDecimalEqual(t, "attempt requested price", *got.RequestedPriceDecimal, price)
+	assertDecimalEqual(t, "attempt mark price", got.MarkPriceDecimal, mark)
 
 	nullIntent := intent
 	nullIntent.IntentID = fmt.Sprintf("exact-null-intent-%d", seed)
@@ -742,9 +745,10 @@ func TestMarkRecoveryResolvedClearsDueOpenOrder(t *testing.T) {
 	if got.Status != "FILLED" || got.RecoveryStatus != "FILLED" || got.NextCheckAt != nil || got.LastRecoveryError != "" {
 		t.Fatalf("resolved order fields = %+v, want FILLED recovery with no next check/error", got)
 	}
-	if got.OrigQtyDecimal != "0.5" || got.ExecutedQtyDecimal != "0.5" || got.RemainingQtyDecimal != "0" || got.AvgPriceDecimal != "3006" {
-		t.Fatalf("resolved order quantities = %+v", got)
-	}
+	assertDecimalEqual(t, "resolved order original quantity", got.OrigQtyDecimal, "0.5")
+	assertDecimalEqual(t, "resolved order executed quantity", got.ExecutedQtyDecimal, "0.5")
+	assertDecimalEqual(t, "resolved order remaining quantity", got.RemainingQtyDecimal, "0")
+	assertDecimalEqual(t, "resolved order average price", got.AvgPriceDecimal, "3006")
 }
 
 func assertAttemptRiskFields(t *testing.T, label string, got OrderAttempt, wantGoodTillDate time.Time, wantRiskReasons string) {

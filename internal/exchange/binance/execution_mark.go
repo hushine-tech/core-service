@@ -16,10 +16,12 @@ import (
 )
 
 const (
-	executionMarkSource      = "binance_mark_price_stream_1s"
-	executionMarkMaxAge      = 2500 * time.Millisecond
-	executionMarkHistory     = 10 * time.Minute
-	executionMarkWarmTimeout = 1500 * time.Millisecond
+	executionMarkSource       = "binance_mark_price_stream_1s"
+	executionMarkMaxAge       = 2500 * time.Millisecond
+	executionMarkHistory      = 10 * time.Minute
+	executionMarkWarmTimeout  = 1500 * time.Millisecond
+	executionMarkReadTimeout  = 5 * time.Second
+	executionMarkWriteTimeout = time.Second
 )
 
 type executionMarkCache struct {
@@ -91,13 +93,16 @@ type executionMarkCollector struct {
 	now    func() time.Time
 	cache  *executionMarkCache
 
-	mu          sync.Mutex
-	writeMu     sync.Mutex
-	symbols     map[string]struct{}
-	conn        *websocket.Conn
-	started     bool
-	done        chan struct{}
-	reconnectIn time.Duration
+	mu           sync.Mutex
+	writeMu      sync.Mutex
+	symbols      map[string]struct{}
+	conn         *websocket.Conn
+	started      bool
+	done         chan struct{}
+	reconnectIn  time.Duration
+	readTimeout  time.Duration
+	writeTimeout time.Duration
+	writeJSON    func(*websocket.Conn, any) error
 }
 
 func newExecutionMarkCollector(parent context.Context, wsURL string, dialer *websocket.Dialer, now func() time.Time) *executionMarkCollector {
@@ -114,7 +119,8 @@ func newExecutionMarkCollector(parent context.Context, wsURL string, dialer *web
 	return &executionMarkCollector{
 		ctx: ctx, cancel: cancel, wsURL: strings.TrimRight(wsURL, "/"), dialer: dialer, now: now,
 		cache: newExecutionMarkCache(), symbols: make(map[string]struct{}), done: make(chan struct{}),
-		reconnectIn: 250 * time.Millisecond,
+		reconnectIn: 250 * time.Millisecond, readTimeout: executionMarkReadTimeout, writeTimeout: executionMarkWriteTimeout,
+		writeJSON: func(conn *websocket.Conn, value any) error { return conn.WriteJSON(value) },
 	}
 }
 
@@ -154,9 +160,21 @@ func (c *executionMarkCollector) start(symbol string) (string, error) {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn != nil && !known {
-		_ = c.subscribe(conn, []string{symbol})
+		if err := c.subscribe(conn, []string{symbol}); err != nil {
+			c.failConnection(conn)
+			return symbol, fmt.Errorf("subscribe execution mark symbol: %w", err)
+		}
 	}
 	return symbol, nil
+}
+
+func (c *executionMarkCollector) failConnection(conn *websocket.Conn) {
+	c.mu.Lock()
+	if c.conn == conn {
+		c.conn = nil
+	}
+	c.mu.Unlock()
+	_ = conn.Close()
 }
 
 func (c *executionMarkCollector) lookup(symbol string, fillTime time.Time) *adapter.ExecutionMark {
@@ -233,6 +251,13 @@ func (c *executionMarkCollector) connectAndRead() error {
 	if err := c.subscribe(conn, symbols); err != nil {
 		return err
 	}
+	readTimeout := c.readTimeout
+	if readTimeout <= 0 {
+		readTimeout = executionMarkReadTimeout
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
+		return err
+	}
 	closed := make(chan struct{})
 	go func() {
 		select {
@@ -247,8 +272,14 @@ func (c *executionMarkCollector) connectAndRead() error {
 		if err != nil {
 			return err
 		}
-		if err := c.consume(payload); err != nil {
+		consumed, err := c.consume(payload)
+		if err != nil {
 			continue
+		}
+		if consumed {
+			if err := conn.SetReadDeadline(time.Now().Add(readTimeout)); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -264,10 +295,36 @@ func (c *executionMarkCollector) subscribe(conn *websocket.Conn, symbols []strin
 	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	return conn.WriteJSON(map[string]any{"method": "SUBSCRIBE", "params": params, "id": c.now().UnixNano()})
+	writeTimeout := c.writeTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = executionMarkWriteTimeout
+	}
+	if err := conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+		return err
+	}
+	writeJSON := c.writeJSON
+	if writeJSON == nil {
+		writeJSON = func(conn *websocket.Conn, value any) error { return conn.WriteJSON(value) }
+	}
+	result := make(chan error, 1)
+	go func() {
+		result <- writeJSON(conn, map[string]any{"method": "SUBSCRIBE", "params": params, "id": c.now().UnixNano()})
+	}()
+	timer := time.NewTimer(writeTimeout)
+	defer timer.Stop()
+	select {
+	case err := <-result:
+		return err
+	case <-timer.C:
+		_ = conn.Close()
+		return fmt.Errorf("execution mark subscription write timed out after %s", writeTimeout)
+	case <-c.ctx.Done():
+		_ = conn.Close()
+		return c.ctx.Err()
+	}
 }
 
-func (c *executionMarkCollector) consume(payload []byte) error {
+func (c *executionMarkCollector) consume(payload []byte) (bool, error) {
 	var event struct {
 		EventType string `json:"e"`
 		EventTime int64  `json:"E"`
@@ -275,17 +332,20 @@ func (c *executionMarkCollector) consume(payload []byte) error {
 		Price     string `json:"p"`
 	}
 	if err := json.Unmarshal(payload, &event); err != nil {
-		return err
+		return false, err
 	}
 	if event.EventType != "markPriceUpdate" {
-		return nil
+		return false, nil
 	}
-	return c.cache.insert(event.Symbol, adapter.ExecutionMark{
+	if err := c.cache.insert(event.Symbol, adapter.ExecutionMark{
 		PriceDecimal: event.Price,
 		ObservedAt:   time.UnixMilli(event.EventTime).UTC(),
 		ReceivedAt:   c.now().UTC(),
 		Source:       executionMarkSource,
-	})
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (c *executionMarkCollector) streamURL() string {

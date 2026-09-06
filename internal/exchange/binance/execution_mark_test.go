@@ -2,6 +2,7 @@ package binance
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -207,7 +208,7 @@ func TestExecutionMarkCollectorReconnectsWhenSocketStaysOpenButSilent(t *testing
 	}
 }
 
-func TestExecutionMarkCollectorStalledLazySubscribeIsBoundedAndReconnects(t *testing.T) {
+func TestExecutionMarkCollectorStalledLazySubscribeSerializesSecondSubscriberAndReconnects(t *testing.T) {
 	var connections atomic.Int32
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +229,7 @@ func TestExecutionMarkCollectorStalledLazySubscribeIsBoundedAndReconnects(t *tes
 			_, _, _ = conn.ReadMessage()
 			return
 		}
-		if len(request.Params) != 2 || request.Params[0] != "btcusdt@markPrice@1s" || request.Params[1] != "ethusdt@markPrice@1s" {
+		if len(request.Params) != 3 || request.Params[0] != "btcusdt@markPrice@1s" || request.Params[1] != "ethusdt@markPrice@1s" || request.Params[2] != "solusdt@markPrice@1s" {
 			t.Errorf("reconnect subscription = %+v", request.Params)
 			return
 		}
@@ -240,29 +241,61 @@ func TestExecutionMarkCollectorStalledLazySubscribeIsBoundedAndReconnects(t *tes
 	collector := newExecutionMarkCollector(context.Background(), "ws"+strings.TrimPrefix(server.URL, "http"), websocket.DefaultDialer, func() time.Time { return time.UnixMilli(1500).UTC() })
 	collector.writeTimeout = 40 * time.Millisecond
 	collector.reconnectIn = 10 * time.Millisecond
+	writeEntered := make(chan struct{})
 	writeRelease := make(chan struct{})
-	defer close(writeRelease)
+	writeReleased := false
 	var writes atomic.Int32
+	var writersInFlight atomic.Int32
+	var concurrentWrite atomic.Bool
 	collector.writeJSON = func(conn *websocket.Conn, value any) error {
 		if writes.Add(1) == 2 {
+			if writersInFlight.Add(1) != 1 {
+				concurrentWrite.Store(true)
+			}
+			close(writeEntered)
 			<-writeRelease
+			writersInFlight.Add(-1)
 			return context.DeadlineExceeded
+		}
+		if writersInFlight.Load() != 0 {
+			concurrentWrite.Store(true)
 		}
 		return conn.WriteJSON(value)
 	}
 	defer collector.close()
+	defer func() {
+		if !writeReleased {
+			close(writeRelease)
+		}
+	}()
 
 	warmCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := collector.warm(warmCtx, "BTCUSDT"); err != nil {
 		t.Fatalf("initial warm: %v", err)
 	}
-	started := time.Now()
-	if _, err := collector.start("ETHUSDT"); err == nil {
-		t.Fatal("stalled lazy subscription unexpectedly succeeded")
+	firstResult := make(chan error, 1)
+	go func() {
+		_, err := collector.start("ETHUSDT")
+		firstResult <- err
+	}()
+	select {
+	case <-writeEntered:
+	case <-time.After(time.Second):
+		t.Fatal("first lazy subscription did not enter held writer")
 	}
-	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
-		t.Fatalf("stalled lazy subscription took %s, want bounded by write timeout", elapsed)
+	secondCtx, secondCancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer secondCancel()
+	if _, err := collector.startWithContext(secondCtx, "SOLUSDT"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second subscriber err=%v, want its own context deadline while writer remains held", err)
+	}
+	if writes.Load() != 2 || concurrentWrite.Load() {
+		t.Fatalf("writes=%d concurrent=%v, want second subscriber excluded from held writer", writes.Load(), concurrentWrite.Load())
+	}
+	close(writeRelease)
+	writeReleased = true
+	if err := <-firstResult; err == nil {
+		t.Fatal("held lazy subscription unexpectedly succeeded")
 	}
 	ethWarmCtx, ethCancel := context.WithTimeout(context.Background(), time.Second)
 	defer ethCancel()
@@ -273,7 +306,10 @@ func TestExecutionMarkCollectorStalledLazySubscribeIsBoundedAndReconnects(t *tes
 		t.Fatalf("ETH mark after lazy-subscribe recovery = %+v", got)
 	}
 	if connections.Load() < 2 {
-		t.Fatalf("connections = %d, want reconnect after stalled lazy subscription", connections.Load())
+		t.Fatalf("connections = %d, want reconnect after held lazy subscription exits", connections.Load())
+	}
+	if concurrentWrite.Load() {
+		t.Fatal("second lazy subscriber wrote concurrently with the held writer")
 	}
 }
 

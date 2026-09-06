@@ -94,7 +94,7 @@ type executionMarkCollector struct {
 	cache  *executionMarkCache
 
 	mu           sync.Mutex
-	writeMu      sync.Mutex
+	writePermit  chan struct{}
 	symbols      map[string]struct{}
 	conn         *websocket.Conn
 	started      bool
@@ -118,14 +118,14 @@ func newExecutionMarkCollector(parent context.Context, wsURL string, dialer *web
 	}
 	return &executionMarkCollector{
 		ctx: ctx, cancel: cancel, wsURL: strings.TrimRight(wsURL, "/"), dialer: dialer, now: now,
-		cache: newExecutionMarkCache(), symbols: make(map[string]struct{}), done: make(chan struct{}),
+		cache: newExecutionMarkCache(), symbols: make(map[string]struct{}), done: make(chan struct{}), writePermit: make(chan struct{}, 1),
 		reconnectIn: 250 * time.Millisecond, readTimeout: executionMarkReadTimeout, writeTimeout: executionMarkWriteTimeout,
 		writeJSON: func(conn *websocket.Conn, value any) error { return conn.WriteJSON(value) },
 	}
 }
 
 func (c *executionMarkCollector) warm(ctx context.Context, symbol string) error {
-	symbol, err := c.start(symbol)
+	symbol, err := c.startWithContext(ctx, symbol)
 	if err != nil {
 		return err
 	}
@@ -146,6 +146,13 @@ func (c *executionMarkCollector) warm(ctx context.Context, symbol string) error 
 }
 
 func (c *executionMarkCollector) start(symbol string) (string, error) {
+	return c.startWithContext(c.ctx, symbol)
+}
+
+func (c *executionMarkCollector) startWithContext(ctx context.Context, symbol string) (string, error) {
+	if ctx == nil {
+		ctx = c.ctx
+	}
 	symbol = strings.ToUpper(strings.TrimSpace(symbol))
 	if symbol == "" {
 		return "", fmt.Errorf("execution mark symbol is required")
@@ -160,7 +167,7 @@ func (c *executionMarkCollector) start(symbol string) (string, error) {
 	conn := c.conn
 	c.mu.Unlock()
 	if conn != nil && !known {
-		if err := c.subscribe(conn, []string{symbol}); err != nil {
+		if err := c.subscribe(ctx, conn, []string{symbol}); err != nil {
 			c.failConnection(conn)
 			return symbol, fmt.Errorf("subscribe execution mark symbol: %w", err)
 		}
@@ -248,7 +255,7 @@ func (c *executionMarkCollector) connectAndRead() error {
 		c.mu.Unlock()
 		_ = conn.Close()
 	}()
-	if err := c.subscribe(conn, symbols); err != nil {
+	if err := c.subscribe(c.ctx, conn, symbols); err != nil {
 		return err
 	}
 	readTimeout := c.readTimeout
@@ -284,44 +291,60 @@ func (c *executionMarkCollector) connectAndRead() error {
 	}
 }
 
-func (c *executionMarkCollector) subscribe(conn *websocket.Conn, symbols []string) error {
+func (c *executionMarkCollector) subscribe(ctx context.Context, conn *websocket.Conn, symbols []string) error {
 	if len(symbols) == 0 {
 		return nil
+	}
+	if ctx == nil {
+		ctx = c.ctx
 	}
 	sort.Strings(symbols)
 	params := make([]string, 0, len(symbols))
 	for _, symbol := range symbols {
 		params = append(params, strings.ToLower(symbol)+"@markPrice@1s")
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	select {
+	case c.writePermit <- struct{}{}:
+		defer func() { <-c.writePermit }()
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.ctx.Done():
+		return c.ctx.Err()
+	}
 	writeTimeout := c.writeTimeout
 	if writeTimeout <= 0 {
 		writeTimeout = executionMarkWriteTimeout
 	}
-	if err := conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+	deadline := time.Now().Add(writeTimeout)
+	if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
+		deadline = contextDeadline
+	}
+	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return err
 	}
 	writeJSON := c.writeJSON
 	if writeJSON == nil {
 		writeJSON = func(conn *websocket.Conn, value any) error { return conn.WriteJSON(value) }
 	}
-	result := make(chan error, 1)
+	writeDone := make(chan struct{})
 	go func() {
-		result <- writeJSON(conn, map[string]any{"method": "SUBSCRIBE", "params": params, "id": c.now().UnixNano()})
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-c.ctx.Done():
+			_ = conn.Close()
+		case <-writeDone:
+		}
 	}()
-	timer := time.NewTimer(writeTimeout)
-	defer timer.Stop()
-	select {
-	case err := <-result:
-		return err
-	case <-timer.C:
-		_ = conn.Close()
-		return fmt.Errorf("execution mark subscription write timed out after %s", writeTimeout)
-	case <-c.ctx.Done():
-		_ = conn.Close()
+	err := writeJSON(conn, map[string]any{"method": "SUBSCRIBE", "params": params, "id": c.now().UnixNano()})
+	close(writeDone)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if c.ctx.Err() != nil {
 		return c.ctx.Err()
 	}
+	return err
 }
 
 func (c *executionMarkCollector) consume(payload []byte) (bool, error) {

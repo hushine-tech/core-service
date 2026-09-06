@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -11,9 +12,24 @@ import (
 
 	"github.com/hushine-tech/core-service/internal/config"
 	"github.com/hushine-tech/core-service/internal/order/lifecycle"
+	"github.com/hushine-tech/golang-lib/middleware/sqlmiddleware"
 )
 
 func lifecycleTestRepo(t *testing.T) (*TimescaleRepository, context.Context) {
+	t.Helper()
+	db, databaseName := openLifecycleTestDatabase(t)
+	repo, err := prepareLifecycleTestRepository(db, databaseName, func(repo *TimescaleRepository) error {
+		return repo.runMigrations()
+	})
+	if err != nil {
+		_ = db.Close()
+		t.Fatalf("prepare disposable order database: %v", err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
+	return repo, context.Background()
+}
+
+func openLifecycleTestDatabase(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	host := strings.TrimSpace(os.Getenv("ORDER_DATABASE_HOST"))
 	databaseName := strings.TrimSpace(os.Getenv("ORDER_DATABASE_DBNAME"))
@@ -26,19 +42,35 @@ func lifecycleTestRepo(t *testing.T) (*TimescaleRepository, context.Context) {
 	cfg := config.Default()
 	_ = cfg.ApplyEnvOverrides()
 	dsn := cfg.OrderDatabase.DSN()
-	repo, err := NewTimescaleRepository(dsn, nil)
+	db, err := sql.Open("postgres", dsn)
 	if err != nil {
-		t.Fatalf("canonical order database is unavailable: %v", err)
+		t.Fatalf("open disposable order database: %v", err)
 	}
-	t.Cleanup(func() { _ = repo.Close() })
+	db.SetMaxOpenConns(25)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(5 * time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		t.Fatalf("ping disposable order database: %v", err)
+	}
+	return db, databaseName
+}
+
+func prepareLifecycleTestRepository(db *sql.DB, databaseName string, migrate func(*TimescaleRepository) error) (*TimescaleRepository, error) {
 	var connectedDatabase string
-	if err := repo.db.QueryRowContext(context.Background(), `SELECT current_database()`).Scan(&connectedDatabase); err != nil {
-		t.Fatalf("verify disposable order database: %v", err)
+	if err := db.QueryRowContext(context.Background(), `SELECT current_database()`).Scan(&connectedDatabase); err != nil {
+		return nil, fmt.Errorf("verify disposable order database: %w", err)
 	}
 	if connectedDatabase != databaseName {
-		t.Fatalf("connected order database = %q, want explicit disposable database %q", connectedDatabase, databaseName)
+		return nil, fmt.Errorf("connected order database = %q, want explicit disposable database %q", connectedDatabase, databaseName)
 	}
-	return repo, context.Background()
+	repo := &TimescaleRepository{db: db, sqlExec: sqlmiddleware.New(db, nil)}
+	if err := migrate(repo); err != nil {
+		return nil, fmt.Errorf("migrations: %w", err)
+	}
+	return repo, nil
 }
 
 func validateLifecycleTestDatabaseName(databaseName string) error {
@@ -66,6 +98,25 @@ func TestLifecycleTestDatabaseNameGuard(t *testing.T) {
 				t.Fatalf("validateLifecycleTestDatabaseName(%q) err=%v wantErr=%v", tc.databaseName, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestLifecycleTestRepoRejectsMisroutedDatabaseBeforeMigration(t *testing.T) {
+	db, databaseName := openLifecycleTestDatabase(t)
+	defer func() { _ = db.Close() }()
+	migrationReached := false
+	repo, err := prepareLifecycleTestRepository(db, databaseName+"_misrouted", func(*TimescaleRepository) error {
+		migrationReached = true
+		return nil
+	})
+	if err == nil {
+		if repo != nil {
+			_ = repo.Close()
+		}
+		t.Fatal("misrouted database unexpectedly passed the identity check")
+	}
+	if migrationReached {
+		t.Fatal("migration ran before the database identity mismatch was rejected")
 	}
 }
 

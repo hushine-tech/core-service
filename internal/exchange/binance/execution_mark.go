@@ -348,21 +348,35 @@ func (c *executionMarkCollector) subscribe(ctx context.Context, conn *websocket.
 }
 
 func (c *executionMarkCollector) consume(payload []byte) (bool, error) {
-	var event struct {
-		EventType string `json:"e"`
-		EventTime int64  `json:"E"`
-		Symbol    string `json:"s"`
-		Price     string `json:"p"`
-	}
-	if err := json.Unmarshal(payload, &event); err != nil {
+	// Binance keys are case-sensitive: p is mark price, P is estimated
+	// settlement price. Struct decoding would also match P to a lone p tag.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &fields); err != nil {
 		return false, err
 	}
-	if event.EventType != "markPriceUpdate" {
+	if _, ok := fields["e"]; !ok {
+		return false, nil // Subscription acknowledgement, not a price fact.
+	}
+	var eventType string
+	if err := json.Unmarshal(fields["e"], &eventType); err != nil {
+		return false, err
+	}
+	if eventType != "markPriceUpdate" {
 		return false, nil
 	}
-	if err := c.cache.insert(event.Symbol, adapter.ExecutionMark{
-		PriceDecimal: event.Price,
-		ObservedAt:   time.UnixMilli(event.EventTime).UTC(),
+	var eventTime int64
+	var symbol, price string
+	for key, target := range map[string]any{"E": &eventTime, "s": &symbol, "p": &price} {
+		if err := json.Unmarshal(fields[key], target); err != nil {
+			return false, fmt.Errorf("invalid mark price field %s: %w", key, err)
+		}
+	}
+	if eventTime <= 0 {
+		return false, fmt.Errorf("mark price event time must be positive")
+	}
+	if err := c.cache.insert(symbol, adapter.ExecutionMark{
+		PriceDecimal: price,
+		ObservedAt:   time.UnixMilli(eventTime).UTC(),
 		ReceivedAt:   c.now().UTC(),
 		Source:       executionMarkSource,
 	}); err != nil {

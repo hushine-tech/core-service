@@ -28,6 +28,34 @@ func TestExecutionMarkCacheUsesNewestSampleAtOrBeforeFill(t *testing.T) {
 	}
 }
 
+func TestExecutionMarkCollectorUsesCaseSensitiveMarkPrice(t *testing.T) {
+	// Actual Demo messages include p (mark) and P (estimated settlement).
+	// encoding/json's struct matching is case-insensitive when no exact tag
+	// exists; P must never overwrite or substitute for the required p fact.
+	for _, payload := range []string{
+		`{"e":"markPriceUpdate","E":1788669109000,"s":"ZECUSDT","p":"1069.93000000","ap":"1069.93000000","P":"1071.18449879","i":"1071.16780088","r":"-0.00014874","T":1788681600000,"st":1}`,
+		`{"e":"markPriceUpdate","E":1788669109000,"s":"ZECUSDT","P":"1071.18449879","p":"1069.93000000"}`,
+	} {
+		collector := newExecutionMarkCollector(context.Background(), "ws://unused.invalid", nil, func() time.Time { return time.UnixMilli(1788669109500) })
+		consumed, err := collector.consume([]byte(payload))
+		if err != nil || !consumed {
+			t.Fatalf("consume = %v, %v", consumed, err)
+		}
+		got := collector.lookup("ZECUSDT", time.UnixMilli(1788669109500))
+		if got == nil || got.PriceDecimal != "1069.93000000" {
+			t.Fatalf("mark = %+v; must use lowercase p, never uppercase P", got)
+		}
+	}
+}
+
+func TestExecutionMarkCollectorRejectsSettlementPriceWithoutMark(t *testing.T) {
+	collector := newExecutionMarkCollector(context.Background(), "ws://unused.invalid", nil, func() time.Time { return time.UnixMilli(1500) })
+	consumed, err := collector.consume([]byte(`{"e":"markPriceUpdate","E":1000,"s":"BTCUSDT","P":"123.45"}`))
+	if err == nil || consumed || collector.lookup("BTCUSDT", time.UnixMilli(1500)) != nil {
+		t.Fatalf("missing lowercase p accepted: consumed=%v err=%v", consumed, err)
+	}
+}
+
 func TestExecutionMarkCacheRejectsStaleFutureAndInvalidSamples(t *testing.T) {
 	cache := newExecutionMarkCache()
 	insertExecutionMark(t, cache, "BTCUSDT", "100", 1000, 1010)

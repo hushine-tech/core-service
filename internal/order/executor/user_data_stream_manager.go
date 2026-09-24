@@ -93,21 +93,29 @@ type UserDataStreamManager struct {
 	cfg        UserDataStreamManagerConfig
 
 	mu             sync.Mutex
-	active         map[userDataStreamKey]activeUserDataStream
-	fundingDesired map[userDataStreamKey]income.ReconciliationCandidate
+	active         map[userDataStreamKey]*activeUserDataStream
+	fundingDesired map[userDataStreamKey][]income.ReconciliationCandidate
 	nextStreamID   uint64
 }
 
 type activeUserDataStream struct {
-	cancel  context.CancelFunc
-	funding bool
-	id      uint64
+	cancel                    context.CancelFunc
+	funding                   bool
+	id                        uint64
+	fundingRecoveryMu         sync.Mutex
+	recoveredFunding          map[fundingProjectionKey]struct{}
+	fundingReconnectCallbacks int
 }
 
 type desiredUserDataStream struct {
-	order     lifecycle.OpenOrder
-	funding   bool
-	candidate income.ReconciliationCandidate
+	order      lifecycle.OpenOrder
+	funding    bool
+	candidates []income.ReconciliationCandidate
+}
+
+type fundingProjectionKey struct {
+	sessionID string
+	venueID   int64
 }
 
 type userDataStreamKey struct {
@@ -133,8 +141,8 @@ func NewUserDataStreamManager(registry *exchangeadapter.Registry, metaGetter Rec
 		router:         NewAdapterRouter(registry),
 		recovery:       NewAdapterRecoveryClient(registry, metaGetter),
 		cfg:            cfg,
-		active:         make(map[userDataStreamKey]activeUserDataStream),
-		fundingDesired: make(map[userDataStreamKey]income.ReconciliationCandidate),
+		active:         make(map[userDataStreamKey]*activeUserDataStream),
+		fundingDesired: make(map[userDataStreamKey][]income.ReconciliationCandidate),
 	}
 }
 
@@ -169,7 +177,7 @@ func (m *UserDataStreamManager) SyncOnce(ctx context.Context) (int, error) {
 				entry.order = openOrderFromFundingCandidate(candidate)
 			}
 			entry.funding = true
-			entry.candidate = candidate
+			entry.candidates = append(entry.candidates, candidate)
 			desired[key] = entry
 		}
 	}
@@ -178,7 +186,10 @@ func (m *UserDataStreamManager) SyncOnce(ctx context.Context) (int, error) {
 	started := 0
 	var lastErr error
 	for key, route := range desired {
-		if m.isActive(key, route.funding) {
+		if active, ok := m.activeStream(key, route.funding); ok {
+			if route.funding {
+				m.recoverFundingCandidates(ctx, key, active, false, route.order.PortfolioID)
+			}
 			continue
 		}
 		stream, req, err := m.resolveDesiredStream(ctx, route)
@@ -190,13 +201,22 @@ func (m *UserDataStreamManager) SyncOnce(ctx context.Context) (int, error) {
 			continue
 		}
 		streamCtx, cancel := context.WithCancel(ctx)
-		streamID, marked := m.markActive(key, cancel, route.funding)
+		active, marked := m.markActive(key, cancel, route.funding)
 		if !marked {
 			cancel()
 			continue
 		}
+		if route.funding {
+			recoveryKey := key
+			recoveryActive := active
+			portfolioID := route.order.PortfolioID
+			req.Recover = func(recoveryCtx context.Context) error {
+				m.recoverFundingCandidates(recoveryCtx, recoveryKey, recoveryActive, true, portfolioID)
+				return nil
+			}
+		}
 		started++
-		go m.runStream(streamCtx, key, streamID, stream, req)
+		go m.runStream(streamCtx, key, active, stream, req)
 	}
 	return started, lastErr
 }
@@ -254,24 +274,6 @@ func (m *UserDataStreamManager) resolveDesiredStream(ctx context.Context, desire
 				_, err := m.recoverSpotRouteRequest(recoveryCtx, req)
 				return err
 			}
-		}
-	} else if desired.funding {
-		key := userDataStreamKeyFromOrder(order)
-		req.Recover = func(recoveryCtx context.Context) error {
-			candidate, desiredNow := m.fundingCandidate(key)
-			if !desiredNow {
-				return nil
-			}
-			if m.cfg.FundingRecovery != nil {
-				if err := m.cfg.FundingRecovery.RecoverFundingProjection(recoveryCtx, candidate); err != nil {
-					m.handleFundingFailure(route, err, order.PortfolioID)
-					return nil
-				}
-			}
-			if m.cfg.FundingReconnect != nil {
-				m.cfg.FundingReconnect(route)
-			}
-			return nil
 		}
 	}
 	return stream, req, nil
@@ -395,9 +397,14 @@ func isTerminalReconnectState(state lifecycle.OrderState) bool {
 	}
 }
 
-func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStreamKey, streamID uint64, stream exchangeadapter.UserDataStream, req exchangeadapter.UserDataStreamRequest) {
-	defer m.clearActive(key, streamID)
+func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStreamKey, active *activeUserDataStream, stream exchangeadapter.UserDataStream, req exchangeadapter.UserDataStreamRequest) {
+	defer m.clearActive(key, active.id)
 	if err := stream.Listen(ctx, req, func(eventCtx context.Context, userDataEvent exchangeadapter.UserDataEvent) error {
+		active.fundingRecoveryMu.Lock()
+		defer active.fundingRecoveryMu.Unlock()
+		if !m.isCurrentActive(key, active) {
+			return nil
+		}
 		if userDataEvent.Kind == exchangeadapter.UserDataEventAccountUpdate && userDataEvent.Account != nil {
 			if req.Market != domain.MarketPerpetualFutures || m.cfg.FundingAccount == nil || !m.isFundingDesired(key) {
 				return nil
@@ -465,6 +472,13 @@ func (m *UserDataStreamManager) runStream(ctx context.Context, key userDataStrea
 }
 
 func (m *UserDataStreamManager) handleFundingFailure(route exchangeadapter.Route, err error, portfolioID int64) {
+	m.reportFundingFailure(route, err, portfolioID)
+	if m.cfg.FundingReconnect != nil {
+		m.cfg.FundingReconnect(route)
+	}
+}
+
+func (m *UserDataStreamManager) reportFundingFailure(route exchangeadapter.Route, err error, portfolioID int64) {
 	if m.cfg.FundingError != nil {
 		m.cfg.FundingError(route, err)
 	} else {
@@ -472,9 +486,6 @@ func (m *UserDataStreamManager) handleFundingFailure(route exchangeadapter.Route
 			"Funding reconciliation failed without stopping user data stream: portfolio_id=%d venue_id=%d err=%v",
 			portfolioID, route.VenueID, err,
 		))
-	}
-	if m.cfg.FundingReconnect != nil {
-		m.cfg.FundingReconnect(route)
 	}
 }
 
@@ -558,30 +569,35 @@ func spotLifecycleEventNeedsWalletRepair(event lifecycle.Event) bool {
 	}
 }
 
-func (m *UserDataStreamManager) isActive(key userDataStreamKey, funding bool) bool {
+func (m *UserDataStreamManager) activeStream(key userDataStreamKey, funding bool) (*activeUserDataStream, bool) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	active, ok := m.active[key]
 	if !ok {
-		return false
+		m.mu.Unlock()
+		return nil, false
 	}
-	if funding && !active.funding {
-		delete(m.active, key)
-		active.cancel()
-		return false
+	upgrade := funding && !active.funding
+	m.mu.Unlock()
+	if !upgrade {
+		return active, true
 	}
-	return true
+	m.retireActive(key, active)
+	return nil, false
 }
 
-func (m *UserDataStreamManager) markActive(key userDataStreamKey, cancel context.CancelFunc, funding bool) (uint64, bool) {
+func (m *UserDataStreamManager) markActive(key userDataStreamKey, cancel context.CancelFunc, funding bool) (*activeUserDataStream, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.active[key]; ok {
-		return 0, false
+		return nil, false
 	}
 	m.nextStreamID++
-	m.active[key] = activeUserDataStream{cancel: cancel, funding: funding, id: m.nextStreamID}
-	return m.nextStreamID, true
+	active := &activeUserDataStream{
+		cancel: cancel, funding: funding, id: m.nextStreamID,
+		recoveredFunding: make(map[fundingProjectionKey]struct{}),
+	}
+	m.active[key] = active
+	return active, true
 }
 
 func (m *UserDataStreamManager) clearActive(key userDataStreamKey, streamID uint64) {
@@ -592,13 +608,32 @@ func (m *UserDataStreamManager) clearActive(key userDataStreamKey, streamID uint
 	}
 }
 
+func (m *UserDataStreamManager) isCurrentActive(key userDataStreamKey, active *activeUserDataStream) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.active[key] == active
+}
+
+func (m *UserDataStreamManager) retireActive(key userDataStreamKey, active *activeUserDataStream) {
+	active.fundingRecoveryMu.Lock()
+	defer active.fundingRecoveryMu.Unlock()
+	m.mu.Lock()
+	if m.active[key] == active {
+		delete(m.active, key)
+		m.mu.Unlock()
+		active.cancel()
+		return
+	}
+	m.mu.Unlock()
+}
+
 func (m *UserDataStreamManager) replaceFundingDesired(desired map[userDataStreamKey]desiredUserDataStream) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.fundingDesired = make(map[userDataStreamKey]income.ReconciliationCandidate, len(desired))
+	m.fundingDesired = make(map[userDataStreamKey][]income.ReconciliationCandidate, len(desired))
 	for key, route := range desired {
 		if route.funding {
-			m.fundingDesired[key] = route.candidate
+			m.fundingDesired[key] = append([]income.ReconciliationCandidate(nil), route.candidates...)
 		}
 	}
 }
@@ -610,22 +645,70 @@ func (m *UserDataStreamManager) isFundingDesired(key userDataStreamKey) bool {
 	return ok
 }
 
-func (m *UserDataStreamManager) fundingCandidate(key userDataStreamKey) (income.ReconciliationCandidate, bool) {
+func (m *UserDataStreamManager) fundingCandidates(key userDataStreamKey) ([]income.ReconciliationCandidate, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	candidate, ok := m.fundingDesired[key]
-	return candidate, ok
+	candidates, ok := m.fundingDesired[key]
+	return append([]income.ReconciliationCandidate(nil), candidates...), ok
+}
+
+func (m *UserDataStreamManager) recoverFundingCandidates(ctx context.Context, key userDataStreamKey, active *activeUserDataStream, reconnect bool, portfolioID int64) {
+	active.fundingRecoveryMu.Lock()
+	defer active.fundingRecoveryMu.Unlock()
+
+	m.mu.Lock()
+	current := m.active[key]
+	m.mu.Unlock()
+	if current != active {
+		return
+	}
+
+	force := false
+	if reconnect {
+		force = active.fundingReconnectCallbacks > 0
+		active.fundingReconnectCallbacks++
+	}
+	candidates, desiredNow := m.fundingCandidates(key)
+	if !desiredNow {
+		return
+	}
+	attempted := make(map[fundingProjectionKey]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		projectionKey := fundingProjectionKey{sessionID: strings.TrimSpace(candidate.SessionID), venueID: candidate.Route.VenueID}
+		if _, duplicate := attempted[projectionKey]; duplicate {
+			continue
+		}
+		attempted[projectionKey] = struct{}{}
+		if _, recovered := active.recoveredFunding[projectionKey]; recovered && !force {
+			delete(attempted, projectionKey)
+			continue
+		}
+		if m.cfg.FundingRecovery != nil {
+			if err := m.cfg.FundingRecovery.RecoverFundingProjection(ctx, candidate); err != nil {
+				delete(active.recoveredFunding, projectionKey)
+				m.reportFundingFailure(candidate.Route, err, portfolioID)
+				continue
+			}
+		}
+		active.recoveredFunding[projectionKey] = struct{}{}
+	}
+	if len(attempted) > 0 && m.cfg.FundingReconnect != nil {
+		m.cfg.FundingReconnect(candidates[0].Route)
+	}
 }
 
 func (m *UserDataStreamManager) cancelStale(desired map[userDataStreamKey]desiredUserDataStream) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	stale := make(map[userDataStreamKey]*activeUserDataStream)
 	for key, active := range m.active {
 		if _, ok := desired[key]; ok {
 			continue
 		}
-		delete(m.active, key)
-		active.cancel()
+		stale[key] = active
+	}
+	m.mu.Unlock()
+	for key, active := range stale {
+		m.retireActive(key, active)
 	}
 }
 

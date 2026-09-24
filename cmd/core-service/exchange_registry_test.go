@@ -1,13 +1,41 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/hushine-tech/core-service/internal/domain"
 	exchangeadapter "github.com/hushine-tech/core-service/internal/exchange/adapter"
 	orderrisk "github.com/hushine-tech/core-service/internal/order/risk"
 )
+
+func TestRegisterExchangeFactoriesFundingFactAcceptsBoundVenue(t *testing.T) {
+	registry := exchangeadapter.NewRegistry()
+	registerExchangeFactories(registry, nil)
+	t.Cleanup(func() { _ = registry.Close() })
+	// A canceled request cannot make an external call. It must pass route
+	// validation first: production factories are shared, not built per Venue.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, env := range []domain.Environment{domain.EnvironmentDemo, domain.EnvironmentLive} {
+		for _, venueID := range []int64{4845, 4846} {
+			route := exchangeadapter.Route{VenueID: venueID, Exchange: domain.ExchangeBinance,
+				Environment: env, Market: domain.MarketPerpetualFutures}
+			reader, err := registry.FundingFactReader(route)
+			if err != nil {
+				t.Fatalf("FundingFactReader(%+v): %v", route, err)
+			}
+			_, err = reader.ReadFundingFact(ctx, exchangeadapter.FundingFactRequest{
+				Route: route, Symbol: "ZECUSDT", FundingTime: time.UnixMilli(1710000000000).UTC(),
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("Funding fact route %+v: got %v, want canceled request after route validation", route, err)
+			}
+		}
+	}
+}
 
 func TestRegisterExchangeFactoriesIncludesBinanceSpotOrderRoutes(t *testing.T) {
 	registry := exchangeadapter.NewRegistry()

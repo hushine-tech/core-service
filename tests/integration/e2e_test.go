@@ -247,15 +247,17 @@ func TestBacktestFuturesVenueWalletBootstrap(t *testing.T) {
 		TotalValue:       3500,
 		WalletBalance:    3500,
 		AvailableBalance: 3500,
+		MarginMode:       int32(domain.MarginModeIsolated),
+		PositionMode:     int32(domain.PositionModeOneWay),
 		Futures: &portfoliov1.FuturesWallet{
-			MarginMode: "isolated", PositionMode: "one_way",
+			PositionMode:     "one_way",
 			InitialBalance:   3500,
 			WalletBalance:    3500,
 			AvailableBalance: 3500,
 			MarginBalance:    3500,
 			Positions: []*portfoliov1.FuturesPosition{
-				{Symbol: "BTCUSDT", InitialBalance: 2000, Leverage: 10, FeeRate: 0.0004},
-				{Symbol: "ETHUSDT", InitialBalance: 1500, Leverage: 10, FeeRate: 0.0004},
+				{Symbol: "BTCUSDT", MarginMode: "isolated", InitialBalance: 2000, Leverage: 10, FeeRate: 0.0004},
+				{Symbol: "ETHUSDT", MarginMode: "isolated", InitialBalance: 1500, Leverage: 10, FeeRate: 0.0004},
 			},
 		},
 	})

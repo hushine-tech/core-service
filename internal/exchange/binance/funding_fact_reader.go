@@ -43,7 +43,8 @@ func (r *fundingFactResponseReader) Read(buffer []byte) (int, error) {
 }
 
 func (r fundingFactReader) ReadFundingFact(ctx context.Context, request adapter.FundingFactRequest) (adapter.FundingFact, error) {
-	if request.Route != r.route || r.route.Exchange != domain.ExchangeBinance ||
+	// Fact readers are shared by implementation; the registry binds the Venue.
+	if request.Route.Implementation() != r.route.Implementation() || r.route.Exchange != domain.ExchangeBinance ||
 		r.route.Market != domain.MarketPerpetualFutures ||
 		(r.route.Environment != domain.EnvironmentDemo && r.route.Environment != domain.EnvironmentLive) {
 		return adapter.FundingFact{}, adapter.RouteUnsupported(request.Route)

@@ -97,6 +97,62 @@ func TestFundingFactReaderReturnsExactFactAtRealSettlementTime(t *testing.T) {
 	}
 }
 
+func TestFundingFactReaderSharedImplementationServesBoundVenues(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/fapi/v1/fundingRate" || req.URL.Query().Get("symbol") != "ZECUSDT" ||
+			req.URL.Query().Get("startTime") != "1710000000000" || req.URL.Query().Get("limit") != "2" {
+			t.Errorf("unexpected Funding fact request: %s", req.URL)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"symbol":"ZECUSDT","fundingTime":1710000000000,"fundingRate":"-0.0001","markPrice":"1152.69"}]`))
+	}))
+	defer server.Close()
+	for _, env := range []domain.Environment{domain.EnvironmentDemo, domain.EnvironmentLive} {
+		implementation := adapter.Route{Exchange: domain.ExchangeBinance, Environment: env, Market: domain.MarketPerpetualFutures}
+		registry := adapter.NewRegistry()
+		registry.Register(implementation.Implementation(), NewFactoryWithEndpoints(implementation, nil, Endpoints{RESTBaseURL: server.URL}))
+		t.Cleanup(func() { _ = registry.Close() })
+		for _, venueID := range []int64{4845, 4846} {
+			route := implementation.Implementation().Bind(venueID)
+			reader, err := registry.FundingFactReader(route)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fact, err := reader.ReadFundingFact(t.Context(), adapter.FundingFactRequest{
+				Route: route, Symbol: "ZECUSDT", FundingTime: time.UnixMilli(1710000000000).UTC(),
+			})
+			if err != nil {
+				t.Errorf("read bound route %+v: %v", route, err)
+				continue
+			}
+			if fact.Symbol != "ZECUSDT" || fact.FundingTime.UnixMilli() != 1710000000000 ||
+				fact.FundingRateDecimal != "-0.0001" || fact.MarkPriceDecimal != "1152.69" || fact.SettlementAsset != "USDT" {
+				t.Errorf("unexpected fact for %+v: %+v", route, fact)
+			}
+		}
+	}
+}
+
+func TestFundingFactReaderRejectsDifferentImplementation(t *testing.T) {
+	implementation := adapter.Route{Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	reader, err := NewFactoryWithEndpoints(implementation, nil, Endpoints{RESTBaseURL: "http://unused.invalid"}).FundingFactReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []adapter.Route{
+		{VenueID: 4845, Exchange: domain.ExchangeOKX, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures},
+		{VenueID: 4845, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentLive, Market: domain.MarketPerpetualFutures},
+		{VenueID: 4845, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentBacktest, Market: domain.MarketPerpetualFutures},
+		{VenueID: 4845, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketSpot},
+	} {
+		_, err := reader.ReadFundingFact(t.Context(), adapter.FundingFactRequest{Route: route})
+		if !errors.Is(err, adapter.ErrRouteUnsupported) {
+			t.Errorf("mismatched route %+v: got %v, want route unsupported", route, err)
+		}
+	}
+}
+
 func TestFundingFactReaderFailsClosedWhenSettlementTimeIsMissing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[{"symbol":"ETHUSDT","fundingTime":1710000000001,"fundingRate":"0.0001","markPrice":"2000"}]`))

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
@@ -327,16 +328,30 @@ func TestFundingIncomeReconciliationMatrix(t *testing.T) {
 			rows := fundingIncomeRows(at, tc.amounts)
 			mock.EnqueueIncomePage(mockserver.BinanceIncomePage{Rows: rows[:2]})
 			mock.EnqueueIncomePage(mockserver.BinanceIncomePage{Delay: 10 * time.Millisecond, Rows: rows[2:]})
-			server := mock.StartHTTP(t)
+			// Keep the real Binance FundingFactReader in this wallet-application
+			// test. Only exchange HTTP responses are simulated.
+			facts := fundingFactMap(at)
+			mux := http.NewServeMux()
+			mux.Handle("/", mock.Handler())
+			mux.HandleFunc("/fapi/v1/fundingRate", func(w http.ResponseWriter, req *http.Request) {
+				fact, ok := facts[req.URL.Query().Get("symbol")]
+				if !ok || req.URL.Query().Get("startTime") != "1710000000000" || req.URL.Query().Get("limit") != "2" {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode([]map[string]any{{
+					"symbol": fact.Symbol, "fundingTime": fact.FundingTime.UnixMilli(),
+					"fundingRate": fact.FundingRateDecimal, "markPrice": fact.MarkPriceDecimal,
+				}})
+			})
+			server := httptest.NewServer(mux)
 			defer server.Close()
 			route := adapter.Route{VenueID: 50, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
-			facts := fundingFactMap(at)
-			factory := &fundingIntegrationFactory{
-				Factory: binance.NewFactoryWithEndpoints(route, nil, binance.Endpoints{RESTBaseURL: server.URL}),
-				facts:   integrationFactReader{facts: facts},
-			}
+			implementation := route
+			implementation.VenueID = 0
 			registry := adapter.NewRegistry()
-			registry.Register(route.Implementation(), factory)
+			registry.Register(route.Implementation(), binance.NewFactoryWithEndpoints(implementation, nil, binance.Endpoints{RESTBaseURL: server.URL}))
+			t.Cleanup(func() { _ = registry.Close() })
 			repo := newFundingIntegrationRepo(income.SessionVenue{
 				SessionID: "task14-session", VenueID: route.VenueID, PortfolioID: 60, UserID: 70,
 				Exchange: int16(route.Exchange), Environment: int16(route.Environment), Market: int16(route.Market),

@@ -296,10 +296,39 @@ type captureFundingPositionHandler struct {
 type captureFundingProjectionRecovery struct {
 	called chan income.ReconciliationCandidate
 	err    error
+	mu     sync.Mutex
+	errors []error
+}
+
+type blockingFundingProjectionRecovery struct {
+	projector  *income.PositionProjector
+	started    chan struct{}
+	release    chan struct{}
+	snapshotAt time.Time
+}
+
+func (r *blockingFundingProjectionRecovery) RecoverFundingProjection(ctx context.Context, candidate income.ReconciliationCandidate) error {
+	r.started <- struct{}{}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-r.release:
+	}
+	return r.projector.Recover(ctx, income.ProjectionSeed{
+		SessionID: candidate.SessionID, VenueID: candidate.Route.VenueID, SnapshotAt: r.snapshotAt,
+		PositionMode: "one_way", MarginMode: "cross",
+	})
 }
 
 func (r *captureFundingProjectionRecovery) RecoverFundingProjection(_ context.Context, candidate income.ReconciliationCandidate) error {
 	r.called <- candidate
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.errors) > 0 {
+		err := r.errors[0]
+		r.errors = r.errors[1:]
+		return err
+	}
 	return r.err
 }
 
@@ -1086,6 +1115,444 @@ func TestUserDataStreamManagerStartsFundingRouteWithoutOpenOrdersAndRoutesCanoni
 		}
 	case <-time.After(time.Second):
 		t.Fatal("canonical Account event was not routed")
+	}
+}
+
+func TestUserDataStreamManagerReconnectRecoversEveryFundingSessionOnSharedVenueStream(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 206, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	completedAt := time.Now().UTC().Add(-time.Minute)
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{
+		{SessionID: "recently-completed", PortfolioID: 106, UserID: 306, Route: route, StartedAt: completedAt.Add(-time.Hour), CompletedAt: &completedAt},
+		{SessionID: "active", PortfolioID: 106, UserID: 306, Route: route, StartedAt: completedAt.Add(time.Second)},
+	}}
+	recovery := &captureFundingProjectionRecovery{called: make(chan income.ReconciliationCandidate, 3)}
+	reconnects := make(chan exchangeadapter.Route, 2)
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 106, VenueID: route.VenueID, UserID: 306,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, &streamManagerStore{}, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingRecovery: recovery,
+		FundingReconnect: func(got exchangeadapter.Route) { reconnects <- got },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("initial sync started=%d err=%v", started, err)
+	}
+	req := <-stream.started
+	if err := req.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for index, wantSessionID := range []string{"recently-completed", "active"} {
+		select {
+		case got := <-recovery.called:
+			if got.SessionID != wantSessionID {
+				t.Fatalf("projection recovery %d session = %q, want %q", index, got.SessionID, wantSessionID)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("projection recovery %d for session %q did not run", index, wantSessionID)
+		}
+	}
+	select {
+	case got := <-recovery.called:
+		t.Fatalf("duplicate projection recovery ran: %+v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+	select {
+	case got := <-reconnects:
+		if got != route {
+			t.Fatalf("reconnect route = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Funding reconciliation was not triggered")
+	}
+	select {
+	case got := <-reconnects:
+		t.Fatalf("Funding reconciliation was triggered more than once: %+v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+func TestUserDataStreamManagerSyncRecoversNewFundingSessionWithoutRestartingStream(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 207, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{
+		{SessionID: "first", PortfolioID: 107, UserID: 307, Route: route, StartedAt: time.Now().UTC().Add(-time.Hour)},
+	}}
+	recovery := &captureFundingProjectionRecovery{called: make(chan income.ReconciliationCandidate, 4)}
+	reconnects := make(chan exchangeadapter.Route, 4)
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 107, VenueID: route.VenueID, UserID: 307,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, &streamManagerStore{}, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingRecovery: recovery,
+		FundingReconnect: func(got exchangeadapter.Route) { reconnects <- got },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("initial sync started=%d err=%v", started, err)
+	}
+	req := <-stream.started
+	if err := req.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-recovery.called; got.SessionID != "first" {
+		t.Fatalf("initial projection recovery = %+v", got)
+	}
+	<-reconnects
+
+	source.candidates = append(source.candidates, income.ReconciliationCandidate{
+		SessionID: "second", PortfolioID: 107, UserID: 307, Route: route, StartedAt: time.Now().UTC(),
+	})
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 0 {
+		t.Fatalf("active-route sync started=%d err=%v", started, err)
+	}
+	select {
+	case got := <-recovery.called:
+		if got.SessionID != "second" {
+			t.Fatalf("active-route projection recovery = %+v, want only new session", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("new Funding session was not recovered on the active stream")
+	}
+	select {
+	case got := <-recovery.called:
+		t.Fatalf("existing projection was reset during active-route sync: %+v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+	select {
+	case got := <-reconnects:
+		if got != route {
+			t.Fatalf("reconnect route = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("new Funding session did not trigger reconciliation")
+	}
+	if got := stream.Calls(); got != 1 {
+		t.Fatalf("shared stream calls = %d, want 1", got)
+	}
+}
+
+func TestUserDataStreamManagerSyncRetriesOnlyProjectionThatFailedReconnectRecovery(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 208, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{
+		{SessionID: "retry-after-reconnect", PortfolioID: 108, UserID: 308, Route: route, StartedAt: time.Now().UTC().Add(-2 * time.Hour)},
+		{SessionID: "healthy-peer", PortfolioID: 108, UserID: 308, Route: route, StartedAt: time.Now().UTC().Add(-time.Hour)},
+	}}
+	reconnectFailure := errors.New("reconnect snapshot unavailable")
+	recovery := &captureFundingProjectionRecovery{
+		called: make(chan income.ReconciliationCandidate, 6),
+		errors: []error{nil, nil, reconnectFailure, nil, nil},
+	}
+	reconnects := make(chan exchangeadapter.Route, 4)
+	alerts := make(chan error, 1)
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 108, VenueID: route.VenueID, UserID: 308,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, &streamManagerStore{}, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingRecovery: recovery,
+		FundingReconnect: func(got exchangeadapter.Route) { reconnects <- got },
+		FundingError:     func(_ exchangeadapter.Route, err error) { alerts <- err },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("initial sync started=%d err=%v", started, err)
+	}
+	req := <-stream.started
+	if err := req.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, wantSessionID := range []string{"retry-after-reconnect", "healthy-peer"} {
+		if got := <-recovery.called; got.SessionID != wantSessionID {
+			t.Fatalf("initial recovery session = %q, want %q", got.SessionID, wantSessionID)
+		}
+	}
+	<-reconnects
+
+	if err := req.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, wantSessionID := range []string{"retry-after-reconnect", "healthy-peer"} {
+		if got := <-recovery.called; got.SessionID != wantSessionID {
+			t.Fatalf("reconnect recovery session = %q, want %q", got.SessionID, wantSessionID)
+		}
+	}
+	if err := <-alerts; !errors.Is(err, reconnectFailure) {
+		t.Fatalf("reconnect recovery alert = %v", err)
+	}
+	<-reconnects
+
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 0 {
+		t.Fatalf("retry sync started=%d err=%v", started, err)
+	}
+	select {
+	case got := <-recovery.called:
+		if got.SessionID != "retry-after-reconnect" {
+			t.Fatalf("retry sync recovered %q, want failed session only", got.SessionID)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("failed reconnect projection was not retried by the next sync")
+	}
+	select {
+	case got := <-recovery.called:
+		t.Fatalf("retry sync reset healthy projection: %+v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+	<-reconnects
+	if got := stream.Calls(); got != 1 {
+		t.Fatalf("shared stream calls = %d, want 1", got)
+	}
+}
+
+func TestUserDataStreamManagerFundingRecoveryGatesFillUntilProjectionInstall(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 209, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	eventAt := time.UnixMilli(1700000001000).UTC()
+	order := lifecycle.OpenOrder{
+		SessionID: "gated-fill", PortfolioID: 109, VenueID: route.VenueID, UserID: 309,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "gated-order", ExchangeOrderID: "2009", ClientOrderID: "gated-client", Symbol: "BTCUSDT",
+	}
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}, savedCh: make(chan lifecycle.Event, 2)}
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{
+		{SessionID: order.SessionID, PortfolioID: order.PortfolioID, UserID: order.UserID, Route: route, StartedAt: eventAt.Add(-time.Hour)},
+	}}
+	projector := income.NewPositionProjector()
+	recovery := &blockingFundingProjectionRecovery{
+		projector: projector, started: make(chan struct{}, 1), release: make(chan struct{}), snapshotAt: eventAt.Add(-time.Minute),
+	}
+	defer func() {
+		select {
+		case <-recovery.release:
+		default:
+			close(recovery.release)
+		}
+	}()
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: order.PortfolioID, VenueID: route.VenueID, UserID: order.UserID,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, store, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingRecovery: recovery, FundingPositions: projector,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("initial sync started=%d err=%v", started, err)
+	}
+	req := <-stream.started
+	handle := <-stream.eventHandlers
+	recovered := make(chan error, 1)
+	go func() { recovered <- req.Recover(ctx) }()
+	<-recovery.started
+	handled := make(chan error, 1)
+	go func() {
+		handled <- handle(ctx, exchangeadapter.UserDataEvent{
+			Kind: exchangeadapter.UserDataEventOrderUpdate, EventTime: eventAt,
+			Order: &exchangeadapter.UserDataOrderEvent{
+				EventSource: "websocket", EventTime: eventAt, Symbol: order.Symbol, ClientOrderID: order.ClientOrderID,
+				ExchangeOrderID: order.ExchangeOrderID, ExchangeTradeID: "gated-trade", Side: order.Side,
+				OrderStatus: "PARTIALLY_FILLED", ExecutionType: "TRADE", LastFilledQtyDecimal: "0.2",
+				LastFilledPriceDecimal: "100", LastQuoteQtyDecimal: "20", AccumulatedFilledQtyDecimal: "0.2",
+				CumulativeQuoteQtyDecimal: "20", OrigQtyDecimal: "1", RemainingQtyDecimal: "0.8",
+				FeeDecimal: "0", FeeAsset: "USDT",
+			},
+		})
+	}()
+	select {
+	case saved := <-store.savedCh:
+		close(recovery.release)
+		t.Fatalf("fill crossed projection recovery gate before install: %+v", saved)
+	case err := <-handled:
+		close(recovery.release)
+		t.Fatalf("fill handler completed before projection install: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(recovery.release)
+	if err := <-recovered; err != nil {
+		t.Fatalf("projection recovery: %v", err)
+	}
+	if err := <-handled; err != nil {
+		t.Fatalf("handle gated fill: %v", err)
+	}
+	saved := <-store.savedCh
+	if saved.ExchangeTradeID != "gated-trade" {
+		t.Fatalf("saved fill = %+v", saved)
+	}
+	legs, err := projector.LegsAt(ctx, order.SessionID, route.VenueID, order.Symbol, eventAt)
+	if err != nil {
+		t.Fatalf("projected gated fill: %v", err)
+	}
+	if len(legs) != 1 || legs[0].SignedQtyDecimal != "0.2" {
+		t.Fatalf("projected legs = %+v, want one 0.2 fill", legs)
+	}
+	select {
+	case duplicate := <-store.savedCh:
+		t.Fatalf("gated fill was persisted more than once: %+v", duplicate)
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+func TestUserDataStreamManagerFundingRecoveryGatesAccountEventUntilProjectionInstall(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 210, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	eventAt := time.UnixMilli(1700000002000).UTC()
+	source := &streamManagerFundingSource{candidates: []income.ReconciliationCandidate{
+		{SessionID: "gated-account", PortfolioID: 110, UserID: 310, Route: route, StartedAt: eventAt.Add(-time.Hour)},
+	}}
+	projector := income.NewPositionProjector()
+	recovery := &blockingFundingProjectionRecovery{
+		projector: projector, started: make(chan struct{}, 1), release: make(chan struct{}), snapshotAt: eventAt.Add(-time.Minute),
+	}
+	defer func() {
+		select {
+		case <-recovery.release:
+		default:
+			close(recovery.release)
+		}
+	}()
+	account := &captureFundingAccountHandler{called: make(chan income.ReconciliationRoute, 2)}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: 110, VenueID: route.VenueID, UserID: 310,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, &streamManagerStore{}, UserDataStreamManagerConfig{
+		FundingCandidates: source, FundingRecovery: recovery, FundingAccount: account,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("initial sync started=%d err=%v", started, err)
+	}
+	req := <-stream.started
+	handle := <-stream.eventHandlers
+	recovered := make(chan error, 1)
+	go func() { recovered <- req.Recover(ctx) }()
+	<-recovery.started
+	handled := make(chan error, 1)
+	go func() {
+		handled <- handle(ctx, exchangeadapter.UserDataEvent{
+			Kind: exchangeadapter.UserDataEventAccountUpdate, EventTime: eventAt, TransactionTime: eventAt,
+			Account: &exchangeadapter.UserDataAccountEvent{Reason: "FUNDING_FEE"},
+		})
+	}()
+	select {
+	case got := <-account.called:
+		close(recovery.release)
+		t.Fatalf("Account event crossed projection recovery gate before install: %+v", got)
+	case err := <-handled:
+		close(recovery.release)
+		t.Fatalf("Account handler completed before projection install: %v", err)
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(recovery.release)
+	if err := <-recovered; err != nil {
+		t.Fatalf("projection recovery: %v", err)
+	}
+	if err := <-handled; err != nil {
+		t.Fatalf("handle gated Account event: %v", err)
+	}
+	select {
+	case got := <-account.called:
+		if got.Route != route {
+			t.Fatalf("Account route = %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Account event was not handled after projection install")
+	}
+	select {
+	case duplicate := <-account.called:
+		t.Fatalf("Account event was handled more than once: %+v", duplicate)
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+func TestUserDataStreamManagerDiscardsEventFromReplacedStream(t *testing.T) {
+	stream := newCaptureUserDataStream()
+	registry := exchangeadapter.NewRegistry()
+	route := exchangeadapter.Route{VenueID: 211, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
+	registry.Register(route.Implementation(), streamManagerFactory{stream: stream})
+	order := lifecycle.OpenOrder{
+		SessionID: "replacement", PortfolioID: 111, VenueID: route.VenueID, UserID: 311,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		Side: "BUY", OrderID: "replacement-order", ExchangeOrderID: "2011", ClientOrderID: "replacement-client", Symbol: "ETHUSDT",
+	}
+	store := &streamManagerStore{openOrders: []lifecycle.OpenOrder{order}, savedCh: make(chan lifecycle.Event, 2)}
+	source := &streamManagerFundingSource{}
+	manager := NewUserDataStreamManager(registry, streamManagerMetaGetter{meta: portfoliometa.Meta{
+		PortfolioID: order.PortfolioID, VenueID: route.VenueID, UserID: order.UserID,
+		Environment: int32(route.Environment), Exchange: int32(route.Exchange), Market: int32(route.Market),
+		APIKey: "key", APISecret: "secret",
+	}}, store, UserDataStreamManagerConfig{FundingCandidates: source})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("order-only sync started=%d err=%v", started, err)
+	}
+	<-stream.started
+	oldHandle := <-stream.eventHandlers
+	source.candidates = []income.ReconciliationCandidate{
+		{SessionID: order.SessionID, PortfolioID: order.PortfolioID, UserID: order.UserID, Route: route, StartedAt: time.Now().UTC().Add(-time.Hour)},
+	}
+	if started, err := manager.SyncOnce(ctx); err != nil || started != 1 {
+		t.Fatalf("Funding upgrade sync started=%d err=%v", started, err)
+	}
+	<-stream.started
+	newHandle := <-stream.eventHandlers
+
+	eventAt := time.UnixMilli(1700000003000).UTC()
+	event := exchangeadapter.UserDataEvent{
+		Kind: exchangeadapter.UserDataEventOrderUpdate, EventTime: eventAt,
+		Order: &exchangeadapter.UserDataOrderEvent{
+			EventSource: "websocket", EventTime: eventAt, Symbol: order.Symbol, ClientOrderID: order.ClientOrderID,
+			ExchangeOrderID: order.ExchangeOrderID, ExchangeTradeID: "replacement-trade", Side: order.Side,
+			OrderStatus: "PARTIALLY_FILLED", ExecutionType: "TRADE", LastFilledQtyDecimal: "0.1",
+			LastFilledPriceDecimal: "100", LastQuoteQtyDecimal: "10", AccumulatedFilledQtyDecimal: "0.1",
+			CumulativeQuoteQtyDecimal: "10", OrigQtyDecimal: "1", RemainingQtyDecimal: "0.9",
+			FeeDecimal: "0", FeeAsset: "USDT",
+		},
+	}
+	if err := oldHandle(ctx, event); err != nil {
+		t.Fatalf("stale stream event: %v", err)
+	}
+	select {
+	case saved := <-store.savedCh:
+		t.Fatalf("replaced stream persisted an event: %+v", saved)
+	case <-time.After(20 * time.Millisecond):
+	}
+	if err := newHandle(ctx, event); err != nil {
+		t.Fatalf("current stream event: %v", err)
+	}
+	select {
+	case saved := <-store.savedCh:
+		if saved.ExchangeTradeID != "replacement-trade" {
+			t.Fatalf("current stream saved event = %+v", saved)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("current stream did not persist event")
 	}
 }
 

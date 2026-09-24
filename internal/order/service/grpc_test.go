@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/hushine-tech/core-service/gen/orderv1"
 	"github.com/hushine-tech/core-service/gen/portfoliov1"
 	"github.com/hushine-tech/core-service/internal/capability"
@@ -754,6 +756,34 @@ func TestPlaceOrderRejectsTerminalSessionBeforePersistingOrExecuting(t *testing.
 }
 
 func TestPlaceOrderHedgePersistsAndExecutesExplicitPositionSides(t *testing.T) {
+	// The real adapter needs both REST order responses and a fresh public mark.
+	// Keep both exchange boundaries local so this contract never dials Binance.
+	markServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upgrader := websocket.Upgrader{}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var subscription struct {
+			Method string   `json:"method"`
+			Params []string `json:"params"`
+		}
+		if err := conn.ReadJSON(&subscription); err != nil {
+			return
+		}
+		if subscription.Method != "SUBSCRIBE" || len(subscription.Params) != 1 || subscription.Params[0] != "ethusdt@markPrice@1s" {
+			t.Errorf("unexpected public mark subscription: %+v", subscription)
+			return
+		}
+		if err := conn.WriteJSON(map[string]any{
+			"e": "markPriceUpdate", "E": time.Now().UnixMilli(), "s": "ETHUSDT", "p": "2500",
+		}); err != nil {
+			return
+		}
+		_, _, _ = conn.ReadMessage()
+	}))
+	defer markServer.Close()
 	for _, tc := range []struct {
 		name, marginMode, side, positionSideText string
 		positionSide                             portfoliov1.FuturesPositionSide
@@ -775,7 +805,10 @@ func TestPlaceOrderHedgePersistsAndExecutesExplicitPositionSides(t *testing.T) {
 			})
 			route := exchangeadapter.Route{VenueID: 10, Exchange: domain.ExchangeBinance, Environment: domain.EnvironmentDemo, Market: domain.MarketPerpetualFutures}
 			registry := exchangeadapter.NewRegistry()
-			registry.Register(route.Implementation(), exchangebinance.NewFactoryWithEndpoints(route, logger.Instance(), exchangebinance.Endpoints{RESTBaseURL: server.URL}))
+			registry.Register(route.Implementation(), exchangebinance.NewFactoryWithEndpoints(route, logger.Instance(), exchangebinance.Endpoints{
+				RESTBaseURL: server.URL, WSBaseURL: "ws" + strings.TrimPrefix(markServer.URL, "http"),
+			}))
+			t.Cleanup(func() { _ = registry.Close() })
 			meta := testOrderMeta(environmentDemo)
 			meta.PositionMode, meta.MarginMode, meta.APIKey, meta.APISecret = "hedge", tc.marginMode, "test-key", "test-secret"
 			repo := &stubRepo{}
